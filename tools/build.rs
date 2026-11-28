@@ -14,6 +14,9 @@ fn main() -> Result< (), Box< dyn std::error::Error>>
         }
     };
     println!( "cargo:rustc-env=DROVE_SPV_PATH={}", module_path.display());
+    if std::env::var( "CARGO_CFG_TARGET_OS").as_deref() == Ok( "windows") {
+        println!( "cargo:rustc-link-arg-bin=trellis=/STACK:8388608");
+    }
     copy_python_dlls();
     Ok( ())
 }

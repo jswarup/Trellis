@@ -1713,7 +1713,11 @@ impl AppState
                 {
                     return self.update(AppMessage::Explorer(ExplorerAction::OpenCask2d(path)));
                 }
-                if path_str.starts_with("example://") {
+                if path_str.starts_with("example://")
+                    && (path_str == DADDA_EXAMPLE_URI
+                        || path_str == FRESCO_EXAMPLE_URI
+                        || crate::fenst::example::XplrExample::FindByUri(&path_str).is_some())
+                {
                     return self.update(AppMessage::RunExample(path_str.to_string()));
                 }
                 let (idx, is_new) = self.tab_manager.open_file(path.clone());
@@ -1945,7 +1949,10 @@ impl AppState
                 }
             }
             AppMessage::RunExample(uri) => {
-                if uri.starts_with("example://Fresco/") {
+                if uri.starts_with("example://Fresco/")
+                    && (uri == FRESCO_EXAMPLE_URI
+                        || crate::fenst::example::XplrExample::FindByUri(&uri).is_some())
+                {
                     let id = self.output.StartJob(format!("Run {}", uri), Some(uri.clone()));
                     let uri_clone = uri.clone();
                     self.heist.Submit(
@@ -1979,7 +1986,23 @@ impl AppState
                             }
                         },
                     );
-                    return self.update(AppMessage::OpenFile(PathBuf::from(uri)));
+                    if let Some(doc) = OpenFrescoExample(&uri) {
+                        let title = if uri == FRESCO_EXAMPLE_URI {
+                            FRESCO_EXAMPLE_TITLE.to_string()
+                        } else {
+                            uri.trim_start_matches("example://Fresco/").to_string()
+                        };
+                        let (_, isNew, tab_id) = self.tab_manager.OpenFrescoResource(PathBuf::from(&uri), title);
+                        if isNew {
+                            self._Documents.InsertFresco(tab_id,
+                                crate::fascia::math_view::FrescoViewerState::New(doc));
+                        }
+                        self.update_status_for_active_tab();
+                        self.InspectActiveFresco();
+                    } else {
+                        self.status_info.message = format!("Running {}", uri);
+                    }
+                    return Task::none();
                 }
                 if uri == DADDA_EXAMPLE_URI {
                     let id = self.output.StartJob("Simulate Dadda multiplier", Some(uri));

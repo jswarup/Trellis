@@ -4382,3 +4382,27 @@ jeeves_test!(Fascia, ExamplesWorkspaceCatalogAndRunStateMachine, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fascia, FrescoExamplesOpenAndViewWithoutCrash, |ctx| {
+    use crate::fascia::{AppMessage, AppState};
+    use crate::fenst::example::XplrExample;
+    use std::path::PathBuf;
+
+    let mut app = AppState::new();
+    let reg = XplrExample::Registered();
+    let mut fresco_uris = Vec::new();
+    for idx in 0..reg.Len() {
+        let ex = reg[idx];
+        if ex.suite == "Fresco" {
+            fresco_uris.push(format!("example://{}/{}", ex.suite, ex.name));
+        }
+    }
+    jeeves_assert!(ctx, !fresco_uris.is_empty());
+
+    for uri in fresco_uris {
+        let _ = app.update(AppMessage::OpenFile(PathBuf::from(&uri)));
+        let _ = app.view();
+    }
+});
+
+//-------------------------------------------------------------------------------------------------
