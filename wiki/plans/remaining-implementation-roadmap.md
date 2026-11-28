@@ -23,11 +23,16 @@ Recent UI work landed Activity Bar tree-views for `Filesystem`, `Examples`, and 
 
 Math View uses one Heist evaluation path. A completion must match the active job, request, document revision, bindings, and selection. The viewer, tray, supersession, and tab closure use Heist's cancellation signal. The workbench rejects invalidated responses and records a worker that returns without a result as failed. [Evaluation handoff](../../src/parvis/fascia/math_view.rs) · [Workbench job handling](../../src/parvis/fascia/app.rs)
 
-- Measure full document and controller cloning on the UI thread. Use a smaller owned request or a reusable prepared snapshot if the measured cost warrants it.
-- Use one compact header for root selection and the primary action. Group Plot and Export in a labeled menu, keep Fit near the canvas, and use workbench Properties for selected-term details. Place values and errors near bindings.
+The working tree moves 2D and 3D Math command sampling to Heist. It also adds editable variable bindings with field-level parse errors, Enter to evaluate, and a successful result beside the inputs. The direct plot example launchers still sample on the UI thread. [Plot launch and completion](../../src/parvis/fascia/app.rs) · [Binding controls](../../src/parvis/fascia/math_view.rs)
+
+1. Fix plot cancellation and result publication first. Both samplers ignore the cancellation token. A queued success opens a tab before the output store checks the job status, so cancelling from the tray can still produce a plot. Track the originating tab and pending plot job, check cancellation during sampling, and consume each accepted result once. Cover successful 2D and 3D publication, cancellation with a result already queued, duplicate delivery, and source-tab closure. A worker that finishes without a payload should fail the pending plot job. [Result events](../../src/parvis/fascia/heist_bridge.rs) · [Completion handlers](../../src/parvis/fascia/app.rs)
+2. Make global Stop select a cancellable Math job and route it through the existing workbench cancellation path. Both command availability and dispatch call `StoppableJob`, which selects only the Dadda example URI. Test command availability, viewer retirement, and the final job status for Math evaluation and plotting, and retain the Dadda stop regression. [Job selection](../../src/parvis/fascia/output.rs) · [Command routing](../../src/parvis/fascia/app.rs)
+3. Measure UI-thread snapshot costs for evaluation and both plot commands. Each plot launch clones the document before submission. Include binding-row construction for documents with many variables, where each view rebuilds an owned name list and scans it for duplicates.
+
+- Use one compact header for root selection and the primary action. Group Plot and Export in a labeled menu, keep Fit near the canvas, and use workbench Properties for selected-term details. Verify that bindings and their errors remain reachable when the row exceeds the window width.
 - Give text and SVG an explicit copy or save action. Make the plot target explicit where 2D spans scalar roots and 3D uses the selected root. Use the shared availability rules for every visible entry point.
 
-Verify keyboard focus, narrow layout, and light and dark themes in the desktop app. Keep the worker completion, supersession, input invalidation, and cancellation regressions when changing command routing or presentation. [Math View regressions](../../src/parvis/fascia/_tests.rs)
+Review verification on 2026-11-28 passed `cargo check --all-targets --offline` and all 86 Fascia library tests. The binding test constructs the view. Keyboard focus, narrow layout, and light and dark themes still need desktop verification. Keep the evaluation completion, supersession, input invalidation, and cancellation regressions when changing command routing or presentation. [Math View regressions](../../src/parvis/fascia/_tests.rs)
 
 ### Simplify Examples and workbench chrome
 

@@ -4244,6 +4244,81 @@ fn DrainMathJob(app: &mut crate::fascia::AppState, jobId: crate::fascia::output:
     }
 }
 
+jeeves_test!( Fascia, MathPlotPublicationAndStop, |ctx| {
+    use crate::fascia::{CommandId, HeistUiEvent, output::JobStatus};
+    use crate::fenst::fresco_resource::OpenFrescoExample;
+
+    let mut app = AppState::new();
+    let doc = OpenFrescoExample("example://Fresco/Plot3dSurface").unwrap();
+    let source = app.OpenFrescoDocument(doc);
+    let sourceIndex = app.tab_manager.active_index().unwrap();
+    let tabCount = app.tab_manager.tabs().Len();
+
+    // Hold a real worker result until after Stop, then deliver it to the UI.
+    let _ = app.ExecuteCommand(CommandId::MATH_PLOT_2D);
+    let job = app.output.StoppableJob().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let queued = loop {
+        assert!(std::time::Instant::now() < deadline, "Plot worker did not produce a result");
+        match app.heist.PollTestEvent() {
+            Some(event @ HeistUiEvent::FrescoPlot2dCompleted { result: Ok(_), .. }) => break event,
+            Some(event) => { let _ = app.update(AppMessage::HeistEvent(event)); }
+            None => std::thread::yield_now(),
+        }
+    };
+    jeeves_assert!(ctx, app.CommandContext().has_active_job);
+    let _ = app.ExecuteCommand(CommandId::RUN_STOP);
+    let _ = app.update(AppMessage::HeistEvent(queued.clone()));
+    DrainMathJob(&mut app, job);
+    jeeves_assert_eq!(ctx, app.output.GetJob(job).unwrap().status, JobStatus::Cancelled);
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount);
+
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let eval = app.Fresco(source).unwrap().ActiveEvalJobId().unwrap();
+    let _ = app.ExecuteCommand(CommandId::RUN_STOP);
+    jeeves_assert!(ctx, !app.Fresco(source).unwrap().IsEvaluating());
+    jeeves_assert_eq!(ctx, app.output.GetJob(eval).unwrap().status, JobStatus::Cancelled);
+
+    let _ = app.ExecuteCommand(CommandId::MATH_PLOT_2D);
+    let plot = app.output.StoppableJob().unwrap();
+    DrainMathJob(&mut app, plot);
+    jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::Plot2d);
+    jeeves_assert!(ctx, matches!(app.output.GetJob(plot).unwrap().status, JobStatus::Completed { .. }));
+    let mut duplicate = queued;
+    if let HeistUiEvent::FrescoPlot2dCompleted { job_id, .. } = &mut duplicate {
+        *job_id = plot;
+    }
+    let _ = app.update(AppMessage::HeistEvent(duplicate));
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount + 1);
+
+    app.tab_manager.select_tab(sourceIndex);
+    let _ = app.ExecuteCommand(CommandId::MATH_PLOT_3D);
+    let surface = app.output.StoppableJob().unwrap();
+    DrainMathJob(&mut app, surface);
+    jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::ObjViewer);
+    jeeves_assert!(ctx, matches!(app.output.GetJob(surface).unwrap().status, JobStatus::Completed { .. }));
+
+    app.tab_manager.select_tab(sourceIndex);
+    let _ = app.ExecuteCommand(CommandId::MATH_PLOT_3D);
+    let missing = app.output.StoppableJob().unwrap();
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::Finished { job_id: missing }));
+    DrainMathJob(&mut app, missing);
+    jeeves_assert!(ctx, matches!(app.output.GetJob(missing).unwrap().status, JobStatus::Failed { .. }));
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount + 2);
+
+    let _ = app.ExecuteCommand(CommandId::MATH_PLOT_3D);
+    let closed = app.output.StoppableJob().unwrap();
+    let _ = app.update(AppMessage::CloseTab(sourceIndex));
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::FrescoPlot3dCompleted {
+        job_id: closed, title: "Closed surface".into(), result: Err("Late error".into()),
+    }));
+    jeeves_assert_eq!(ctx, app.output.GetJob(closed).unwrap().status, JobStatus::Cancelled);
+    jeeves_assert!(ctx, !app.CommandContext().has_active_job);
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount + 1);
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fascia, FrescoViewerEditEvalExportAndKeyboardNavigation, |ctx| {
     use crate::fascia::app::AppState;
     use crate::fascia::command::CommandId;
@@ -4499,6 +4574,9 @@ jeeves_test!(Fascia, MathViewCommandAvailabilityBindingValidationAndAsyncEval, |
     let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::CancelEvaluation));
     jeeves_assert!(ctx, !app.Fresco(tab_id).unwrap().IsEvaluating());
     jeeves_assert_eq!(ctx, app.output.GetJob(eval_job_id).unwrap().status, JobStatus::Cancelled);
+
+    // View renders variable bindings row without panicking
+    let _ = app.view();
 
     // 5. Export commands log output & update status
     let _ = app.ExecuteCommand(CommandId::MATH_EXPORT_TEXT);

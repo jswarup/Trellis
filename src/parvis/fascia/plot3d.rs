@@ -18,6 +18,18 @@ pub fn SampleFrescoSurface3d(
     grid_n: usize,
 ) -> Result<GeometryAsset, String>
 {
+    return SampleFrescoSurface3dUntilCancelled(doc, root_index, x_range, y_range, grid_n, || false);
+}
+
+pub(super) fn SampleFrescoSurface3dUntilCancelled(
+    doc: &FrescoDocument,
+    root_index: u32,
+    x_range: (f64, f64),
+    y_range: (f64, f64),
+    grid_n: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<GeometryAsset, String>
+{
     let n = grid_n.clamp(8, 128);
     let root = doc.RootAt(root_index).ok_or_else(|| "Selected Fresco root not found".to_string())?;
     let FrescoRootKind::Scalar { _ExprId } = root.Kind() else {
@@ -30,6 +42,9 @@ pub fn SampleFrescoSurface3d(
     let mut z_min = f64::INFINITY;
     let mut z_max = f64::NEG_INFINITY;
 
+    if cancelled() {
+        return Err("Plot sampling cancelled".into());
+    }
     let compiled = CompiledProgram::Compile(repos, Arr::from(&[expr_id]), &CompileLimits::default()).ok();
     let mut ws_opt = compiled.as_ref().map(CompiledProgram::AllocWorkspace);
     let mut x_slot = None;
@@ -45,6 +60,9 @@ pub fn SampleFrescoSurface3d(
     }
 
     for iy in 0..n {
+        if cancelled() {
+            return Err("Plot sampling cancelled".into());
+        }
         let ty = iy as f64 / (n - 1) as f64;
         let y = y_range.0 + ty * (y_range.1 - y_range.0);
         for ix in 0..n {

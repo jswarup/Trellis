@@ -53,6 +53,8 @@ pub enum FrescoAction
     SetBindingInput(String, String),
     EvaluateSelected,
     CancelEvaluation,
+    Plot2d,
+    Plot3d,
     ExportDisplayText,
     ExportSvg,
 }
@@ -156,6 +158,48 @@ impl FrescoViewerState
             return None;
         }
         return Some((self._BindingErrors[0].0.as_str(), self._BindingErrors[0].1.as_str()));
+    }
+
+    pub fn VariableNames(&self) -> Vec<String>
+    {
+        let repos = self._Document.Repos();
+        let count = repos.SzVar();
+        let mut names = Vec::with_capacity(count as usize);
+        let mut i = 0u32;
+        while i < count {
+            let name = repos.VarNameAt(i);
+            if !name.is_empty() && !names.iter().any(|existing| existing == name) {
+                names.push(name.to_string());
+            }
+            i += 1;
+        }
+        return names;
+    }
+
+    pub fn BindingInputText(&self, name: &str) -> &str
+    {
+        let count = self._BindingInputs.Size();
+        let mut i = 0u32;
+        while i < count {
+            if self._BindingInputs[i].0 == name {
+                return self._BindingInputs[i].1.as_str();
+            }
+            i += 1;
+        }
+        return "";
+    }
+
+    pub fn BindingErrorFor(&self, name: &str) -> Option<&str>
+    {
+        let count = self._BindingErrors.Size();
+        let mut i = 0u32;
+        while i < count {
+            if self._BindingErrors[i].0 == name {
+                return Some(self._BindingErrors[i].1.as_str());
+            }
+            i += 1;
+        }
+        return None;
     }
 
     pub(super) fn SetActiveEvalJob(&mut self, jobId: JobId, request: EvalRequest)
@@ -460,6 +504,9 @@ impl FrescoViewerState
                     Some(layout) => layout.ExportDisplayText(65536),
                     None => Err("No validated layout available to export".into()),
                 });
+                self._FocusTarget = MathFocusTarget::Canvas;
+            }
+            FrescoAction::Plot2d | FrescoAction::Plot3d => {
                 self._FocusTarget = MathFocusTarget::Canvas;
             }
             FrescoAction::ExportSvg => {
@@ -917,6 +964,54 @@ pub fn ViewMathTab<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
         }
         pageCol = pageCol.push(
             container(editRow)
+                .width(Length::Fill)
+                .style(move |_| FasciaStyle::toolbar_container(palette)),
+        );
+    }
+    let varNames = state.VariableNames();
+    if !varNames.is_empty() {
+        let mut bindingsRow = row![
+            text("Bindings:")
+                .size(11)
+                .style(move |_| text::Style { color: Some(palette.text_secondary) })
+        ]
+        .align_y(Alignment::Center)
+        .spacing(6)
+        .padding([4, 12]);
+        for varName in varNames {
+            let labelName = varName.clone();
+            let inputName = varName.clone();
+            let inputVal = state.BindingInputText(&varName);
+            let input = text_input("0.0", inputVal)
+                .on_input(move |s| map(FrescoAction::SetBindingInput(inputName.clone(), s)))
+                .on_submit(map(FrescoAction::EvaluateSelected))
+                .size(12)
+                .width(Length::Fixed(72.0));
+            bindingsRow = bindingsRow.push(
+                text(format!("{} =", labelName))
+                    .size(11)
+                    .style(move |_| text::Style { color: Some(palette.text_primary) }),
+            );
+            bindingsRow = bindingsRow.push(input);
+            if let Some(err) = state.BindingErrorFor(&varName) {
+                let errText = err.to_string();
+                bindingsRow = bindingsRow.push(
+                    text(errText)
+                        .size(11)
+                        .style(move |_| text::Style { color: Some(palette.accent) }),
+                );
+            }
+        }
+        if let Some(Ok(val)) = state.LastEvalResult() {
+            bindingsRow = bindingsRow.push(Space::new().width(Length::Fixed(8.0)));
+            bindingsRow = bindingsRow.push(
+                text(format!("=> {}", val))
+                    .size(11)
+                    .style(move |_| text::Style { color: Some(palette.accent) }),
+            );
+        }
+        pageCol = pageCol.push(
+            container(bindingsRow)
                 .width(Length::Fill)
                 .style(move |_| FasciaStyle::toolbar_container(palette)),
         );

@@ -91,6 +91,20 @@ pub enum HeistUiEvent
         job_id:   JobId,
         response: crate::fenst::fresco_properties::EvalResponse,
     },
+    FrescoPlot2dCompleted
+    {
+        job_id: JobId,
+        title:  String,
+        x_min:  f64,
+        x_max:  f64,
+        result: Result<Vec<crate::fascia::plot2d::Plot2dSeries>, String>,
+    },
+    FrescoPlot3dCompleted
+    {
+        job_id: JobId,
+        title:  String,
+        result: Result<crate::fenst::geometry::GeometryAsset, String>,
+    },
 }
 
 //-------------------------------------------------------------------------------------------------

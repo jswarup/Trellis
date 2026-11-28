@@ -185,6 +185,17 @@ pub fn SampleFrescoPlot2d(
     samples: usize,
 ) -> Result<Vec<Plot2dSeries>, String>
 {
+    return SampleFrescoPlot2dUntilCancelled(doc, x_min, x_max, samples, || false);
+}
+
+pub(super) fn SampleFrescoPlot2dUntilCancelled(
+    doc: &FrescoDocument,
+    x_min: f64,
+    x_max: f64,
+    samples: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<Plot2dSeries>, String>
+{
     if !(x_min.is_finite() && x_max.is_finite() && x_max > x_min) {
         return Err("Invalid 2D plot domain: x_max must exceed x_min".into());
     }
@@ -194,9 +205,12 @@ pub fn SampleFrescoPlot2d(
     let mut color_idx = 0usize;
 
     for r in 0..doc.RootCount() {
+        if cancelled() {
+            return Err("Plot sampling cancelled".into());
+        }
         let Some(root) = doc.RootAt(r) else { continue; };
         let FrescoRootKind::Scalar { _ExprId } = root.Kind() else { continue; };
-        let pts = sample_scalar_1d(repos, *_ExprId, x_min, x_max, n);
+        let pts = sample_scalar_1d(repos, *_ExprId, x_min, x_max, n, &cancelled)?;
         if !pts.is_empty() {
             out.push(Plot2dSeries {
                 name:   root.Name().to_string(),
@@ -212,7 +226,8 @@ pub fn SampleFrescoPlot2d(
     return Ok(out);
 }
 
-fn sample_scalar_1d(repos: &ExprRepos, expr_id: u32, x_min: f64, x_max: f64, n: usize) -> Vec<[f64; 2]>
+fn sample_scalar_1d(repos: &ExprRepos, expr_id: u32, x_min: f64, x_max: f64, n: usize,
+                    cancelled: &impl Fn() -> bool) -> Result<Vec<[f64; 2]>, String>
 {
     let mut points = Vec::with_capacity(n);
     if let Ok(prog) = CompiledProgram::Compile(repos, Arr::from(&[expr_id]), &CompileLimits::default()) {
@@ -227,6 +242,9 @@ fn sample_scalar_1d(repos: &ExprRepos, expr_id: u32, x_min: f64, x_max: f64, n: 
             }
         }
         for i in 0..n {
+            if cancelled() {
+                return Err("Plot sampling cancelled".into());
+            }
             let t = i as f64 / (n - 1) as f64;
             let x = x_min + t * (x_max - x_min);
             if let Some(slot) = x_slot {
@@ -239,10 +257,13 @@ fn sample_scalar_1d(repos: &ExprRepos, expr_id: u32, x_min: f64, x_max: f64, n: 
                 points.push([x, vals[0]]);
             }
         }
-        return points;
+        return Ok(points);
     }
 
     for i in 0..n {
+        if cancelled() {
+            return Err("Plot sampling cancelled".into());
+        }
         let t = i as f64 / (n - 1) as f64;
         let x = x_min + t * (x_max - x_min);
         if let Ok(y) = repos.EvaluateNamed(expr_id, Arr::from(&[("x", x), ("y", 1.0), ("theta", x)]))
@@ -251,7 +272,7 @@ fn sample_scalar_1d(repos: &ExprRepos, expr_id: u32, x_min: f64, x_max: f64, n: 
             points.push([x, y]);
         }
     }
-    return points;
+    return Ok(points);
 }
 
 //-------------------------------------------------------------------------------------------------

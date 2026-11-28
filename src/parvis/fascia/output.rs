@@ -3,6 +3,7 @@
 
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
+use crate::fascia::tabs::TabId;
 use crate::silo::Arr;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
@@ -47,11 +48,20 @@ impl JobStatus
 
 //-------------------------------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MathJobKind
+{
+    Evaluate,
+    Plot2d,
+    Plot3d,
+}
+
 /// Record tracking a background job's lifecycle and emitted output.
 #[derive(Debug, Clone)]
 pub struct JobRecord
 {
     pub id:           JobId,
+    pub(super) math:  Option<(TabId, MathJobKind)>,
     pub title:        String,
     pub uri:          Option<String>,
     pub status:       JobStatus,
@@ -185,12 +195,22 @@ impl OutputStore
 
     pub fn StartJob(&mut self, title: impl Into<String>, uri: Option<String>) -> JobId
     {
+        return self.StartJobRecord(title.into(), uri, None);
+    }
+
+    pub(super) fn StartMathJob(&mut self, title: String, tabId: TabId, kind: MathJobKind) -> JobId
+    {
+        return self.StartJobRecord(title, None, Some((tabId, kind)));
+    }
+
+    fn StartJobRecord(&mut self, title_str: String, uri: Option<String>, math: Option<(TabId, MathJobKind)>) -> JobId
+    {
         let id = JobId(self._NextJobId);
         self._NextJobId += 1;
-        let title_str = title.into();
         self.Log(DiagnosticSeverity::Info, "Jobs", format!("Started job {}: {}", id, title_str));
         self._Jobs.push(JobRecord {
             id,
+            math,
             title: title_str,
             uri,
             status: JobStatus::Pending,
@@ -281,7 +301,7 @@ impl OutputStore
         return self._Jobs.iter().find(|job| {
             !job.status.IsTerminal()
                 && !job.cancellation.load(Ordering::Acquire)
-                && job.uri.as_deref() == Some(crate::fenst::rube_resource::DADDA_EXAMPLE_URI)
+                && (job.math.is_some() || job.uri.as_deref() == Some(crate::fenst::rube_resource::DADDA_EXAMPLE_URI))
         }).map(|job| job.id);
     }
 

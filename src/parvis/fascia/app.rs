@@ -9,6 +9,9 @@ use crate::fascia::examples_workspace::{
 use crate::fascia::explorer::{default_initial_dir, is_text_file};
 use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState, ViewGeometry};
 use crate::fascia::menubar::ViewMenubarWithContext;
+use crate::fascia::output::{JobId, MathJobKind};
+use crate::fascia::plot2d::SampleFrescoPlot2dUntilCancelled;
+use crate::fascia::plot3d::SampleFrescoSurface3dUntilCancelled;
 use crate::fascia::python_console::ConsoleExecutionResult;
 use crate::fascia::theme::default_code_font;
 use crate::fascia::{
@@ -283,40 +286,13 @@ impl AppState
                 }
             }
             CommandId::MATH_PLOT_2D => {
-                if let Some(tab) = self.tab_manager.active_tab()
-                    && let Some(viewer) = self._Documents.Fresco(tab.id)
-                {
-                    let title = format!("{} · 2D Plot", tab.title);
-                    match SampleFrescoPlot2d(viewer.Document(), -5.0, 5.0, 240) {
-                        Ok(series) => {
-                            let (_, _, plot_id) = self.tab_manager.OpenPlot2d(title.clone());
-                            self._Documents.InsertPlot2d(plot_id, Plot2dState::New(title, series, -5.0, 5.0));
-                            self.update_status_for_active_tab();
-                        }
-                        Err(err) => {
-                            self.popups.PushToast(ToastLevel::Warning, "2D Plot", Some(err));
-                        }
-                    }
+                if let Some(tab) = self.tab_manager.active_tab() {
+                    self.LaunchMathPlot2d(tab.id);
                 }
             }
             CommandId::MATH_PLOT_3D => {
-                if let Some(tab) = self.tab_manager.active_tab()
-                    && let Some(viewer) = self._Documents.Fresco(tab.id)
-                {
-                    let root_idx = viewer.SelectedRoot();
-                    let title = format!("{} · 3D Surface", tab.title);
-                    match SampleFrescoSurface3d(viewer.Document(), root_idx, (-3.0, 3.0), (-3.0, 3.0), 40) {
-                        Ok(asset) => {
-                            let (_, _, geom_id) = self.tab_manager.open_geometry_tab(title);
-                            let mut geom_state = GeometryViewerState::default();
-                            geom_state.Complete(Ok(Arc::new(asset)));
-                            self._Documents.InsertGeometry(geom_id, geom_state);
-                            self.update_status_for_active_tab();
-                        }
-                        Err(err) => {
-                            self.popups.PushToast(ToastLevel::Warning, "3D Plot", Some(err));
-                        }
-                    }
+                if let Some(tab) = self.tab_manager.active_tab() {
+                    self.LaunchMathPlot3d(tab.id);
                 }
             }
             CommandId::FILE_OPEN | CommandId::FOLDER_OPEN => {
@@ -453,7 +429,12 @@ impl AppState
             }
             CommandId::RUN_STOP => {
                 if let Some(id) = self.output.StoppableJob() {
-                    self.output.RequestCancellation(id);
+                    if self.output.GetJob(id).is_some_and(|job| job.math.is_some()) {
+                        self.CancelWorkbenchJob(id);
+                    } else {
+                        self.heist.Cancel(id);
+                        self.output.RequestCancellation(id);
+                    }
                     self.status_info.message = format!("Stop requested for {id}");
                 }
             }
@@ -702,7 +683,7 @@ impl AppState
                 if let Some(old_job) = prev_job {
                     self.CancelWorkbenchJob(old_job);
                 }
-                let job_id = self.output.StartJob(format!("Evaluate {}", root_name), None);
+                let job_id = self.output.StartMathJob(format!("Evaluate {}", root_name), tab_id, MathJobKind::Evaluate);
                 if let Some(viewer) = self._Documents.FrescoMut(tab_id) {
                     viewer.SetActiveEvalJob(job_id, snapshot.request.clone());
                 }
@@ -736,18 +717,25 @@ impl AppState
         }
     }
 
-    fn RetireMathJob(&mut self, jobId: crate::fascia::output::JobId) -> bool
+    fn RetireMathJob(&mut self, jobId: JobId)
     {
-        let mut retired = false;
-        self._Documents.TraverseMut(|document| {
-            if let crate::fascia::document::TabDocument::Fresco(viewer) = document
-                && viewer.ActiveEvalJobId() == Some(jobId)
-            {
-                viewer.RetireEvalJob();
-                retired = true;
+        if let Some((source, MathJobKind::Evaluate)) = self.output.GetJob(jobId).and_then(|job| job.math)
+            && let Some(viewer) = self.FrescoMut(source)
+            && viewer.ActiveEvalJobId() == Some(jobId)
+        {
+            viewer.RetireEvalJob();
+        }
+    }
+
+    fn CancelMathJobs(&mut self, tab: Option<TabId>)
+    {
+        crate::silo::USeg::FromLen(self.output.Jobs().Len()).Traverse(|index| {
+            let jobs = self.output.Jobs();
+            let job = &jobs[index];
+            if !job.status.IsTerminal() && job.math.is_some_and(|(source, _)| tab.is_none_or(|id| id == source)) {
+                self.CancelWorkbenchJob(job.id);
             }
         });
-        return retired;
     }
 
     fn CancelWorkbenchJob(&mut self, jobId: crate::fascia::output::JobId)
@@ -799,6 +787,78 @@ impl AppState
         }
     }
 
+    fn CanPublishMathPlot(&self, jobId: JobId, kind: MathJobKind) -> bool
+    {
+        return self.output.GetJob(jobId).is_some_and(|job| {
+            !job.status.IsTerminal() && job.math.is_some_and(|(source, expected)| {
+                expected == kind && self.Fresco(source).is_some()
+            })
+        });
+    }
+
+    fn LaunchMathPlot2d(&mut self, tab_id: TabId)
+    {
+        let Some(viewer) = self._Documents.Fresco(tab_id) else {
+            return;
+        };
+        let doc = viewer.Document().clone();
+        let mut base_title = "Math".to_string();
+        self.tab_manager.tabs().Traverse(|t| {
+            if t.id == tab_id {
+                base_title = t.title.clone();
+            }
+        });
+        let title = format!("{} · 2D Plot", base_title);
+        let job_id = self.output.StartMathJob(format!("2D Plot {}", base_title), tab_id, MathJobKind::Plot2d);
+        self.status_info.message = format!("Sampling 2D plot for {}...", base_title);
+        self.heist.Submit(
+            job_id,
+            crate::heist::scheduler::JobPriority::Normal,
+            format!("2D Plot {}", base_title),
+            move |token, reporter| {
+                let result = SampleFrescoPlot2dUntilCancelled(&doc, -5.0, 5.0, 240, || token.IsCancelled());
+                reporter.Emit(HeistUiEvent::FrescoPlot2dCompleted {
+                    job_id,
+                    title,
+                    x_min: -5.0,
+                    x_max: 5.0,
+                    result,
+                });
+            },
+        );
+    }
+
+    fn LaunchMathPlot3d(&mut self, tab_id: TabId)
+    {
+        let Some(viewer) = self._Documents.Fresco(tab_id) else {
+            return;
+        };
+        let doc = viewer.Document().clone();
+        let root_idx = viewer.SelectedRoot();
+        let mut base_title = "Math".to_string();
+        self.tab_manager.tabs().Traverse(|t| {
+            if t.id == tab_id {
+                base_title = t.title.clone();
+            }
+        });
+        let title = format!("{} · 3D Surface", base_title);
+        let job_id = self.output.StartMathJob(format!("3D Surface {}", base_title), tab_id, MathJobKind::Plot3d);
+        self.status_info.message = format!("Sampling 3D surface for {}...", base_title);
+        self.heist.Submit(
+            job_id,
+            crate::heist::scheduler::JobPriority::Normal,
+            format!("3D Surface {}", base_title),
+            move |token, reporter| {
+                let result = SampleFrescoSurface3dUntilCancelled(&doc, root_idx, (-3.0, 3.0), (-3.0, 3.0), 40, || token.IsCancelled());
+                reporter.Emit(HeistUiEvent::FrescoPlot3dCompleted {
+                    job_id,
+                    title,
+                    result,
+                });
+            },
+        );
+    }
+
     fn update_status_for_active_tab(&mut self)
     {
         if let Some(tab) = self.tab_manager.active_tab() {
@@ -830,8 +890,8 @@ impl AppState
     pub fn close_tab_internal(&mut self, idx: usize) -> Option<TabItem>
     {
         if let Some(closed) = self.tab_manager.close_tab(idx) {
-            if let Some(jobId) = self.Fresco(closed.id).and_then(|viewer| viewer.ActiveEvalJobId()) {
-                self.CancelWorkbenchJob(jobId);
+            if closed.kind == TabKind::FrescoViewer {
+                self.CancelMathJobs(Some(closed.id));
             }
             let _ = self._Documents.Remove(closed.id);
             self.update_status_for_active_tab();
@@ -846,14 +906,7 @@ impl AppState
         self._CloseQueue.Clear();
         self._ClosePrompt = None;
         self._ExitAfterClose = false;
-        self._Documents.TraverseMut(|document| {
-            if let crate::fascia::document::TabDocument::Fresco(viewer) = document
-                && let Some(jobId) = viewer.ActiveEvalJobId()
-            {
-                self.heist.Cancel(jobId);
-                self.output.CancelJob(jobId);
-            }
-        });
+        self.CancelMathJobs(None);
         self._Documents.Clear();
         self.tab_manager.close_all();
         self.update_status_for_active_tab();
@@ -955,7 +1008,8 @@ impl AppState
                         self.output.Log(severity, channel, message);
                     }
                     HeistUiEvent::Finished { job_id } => {
-                        if self.RetireMathJob(job_id) {
+                        if self.output.GetJob(job_id).is_some_and(|job| job.math.is_some() && !job.status.IsTerminal()) {
+                            self.RetireMathJob(job_id);
                             self.output.FailJob(job_id, "Math worker finished without a result");
                         } else {
                             self.output.CompleteJob(job_id, "Done", None);
@@ -1028,6 +1082,42 @@ impl AppState
                                     self.output.FailJob(job_id, err.clone());
                                     self.status_info.message = format!("Evaluation failed: {err}");
                                 }
+                            }
+                        }
+                    }
+                    HeistUiEvent::FrescoPlot2dCompleted { job_id, title, x_min, x_max, result } => {
+                        if !self.CanPublishMathPlot(job_id, MathJobKind::Plot2d) {
+                            return Task::none();
+                        }
+                        match result {
+                            Ok(series) => {
+                                let (_, _, plot_id) = self.tab_manager.OpenPlot2d(title.clone());
+                                self._Documents.InsertPlot2d(plot_id, Plot2dState::New(title.clone(), series, x_min, x_max));
+                                self.update_status_for_active_tab();
+                                self.output.CompleteJob(job_id, format!("2D Plot ready: {title}"), None);
+                            }
+                            Err(err) => {
+                                self.output.FailJob(job_id, err.clone());
+                                self.popups.PushToast(ToastLevel::Warning, "2D Plot", Some(err));
+                            }
+                        }
+                    }
+                    HeistUiEvent::FrescoPlot3dCompleted { job_id, title, result } => {
+                        if !self.CanPublishMathPlot(job_id, MathJobKind::Plot3d) {
+                            return Task::none();
+                        }
+                        match result {
+                            Ok(asset) => {
+                                let (_, _, geom_id) = self.tab_manager.open_geometry_tab(title.clone());
+                                let mut geom_state = GeometryViewerState::default();
+                                geom_state.Complete(Ok(Arc::new(asset)));
+                                self._Documents.InsertGeometry(geom_id, geom_state);
+                                self.update_status_for_active_tab();
+                                self.output.CompleteJob(job_id, format!("3D Surface ready: {title}"), None);
+                            }
+                            Err(err) => {
+                                self.output.FailJob(job_id, err.clone());
+                                self.popups.PushToast(ToastLevel::Warning, "3D Plot", Some(err));
                             }
                         }
                     }
@@ -1384,6 +1474,12 @@ impl AppState
                             self.CancelWorkbenchJob(jobId);
                             self.status_info.message = "Math evaluation cancelled".to_string();
                         }
+                    }
+                    FrescoAction::Plot2d => {
+                        self.LaunchMathPlot2d(tab_id);
+                    }
+                    FrescoAction::Plot3d => {
+                        self.LaunchMathPlot3d(tab_id);
                     }
                     FrescoAction::ExportDisplayText => {
                         self.ExportMathTab(tab_id, false);
