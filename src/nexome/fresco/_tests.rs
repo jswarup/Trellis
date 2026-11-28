@@ -1129,6 +1129,10 @@ jeeves_test!( Fresco, TensorMultiLevelSubVarIndexing, |ctx| {
     let  	leaf3ViaRow = repos.SubVarLinear( row12, 3).unwrap();
     jeeves_assert_eq!( ctx, leaf3ViaRow, leaf123);
     jeeves_assert_eq!( ctx, repos.VarAttrAt( leaf0ViaRow).SubVarOffset(), 20);
+
+    // Linear indexing on a root scalar variable returns the scalar itself
+    let scalarId = repos.ScalarVarCreate( "scalarRoot").unwrap();
+    jeeves_assert_eq!( ctx, repos.SubVarLinear( scalarId, 0).unwrap(), scalarId);
 });
 
 //-------------------------------------------------------------------------------------------------

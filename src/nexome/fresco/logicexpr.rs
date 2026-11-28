@@ -1,7 +1,7 @@
 // logicexpr.rs -----------------------------------------------------------------------------------
-use	crate::flux::{ FieldExp, FieldImp, IFluxExportSource, IFluxImportSink, IFluxImportSource };
-use	crate::fresco::BaseExpr;
-use	core::any::Any;
+use crate::flux::{ FieldExp, FieldImp, IFluxExportSource, IFluxImportSink, IFluxImportSource };
+use crate::fresco::BaseExpr;
+use core::any::Any;
 
 //-------------------------------------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ pub enum LogicOp
 
 impl LogicOp
 {
-    pub fn	AsStr( &self) -> &'static str
+    pub fn  AsStr( &self) -> &'static str
     {
         match self
         {
@@ -40,7 +40,7 @@ impl LogicOp
         }
     }
 
-    pub fn	FromStr( s: &str) -> Option< Self>
+    pub fn  FromStr( s: &str) -> Option< Self>
     {
         match s
         {
@@ -56,13 +56,22 @@ impl LogicOp
             _ => None,
         }
     }
+    fn SetFromStr( &mut self, s: &str) -> bool
+    {
+        if let Some( op) = Self::FromStr( s)
+        {
+            *self = op;
+            return true;
+        }
+        false
+    }
 }
 
 //-------------------------------------------------------------------------------------------------
 
 impl IFluxExportSource for LogicOp
 {
-    fn	FetchFieldExp< 'a>( &self, field: &mut FieldExp< 'a>)
+    fn  FetchFieldExp< 'a>( &self, field: &mut FieldExp< 'a>)
     {
         *field = FieldExp::Str( self.AsStr());
     }
@@ -72,7 +81,7 @@ impl IFluxExportSource for LogicOp
 
 impl IFluxImportSource for LogicOp
 {
-    fn	FetchFieldImp< 'a>( &'a mut self, field: &mut FieldImp< 'a>)
+    fn  FetchFieldImp< 'a>( &'a mut self, field: &mut FieldImp< 'a>)
     {
         *field = FieldImp::FluxSink( self);
     }
@@ -82,34 +91,12 @@ impl IFluxImportSource for LogicOp
 
 impl IFluxImportSink for LogicOp
 {
-    fn	FromFieldImp( &mut self, field: FieldImp) -> bool
+    fn  FromFieldImp( &mut self, field: FieldImp) -> bool
     {
         match field
         {
-            FieldImp::Str( s) =>
-            {
-                if let  	Some( op) = Self::FromStr( s)
-                {
-                    *self = op;
-                    true
-                }
-                else
-                {
-                    false
-                }
-            }
-            FieldImp::String( s) =>
-            {
-                if let  	Some( op) = Self::FromStr( s)
-                {
-                    *self = op;
-                    true
-                }
-                else
-                {
-                    false
-                }
-            }
+            FieldImp::Str( s) => self.SetFromStr( s),
+            FieldImp::String( s) => self.SetFromStr( s),
             _ => false,
         }
     }
@@ -129,7 +116,7 @@ pub struct LogicExpr
 
 impl LogicExpr
 {
-    pub fn	New( op: LogicOp, left: impl Into< u32>, right: impl Into< u32>) -> Self
+    pub fn  New( op: LogicOp, left: impl Into< u32>, right: impl Into< u32>) -> Self
     {
         Self {
             _Op:    op,
@@ -138,7 +125,7 @@ impl LogicExpr
         }
     }
 
-    pub fn	Unary( op: LogicOp, operand: impl Into< u32>) -> Self
+    pub fn  Unary( op: LogicOp, operand: impl Into< u32>) -> Self
     {
         Self {
             _Op:    op,
@@ -147,16 +134,16 @@ impl LogicExpr
         }
     }
 
-    pub fn	IsUnary( &self) -> bool
+    pub fn  IsUnary( &self) -> bool
     { self._Right == u32::MAX }
 
-    pub fn	Op( &self) -> LogicOp
+    pub fn  Op( &self) -> LogicOp
     { self._Op }
 
-    pub fn	Left( &self) -> u32
+    pub fn  Left( &self) -> u32
     { self._Left }
 
-    pub fn	Right( &self) -> u32
+    pub fn  Right( &self) -> u32
     { self._Right }
 }
 
@@ -164,13 +151,15 @@ impl LogicExpr
 
 impl BaseExpr for LogicExpr
 {
-    fn	CloneBox( &self) -> Box< dyn BaseExpr>
+    fn  CloneBox( &self) -> Box< dyn BaseExpr>
     { Box::new( self.clone()) }
 
     fn View( &self) -> Option< crate::fresco::ExprView< '_>>
-    { return Some( crate::fresco::ExprView::Logic { op: self.Op(), left: self.Left(), right: self.Right() }); }
+    {
+        return Some( crate::fresco::ExprView::Logic { op: self.Op(), left: self.Left(), right: self.Right() });
+    }
 
-    fn	Any( &self) -> &dyn Any
+    fn  Any( &self) -> &dyn Any
     { self }
 }
 

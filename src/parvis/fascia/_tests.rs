@@ -4581,11 +4581,11 @@ jeeves_test!(Fascia, MathViewCommandAvailabilityBindingValidationAndAsyncEval, |
     // 5. Export commands log output & update status
     let _ = app.ExecuteCommand(CommandId::MATH_EXPORT_TEXT);
     jeeves_assert!(ctx, app.Fresco(tab_id).unwrap().LastExportText().is_some_and(|r| r.is_ok()));
-    jeeves_assert!(ctx, app.status_info.message.contains("Exported display text"));
+    jeeves_assert!(ctx, app.status_info.message.contains("Copied display text"));
 
     let _ = app.ExecuteCommand(CommandId::MATH_EXPORT_SVG);
     jeeves_assert!(ctx, app.Fresco(tab_id).unwrap().LastExportSvg().is_some_and(|r| r.is_ok()));
-    jeeves_assert!(ctx, app.status_info.message.contains("Exported SVG"));
+    jeeves_assert!(ctx, app.status_info.message.contains("Copied SVG"));
 
     // Supersession and tray cancellation retire the corresponding viewer job.
     let _ = app.ExecuteCommand(CommandId::MATH_EVAL);

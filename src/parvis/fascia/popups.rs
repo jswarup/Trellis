@@ -260,10 +260,10 @@ pub fn CollectPaletteEntries(
         }
     } else {
         for idx in 0..tabs.Len() {
-            if let Some(tab) = tabs.Get(idx) {
-                if needle.is_empty() || tab.title.to_lowercase().contains(needle) {
-                    out.push(QuickOpenEntry::Tab(idx as usize, tab.title.clone()));
-                }
+            if let Some(tab) = tabs.Get(idx)
+                && (needle.is_empty() || tab.title.to_lowercase().contains(needle))
+            {
+                out.push(QuickOpenEntry::Tab(idx as usize, tab.title.clone()));
             }
         }
         for cmd in CommandRegistry::All() {

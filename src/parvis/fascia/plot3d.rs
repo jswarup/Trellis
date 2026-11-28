@@ -69,7 +69,7 @@ pub(super) fn SampleFrescoSurface3dUntilCancelled(
             let tx = ix as f64 / (n - 1) as f64;
             let x = x_range.0 + tx * (x_range.1 - x_range.0);
 
-            let z = eval_2d_point(repos, expr_id, compiled.as_ref(), ws_opt.as_mut(), x_slot, y_slot, x, y);
+            let z = eval_2d_point(repos, expr_id, compiled.as_ref(), ws_opt.as_mut(), x_slot, y_slot, (x, y));
             let z_clamped = if z.is_finite() { z } else { 0.0 };
             z_min = z_min.min(z_clamped);
             z_max = z_max.max(z_clamped);
@@ -121,10 +121,10 @@ fn eval_2d_point(
     ws_opt: Option<&mut crate::fresco::CompiledWorkspace>,
     x_slot: Option<usize>,
     y_slot: Option<usize>,
-    x: f64,
-    y: f64,
+    pt: (f64, f64),
 ) -> f64
 {
+    let (x, y) = pt;
     if let (Some(prog), Some(ws)) = (prog_opt, ws_opt) {
         let mut inputs = vec![1.0; prog.VarCount() as usize];
         if let Some(sx) = x_slot {

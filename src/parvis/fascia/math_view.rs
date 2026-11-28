@@ -16,7 +16,7 @@ use crate::fresco::EvalCounters;
 use crate::fascia::output::JobId;
 use crate::silo::{IArr, Stash};
 use iced::widget::canvas::{Frame, Geometry, Path, Program, Stroke};
-use iced::widget::{Space, button, column, container, row, sensor, text, text_input};
+use iced::widget::{Space, button, column, container, row, scrollable, sensor, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, mouse};
 
 //-------------------------------------------------------------------------------------------------
@@ -53,6 +53,7 @@ pub enum FrescoAction
     SetBindingInput(String, String),
     EvaluateSelected,
     CancelEvaluation,
+    ToggleActionsMenu,
     Plot2d,
     Plot3d,
     ExportDisplayText,
@@ -89,6 +90,8 @@ pub struct FrescoViewerState
     _EditError:          Option<String>,
     _BindingInputs:      Stash<(String, String)>,
     _BindingErrors:      Stash<(String, String)>,
+    _CachedVarNames:     Vec<String>,
+    _ActionsOpen:        bool,
     _LastEvalResult:     Option<Result<f64, String>>,
     _LastEvalCounters:   Option<EvalCounters>,
     _ActiveEval:         Option<(JobId, EvalRequest)>,
@@ -117,12 +120,15 @@ impl FrescoViewerState
                                _EditError:          None,
                                _BindingInputs:      Stash::New(),
                                _BindingErrors:      Stash::New(),
+                               _CachedVarNames:     Vec::new(),
+                               _ActionsOpen:        false,
                                _LastEvalResult:     None,
                                _LastEvalCounters:   None,
                                _ActiveEval:         None,
                                _LastExportText:     None,
                                _LastExportSvg:      None,
                                _FocusTarget:        MathFocusTarget::Canvas, };
+        state.RefreshVarNames();
         state.RebuildLayout();
         return state;
     }
@@ -160,7 +166,12 @@ impl FrescoViewerState
         return Some((self._BindingErrors[0].0.as_str(), self._BindingErrors[0].1.as_str()));
     }
 
-    pub fn VariableNames(&self) -> Vec<String>
+    pub fn VariableNames(&self) -> &[String]
+    {
+        return &self._CachedVarNames;
+    }
+
+    pub fn RefreshVarNames(&mut self)
     {
         let repos = self._Document.Repos();
         let count = repos.SzVar();
@@ -173,7 +184,7 @@ impl FrescoViewerState
             }
             i += 1;
         }
-        return names;
+        self._CachedVarNames = names;
     }
 
     pub fn BindingInputText(&self, name: &str) -> &str
@@ -447,6 +458,7 @@ impl FrescoViewerState
                     Ok(newDoc) => {
                         self._Document = newDoc;
                         self._EvalController.SyncDocument(&self._Document);
+                        self.RefreshVarNames();
                         self._EditMode = false;
                         self._EditError = None;
                         self._FocusTarget = MathFocusTarget::Canvas;
@@ -500,6 +512,7 @@ impl FrescoViewerState
                 self._FocusTarget = MathFocusTarget::Canvas;
             }
             FrescoAction::ExportDisplayText => {
+                self._ActionsOpen = false;
                 self._LastExportText = Some(match self.Layout() {
                     Some(layout) => layout.ExportDisplayText(65536),
                     None => Err("No validated layout available to export".into()),
@@ -507,9 +520,14 @@ impl FrescoViewerState
                 self._FocusTarget = MathFocusTarget::Canvas;
             }
             FrescoAction::Plot2d | FrescoAction::Plot3d => {
+                self._ActionsOpen = false;
                 self._FocusTarget = MathFocusTarget::Canvas;
             }
+            FrescoAction::ToggleActionsMenu => {
+                self._ActionsOpen = !self._ActionsOpen;
+            }
             FrescoAction::ExportSvg => {
+                self._ActionsOpen = false;
                 self._LastExportSvg = Some(match self.Layout() {
                     Some(layout) => layout.ExportSvg(&MathExportOptions::default()),
                     None => Err("No validated layout available to export".into()),
@@ -981,7 +999,7 @@ pub fn ViewMathTab<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
         for varName in varNames {
             let labelName = varName.clone();
             let inputName = varName.clone();
-            let inputVal = state.BindingInputText(&varName);
+            let inputVal = state.BindingInputText(varName);
             let input = text_input("0.0", inputVal)
                 .on_input(move |s| map(FrescoAction::SetBindingInput(inputName.clone(), s)))
                 .on_submit(map(FrescoAction::EvaluateSelected))
@@ -993,7 +1011,7 @@ pub fn ViewMathTab<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
                     .style(move |_| text::Style { color: Some(palette.text_primary) }),
             );
             bindingsRow = bindingsRow.push(input);
-            if let Some(err) = state.BindingErrorFor(&varName) {
+            if let Some(err) = state.BindingErrorFor(varName) {
                 let errText = err.to_string();
                 bindingsRow = bindingsRow.push(
                     text(errText)
@@ -1010,8 +1028,35 @@ pub fn ViewMathTab<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
                     .style(move |_| text::Style { color: Some(palette.accent) }),
             );
         }
+        let bindingsScroll = scrollable(bindingsRow)
+            .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::new()))
+            .width(Length::Fill);
         pageCol = pageCol.push(
-            container(bindingsRow)
+            container(bindingsScroll)
+                .width(Length::Fill)
+                .style(move |_| FasciaStyle::toolbar_container(palette)),
+        );
+    }
+    if state._ActionsOpen {
+        let actionsRow = row![
+            button(text("Plot 2D").size(12))
+                .on_press(map(FrescoAction::Plot2d))
+                .style(move |_, status| FasciaStyle::toolbar_button(palette, status)),
+            button(text("Plot 3D").size(12))
+                .on_press(map(FrescoAction::Plot3d))
+                .style(move |_, status| FasciaStyle::toolbar_button(palette, status)),
+            button(text("Copy Text").size(12))
+                .on_press(map(FrescoAction::ExportDisplayText))
+                .style(move |_, status| FasciaStyle::toolbar_button(palette, status)),
+            button(text("Copy SVG").size(12))
+                .on_press(map(FrescoAction::ExportSvg))
+                .style(move |_, status| FasciaStyle::toolbar_button(palette, status)),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(6)
+        .padding([4, 12]);
+        pageCol = pageCol.push(
+            container(actionsRow)
                 .width(Length::Fill)
                 .style(move |_| FasciaStyle::toolbar_container(palette)),
         );
@@ -1037,21 +1082,13 @@ fn ViewMathToolbar<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
                                   });
 
     let rootLabel =
-        text(format!("Root: {} ({}/{})",
+        text(format!("{} ({}/{})",
                      state.SelectedRootName(),
                      state._SelectedRoot + 1,
                      state.RootCount())).size(13)
                                         .style(move |_| {
                                             text::Style { color: Some(palette.text_primary), }
                                         });
-
-    let prevTermBtn = button(text("< Term").size(12))
-        .on_press(map(FrescoAction::PrevOccurrence))
-        .style(move |_, status| FasciaStyle::toolbar_button(palette, status));
-
-    let nextTermBtn = button(text("Term >").size(12))
-        .on_press(map(FrescoAction::NextOccurrence))
-        .style(move |_, status| FasciaStyle::toolbar_button(palette, status));
 
     let editBtn = button(text(if state.IsEditMode() { "Editing" } else { "Edit" }).size(12))
         .on_press(map(FrescoAction::ToggleEditMode))
@@ -1067,12 +1104,8 @@ fn ViewMathToolbar<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
             .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
     };
 
-    let exportTextBtn = button(text("Text").size(12))
-        .on_press(map(FrescoAction::ExportDisplayText))
-        .style(move |_, status| FasciaStyle::toolbar_button(palette, status));
-
-    let exportSvgBtn = button(text("SVG").size(12))
-        .on_press(map(FrescoAction::ExportSvg))
+    let actionsBtn = button(text(if state._ActionsOpen { "Actions \u{25B4}" } else { "Actions \u{25BE}" }).size(12))
+        .on_press(map(FrescoAction::ToggleActionsMenu))
         .style(move |_, status| FasciaStyle::toolbar_button(palette, status));
 
     let zoomOutBtn =
@@ -1087,38 +1120,23 @@ fn ViewMathToolbar<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
                                       FasciaStyle::toolbar_button(palette, status)
                                   });
 
-    let zoomPct = text(format!("{:.0}%", state._Zoom * 100.0))
-        .size(12)
-        .style(move |_| text::Style { color: Some(palette.text_secondary) });
-
     let fitBtn = button(text("Fit").size(12)).on_press(map(FrescoAction::FitView))
                                              .style(move |_, status| {
                                                  FasciaStyle::toolbar_button(palette, status)
                                              });
-
-    let resetBtn = button(text("Reset").size(12)).on_press(map(FrescoAction::ResetView))
-                                                 .style(move |_, status| {
-                                                     FasciaStyle::toolbar_button(palette, status)
-                                                 });
 
     container(row![prevBtn,
                    nextBtn,
                    Space::new().width(Length::Fixed(6.0)),
                    rootLabel,
                    Space::new().width(Length::Fixed(8.0)),
-                   prevTermBtn,
-                   nextTermBtn,
                    editBtn,
                    evalBtn,
-                   exportTextBtn,
-                   exportSvgBtn,
+                   actionsBtn,
                    Space::new().width(Length::Fill),
                    zoomOutBtn,
-                   zoomPct,
                    zoomInBtn,
-                   Space::new().width(Length::Fixed(8.0)),
-                   fitBtn,
-                   resetBtn,].align_y(Alignment::Center)
+                   fitBtn,].align_y(Alignment::Center)
                              .spacing(6)
                              .padding([6, 12])).width(Length::Fill)
                                                .style(move |_| {

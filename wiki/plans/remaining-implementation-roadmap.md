@@ -1,6 +1,6 @@
 # Trellis Remaining Implementation Roadmap
 
-Reviewed against the source and the in-progress Math View change on 2026-11-28. This roadmap tracks unfinished implementation and acceptance work.
+Reviewed against `master` (`9042ea4`) on 2026-11-28. This roadmap tracks unfinished implementation and acceptance work.
 
 Humans define the intended behavior, constraints, and acceptance examples. AI implements them using Trellis conventions. Human review follows the owning data, permitted mutations and ranges, allocation points, and completion or rollback. Use `CpuOutputPartition` as the reference for explicit writes and handoff. Reuse a trait when two concrete consumers share the same guarantees.
 
@@ -17,22 +17,10 @@ Humans define the intended behavior, constraints, and acceptance examples. AI im
 
 ## Fascia command and workflow pilot
 
-Recent UI work landed Activity Bar tree-views for `Filesystem`, `Examples`, and `Settings`, simplified the `Schematic` (`Cask2d`) toolbar (removing mode toggles and the `Depth` stepper), wired `example://Fleck/ExtrudeAndCsg3d`, `example://Fresco/Plot2dCurves`, and `example://Fresco/Plot3dSurface` directly to Content-Pane 3D/2D tabs, and fixed the `OpenFile`/`RunExample` recursion crash, `Heist` test deadlock, and Windows 8 MB UI stack size.
-
 ### Connect prepared Math View services to Fascia
 
-Math View uses one Heist evaluation path. A completion must match the active job, request, document revision, bindings, and selection. The viewer, tray, supersession, and tab closure use Heist's cancellation signal. The workbench rejects invalidated responses and records a worker that returns without a result as failed. [Evaluation handoff](../../src/parvis/fascia/math_view.rs) · [Workbench job handling](../../src/parvis/fascia/app.rs)
-
-The working tree moves 2D and 3D Math command sampling to Heist. It also adds editable variable bindings with field-level parse errors, Enter to evaluate, and a successful result beside the inputs. The direct plot example launchers still sample on the UI thread. [Plot launch and completion](../../src/parvis/fascia/app.rs) · [Binding controls](../../src/parvis/fascia/math_view.rs)
-
-1. Fix plot cancellation and result publication first. Both samplers ignore the cancellation token. A queued success opens a tab before the output store checks the job status, so cancelling from the tray can still produce a plot. Track the originating tab and pending plot job, check cancellation during sampling, and consume each accepted result once. Cover successful 2D and 3D publication, cancellation with a result already queued, duplicate delivery, and source-tab closure. A worker that finishes without a payload should fail the pending plot job. [Result events](../../src/parvis/fascia/heist_bridge.rs) · [Completion handlers](../../src/parvis/fascia/app.rs)
-2. Make global Stop select a cancellable Math job and route it through the existing workbench cancellation path. Both command availability and dispatch call `StoppableJob`, which selects only the Dadda example URI. Test command availability, viewer retirement, and the final job status for Math evaluation and plotting, and retain the Dadda stop regression. [Job selection](../../src/parvis/fascia/output.rs) · [Command routing](../../src/parvis/fascia/app.rs)
-3. Measure UI-thread snapshot costs for evaluation and both plot commands. Each plot launch clones the document before submission. Include binding-row construction for documents with many variables, where each view rebuilds an owned name list and scans it for duplicates.
-
-- Use one compact header for root selection and the primary action. Group Plot and Export in a labeled menu, keep Fit near the canvas, and use workbench Properties for selected-term details. Verify that bindings and their errors remain reachable when the row exceeds the window width.
-- Give text and SVG an explicit copy or save action. Make the plot target explicit where 2D spans scalar roots and 3D uses the selected root. Use the shared availability rules for every visible entry point.
-
-Review verification on 2026-11-28 passed `cargo check --all-targets --offline` and all 86 Fascia library tests. The binding test constructs the view. Keyboard focus, narrow layout, and light and dark themes still need desktop verification. Keep the evaluation completion, supersession, input invalidation, and cancellation regressions when changing command routing or presentation. [Math View regressions](../../src/parvis/fascia/_tests.rs)
+1. Measure UI-thread snapshot costs for evaluation and both plot commands (`example://Fresco/Plot2dCurves` and `example://Fresco/Plot3dSurface` in `OpenFile` also still sample on the UI thread). Each plot launch clones the document before submission.
+2. Verify that bindings, `Actions` menu, keyboard focus, narrow layout, and light and dark themes work cleanly in the desktop app, and keep the evaluation/plot completion, supersession, input invalidation, and cancellation regressions. [Math View regressions](../../src/parvis/fascia/_tests.rs)
 
 ### Simplify Examples and workbench chrome
 

@@ -277,12 +277,12 @@ impl AppState
             }
             CommandId::MATH_EXPORT_TEXT => {
                 if let Some(tab) = self.tab_manager.active_tab() {
-                    self.ExportMathTab(tab.id, false);
+                    return self.ExportMathTab(tab.id, false);
                 }
             }
             CommandId::MATH_EXPORT_SVG => {
                 if let Some(tab) = self.tab_manager.active_tab() {
-                    self.ExportMathTab(tab.id, true);
+                    return self.ExportMathTab(tab.id, true);
                 }
             }
             CommandId::MATH_PLOT_2D => {
@@ -745,10 +745,10 @@ impl AppState
         self.output.CancelJob(jobId);
     }
 
-    fn ExportMathTab(&mut self, tab_id: TabId, is_svg: bool)
+    fn ExportMathTab(&mut self, tab_id: TabId, is_svg: bool) -> Task<AppMessage>
     {
         let Some(viewer) = self._Documents.FrescoMut(tab_id) else {
-            return;
+            return Task::none();
         };
         let action = if is_svg {
             crate::fascia::math_view::FrescoAction::ExportSvg
@@ -764,7 +764,7 @@ impl AppState
         let kind_label = if is_svg { "SVG" } else { "display text" };
         match result {
             Some(Ok(payload)) => {
-                let msg = format!("Exported {} ({} bytes)", kind_label, payload.len());
+                let msg = format!("Copied {} ({} bytes)", kind_label, payload.len());
                 self.output.Log(
                     crate::fascia::output::DiagnosticSeverity::Info,
                     "Fresco",
@@ -772,6 +772,7 @@ impl AppState
                 );
                 self.status_info.message = msg.clone();
                 self.popups.PushToast(ToastLevel::Success, "Math Export", Some(msg));
+                return iced::clipboard::write(payload);
             }
             Some(Err(err)) => {
                 let msg = format!("Export {} failed: {}", kind_label, err);
@@ -785,6 +786,7 @@ impl AppState
             }
             None => {}
         }
+        return Task::none();
     }
 
     fn CanPublishMathPlot(&self, jobId: JobId, kind: MathJobKind) -> bool
@@ -1482,10 +1484,10 @@ impl AppState
                         self.LaunchMathPlot3d(tab_id);
                     }
                     FrescoAction::ExportDisplayText => {
-                        self.ExportMathTab(tab_id, false);
+                        return self.ExportMathTab(tab_id, false);
                     }
                     FrescoAction::ExportSvg => {
-                        self.ExportMathTab(tab_id, true);
+                        return self.ExportMathTab(tab_id, true);
                     }
                     other => {
                         let changesSelection = matches!(&other,
@@ -2666,7 +2668,7 @@ impl AppState
                 _ => ActiveToolContext::Other,
             },
         };
-        let active_jobs = self.output.ActiveJobCount() as u32;
+        let active_jobs = self.output.ActiveJobCount();
         let workspace_open = self.tab_manager.active_tab().is_some_and(|tab| tab.kind == TabKind::ExamplesWorkspace);
         let show_run = ctx.has_runnable_example && !workspace_open;
         let has_tools = !matches!(tool_ctx, ActiveToolContext::None | ActiveToolContext::Other);

@@ -515,15 +515,15 @@ impl ExamplesWorkspaceState
         let Some(rec) = self.runs.get_mut(&run_id) else { return; };
         match mode {
             DetailViewMode::Plot2d if rec.plot_2d.is_none() => {
-                if let Some(ref mv) = rec.fresco {
-                    if let Ok(series) = SampleFrescoPlot2d(mv.Document(), -5.0, 5.0, 240) {
-                        rec.plot_2d = Some(Plot2dState::New(
-                            format!("{} · 2D Plot", rec.title),
-                            series,
-                            -5.0,
-                            5.0,
-                        ));
-                    }
+                if let Some(ref mv) = rec.fresco
+                    && let Ok(series) = SampleFrescoPlot2d(mv.Document(), -5.0, 5.0, 240)
+                {
+                    rec.plot_2d = Some(Plot2dState::New(
+                        format!("{} · 2D Plot", rec.title),
+                        series,
+                        -5.0,
+                        5.0,
+                    ));
                 }
             }
             DetailViewMode::Plot3d if rec.plot_3d.is_none() => {
