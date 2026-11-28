@@ -250,6 +250,9 @@ impl AppState
             has_visible_roots: self.explorer.has_visible_roots(),
             has_runnable_example: self.RunnableExampleUri().is_some(),
             has_active_job: self.output.StoppableJob().is_some(),
+            has_active_fresco: active_tab.is_some_and(|t| {
+                t.kind == TabKind::FrescoViewer && self._Documents.Fresco(t.id).is_some()
+            }),
         };
     }
 
@@ -264,28 +267,19 @@ impl AppState
             CommandId::FILE_NEW => return self.update(AppMessage::NewFile),
             CommandId::FILE_NEW_SKETCH => return self.update(AppMessage::NewSketch),
             CommandId::FILE_NEW_MATH => return self.update(AppMessage::NewMathView),
+            CommandId::MATH_EVAL => {
+                if let Some(tab) = self.tab_manager.active_tab() {
+                    self.LaunchMathEval(tab.id);
+                }
+            }
             CommandId::MATH_EXPORT_TEXT => {
-                if let Some(tab) = self.tab_manager.active_tab()
-                    && let Some(viewer) = self._Documents.FrescoMut(tab.id)
-                {
-                    viewer.Update(crate::fascia::math_view::FrescoAction::ExportDisplayText);
-                    if let Some(Ok(txt)) = viewer.LastExportText() {
-                        self.status_info.message = format!("Exported display text ({} bytes)", txt.len());
-                    } else if let Some(Err(err)) = viewer.LastExportText() {
-                        self.status_info.message = format!("Export text failed: {}", err);
-                    }
+                if let Some(tab) = self.tab_manager.active_tab() {
+                    self.ExportMathTab(tab.id, false);
                 }
             }
             CommandId::MATH_EXPORT_SVG => {
-                if let Some(tab) = self.tab_manager.active_tab()
-                    && let Some(viewer) = self._Documents.FrescoMut(tab.id)
-                {
-                    viewer.Update(crate::fascia::math_view::FrescoAction::ExportSvg);
-                    if let Some(Ok(svg)) = viewer.LastExportSvg() {
-                        self.status_info.message = format!("Exported SVG ({} bytes)", svg.len());
-                    } else if let Some(Err(err)) = viewer.LastExportSvg() {
-                        self.status_info.message = format!("Export SVG failed: {}", err);
-                    }
+                if let Some(tab) = self.tab_manager.active_tab() {
+                    self.ExportMathTab(tab.id, true);
                 }
             }
             CommandId::MATH_PLOT_2D => {
@@ -502,6 +496,9 @@ impl AppState
             return Err("Document does not match tab kind");
         }
         let dirty = document.IsDirty();
+        if let Some(jobId) = self.Fresco(id).and_then(|viewer| viewer.ActiveEvalJobId()) {
+            self.CancelWorkbenchJob(jobId);
+        }
         self._Documents.Insert(id, document);
         self.tab_manager.mark_dirty(index as usize, dirty);
         return Ok(());
@@ -693,6 +690,115 @@ impl AppState
 
     pub fn FrescoCount(&self) -> u32 { return self._Documents.FrescoCount(); }
 
+    fn LaunchMathEval(&mut self, tab_id: TabId)
+    {
+        let Some(viewer) = self._Documents.FrescoMut(tab_id) else {
+            return;
+        };
+        let prev_job = viewer.ActiveEvalJobId();
+        let root_name = viewer.SelectedRootName().to_string();
+        match viewer.PrepareEvalSnapshot() {
+            Ok(snapshot) => {
+                if let Some(old_job) = prev_job {
+                    self.CancelWorkbenchJob(old_job);
+                }
+                let job_id = self.output.StartJob(format!("Evaluate {}", root_name), None);
+                if let Some(viewer) = self._Documents.FrescoMut(tab_id) {
+                    viewer.SetActiveEvalJob(job_id, snapshot.request.clone());
+                }
+                self.status_info.message = format!("Evaluating {}...", root_name);
+                self.heist.Submit(
+                    job_id,
+                    crate::heist::scheduler::JobPriority::Normal,
+                    format!("Evaluate {}", root_name),
+                    move |token, reporter| {
+                        let limits = crate::fresco::EvalLimits {
+                            _CancelFlag: Some(token.CancelFlag()),
+                            ..crate::fresco::EvalLimits::default()
+                        };
+                        let response = snapshot.controller.EvaluateRequest(
+                            &snapshot.doc,
+                            &snapshot.request,
+                            &limits,
+                        );
+                        reporter.Emit(HeistUiEvent::FrescoEvalCompleted {
+                            tab_id,
+                            job_id,
+                            response,
+                        });
+                    },
+                );
+            }
+            Err(err) => {
+                self.status_info.message = err.clone();
+                self.popups.PushToast(ToastLevel::Warning, "Math Evaluation", Some(err));
+            }
+        }
+    }
+
+    fn RetireMathJob(&mut self, jobId: crate::fascia::output::JobId) -> bool
+    {
+        let mut retired = false;
+        self._Documents.TraverseMut(|document| {
+            if let crate::fascia::document::TabDocument::Fresco(viewer) = document
+                && viewer.ActiveEvalJobId() == Some(jobId)
+            {
+                viewer.RetireEvalJob();
+                retired = true;
+            }
+        });
+        return retired;
+    }
+
+    fn CancelWorkbenchJob(&mut self, jobId: crate::fascia::output::JobId)
+    {
+        self.RetireMathJob(jobId);
+        self.heist.Cancel(jobId);
+        self.output.CancelJob(jobId);
+    }
+
+    fn ExportMathTab(&mut self, tab_id: TabId, is_svg: bool)
+    {
+        let Some(viewer) = self._Documents.FrescoMut(tab_id) else {
+            return;
+        };
+        let action = if is_svg {
+            crate::fascia::math_view::FrescoAction::ExportSvg
+        } else {
+            crate::fascia::math_view::FrescoAction::ExportDisplayText
+        };
+        viewer.Update(action);
+        let result = if is_svg {
+            viewer.LastExportSvg().cloned()
+        } else {
+            viewer.LastExportText().cloned()
+        };
+        let kind_label = if is_svg { "SVG" } else { "display text" };
+        match result {
+            Some(Ok(payload)) => {
+                let msg = format!("Exported {} ({} bytes)", kind_label, payload.len());
+                self.output.Log(
+                    crate::fascia::output::DiagnosticSeverity::Info,
+                    "Fresco",
+                    format!("{}:\n{}", msg, payload),
+                );
+                self.status_info.message = msg.clone();
+                self.popups.PushToast(ToastLevel::Success, "Math Export", Some(msg));
+            }
+            Some(Err(err)) => {
+                let msg = format!("Export {} failed: {}", kind_label, err);
+                self.output.Log(
+                    crate::fascia::output::DiagnosticSeverity::Error,
+                    "Fresco",
+                    msg.clone(),
+                );
+                self.status_info.message = msg.clone();
+                self.popups.PushToast(ToastLevel::Error, "Math Export", Some(err));
+            }
+            None => {}
+        }
+    }
+
     fn update_status_for_active_tab(&mut self)
     {
         if let Some(tab) = self.tab_manager.active_tab() {
@@ -724,6 +830,9 @@ impl AppState
     pub fn close_tab_internal(&mut self, idx: usize) -> Option<TabItem>
     {
         if let Some(closed) = self.tab_manager.close_tab(idx) {
+            if let Some(jobId) = self.Fresco(closed.id).and_then(|viewer| viewer.ActiveEvalJobId()) {
+                self.CancelWorkbenchJob(jobId);
+            }
             let _ = self._Documents.Remove(closed.id);
             self.update_status_for_active_tab();
             self.status_info.message = format!("Closed {}", closed.title);
@@ -737,6 +846,14 @@ impl AppState
         self._CloseQueue.Clear();
         self._ClosePrompt = None;
         self._ExitAfterClose = false;
+        self._Documents.TraverseMut(|document| {
+            if let crate::fascia::document::TabDocument::Fresco(viewer) = document
+                && let Some(jobId) = viewer.ActiveEvalJobId()
+            {
+                self.heist.Cancel(jobId);
+                self.output.CancelJob(jobId);
+            }
+        });
         self._Documents.Clear();
         self.tab_manager.close_all();
         self.update_status_for_active_tab();
@@ -827,8 +944,9 @@ impl AppState
             AppMessage::HeistEvent(event) => {
                 match event {
                     HeistUiEvent::Started { job_id, title } => {
-                        self.status_info.message = format!("Running: {}", title);
-                        let _ = job_id;
+                        if !self.output.GetJob(job_id).is_some_and(|job| job.status.IsTerminal()) {
+                            self.status_info.message = format!("Running: {}", title);
+                        }
                     }
                     HeistUiEvent::Progress { job_id, progress, stage } => {
                         self.output.UpdateJobProgress(job_id, progress, stage);
@@ -837,7 +955,11 @@ impl AppState
                         self.output.Log(severity, channel, message);
                     }
                     HeistUiEvent::Finished { job_id } => {
-                        self.output.CompleteJob(job_id, "Done", None);
+                        if self.RetireMathJob(job_id) {
+                            self.output.FailJob(job_id, "Math worker finished without a result");
+                        } else {
+                            self.output.CompleteJob(job_id, "Done", None);
+                        }
                         self.popups.PruneExpiredToasts();
                     }
                     HeistUiEvent::SketchCompleted {
@@ -893,11 +1015,26 @@ impl AppState
                             }
                         }
                     }
+                    HeistUiEvent::FrescoEvalCompleted { tab_id, job_id, response } => {
+                        let outcome = self._Documents.FrescoMut(tab_id)
+                            .and_then(|viewer| viewer.AcceptEvalCompletion(job_id, &response));
+                        if let Some(res) = outcome {
+                            match res {
+                                Ok(val) => {
+                                    self.output.CompleteJob(job_id, format!("Evaluated = {val}"), None);
+                                    self.status_info.message = format!("Evaluated = {val}");
+                                }
+                                Err(err) => {
+                                    self.output.FailJob(job_id, err.clone());
+                                    self.status_info.message = format!("Evaluation failed: {err}");
+                                }
+                            }
+                        }
+                    }
                 }
             }
             AppMessage::CancelJob(job_id) => {
-                let _ = self.heist.Cancel(job_id);
-                self.output.CancelJob(job_id);
+                self.CancelWorkbenchJob(job_id);
             }
             AppMessage::SearchQueryChanged(q) => {
                 self.search_query = q;
@@ -1052,8 +1189,7 @@ impl AppState
                             }
                             ContextAction::CloseAllTabs => return self.update(AppMessage::Command(CommandId::TAB_CLOSE_ALL)),
                             ContextAction::CancelJob(job_id) => {
-                                let _ = self.heist.Cancel(job_id);
-                                self.output.CancelJob(job_id);
+                                self.CancelWorkbenchJob(job_id);
                             }
                             ContextAction::ExecuteCommand(cmd) => return self.update(AppMessage::Command(cmd)),
                         }
@@ -1234,16 +1370,54 @@ impl AppState
             }
             AppMessage::Fresco(tab_id, action) => {
                 use crate::fascia::math_view::FrescoAction;
-                let changesSelection = matches!(&action,
-                    FrescoAction::SelectRoot(_) | FrescoAction::SelectOccurrence(_)
-                    | FrescoAction::NextOccurrence | FrescoAction::PrevOccurrence
-                    | FrescoAction::CommitScalarEdit
-                    | FrescoAction::NextRoot | FrescoAction::PrevRoot);
-                if let Some(viewer) = self._Documents.FrescoMut(tab_id) {
-                    viewer.Update(action);
-                }
-                if changesSelection && self.tab_manager.active_tab().is_some_and(|tab| tab.id == tab_id) {
-                    self.InspectActiveFresco();
+                match action {
+                    FrescoAction::EvaluateSelected => {
+                        self.LaunchMathEval(tab_id);
+                    }
+                    FrescoAction::CancelEvaluation => {
+                        let job = self._Documents.FrescoMut(tab_id).and_then(|viewer| {
+                            let job = viewer.ActiveEvalJobId();
+                            viewer.Update(FrescoAction::CancelEvaluation);
+                            return job;
+                        });
+                        if let Some(jobId) = job {
+                            self.CancelWorkbenchJob(jobId);
+                            self.status_info.message = "Math evaluation cancelled".to_string();
+                        }
+                    }
+                    FrescoAction::ExportDisplayText => {
+                        self.ExportMathTab(tab_id, false);
+                    }
+                    FrescoAction::ExportSvg => {
+                        self.ExportMathTab(tab_id, true);
+                    }
+                    other => {
+                        let changesSelection = matches!(&other,
+                            FrescoAction::SelectRoot(_) | FrescoAction::SelectOccurrence(_)
+                            | FrescoAction::NextOccurrence | FrescoAction::PrevOccurrence
+                            | FrescoAction::CommitScalarEdit
+                            | FrescoAction::NextRoot | FrescoAction::PrevRoot);
+                        let changesBinding = matches!(&other,
+                            FrescoAction::SetVarBinding(..) | FrescoAction::SetBindingInput(..));
+                        let invalidatedJob = self._Documents.FrescoMut(tab_id).and_then(|viewer| {
+                            let selection = (viewer.SelectedRoot(), viewer.SelectedOccurrenceId(),
+                                             viewer.Document().Revision());
+                            viewer.Update(other);
+                            let changed = selection != (viewer.SelectedRoot(), viewer.SelectedOccurrenceId(),
+                                                       viewer.Document().Revision());
+                            if changed || changesBinding {
+                                viewer.ClearEvalResult();
+                                return viewer.ActiveEvalJobId();
+                            }
+                            return None;
+                        });
+                        if let Some(jobId) = invalidatedJob {
+                            self.CancelWorkbenchJob(jobId);
+                        }
+                        if changesSelection && self.tab_manager.active_tab().is_some_and(|tab| tab.id == tab_id) {
+                            self.InspectActiveFresco();
+                        }
+                    }
                 }
             }
             AppMessage::SketchJobCompleted {

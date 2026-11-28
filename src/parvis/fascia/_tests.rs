@@ -3436,6 +3436,7 @@ jeeves_test!(Fascia, CommandContextEnablementPredicates, |ctx| {
         has_visible_roots: true,
         has_runnable_example: true,
         has_active_job: false,
+        has_active_fresco: false,
     };
     jeeves_assert!(ctx, RequiresActiveTab(&active_ctx));
     jeeves_assert!(ctx, RequiresTabs(&active_ctx));
@@ -4224,13 +4225,31 @@ jeeves_test!( Fascia, ContextualCommandEnablementSaveAndRun, |ctx| {
     jeeves_assert_eq!(ctx, CommandRegistry::IsAvailable(CommandId::RUN_STOP, &app.CommandContext()), false);
 });
 
+fn DrainMathJob(app: &mut crate::fascia::AppState, jobId: crate::fascia::output::JobId)
+{
+    use crate::fascia::{AppMessage, heist_bridge::HeistUiEvent};
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop
+    {
+        if let Some(event) = app.heist.PollTestEvent() {
+            let finished = matches!(event, HeistUiEvent::Finished { job_id } if job_id == jobId);
+            let _ = app.update(AppMessage::HeistEvent(event));
+            if finished {
+                return;
+            }
+        } else {
+            assert!(std::time::Instant::now() < deadline, "Math worker did not finish");
+            std::thread::yield_now();
+        }
+    }
+}
+
 jeeves_test!(Fascia, FrescoViewerEditEvalExportAndKeyboardNavigation, |ctx| {
-    use crate::fascia::app::{AppMessage, AppState};
+    use crate::fascia::app::AppState;
     use crate::fascia::command::CommandId;
     use crate::fascia::math_view::{FrescoAction, MathFocusTarget};
-    use crate::fenst::fresco_properties::EvalResponse;
     use crate::fenst::{FrescoDocument, FrescoRoot};
-    use crate::fresco::{EvalCounters, EvalLimits, ExprRepos};
+    use crate::fresco::ExprRepos;
     use crate::silo::Stash;
 
     let mut repos = ExprRepos::New();
@@ -4258,23 +4277,14 @@ jeeves_test!(Fascia, FrescoViewerEditEvalExportAndKeyboardNavigation, |ctx| {
 
     // 2. Variable binding and bounded evaluation
     viewer.Update(FrescoAction::SetVarBinding("x".to_string(), 4.0));
-    viewer.Update(FrescoAction::EvaluateSelected);
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let jobId = app.Fresco(tabId).unwrap().ActiveEvalJobId().unwrap();
+    DrainMathJob(&mut app, jobId);
+    jeeves_assert!(ctx, matches!(app.output.GetJob(jobId).unwrap().status,
+                                crate::fascia::output::JobStatus::Completed { .. }));
+    let viewer = app.FrescoMut(tabId).unwrap();
     jeeves_assert_eq!(ctx, viewer.LastEvalResult(), Some(&Ok(5.0)));
     jeeves_assert!(ctx, viewer.LastEvalCounters().is_some());
-
-    // Stale response with old binding generation is rejected; last accepted result stays 5.0
-    let staleResp = EvalResponse {
-        _DocumentId:        origId,
-        _DocumentRevision:  1,
-        _BindingGeneration: 1,
-        _RequestGeneration: 99,
-        _RootIndex:         0,
-        _Coords:            None,
-        _Result:            Ok(999.0),
-        _Counters:          EvalCounters::default(),
-    };
-    viewer.Update(FrescoAction::ReceiveEvalResponse(staleResp));
-    jeeves_assert_eq!(ctx, viewer.LastEvalResult(), Some(&Ok(5.0)));
 
     // Cancellation flag updates focus cleanly
     viewer.Update(FrescoAction::CancelEvaluation);
@@ -4301,8 +4311,10 @@ jeeves_test!(Fascia, FrescoViewerEditEvalExportAndKeyboardNavigation, |ctx| {
     jeeves_assert_eq!(ctx, viewer.Document().Id(), origId);
     jeeves_assert_eq!(ctx, viewer.Document().Revision(), 2);
 
-    viewer.Update(FrescoAction::EvaluateSelected);
-    jeeves_assert_eq!(ctx, viewer.LastEvalResult(), Some(&Ok(19.0))); // 4^2 + 3 = 19
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let jobId = app.Fresco(tabId).unwrap().ActiveEvalJobId().unwrap();
+    DrainMathJob(&mut app, jobId);
+    jeeves_assert_eq!(ctx, app.Fresco(tabId).unwrap().LastEvalResult(), Some(&Ok(19.0)));
 
     // 4. Shared command registry export (display-text & SVG)
     let _ = app.ExecuteCommand(CommandId::MATH_EXPORT_TEXT);
@@ -4310,7 +4322,6 @@ jeeves_test!(Fascia, FrescoViewerEditEvalExportAndKeyboardNavigation, |ctx| {
     let viewer = app.Fresco(tabId).unwrap();
     jeeves_assert!(ctx, viewer.LastExportText().is_some_and(|r| r.is_ok()));
     jeeves_assert!(ctx, viewer.LastExportSvg().is_some_and(|r| r.as_ref().is_ok_and(|s| s.contains("<svg"))));
-    let _ = (EvalLimits::default(), AppMessage::NewMathView);
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -4403,6 +4414,166 @@ jeeves_test!(Fascia, FrescoExamplesOpenAndViewWithoutCrash, |ctx| {
         let _ = app.update(AppMessage::OpenFile(PathBuf::from(&uri)));
         let _ = app.view();
     }
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fascia, MathViewCommandAvailabilityBindingValidationAndAsyncEval, |ctx| {
+    use crate::fascia::command::{CommandId, CommandRegistry};
+    use crate::fascia::heist_bridge::HeistUiEvent;
+    use crate::fascia::math_view::FrescoAction;
+    use crate::fascia::output::JobStatus;
+    use crate::fascia::tabs::TabKind;
+    use crate::fascia::{AppMessage, AppState};
+    use crate::fenst::fresco_properties::EvalResponse;
+    use crate::fresco::{EvalCounters, EvalError};
+
+    let mut app = AppState::new();
+
+    // 1. Math commands are unavailable before a FrescoViewer tab is active
+    let initial_ctx = app.CommandContext();
+    jeeves_assert!(ctx, !initial_ctx.has_active_fresco);
+    jeeves_assert!(ctx, !CommandRegistry::IsAvailable(CommandId::MATH_EVAL, &initial_ctx));
+    jeeves_assert!(ctx, !CommandRegistry::IsAvailable(CommandId::MATH_EXPORT_TEXT, &initial_ctx));
+    jeeves_assert!(ctx, !CommandRegistry::IsAvailable(CommandId::MATH_EXPORT_SVG, &initial_ctx));
+    jeeves_assert!(ctx, !CommandRegistry::IsAvailable(CommandId::MATH_PLOT_2D, &initial_ctx));
+    jeeves_assert!(ctx, !CommandRegistry::IsAvailable(CommandId::MATH_PLOT_3D, &initial_ctx));
+
+    // 2. Open Math View -> all Math commands become available
+    let _ = app.ExecuteCommand(CommandId::FILE_NEW_MATH);
+    let tab = app.tab_manager.active_tab().expect("active Math tab");
+    jeeves_assert_eq!(ctx, tab.kind, TabKind::FrescoViewer);
+    let tab_id = tab.id;
+
+    let math_ctx = app.CommandContext();
+    jeeves_assert!(ctx, math_ctx.has_active_fresco);
+    jeeves_assert!(ctx, CommandRegistry::IsAvailable(CommandId::MATH_EVAL, &math_ctx));
+    jeeves_assert!(ctx, CommandRegistry::IsAvailable(CommandId::MATH_EXPORT_TEXT, &math_ctx));
+    jeeves_assert!(ctx, CommandRegistry::IsAvailable(CommandId::MATH_EXPORT_SVG, &math_ctx));
+    jeeves_assert!(ctx, CommandRegistry::IsAvailable(CommandId::MATH_PLOT_2D, &math_ctx));
+    jeeves_assert!(ctx, CommandRegistry::IsAvailable(CommandId::MATH_PLOT_3D, &math_ctx));
+
+    // 3. Invalid binding input clears previous numeric value and blocks evaluation
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::SetVarBinding("x".into(), 5.0)));
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::SetBindingInput("x".into(), "not_a_number".into())));
+    {
+        let viewer = app.Fresco(tab_id).unwrap();
+        jeeves_assert!(ctx, viewer.FirstBindingError().is_some());
+    }
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    {
+        let viewer = app.Fresco(tab_id).unwrap();
+        jeeves_assert!(ctx, !viewer.IsEvaluating());
+        jeeves_assert!(ctx, viewer.LastEvalResult().is_some_and(|r| r.is_err()));
+    }
+
+    // 4. Valid binding -> async Heist evaluation + stale/cancel rejection + completion
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::SetBindingInput("x".into(), "3.0".into())));
+    jeeves_assert!(ctx, app.Fresco(tab_id).unwrap().FirstBindingError().is_none());
+
+    let jobs_before = app.output.Jobs().Len();
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), jobs_before + 1);
+    let eval_job_id = app.Fresco(tab_id).unwrap().ActiveEvalJobId().expect("active eval job id");
+    jeeves_assert!(ctx, app.Fresco(tab_id).unwrap().IsEvaluating());
+
+    // Stale response (wrong revision) is rejected while keeping evaluation in-flight
+    let stale_resp = EvalResponse {
+        _DocumentId:        app.Fresco(tab_id).unwrap().Document().Id(),
+        _DocumentRevision:  app.Fresco(tab_id).unwrap().Document().Revision() + 99,
+        _BindingGeneration: 1,
+        _RequestGeneration: 1,
+        _RootIndex:         0,
+        _Coords:            None,
+        _Result:            Ok(999.0),
+        _Counters:          EvalCounters::default(),
+    };
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::FrescoEvalCompleted {
+        tab_id,
+        job_id: eval_job_id,
+        response: stale_resp,
+    }));
+    jeeves_assert!(ctx, app.Fresco(tab_id).unwrap().LastEvalResult().is_none());
+
+    // Cancel evaluation clears evaluating flag and marks job cancelled
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::CancelEvaluation));
+    jeeves_assert!(ctx, !app.Fresco(tab_id).unwrap().IsEvaluating());
+    jeeves_assert_eq!(ctx, app.output.GetJob(eval_job_id).unwrap().status, JobStatus::Cancelled);
+
+    // 5. Export commands log output & update status
+    let _ = app.ExecuteCommand(CommandId::MATH_EXPORT_TEXT);
+    jeeves_assert!(ctx, app.Fresco(tab_id).unwrap().LastExportText().is_some_and(|r| r.is_ok()));
+    jeeves_assert!(ctx, app.status_info.message.contains("Exported display text"));
+
+    let _ = app.ExecuteCommand(CommandId::MATH_EXPORT_SVG);
+    jeeves_assert!(ctx, app.Fresco(tab_id).unwrap().LastExportSvg().is_some_and(|r| r.is_ok()));
+    jeeves_assert!(ctx, app.status_info.message.contains("Exported SVG"));
+
+    // Supersession and tray cancellation retire the corresponding viewer job.
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let oldJob = app.Fresco(tab_id).unwrap().ActiveEvalJobId().unwrap();
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let newJob = app.Fresco(tab_id).unwrap().ActiveEvalJobId().unwrap();
+    jeeves_assert_eq!(ctx, app.output.GetJob(oldJob).unwrap().status, JobStatus::Cancelled);
+    let superseded = EvalResponse {
+        _DocumentId:        app.Fresco(tab_id).unwrap().Document().Id(),
+        _DocumentRevision:  app.Fresco(tab_id).unwrap().Document().Revision(),
+        _BindingGeneration: 4,
+        _RequestGeneration: 2,
+        _RootIndex:         0,
+        _Coords:            None,
+        _Result:            Ok(999.0),
+        _Counters:          EvalCounters::default(),
+    };
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::FrescoEvalCompleted {
+        tab_id,
+        job_id: oldJob,
+        response: superseded,
+    }));
+    jeeves_assert_eq!(ctx, app.Fresco(tab_id).unwrap().ActiveEvalJobId(), Some(newJob));
+    let _ = app.update(AppMessage::CancelJob(newJob));
+    jeeves_assert_eq!(ctx, app.output.GetJob(newJob).unwrap().status, JobStatus::Cancelled);
+    jeeves_assert!(ctx, !app.Fresco(tab_id).unwrap().IsEvaluating());
+
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let editedJob = app.Fresco(tab_id).unwrap().ActiveEvalJobId().unwrap();
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::SetBindingInput("x".into(), "4.0".into())));
+    jeeves_assert_eq!(ctx, app.output.GetJob(editedJob).unwrap().status, JobStatus::Cancelled);
+
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let revisionJob = app.Fresco(tab_id).unwrap().ActiveEvalJobId().unwrap();
+    let revision = app.Fresco(tab_id).unwrap().Document().Revision();
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::ToggleEditMode));
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::SetEditBuffer("x + 1".into())));
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::CommitScalarEdit));
+    jeeves_assert_eq!(ctx, app.Fresco(tab_id).unwrap().Document().Revision(), revision + 1);
+    jeeves_assert_eq!(ctx, app.output.GetJob(revisionJob).unwrap().status, JobStatus::Cancelled);
+
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let selectedJob = app.Fresco(tab_id).unwrap().ActiveEvalJobId().unwrap();
+    let _ = app.update(AppMessage::Fresco(tab_id, FrescoAction::NextRoot));
+    jeeves_assert_eq!(ctx, app.output.GetJob(selectedJob).unwrap().status, JobStatus::Cancelled);
+
+    // Closing an active evaluation retires the job before a late completion arrives.
+    let _ = app.ExecuteCommand(CommandId::MATH_EVAL);
+    let eval_job_id = app.Fresco(tab_id).unwrap().ActiveEvalJobId().unwrap();
+    let _ = app.update(AppMessage::CloseActiveTab);
+    jeeves_assert_eq!(ctx, app.output.GetJob(eval_job_id).unwrap().status, JobStatus::Cancelled);
+    let late_resp = EvalResponse {
+        _DocumentId:        1,
+        _DocumentRevision:  1,
+        _BindingGeneration: 1,
+        _RequestGeneration: 1,
+        _RootIndex:         0,
+        _Coords:            None,
+        _Result:            Err(EvalError::Cancelled),
+        _Counters:          EvalCounters::default(),
+    };
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::FrescoEvalCompleted {
+        tab_id,
+        job_id: eval_job_id,
+        response: late_resp,
+    }));
 });
 
 //-------------------------------------------------------------------------------------------------

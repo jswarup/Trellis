@@ -13,7 +13,7 @@ use core::any::Any;
 
 //-------------------------------------------------------------------------------------------------
 
-pub trait BaseExpr: Any + IFluxExportSource
+pub trait BaseExpr: Any + IFluxExportSource + Send + Sync
 {
     fn	CloneBox( &self) -> Box< dyn BaseExpr>;
 

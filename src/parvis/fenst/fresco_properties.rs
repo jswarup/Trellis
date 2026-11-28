@@ -233,6 +233,7 @@ pub struct EvalResponse
 //-------------------------------------------------------------------------------------------------
 
 /// State controller managing interactive numeric evaluation, variable bindings, and stale-result rejection.
+#[derive(Clone)]
 pub struct FrescoEvalController
 {
     _DocumentId:          u64,
@@ -277,6 +278,24 @@ impl FrescoEvalController
         {
             self._Bindings.Push((nameStr, val));
         }
+        self._BindingGeneration = self._BindingGeneration.saturating_add(1);
+        return self._BindingGeneration;
+    }
+
+    pub fn RemoveBinding(&mut self, name: &str) -> u64
+    {
+        let mut kept = Stash::New();
+        let count = self._Bindings.Size();
+        let mut i = 0u32;
+        while i < count
+        {
+            if self._Bindings[i].0 != name
+            {
+                kept.Push(self._Bindings[i].clone());
+            }
+            i += 1;
+        }
+        self._Bindings = kept;
         self._BindingGeneration = self._BindingGeneration.saturating_add(1);
         return self._BindingGeneration;
     }
@@ -334,27 +353,12 @@ impl FrescoEvalController
             FrescoRootKind::Scalar { _ExprId } => *_ExprId,
             FrescoRootKind::Tensor { _Shape, _Elems, .. } =>
             {
-                match request._Coords
+                let index = match request._Coords
                 {
-                    Some(coords) if coords.Rank() == 1 && coords.Indices()[0] < _Elems.Size() =>
-                    {
-                        _Elems[coords.Indices()[0]]
-                    }
-                    Some(coords)
-                        if coords.Rank() == 2
-                            && coords.Indices()[0] < _Shape.Dim(0)
-                            && coords.Indices()[1] < _Shape.Dim(1) =>
-                    {
-                        let r = coords.Indices()[0];
-                        let c = coords.Indices()[1];
-                        let idx = r * _Shape.Dim(1) + c;
-                        if idx < _Elems.Size() { _Elems[idx] } else { u32::MAX }
-                    }
-                    _ =>
-                    {
-                        if _Elems.Size() > 0 { _Elems[0] } else { u32::MAX }
-                    }
-                }
+                    Some(coords) => _Shape.LinearIndex(coords.Indices()).ok(),
+                    None => Some(0),
+                };
+                index.filter(|index| *index < _Elems.Size()).map(|index| _Elems[index]).unwrap_or(u32::MAX)
             }
         };
 

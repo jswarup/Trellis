@@ -85,6 +85,12 @@ pub enum HeistUiEvent
         job_id: JobId,
         result: Result<String, String>,
     },
+    FrescoEvalCompleted
+    {
+        tab_id:   TabId,
+        job_id:   JobId,
+        response: crate::fenst::fresco_properties::EvalResponse,
+    },
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -259,7 +265,7 @@ impl HeistUiRuntime
     /// Cancels a running or queued job by `JobId`.
     pub fn Cancel(&self, job_id: JobId) -> bool
     {
-        if let Some(token) = self._Inner._Tokens.Lock().get(&job_id) {
+        if let Some(token) = self._Inner._Tokens.Lock().remove(&job_id) {
             token.Cancel();
             return true;
         }
@@ -270,6 +276,12 @@ impl HeistUiRuntime
     pub fn Emit(&self, event: HeistUiEvent)
     {
         let _ = self._Inner._Tx.unbounded_send(event);
+    }
+
+    #[cfg(feature = "tests")]
+    pub(super) fn PollTestEvent(&self) -> Option<HeistUiEvent>
+    {
+        return self._RxHandle.0.lock().ok()?.as_mut()?.try_recv().ok();
     }
 
     /// Iced subscription draining `HeistUiEvent`s without polling.

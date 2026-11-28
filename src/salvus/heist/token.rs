@@ -51,6 +51,12 @@ impl CancellationToken
         self._Cancelled.load( Ordering::Acquire)
     }
 
+    /// Borrow the cancellation signal for operations that poll an atomic flag.
+    pub(crate) fn CancelFlag( &self) -> &AtomicBool
+    {
+        return &self._Cancelled;
+    }
+
     #[inline]
     pub fn	Epoch( &self) -> u64
     {

@@ -257,6 +257,7 @@ impl FrescoRoot
 //-------------------------------------------------------------------------------------------------
 
 /// Owned Fresco document with unique identity, revision, repository, and named roots.
+#[derive(Clone)]
 pub struct FrescoDocument
 {
     _Id:       u64,

@@ -13,6 +13,7 @@ impl CommandId
     pub const FILE_NEW: Self = Self("workbench.action.files.newFile");
     pub const FILE_NEW_SKETCH: Self = Self("workbench.action.files.newSketch");
     pub const FILE_NEW_MATH: Self = Self("workbench.action.files.newMathView");
+    pub const MATH_EVAL: Self = Self("mathView.evaluateSelected");
     pub const MATH_EXPORT_TEXT: Self = Self("mathView.exportDisplayText");
     pub const MATH_EXPORT_SVG: Self = Self("mathView.exportSvg");
     pub const MATH_PLOT_2D: Self = Self("mathView.plot2d");
@@ -136,6 +137,7 @@ pub struct CommandContext
     pub has_visible_roots:     bool,
     pub has_runnable_example:  bool,
     pub has_active_job:        bool,
+    pub has_active_fresco:     bool,
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -151,6 +153,7 @@ pub fn CanRedo(ctx: &CommandContext) -> bool { ctx.can_redo }
 pub fn RequiresExplorer(ctx: &CommandContext) -> bool { ctx.has_visible_roots }
 pub fn CanRunExample(ctx: &CommandContext) -> bool { ctx.has_runnable_example }
 pub fn CanStop(ctx: &CommandContext) -> bool { ctx.has_active_job }
+pub fn RequiresFresco(ctx: &CommandContext) -> bool { ctx.has_active_fresco }
 pub fn Never(_: &CommandContext) -> bool { false }
 
 //-------------------------------------------------------------------------------------------------
@@ -233,10 +236,11 @@ static COMMANDS: &[CommandDef] = &[
     CommandDef::New(CommandId::FILE_NEW, "New File", "File", Some(Shortcut::Ctrl("n", "Ctrl+N")), Always),
     CommandDef::New(CommandId::FILE_NEW_SKETCH, "New Sketch", "File", Some(Shortcut::CtrlShift("n", "Ctrl+Shift+N")), Always),
     CommandDef::New(CommandId::FILE_NEW_MATH, "New Math View", "File", None, Always),
-    CommandDef::New(CommandId::MATH_EXPORT_TEXT, "Math View: Export Display Text", "Math View", None, RequiresActiveTab),
-    CommandDef::New(CommandId::MATH_EXPORT_SVG, "Math View: Export SVG", "Math View", None, RequiresActiveTab),
-    CommandDef::New(CommandId::MATH_PLOT_2D, "Math View: Plot 2D Curve", "Math View", None, RequiresActiveTab),
-    CommandDef::New(CommandId::MATH_PLOT_3D, "Math View: Plot 3D Surface", "Math View", None, RequiresActiveTab),
+    CommandDef::New(CommandId::MATH_EVAL, "Math View: Evaluate Selected", "Math View", None, RequiresFresco),
+    CommandDef::New(CommandId::MATH_EXPORT_TEXT, "Math View: Export Display Text", "Math View", None, RequiresFresco),
+    CommandDef::New(CommandId::MATH_EXPORT_SVG, "Math View: Export SVG", "Math View", None, RequiresFresco),
+    CommandDef::New(CommandId::MATH_PLOT_2D, "Math View: Plot 2D Curve", "Math View", None, RequiresFresco),
+    CommandDef::New(CommandId::MATH_PLOT_3D, "Math View: Plot 3D Surface", "Math View", None, RequiresFresco),
     CommandDef::New(CommandId::FILE_OPEN, "Open File...", "File", Some(Shortcut::Ctrl("o", "Ctrl+O")), Always),
     CommandDef::New(CommandId::FOLDER_OPEN, "Open Folder...", "File", None, Always),
     CommandDef::New(CommandId::FILE_SAVE, "Save", "File", Some(Shortcut::Ctrl("s", "Ctrl+S")), CanSave),

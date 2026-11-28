@@ -6,19 +6,18 @@ use crate::fascia::math_text::CosmicMathFontMetrics;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::fresco_document::{FrescoDocLimits, FrescoDocument};
 use crate::fenst::fresco_properties::{
-    EvalResponse, FrescoEvalController, FrescoProperties, StaleEvalError,
+    EvalRequest, EvalResponse, FrescoEvalController, FrescoProperties, StaleEvalError,
 };
 use crate::fenst::math_layout::{
     DelimiterKind, MathColor, MathDrawCommand, MathExportOptions, MathLayout, MathLayoutBuilder,
     MathOccurrence,
 };
-use crate::fresco::{EvalCounters, EvalLimits};
+use crate::fresco::EvalCounters;
+use crate::fascia::output::JobId;
 use crate::silo::{IArr, Stash};
 use iced::widget::canvas::{Frame, Geometry, Path, Program, Stroke};
 use iced::widget::{Space, button, column, container, row, sensor, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, mouse};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 //-------------------------------------------------------------------------------------------------
 
@@ -54,7 +53,6 @@ pub enum FrescoAction
     SetBindingInput(String, String),
     EvaluateSelected,
     CancelEvaluation,
-    ReceiveEvalResponse(EvalResponse),
     ExportDisplayText,
     ExportSvg,
 }
@@ -63,6 +61,14 @@ pub enum FrescoAction
 
 pub const MIN_ZOOM: f32 = 0.000001;
 pub const MAX_ZOOM: f32 = 10.0;
+
+/// Owned snapshot passed to a Heist worker for asynchronous Math View evaluation.
+pub struct FrescoEvalJobSnapshot
+{
+    pub doc:         FrescoDocument,
+    pub controller:  FrescoEvalController,
+    pub request:     crate::fenst::fresco_properties::EvalRequest,
+}
 
 pub struct FrescoViewerState
 {
@@ -80,9 +86,10 @@ pub struct FrescoViewerState
     _EditText:           String,
     _EditError:          Option<String>,
     _BindingInputs:      Stash<(String, String)>,
+    _BindingErrors:      Stash<(String, String)>,
     _LastEvalResult:     Option<Result<f64, String>>,
     _LastEvalCounters:   Option<EvalCounters>,
-    _CancelEvalFlag:     Arc<AtomicBool>,
+    _ActiveEval:         Option<(JobId, EvalRequest)>,
     _LastExportText:     Option<Result<String, String>>,
     _LastExportSvg:      Option<Result<String, String>>,
     _FocusTarget:        MathFocusTarget,
@@ -107,9 +114,10 @@ impl FrescoViewerState
                                _EditText:           String::new(),
                                _EditError:          None,
                                _BindingInputs:      Stash::New(),
+                               _BindingErrors:      Stash::New(),
                                _LastEvalResult:     None,
                                _LastEvalCounters:   None,
-                               _CancelEvalFlag:     Arc::new(AtomicBool::new(false)),
+                               _ActiveEval:         None,
                                _LastExportText:     None,
                                _LastExportSvg:      None,
                                _FocusTarget:        MathFocusTarget::Canvas, };
@@ -135,6 +143,80 @@ impl FrescoViewerState
     pub fn LastExportSvg(&self) -> Option<&Result<String, String>> { return self._LastExportSvg.as_ref(); }
     pub fn FocusTarget(&self) -> MathFocusTarget { return self._FocusTarget; }
     pub fn EvalController(&self) -> &FrescoEvalController { return &self._EvalController; }
+    pub fn IsEvaluating(&self) -> bool { return self._ActiveEval.is_some(); }
+    pub fn ActiveEvalJobId(&self) -> Option<JobId>
+    {
+        return self._ActiveEval.as_ref().map(|(jobId, _)| *jobId);
+    }
+    pub fn BindingErrors(&self) -> &Stash<(String, String)> { return &self._BindingErrors; }
+
+    pub fn FirstBindingError(&self) -> Option<(&str, &str)>
+    {
+        if self._BindingErrors.Size() == 0 {
+            return None;
+        }
+        return Some((self._BindingErrors[0].0.as_str(), self._BindingErrors[0].1.as_str()));
+    }
+
+    pub(super) fn SetActiveEvalJob(&mut self, jobId: JobId, request: EvalRequest)
+    {
+        self._ActiveEval = Some((jobId, request));
+        self._FocusTarget = MathFocusTarget::Canvas;
+    }
+
+    pub(super) fn RetireEvalJob(&mut self)
+    {
+        self._ActiveEval = None;
+    }
+
+    pub(super) fn ClearEvalResult(&mut self)
+    {
+        self._LastEvalResult = None;
+        self._LastEvalCounters = None;
+    }
+
+    pub(super) fn AcceptEvalCompletion(
+        &mut self, jobId: JobId, response: &EvalResponse,
+    ) -> Option<Result<f64, String>>
+    {
+        let (activeId, request) = self._ActiveEval.as_ref()?;
+        let coords = self.SelectedOccurrence().and_then(|occ| occ._Coords);
+        if *activeId != jobId
+            || request._RequestGeneration != response._RequestGeneration
+            || request._RootIndex != response._RootIndex
+            || request._Coords != response._Coords
+            || request._RootIndex != self._SelectedRoot
+            || request._Coords != coords
+        {
+            return None;
+        }
+        let result = match self._EvalController.AcceptResponse(response) {
+            Ok(value) => Ok(value),
+            Err(StaleEvalError::EvalFailed(error)) => Err(error.to_string()),
+            Err(_) => return None,
+        };
+        self._ActiveEval = None;
+        self._LastEvalCounters = Some(response._Counters);
+        self._LastEvalResult = Some(result.clone());
+        return Some(result);
+    }
+
+    /// Validates bindings and builds an owned evaluation snapshot for async Heist execution.
+    pub fn PrepareEvalSnapshot(&mut self) -> Result<FrescoEvalJobSnapshot, String>
+    {
+        if let Some((name, err)) = self.FirstBindingError() {
+            let msg = format!("Invalid binding '{}': {}", name, err);
+            self._LastEvalResult = Some(Err(msg.clone()));
+            return Err(msg);
+        }
+        let coords = self.SelectedOccurrence().and_then(|occ| occ._Coords);
+        let request = self._EvalController.CreateRequest(self._SelectedRoot, coords);
+        return Ok(FrescoEvalJobSnapshot {
+            doc: self._Document.clone(),
+            controller: self._EvalController.clone(),
+            request,
+        });
+    }
 
     pub fn SelectedRootName(&self) -> &str
     {
@@ -343,47 +425,35 @@ impl FrescoViewerState
             FrescoAction::SetVarBinding(name, value) => {
                 if value.is_finite() {
                     self.StoreBindingInput(&name, &value.to_string());
+                    self.ClearBindingError(&name);
                     self._EvalController.SetBinding(name, value);
                     self._FocusTarget = MathFocusTarget::BindingInput;
+                } else {
+                    self._EvalController.RemoveBinding(&name);
+                    self.StoreBindingError(&name, "Expected finite number");
                 }
             }
             FrescoAction::SetBindingInput(name, raw) => {
                 self.StoreBindingInput(&name, &raw);
-                if let Ok(val) = raw.trim().parse::<f64>()
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    self.ClearBindingError(&name);
+                    self._EvalController.RemoveBinding(&name);
+                } else if let Ok(val) = trimmed.parse::<f64>()
                     && val.is_finite()
                 {
+                    self.ClearBindingError(&name);
                     self._EvalController.SetBinding(name, val);
+                } else {
+                    self._EvalController.RemoveBinding(&name);
+                    self.StoreBindingError(&name, "Expected finite number");
                 }
                 self._FocusTarget = MathFocusTarget::BindingInput;
             }
-            FrescoAction::EvaluateSelected => {
-                self._CancelEvalFlag.store(false, Ordering::Relaxed);
-                let coords = self.SelectedOccurrence().and_then(|occ| occ._Coords);
-                let req = self._EvalController.CreateRequest(self._SelectedRoot, coords);
-                let limits = EvalLimits { _CancelFlag: Some(&self._CancelEvalFlag),
-                                          ..EvalLimits::default() };
-                let resp = self._EvalController.EvaluateRequest(&self._Document, &req, &limits);
-                self.Update(FrescoAction::ReceiveEvalResponse(resp));
-                self._FocusTarget = MathFocusTarget::Canvas;
-            }
+            FrescoAction::EvaluateSelected => {}
             FrescoAction::CancelEvaluation => {
-                self._CancelEvalFlag.store(true, Ordering::Relaxed);
+                self._ActiveEval = None;
                 self._FocusTarget = MathFocusTarget::Canvas;
-            }
-            FrescoAction::ReceiveEvalResponse(resp) => {
-                match self._EvalController.AcceptResponse(&resp) {
-                    Ok(val) => {
-                        self._LastEvalResult = Some(Ok(val));
-                        self._LastEvalCounters = Some(resp._Counters);
-                    }
-                    Err(StaleEvalError::EvalFailed(err)) => {
-                        self._LastEvalResult = Some(Err(err.to_string()));
-                        self._LastEvalCounters = Some(resp._Counters);
-                    }
-                    Err(_) => {
-                        // Reject stale document, binding, or request generations.
-                    }
-                }
             }
             FrescoAction::ExportDisplayText => {
                 self._LastExportText = Some(match self.Layout() {
@@ -414,6 +484,34 @@ impl FrescoViewerState
             i += 1;
         }
         self._BindingInputs.Push((name.to_string(), raw.to_string()));
+    }
+
+    fn StoreBindingError(&mut self, name: &str, err: &str)
+    {
+        let count = self._BindingErrors.Size();
+        let mut i = 0u32;
+        while i < count {
+            if self._BindingErrors[i].0 == name {
+                self._BindingErrors[i].1 = err.to_string();
+                return;
+            }
+            i += 1;
+        }
+        self._BindingErrors.Push((name.to_string(), err.to_string()));
+    }
+
+    fn ClearBindingError(&mut self, name: &str)
+    {
+        let mut kept = Stash::New();
+        let count = self._BindingErrors.Size();
+        let mut i = 0u32;
+        while i < count {
+            if self._BindingErrors[i].0 != name {
+                kept.Push(self._BindingErrors[i].clone());
+            }
+            i += 1;
+        }
+        self._BindingErrors = kept;
     }
 }
 
@@ -769,7 +867,11 @@ pub fn ViewMathTab<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
                                      .map(|occ| format!("Occ #{}", occ._Id))
                                      .unwrap_or_else(|| "None".to_string()));
 
-    if let Some(evalRes) = &state._LastEvalResult {
+    if state.IsEvaluating() {
+        statusStr.push_str("  \u{2022}  Evaluating...");
+    } else if let Some((name, err)) = state.FirstBindingError() {
+        statusStr.push_str(&format!("  \u{2022}  Binding '{}': {}", name, err));
+    } else if let Some(evalRes) = &state._LastEvalResult {
         match evalRes {
             Ok(val) => statusStr.push_str(&format!("  \u{2022}  Value: {}", val)),
             Err(err) => statusStr.push_str(&format!("  \u{2022}  Eval error: {}", err)),
@@ -860,9 +962,15 @@ fn ViewMathToolbar<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
         .on_press(map(FrescoAction::ToggleEditMode))
         .style(move |_, status| FasciaStyle::toolbar_button(palette, status));
 
-    let evalBtn = button(text("Eval").size(12))
-        .on_press(map(FrescoAction::EvaluateSelected))
-        .style(move |_, status| FasciaStyle::toolbar_button(palette, status));
+    let evalBtn = if state.IsEvaluating() {
+        button(text("Cancel").size(12))
+            .on_press(map(FrescoAction::CancelEvaluation))
+            .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+    } else {
+        button(text("Eval").size(12))
+            .on_press(map(FrescoAction::EvaluateSelected))
+            .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+    };
 
     let exportTextBtn = button(text("Text").size(12))
         .on_press(map(FrescoAction::ExportDisplayText))

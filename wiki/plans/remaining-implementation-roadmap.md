@@ -1,322 +1,84 @@
 # Trellis Remaining Implementation Roadmap
 
-Status reviewed against the source on 2026-11-24.
+Reviewed against the source and the in-progress Math View change on 2026-11-28. This roadmap tracks unfinished implementation and acceptance work.
 
-This roadmap contains work that remains unimplemented or lacks its required end-to-end acceptance evidence. Completed implementation history belongs in Git history and the module documentation. Each work package below has a concrete exit gate so it can be removed when delivered.
+Humans define the intended behavior, constraints, and acceptance examples. AI implements them using Trellis conventions. Human review follows the owning data, permitted mutations and ranges, allocation points, and completion or rollback. Use `CpuOutputPartition` as the reference for explicit writes and handoff. Reuse a trait when two concrete consumers share the same guarantees.
 
 ## Priority and dependencies
 
-| Order | Work package | Depends on |
+| Order | Work package | Starting point |
 | --- | --- | --- |
-| 1 | Explicit memory and compute contracts | Current Silo and Swarm APIs |
-| 2 | Complete Flux file boundaries | Current bounded owned-value codec |
-| 3 | Fresco construction correctness, measurement, and desktop integration | Current staged parser, bounded evaluator, and prepared Math View services |
-| 4 | Fresco least-squares MVP | Exact repository transactions plus the current evaluator and symbolic Jacobian baseline |
-| 5 | Headless build profiles and WGPU backend integration | Explicit compute contracts |
-| 6 | Workbench persistence and remote host boundary | Current desktop and Python golden workflows |
-| 7 | Compiled evaluation, automatic differentiation, and Python tensor APIs | Measured Fresco and solver workloads |
-| 8 | PDE and neural-network reference workloads | Headless profiles and reusable compute contracts |
+| 1 | Math View coworking pilot | Fascia command registry, document store, and Heist bridge |
+| 2 | Examples and workbench simplification | Math View command and job paths, existing Examples Workspace |
+| 3 | Auditable storage, import, and compute boundaries | Silo owner views, Flux codecs, and Swarm operation descriptors |
+| 4 | Reuse across model and Python boundaries | Fresco transactions, Fleck patches, and simulation step and trace records |
+| 5 | Headless profiles and remote host | Existing execution boundaries and verified desktop workflows |
+| 6 | Reference model workloads | Headless profiles and reusable compute contracts |
 
-## Explicit memory and compute contracts
+## Fascia command and workflow pilot
 
-### Remove Trellis direct use of bytemuck
-
-Trellis still declares and directly uses `bytemuck` for Silo casts, GPU records, tests, and examples. The package will remain transitively present through WGPU, Iced, Rust-GPU, and text dependencies.
-
-Implement an explicit representation vocabulary:
-
-- Replace generic `CastArrFrom<U>` and `CastMutArr<U>` with the supported `u8`, `u32`, and `f32` conversions.
-- Keep alignment, complete-element, length-overflow, ownership, and mutability checks at the conversion boundary.
-- Replace `Pod` and `Zeroable` derives on `GeometryVertex`, `LabelVertex`, and `ViewUniforms` with `#[repr(C)]` plus compile-time size, alignment, and field-offset assertions.
-- Replace the generic viewport upload function with named upload functions for geometry vertices, label vertices, index buffers, uniforms, and regions.
-- Migrate tests and performance examples, then remove the direct dependency from `Cargo.toml`.
-
-Exit gate:
-
-- `rg -n "bytemuck" Cargo.toml src examples` returns no Trellis-owned use.
-- GPU record layout assertions cover every raw upload record.
-- Silo tests cover empty, misaligned, partial, immutable, and mutable conversions.
-- CPU tests, all-target checks, strict Clippy, and available GPU parity tests pass.
-- `cargo tree -i bytemuck` shows only transitive dependency paths.
-
-### Finish the Arr raw-construction migration
-
-`Arr::FromRaw` is the public unsafe boundary, while the crate-private `Arr::New` preserves existing internal callers. Move ordinary callers to borrow-based construction and use `FromRaw` only where an owning structure proves the pointer lifetime and initialized extent.
-
-Exit gate:
-
-- Internal raw construction remains confined to audited storage, FFI, and hardware boundaries.
-- New safe code constructs views through `From<&[T]>`, `From<&[T; N]>`, or owner methods.
-- A source check and review list identify every remaining `FromRaw` call and its owner.
-
-### Complete the backend-neutral Swarm contract
-
-`StandardOpDescriptor` now records binding names, element representations, access, item widths, fixed extents, alias rules, workgroup width, active range, and synchronization. CPU dispatch consumes part of this contract. `WgpuComputeEngine` remains a separate API and does not implement `IComputeBackend`.
-
-Implement:
-
-- Move count, dimension, element-layout, alias, and active-range validation into backend-neutral logic usable by every backend resource type.
-- Implement the WGPU compute path through `IComputeBackend` with explicit upload, readback, capability, and synchronization behavior.
-- Keep renderer resources and render passes outside the compute backend contract.
-- Generate a review record from the same operation contract showing inputs, outputs, touched ranges, and completion boundary.
-
-Exit gate:
-
-- The same operation descriptor validates CPU and WGPU dispatch.
-- CPU and WGPU results match for supported operations at declared precision.
-- Unsupported operations and capabilities return structured errors.
-- GPU compute builds without requiring the desktop UI profile.
-
-## Complete Flux file boundaries
-
-The version 1 `.flx` and `.tflx` codecs, owned `FluxValue` staging, golden vectors,
-bounded parsing, CRC validation, safe sibling-temporary replacement, and Fleck sketch
-integration are implemented. The general descriptor and operational facades remain
-incomplete.
-
-Implement:
-
-- Replace hard-coded codec bounds with an explicit `FluxReadLimits` contract and
-  return structured `FluxFileError` values with offsets and underlying I/O causes.
-- Add fallible streaming export and import adapters over `FieldExp` and `FieldImp`,
-  including exact container completion and required-field validation hooks.
-- Add inspect, verify, binary/text conversion, and format-detection entry points
-  without coupling them to the sketch schema.
-- Complete short-write, flush, seek, sync, replacement, unsupported-version,
-  unknown-feature, malformed-varint, and cardinality failure coverage.
-- Reconcile documented limits and diagnostics with the executable defaults.
-
-Exit gate:
-
-- Existing descriptors can round-trip supported values without first constructing a
-  complete owned value tree when streaming is possible.
-- Every limit and I/O failure is fallible and leaves the destination model and prior
-  file unchanged.
-- Inspect, verify, and conversion operate on the paired golden files and report
-  metadata without application-specific code.
-- Flux, Fleck persistence, Fascia open/save, and Shard regression suites pass.
-
-## Fresco construction correctness, measurement, and desktop integration
-
-The reference evaluator now enforces depth, node, edge, result, and shared-visit
-budgets; checks deadlines and cancellation; preserves lazy branches; returns work
-counters; and does not mutate the repository. The document layer also implements
-immutable scalar replacement, tensor-operation presentation intent, generation-tagged
-numeric requests, stale-result rejection, and bounded display-text/SVG export. Keep
-these completed foundations and finish the boundaries below.
-
-### Make repository transactions exact
-
-`ExprRepos::Rollback` currently truncates `_SymbolIndex` to its old length. Because
-variable insertion keeps that array sorted, a speculative name that sorts before an
-existing name can shift an existing entry; truncation alone can then retain the wrong
-IDs. Current rollback coverage appends names that sort after the baseline and does not
-exercise this case.
-
-Implement:
-
-- Restore or rebuild the sorted symbol index from the retained variable attributes on
-  rollback; do not treat the previous index length as sufficient transaction state.
-- Make scalar differentiation transactional as well as the vector/Jacobian wrappers,
-  so every failed public preparation call leaves expressions, variables, and lookup
-  unchanged.
-- Define one small transaction vocabulary for parsing, import, differentiation, and
-  future solver preparation instead of repeating partial checkpoint rules.
-
-Exit gate:
-
-- Rollback after inserting lexicographically earlier, middle, later, duplicate, and
-  aggregate-generated names preserves every pre-existing exact and alias lookup.
-- A failed scalar derivative after partial construction restores the full repository.
-- Nested successful and failed preparation paths have explicit commit ownership.
-
-### Make staged publication bounded and fallible
-
-Text parsing has a grammar depth bound and stages nodes before publication. Publication
-still recursively lowers staged nodes, accepts unchecked local child IDs through the
-public staging methods, can panic on an invalid staged ID, and lets `RootToken` discard
-a publication error.
-
-Implement:
-
-- Validate the staged root, child IDs, arity, cycles, node count, edge count, and depth
-  before touching `ExprRepos`.
-- Publish through an explicit bounded work stack or another measured bounded traversal.
-- Return publication errors to the caller; keep observation methods free of implicit
-  publication and ignored failures.
-- Preserve full-input acceptance and the existing lazy expression semantics.
-
-Exit gate:
-
-- Invalid references, cycles, excessive depth, and excessive work return structured
-  errors without panics or repository changes.
-- Composed-grammar failure and trailing input leave both staging and repository state
-  unchanged.
-- Shared staged nodes publish once and preserve their sharing.
-
-### Complete workload measurement before storage changes
-
-`EvalCounters`, `FrescoWorkloadBaselinesAndTelemetry`, and [examples/fresco_perf.rs](../../examples/fresco_perf.rs)
-now record visited nodes, edges, repeated visits, results, peak depth, allocation
-counts, cumulative allocated bytes, and elapsed times across small scalar, shared DAG,
-deep linear, tensor matrix-vector, and Rosenbrock residual/Jacobian workloads. They do
-not yet isolate staged publication from parsing, measure Flux import/export, track peak
-live memory (net of deallocations), or profile a complete end-to-end solver run.
-
-Add reproducible staged-publication, Flux import, and complete solver baselines, and
-track peak live memory alongside cumulative allocations. Make counter increments
-overflow-safe (`saturating_add`) and retain partial `EvalCounters` on budget,
-cancellation, deadline, and domain failures (including in `FrescoEvalController`).
-Measure the per-call repository-sized visit buffer and named-binding allocation before
-introducing reusable scratch buffers, derivative memoization, shared-subgraph caching,
-batched symbol indexing, a shared child arena, or compiled evaluation.
-
-Exit gate:
-
-- Every proposed storage or caching change names a measured workload and bottleneck.
-- Successful and failed runs expose comparable work telemetry.
-- Performance changes preserve stable IDs, child order, polynomial partitions, lazy
-  semantics, Flux round trips, and exact rollback behavior.
+Recent UI work landed Activity Bar tree-views for `Filesystem`, `Examples`, and `Settings`, simplified the `Schematic` (`Cask2d`) toolbar (removing mode toggles and the `Depth` stepper), wired `example://Fleck/ExtrudeAndCsg3d`, `example://Fresco/Plot2dCurves`, and `example://Fresco/Plot3dSurface` directly to Content-Pane 3D/2D tabs, and fixed the `OpenFile`/`RunExample` recursion crash, `Heist` test deadlock, and Windows 8 MB UI stack size.
 
 ### Connect prepared Math View services to Fascia
 
-The backend-neutral document and layout services implement `TensorOpIntent`, isolated
-scalar replacement, `FrescoEvalController`, and bounded text/SVG export. The actual
-`FrescoViewerState` remains read-only: its action set exposes selection and navigation
-only, and no edit, binding, evaluation, or export workflow is reachable from the native
-Math View.
+Math View uses one Heist evaluation path. A completion must match the active job, request, document revision, bindings, and selection. The viewer, tray, supersession, and tab closure use Heist's cancellation signal. The workbench rejects invalidated responses and records a worker that returns without a result as failed. [Evaluation handoff](../../src/parvis/fascia/math_view.rs) · [Workbench job handling](../../src/parvis/fascia/app.rs)
 
-Implement:
+- Measure full document and controller cloning on the UI thread. Use a smaller owned request or a reusable prepared snapshot if the measured cost warrants it.
+- Use one compact header for root selection and the primary action. Group Plot and Export in a labeled menu, keep Fit near the canvas, and use workbench Properties for selected-term details. Place values and errors near bindings.
+- Give text and SVG an explicit copy or save action. Make the plot target explicit where 2D spans scalar roots and 3D uses the selected root. Use the shared availability rules for every visible entry point.
 
-- Add an explicit scalar edit mode that publishes a validated replacement document and
-  preserves the previous revision on failure.
-- Add variable-binding and result controls using bounded cancellable work; resynchronize
-  the controller after every accepted document revision and reject stale responses.
-- Expose display-text and SVG export through the shared command registry with bounded
-  file/clipboard outcomes.
-- Preserve tensor-operation intent at the document-construction boundary when the
-  producer has operand names; never guess intent from the lowered scalar graph.
-- Add keyboard term navigation and restore focus predictably after edit/evaluate/export.
+Verify keyboard focus, narrow layout, and light and dark themes in the desktop app. Keep the worker completion, supersession, input invalidation, and cancellation regressions when changing command routing or presentation. [Math View regressions](../../src/parvis/fascia/_tests.rs)
 
-Exit gate:
+### Simplify Examples and workbench chrome
 
-- Native UI tests exercise successful and failed replacement, binding changes,
-  cancellation, stale responses, and both exports.
-- Candidate failure leaves document identity, revision, roots, lookup, selection, and
-  last accepted result unchanged.
-- A desktop smoke test confirms focus, keyboard navigation, compact tensor intent, and
-  visible diagnostics.
+- Reconcile the Explorer `Examples` tree with `ExamplesWorkspaceState`: either keep discovery in the Explorer tree and reserve `ExamplesWorkspaceState` for run inspection, or add `CatalogDescriptor` metadata for `Fleck::ExtrudeAndCsg3d`, `Fresco::Plot2dCurves`, and `Fresco::Plot3dSurface` and auto-select `Plot2d`/`Plot3d` detail views. Use one visible suite filter at a time and preserve it when returning from Example Detail.
+- Apply the command registry's availability rules to Quick Open, command search, menus, toolbars, context actions, and shortcuts. Give the launcher explicit modes wherever the results have different meanings.
+- Persist pane visibility and sizes across restart using the existing splitters. Route Settings through one validated editor with durable persistence. Preserve resource identity across path aliases and reveal operations.
+- Reuse Math and Sketch completion handling through the existing job bridge where their lifecycle matches. Move feature decisions out of `AppState::update` when the feature can own them directly.
 
-## Fresco least-squares and automatic differentiation
+Acceptance requires keyboard navigation from gallery to run result and back, restored filters and pane state, equivalent command routing, and a desktop review of the narrow layout.
 
-### MVP mathematical contract
+## Explicit memory and compute contracts
 
-Implement weighted nonlinear least squares over residuals `r(x)` with active-variable scaling `T` and residual scaling `S`:
+### Keep Trellis direct use of `bytemuck`
 
-```math
-q(x) = S r(x)
-```
+Leave `bytemuck` untouched across `Cargo.toml`, Silo, Fleck, Swarm, and tests; do not pursue plans to remove or censure it.
 
-```math
-Phi(x) = 1/2 ||q(x)||^2
-```
+### Make writable views originate at the owner
 
-The problem owns ordered residual roots, ordered distinct active scalar variables, fixed finite bindings, positive finite scales and weights, options, resource limits, and a prepared workspace. Report residual satisfaction, stationarity, accepted progress, work exhaustion, derivative failure, and numerical failure as distinct outcomes.
+`Arr::FromRaw` already marks raw construction as unsafe. Audit `Arr::GetMut` and `Arr::MutView`, which recover mutable access from shared views. Migrate any callers to owner-derived `MutArr` and remove obsolete entry points after checking consumers. Keep raw operations confined to storage, FFI, and hardware boundaries where the owner can prove lifetime, initialized extent, and access.
 
-### LS1 problem preparation and residual evaluation
+Acceptance requires an inventory of remaining raw boundaries, a named owner for each, and Silo regressions for borrowed view and mutable partition behavior.
 
-- Validate roots, variables, bindings, scales, options, supported operators, and resource limits before iteration.
-- Resolve names once and use indexed binding storage during evaluation.
-- Evaluate raw and scaled residuals and objective into reusable buffers.
-- Reject empty residual sets, overlapping active and fixed variables, missing bindings, and non-finite configuration.
+### Expose and verify Swarm operation review records
 
-Acceptance:
+CPU and WGPU already implement `IComputeBackend` and use `StandardOpDescriptor::ValidateAndPlan`. Expose its existing review record in a Cove example, including binding layout, touched ranges, alias rules, and completion. Show which facts were validated by the descriptor and which were observed in a run. Record real-adapter parity evidence separately from the default library suite. Track desktop-independent GPU builds under headless profiles.
 
-- Batch residuals match individual reference evaluation.
-- Hand-computed scaling and weighting fixtures match.
-- Preparation failure leaves the repository unchanged.
-- Routine evaluation performs no name lookup or buffer growth.
+## Complete Flux file boundaries
 
-### LS2 prepared symbolic Jacobian
+The codecs already provide configurable limits, structured errors, descriptor streaming paths, and inspect, verify, and conversion entry points. The remaining review gap is the legacy `BuffStream` path, where `At` and `BytesAt` discard read failures.
 
-`DifferentiateVector` and `Jacobian` already construct symbolic derivative tensors,
-prevalidate residual IDs, and roll back covered wrapper failures. They recursively
-recompute shared derivatives and can introduce avoidable singularities such as the
-derivative of `x^0` at zero or a singular factor multiplied by a known zero derivative.
+- Give I/O-sensitive parsing a fallible boundary that distinguishes a byte, end of input, and a read failure. Choose the smallest adapter that preserves existing in-memory parsing behavior.
+- Check existing fault coverage before adding fixtures for missing failure cases at read, validation, or save. Verify the previous destination remains intact on failed publication or replacement. Align the format guide with executable defaults.
 
-- Build and own ordered derivative roots once for each residual and active variable.
-- Bound derivative preparation and memoize shared `(expression, variable)` requests.
-- Make the full preparation transaction exact using the repository transaction work
-  above.
-- Specialize known-zero derivatives and zero, one, and integer powers before creating
-  domain-restricting nodes.
-- Apply residual and variable scaling consistently to the dense Jacobian.
+Acceptance requires injected short reads and errors that identify the failure correctly, plus retained binary/text golden round trips and sketch persistence regressions.
 
-Acceptance:
+## Reuse across model and Python boundaries
 
-- Symbolic derivatives agree with hand-derived and domain-safe finite-difference fixtures.
-- Failed preparation rolls back all appended derivative state.
-- Repeated Jacobian evaluation adds no expression nodes.
+### Stage, validate, and publish
 
-### LS3 dense Levenberg-Marquardt solver
+Fresco has bounded staged publication and `ExprTransaction`. Flux import and Fleck sketch patches have their own commit boundaries. Use the same vocabulary in each review. Specify the owner and changed state at commit and what remains usable on failure. Share small tests or helpers where guarantees match. Include failed parsing or import, a rejected sketch patch, and failed numerical preparation as cases.
 
-- Implement a focused dense Householder QR solve for the damped augmented system.
-- Reuse contiguous workspace and avoid matrix inversion.
-- Accept finite improving trials through a documented ratio and damping policy.
-- Bound accepted iterations, trial attempts, residual evaluations, Jacobian evaluations, and damping retries.
-- Retain the best finite accepted point and complete diagnostic counters.
+### Budget, step, and report
 
-Acceptance fixtures:
+Compare one Rube simulation, Karst trace, and Crew/Zephyr co-simulation workflow. Identify the execution budget, progress, stop reason, trace truncation, and result owner. Preserve domain-specific step types. Use Cove examples to verify the shared expectations before introducing a new interface.
 
-- Unique linear root `[x+y-3, x-y-1]` reaches `(2, 1)`.
-- Inconsistent residuals `[x-1, x-3]` reach the stationary solution `x=2`.
-- Weighted inconsistent residuals reach the independently calculated weighted solution.
-- Rosenbrock residuals reach the expected root from a documented start.
-- Underdetermined, redundant, stationary, invalid-domain, rejected-trial, and exhausted-budget cases return accurate reasons without false uniqueness or convergence claims.
+### Verify numerical and Python boundaries
 
-The first solver release is complete when LS1 through LS3 pass and their preparation, memory, and solve profiles are recorded.
+Fresco already ships least squares, compiled multi-root evaluation, forward and reverse differentiation, and workload measurements in [fresco_perf.rs](../../examples/fresco_perf.rs). Python exposes tensors, NumPy exchange, and solver diagnostics with embedded and package smoke fixtures.
 
-### LS4 compiled multi-root evaluation
-
-Compile supported residual and derivative roots into validated topological operation arrays with owned metadata and preallocated value storage. Preserve root order, repeated roots, diagnostics, and the supported operator-domain policy. Retain lazy operations in the reference evaluator until a control-flow-capable compiled representation exists.
-
-Acceptance:
-
-- Compiled and reference residual/Jacobian values agree within justified tolerances.
-- Shared nodes execute once per evaluation.
-- Source rollback cannot invalidate an owned compiled snapshot.
-- Successful repeated evaluation allocates no memory.
-
-### LS5 forward and reverse automatic differentiation
-
-- Implement reverse vector-Jacobian products and forward Jacobian-vector products over the compiled operations.
-- Accumulate repeated operands, roots, and shared subexpressions correctly.
-- Assemble full dense Jacobians through explicit forward or reverse sweeps.
-- Keep symbolic differentiation as the reference backend.
-
-Acceptance:
-
-- Symbolic, forward, reverse, and numerical derivatives agree on supported fixtures.
-- `dot(u, Jv) = dot(J^T u, v)` holds for deterministic fixtures.
-- Solver outcomes agree across derivative backends.
-- Primal, tangent, and adjoint workspaces have explicit reset and input-generation rules.
-
-### Workload-driven solver extensions
-
-Consider sparse Jacobians, matrix-free solves, regularization, bounds, robust loss, additional smooth functions, sketch constraints, parallel evaluation, and accelerator execution only after a measured consumer establishes the requirement. Give each extension an independent contract and acceptance fixture.
-
-## Python tensor and solver APIs
-
-The Python session can open and inspect the built-in Fresco resource. Native tensor construction, tensor algebra, NumPy array exchange, matrix multiplication syntax, least-squares preparation, solving, and structured diagnostics remain open.
-
-Implement these APIs through the same validated Fresco and solver boundaries used by Rust. Keep session handles scoped and reject stale or foreign handles.
-
-Exit gate:
-
-- Python tensor shapes, values, and errors match Rust fixtures.
-- NumPy exchange documents copy and ownership behavior.
-- Installed-package smoke tests and embedded-interpreter tests cover tensor and solver workflows.
-- Type stubs and package exports match the runtime module.
+- Record reproducible performance runs before proposing changes to expression storage or caching. Use existing preparation, evaluation, import, and solve measurements. If a measured consumer needs an extension, add its workload and acceptance criteria before expanding the solver.
+- Document Python repository ownership, handle lifetime, and copy semantics. Compare a context-owned handle design with the existing tensor operator interface before changing it. Preserve cross-context rejection, installed-package and embedded behavior, and type-stub parity.
 
 ## Headless profiles and package boundaries
 
@@ -337,31 +99,11 @@ Exit gates:
 - Python builds and smoke tests run from a freshly built package.
 - The resulting package graph is acyclic.
 
-## Workbench persistence and remote host boundary
+## Remote host boundary
 
-The command registry, document store, Properties pane, bottom tray, persistent console session, bounded output store, cancellable jobs, metadata-only example browsing, Fresco inspection, Rube waveform provenance, and Python golden workflows are implemented.
-
-Remaining desktop work:
-
-- Make Explorer, Properties, and bottom-tray dimensions resizable and persist visibility and sizes across restart.
-- Turn Quick Open and command search into one target-aware launcher with explicit modes.
-- Route Settings through one validated editor with scope and durable persistence.
-- Preserve resource identity across path aliases and reveal operations.
-- Complete keyboard focus restoration and a running light/dark/narrow-layout accessibility review.
-
-Remaining remote-host work:
-
-- Define versioned owned request, document, inspection, job, diagnostic, and result records.
-- Put Fresco inspection and Rube execution behind one headless host.
-- Add bounded event history, snapshot refresh, result deduplication, reconnect, stale-handle rejection, and cancellation acknowledgement.
-- Select a concrete transport after the host contract passes in-process tests.
-
-Exit gate:
-
-- Restart restores pane state and validated settings.
-- Quick Open, command search, menus, toolbar, context menus, and shortcuts use the same target and enablement rules.
-- A remote client can reconnect during a Rube run, recover current state, and open one deduplicated waveform result.
-- Desktop, Python, and remote callers observe equivalent Fresco selection and Rube result provenance.
+- Reuse owned document, inspection, job, diagnostic, and result records from the local workflows where their guarantees match. Define versioning and rules for stale handles and cancellation acknowledgment.
+- Prove Fresco inspection and Rube execution through one headless host in process before selecting a transport.
+- Add bounded event history, snapshot refresh, and result deduplication. Verify that a client can reconnect to a running Rube job and recover one waveform result with the same provenance as desktop and Python callers.
 
 ## Reference model workloads
 
