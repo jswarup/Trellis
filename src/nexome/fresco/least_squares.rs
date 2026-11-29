@@ -58,6 +58,7 @@ impl LeastSquaresLimits
         DiffLimits {
             _MaxDepth: self._MaxDiffDepth,
             _MaxNodes: self._MaxDiffNodes,
+            _Intern:   false,
         }
     }
 }

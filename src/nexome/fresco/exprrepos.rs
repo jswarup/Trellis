@@ -4,7 +4,7 @@ use crate::flux::{
 };
 use crate::fresco::{
     CondExpr, ExprReadError, ExprShard, ExprView, FuncExpr, ITermNode, K_MAX_TENSOR_RANK, LogicExpr, LogicOp, PolyExpr,
-    PowExpr, ProdExpr, RealExpr, ShapeError, SumExpr, TensorShape, Term, VarAttrib, VarExpr,
+    PolyView, PowExpr, ProdExpr, RealExpr, ShapeError, SumExpr, TensorShape, Term, VarAttrib, VarExpr,
     VarKind,
 };
 use crate::silo::{Arr, Buff, Stash};
@@ -178,11 +178,19 @@ impl IFluxImportSource for ExprEntry
 
 //-------------------------------------------------------------------------------------------------
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
+struct InternEntry
+{
+    _Hash: u64,
+    _Id:   u32,
+}
+
+#[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExprCheckpoint
 {
     _ExprCount:        u32,
     _VarCount:         u32,
     _SymbolIndexCount: u32,
+    _InternCount:      u32,
 }
 
 impl ExprCheckpoint
@@ -255,6 +263,7 @@ pub struct ExprRepos
     _Exprs:       Stash< ExprEntry>,
     _VarAttribs:  Stash< VarAttrib>,
     _SymbolIndex: Stash< u32>,
+    _InternIndex: Stash< InternEntry>,
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -269,6 +278,7 @@ impl ExprRepos
             _Exprs:       Stash::New(),
             _VarAttribs:  Stash::New(),
             _SymbolIndex: Stash::New(),
+            _InternIndex: Stash::New(),
         }
     }
 
@@ -278,6 +288,7 @@ impl ExprRepos
             _ExprCount:        self._Exprs.Size(),
             _VarCount:         self._VarAttribs.Size(),
             _SymbolIndexCount: self._SymbolIndex.Size(),
+            _InternCount:      self._InternIndex.Size(),
         }
     }
 
@@ -285,11 +296,17 @@ impl ExprRepos
     {
         let     symbolChanged = self._VarAttribs.Size() != cp._VarCount
             || self._SymbolIndex.Size() != cp._SymbolIndexCount;
+        let     internChanged = self._InternIndex.Size() != cp._InternCount
+            || self._Exprs.Size() != cp._ExprCount;
         self._Exprs.Resize( cp._ExprCount, |_| ExprEntry::Empty);
         self._VarAttribs.Resize( cp._VarCount, |_| VarAttrib::New( String::new()));
         if symbolChanged
         {
             self.RebuildSymbolIndex();
+        }
+        if internChanged
+        {
+            self.FilterInternIndex( cp._ExprCount);
         }
     }
 
@@ -332,6 +349,19 @@ impl ExprRepos
 
     pub fn  Size( &self) -> u32
     { self._Exprs.Size() }
+
+    pub(crate) fn CloneExtensionBox(&self, id: u32) -> Option<Box<dyn BaseExpr>>
+    {
+        if id >= self._Exprs.Size()
+        {
+            return None;
+        }
+        return match &self._Exprs[id]
+        {
+            ExprEntry::Empty => None,
+            ExprEntry::Expr(expr) => Some(expr.CloneBox()),
+        };
+    }
 
     pub fn  Store( &mut self, expression: Box< dyn BaseExpr>) -> u32
     {
@@ -837,6 +867,338 @@ impl ExprRepos
         self.Store( Box::new( FuncExpr::New( name, arg)))
     }
 
+    pub fn InternIndexSize(&self) -> u32
+    {
+        return self._InternIndex.Size();
+    }
+
+    fn FilterInternIndex(&mut self, maxId: u32)
+    {
+        let len = self._InternIndex.Size();
+        let mut write = 0u32;
+        let mut read = 0u32;
+        while read < len
+        {
+            let entry = self._InternIndex[read];
+            if entry._Id < maxId
+            {
+                self._InternIndex[write] = entry;
+                write += 1;
+            }
+            read += 1;
+        }
+        self._InternIndex.Resize(write, |_| InternEntry { _Hash: 0, _Id: u32::MAX });
+    }
+
+    fn FindInternRangeStart(&self, hash: u64) -> u32
+    {
+        let mut low = 0u32;
+        let mut high = self._InternIndex.Size();
+        while low < high
+        {
+            let mid = low + (high - low) / 2;
+            if self._InternIndex[mid]._Hash < hash
+            {
+                low = mid + 1;
+            }
+            else
+            {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    fn InsertInternAt(&mut self, slot: u32, entry: InternEntry)
+    {
+        let len = self._InternIndex.Size();
+        self._InternIndex.Push(entry);
+        let mut i = len;
+        while i > slot
+        {
+            self._InternIndex[i] = self._InternIndex[i - 1];
+            i -= 1;
+        }
+        self._InternIndex[slot] = entry;
+    }
+
+    fn LookupInternWithHash(&self, hash: u64, target: &ExprView<'_>) -> (u32, u32)
+    {
+        let start = self.FindInternRangeStart(hash);
+        let len = self._InternIndex.Size();
+        let mut i = start;
+        while i < len && self._InternIndex[i]._Hash == hash
+        {
+            let candId = self._InternIndex[i]._Id;
+            if let Ok(candView) = self.Inspect(candId)
+                && ExprViewsStructurallyEqual(&candView, target)
+            {
+                return (i, candId);
+            }
+            i += 1;
+        }
+        return (i, u32::MAX);
+    }
+
+    pub(crate) fn InternOrStoreWithHash<F>(
+        &mut self,
+        hash: u64,
+        target: &ExprView<'_>,
+        build: F,
+    ) -> u32
+    where
+        F: FnOnce(&mut Self) -> u32,
+    {
+        let (insertSlot, existing) = self.LookupInternWithHash(hash, target);
+        if existing != u32::MAX
+        {
+            return existing;
+        }
+        let newId = build(self);
+        self.InsertInternAt(insertSlot, InternEntry { _Hash: hash, _Id: newId });
+        return newId;
+    }
+
+    fn ValidateChildren(&self, children: Arr<'_, u32>) -> Result<(), &'static str>
+    {
+        let mut i = 0u32;
+        while i < children.Size()
+        {
+            if !self.IsValidExprId(children[i])
+            {
+                return Err("Child expression ID out of bounds");
+            }
+            i += 1;
+        }
+        return Ok(());
+    }
+
+    pub fn InternRealCreate(&mut self, value: f64) -> u32
+    {
+        let view = ExprView::Real(value);
+        let hash = HashExprView(&view);
+        return self.InternOrStoreWithHash(hash, &view, |r| r.RealCreate(value));
+    }
+
+    pub fn InternVarRefCreate(&mut self, varIndex: u32) -> Result<u32, &'static str>
+    {
+        if !self.IsValidVarId(varIndex)
+        {
+            return Err("Variable index out of bounds");
+        }
+        let view = ExprView::Var(varIndex);
+        let hash = HashExprView(&view);
+        return Ok(self.InternOrStoreWithHash(hash, &view, |r| {
+            r.Store(Box::new(VarExpr::New(varIndex)))
+        }));
+    }
+
+    pub fn InternSumCreate(
+        &mut self,
+        adds: Arr<'_, u32>,
+        subs: Arr<'_, u32>,
+    ) -> Result<u32, &'static str>
+    {
+        self.ValidateChildren(adds)?;
+        self.ValidateChildren(subs)?;
+        let joined = Self::Join(adds, subs);
+        let coSize = adds.Size();
+        let polyView = PolyView::FromParts(joined.Arr(), coSize);
+        let view = ExprView::Sum(polyView);
+        let hash = HashExprView(&view);
+        let (insertSlot, existing) = self.LookupInternWithHash(hash, &view);
+        if existing != u32::MAX
+        {
+            return Ok( existing);
+        }
+        let newId = self.Store(Box::new(SumExpr::New(joined, coSize)));
+        self.InsertInternAt(insertSlot, InternEntry { _Hash: hash, _Id: newId });
+        return Ok(newId);
+    }
+
+    pub fn InternAddCreate(
+        &mut self,
+        first: impl Into<u32>,
+        second: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        let children = [first.into(), second.into()];
+        return self.InternSumCreate(Arr::from(&children), Arr::Empty());
+    }
+
+    pub fn InternDiffCreate(
+        &mut self,
+        first: impl Into<u32>,
+        second: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        let adds = [first.into()];
+        let subs = [second.into()];
+        return self.InternSumCreate(Arr::from(&adds), Arr::from(&subs));
+    }
+
+    pub fn InternProdCreate(
+        &mut self,
+        numers: Arr<'_, u32>,
+        denoms: Arr<'_, u32>,
+    ) -> Result<u32, &'static str>
+    {
+        self.ValidateChildren(numers)?;
+        self.ValidateChildren(denoms)?;
+        let joined = Self::Join(numers, denoms);
+        let coSize = numers.Size();
+        let polyView = PolyView::FromParts(joined.Arr(), coSize);
+        let view = ExprView::Prod(polyView);
+        let hash = HashExprView(&view);
+        let (insertSlot, existing) = self.LookupInternWithHash(hash, &view);
+        if existing != u32::MAX
+        {
+            return Ok( existing);
+        }
+        let newId = self.Store(Box::new(ProdExpr::New(joined, coSize)));
+        self.InsertInternAt(insertSlot, InternEntry { _Hash: hash, _Id: newId });
+        return Ok(newId);
+    }
+
+    pub fn InternMultCreate(
+        &mut self,
+        first: impl Into<u32>,
+        second: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        let children = [first.into(), second.into()];
+        return self.InternProdCreate(Arr::from(&children), Arr::Empty());
+    }
+
+    pub fn InternDivCreate(
+        &mut self,
+        first: impl Into<u32>,
+        second: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        let numers = [first.into()];
+        let denoms = [second.into()];
+        return self.InternProdCreate(Arr::from(&numers), Arr::from(&denoms));
+    }
+
+    pub fn InternPowCreate(
+        &mut self,
+        bases: Arr<'_, u32>,
+        exps: Arr<'_, u32>,
+    ) -> Result<u32, &'static str>
+    {
+        self.ValidateChildren(bases)?;
+        self.ValidateChildren(exps)?;
+        let joined = Self::Join(bases, exps);
+        let coSize = bases.Size();
+        let polyView = PolyView::FromParts(joined.Arr(), coSize);
+        let view = ExprView::Pow(polyView);
+        let hash = HashExprView(&view);
+        let (insertSlot, existing) = self.LookupInternWithHash(hash, &view);
+        if existing != u32::MAX
+        {
+            return Ok( existing);
+        }
+        let newId = self.Store(Box::new(PowExpr::New(joined, coSize)));
+        self.InsertInternAt(insertSlot, InternEntry { _Hash: hash, _Id: newId });
+        return Ok(newId);
+    }
+
+    pub fn InternPowerCreate(
+        &mut self,
+        base: impl Into<u32>,
+        exp: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        let bases = [base.into()];
+        let exps = [exp.into()];
+        return self.InternPowCreate(Arr::from(&bases), Arr::from(&exps));
+    }
+
+    pub fn InternFuncCreate(
+        &mut self,
+        name: String,
+        arg: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        let argId = arg.into();
+        if !self.IsValidExprId(argId)
+        {
+            return Err("Function argument expression ID out of bounds");
+        }
+        let view = ExprView::Func { name: &name, arg: argId };
+        let hash = HashExprView(&view);
+        let (insertSlot, existing) = self.LookupInternWithHash(hash, &view);
+        if existing != u32::MAX
+        {
+            return Ok( existing);
+        }
+        let newId = self.FuncCreate(name, argId);
+        self.InsertInternAt(insertSlot, InternEntry { _Hash: hash, _Id: newId });
+        return Ok(newId);
+    }
+
+    pub fn InternCondCreate(
+        &mut self,
+        cond: impl Into<u32>,
+        ifTrue: impl Into<u32>,
+        ifFalse: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        let c = cond.into();
+        let t = ifTrue.into();
+        let f = ifFalse.into();
+        if !self.IsValidExprId(c) || !self.IsValidExprId(t) || !self.IsValidExprId(f)
+        {
+            return Err("Conditional operand expression ID out of bounds");
+        }
+        let view = ExprView::Cond { condition: c, ifTrue: t, ifFalse: f };
+        let hash = HashExprView(&view);
+        return Ok(self.InternOrStoreWithHash(hash, &view, |r| r.CondCreate(c, t, f)));
+    }
+
+    pub fn InternLogicCreate(
+        &mut self,
+        op: LogicOp,
+        left: impl Into<u32>,
+        right: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        if op == LogicOp::Not
+        {
+            return Err("Binary logic operation cannot be Not");
+        }
+        let l = left.into();
+        let r = right.into();
+        if !self.IsValidExprId(l) || !self.IsValidExprId(r)
+        {
+            return Err("Logic operand expression ID out of bounds");
+        }
+        let view = ExprView::Logic { op, left: l, right: r };
+        let hash = HashExprView(&view);
+        return Ok(self.InternOrStoreWithHash(hash, &view, |repo| repo.LogicCreate(op, l, r)));
+    }
+
+    pub fn InternLogicUnaryCreate(
+        &mut self,
+        op: LogicOp,
+        operand: impl Into<u32>,
+    ) -> Result<u32, &'static str>
+    {
+        if op != LogicOp::Not
+        {
+            return Err("Unary logic operation must be Not");
+        }
+        let l = operand.into();
+        if !self.IsValidExprId(l)
+        {
+            return Err("Logic operand expression ID out of bounds");
+        }
+        let view = ExprView::Logic { op, left: l, right: u32::MAX };
+        let hash = HashExprView(&view);
+        return Ok(self.InternOrStoreWithHash(hash, &view, |repo| repo.LogicUnaryCreate(op, l)));
+    }
+
     pub fn  ParseExpr( &mut self, text: &str) -> Result< u32, String>
     {
         ExprShard::Parse( self, text)
@@ -1228,10 +1590,130 @@ impl IFluxImportSource for ExprRepos
         // Preserve partial-update semantics while keeping failed imports isolated.
         let stage = ExprRepos { _Exprs:       self._Exprs.clone(),
                                 _VarAttribs:  self._VarAttribs.clone(),
-                                _SymbolIndex: Stash::New(), };
+                                _SymbolIndex: Stash::New(),
+                                _InternIndex: Stash::New(), };
         *field = FieldImp::Obj(Box::new(ExprReposImport { _Target: self,
                                                           _Stage:  stage, }));
     }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+#[inline]
+fn FnvMixBytes(mut h: u64, bytes: &[u8]) -> u64
+{
+    let mut i = 0usize;
+    while i < bytes.len()
+    {
+        h ^= u64::from(bytes[i]);
+        h = h.wrapping_mul(0x100000001b3);
+        i += 1;
+    }
+    return h;
+}
+
+#[inline]
+fn FnvMixU32(h: u64, v: u32) -> u64
+{
+    return FnvMixBytes(h, &v.to_le_bytes());
+}
+
+fn HashPolyView(mut h: u64, tag: u8, poly: &PolyView<'_>) -> u64
+{
+    h = FnvMixBytes(h, &[tag]);
+    h = FnvMixU32(h, poly.CommonSize());
+    h = FnvMixU32(h, poly.SizeChild());
+    let mut i = 0u32;
+    while i < poly.SizeChild()
+    {
+        h = FnvMixU32(h, poly.Child(i));
+        i += 1;
+    }
+    return h;
+}
+
+fn HashExprView(view: &ExprView<'_>) -> u64
+{
+    let h = 0xcbf29ce484222325u64;
+    return match view
+    {
+        ExprView::Real(v) =>
+        {
+            let h = FnvMixBytes(h, &[0]);
+            FnvMixBytes(h, &v.to_bits().to_le_bytes())
+        }
+        ExprView::Var(varId) =>
+        {
+            let h = FnvMixBytes(h, &[1]);
+            FnvMixU32(h, *varId)
+        }
+        ExprView::Sum(poly) => HashPolyView(h, 2, poly),
+        ExprView::Prod(poly) => HashPolyView(h, 3, poly),
+        ExprView::Pow(poly) => HashPolyView(h, 4, poly),
+        ExprView::Func { name, arg } =>
+        {
+            let h = FnvMixBytes(h, &[5]);
+            let h = FnvMixU32(h, name.len() as u32);
+            let h = FnvMixBytes(h, name.as_bytes());
+            FnvMixU32(h, *arg)
+        }
+        ExprView::Logic { op, left, right } =>
+        {
+            let h = FnvMixBytes(h, &[6, *op as u8]);
+            let h = FnvMixU32(h, *left);
+            FnvMixU32(h, *right)
+        }
+        ExprView::Cond { condition, ifTrue, ifFalse } =>
+        {
+            let h = FnvMixBytes(h, &[7]);
+            let h = FnvMixU32(h, *condition);
+            let h = FnvMixU32(h, *ifTrue);
+            FnvMixU32(h, *ifFalse)
+        }
+    };
+}
+
+fn PolyViewsEqual(a: &PolyView<'_>, b: &PolyView<'_>) -> bool
+{
+    if a.CommonSize() != b.CommonSize() || a.SizeChild() != b.SizeChild()
+    {
+        return false;
+    }
+    let mut i = 0u32;
+    while i < a.SizeChild()
+    {
+        if a.Child(i) != b.Child(i)
+        {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn ExprViewsStructurallyEqual(a: &ExprView<'_>, b: &ExprView<'_>) -> bool
+{
+    return match (a, b)
+    {
+        (ExprView::Real(x), ExprView::Real(y)) => x.to_bits() == y.to_bits(),
+        (ExprView::Var(x), ExprView::Var(y)) => x == y,
+        (ExprView::Sum(x), ExprView::Sum(y))
+        | (ExprView::Prod(x), ExprView::Prod(y))
+        | (ExprView::Pow(x), ExprView::Pow(y)) => PolyViewsEqual(x, y),
+        (ExprView::Func { name: na, arg: aa }, ExprView::Func { name: nb, arg: ab }) =>
+        {
+            na == nb && aa == ab
+        }
+        (
+            ExprView::Logic { op: oa, left: la, right: ra },
+            ExprView::Logic { op: ob, left: lb, right: rb },
+        ) => oa == ob && la == lb && ra == rb,
+        (
+            ExprView::Cond { condition: ca, ifTrue: ta, ifFalse: fa },
+            ExprView::Cond { condition: cb, ifTrue: tb, ifFalse: fb },
+        ) => ca == cb && ta == tb && fa == fb,
+        _ => false,
+    };
 }
 
 //-------------------------------------------------------------------------------------------------

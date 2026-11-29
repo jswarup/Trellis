@@ -4,7 +4,7 @@
 use crate::fascia::math_inspector::ViewMathProperties;
 use crate::fascia::math_text::CosmicMathFontMetrics;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
-use crate::fenst::fresco_document::{FrescoDocLimits, FrescoDocument};
+use crate::fenst::fresco_document::{FrescoDocLimits, FrescoDocument, FrescoEvalSnapshot};
 use crate::fenst::fresco_properties::{
     EvalRequest, EvalResponse, FrescoEvalController, FrescoProperties, StaleEvalError,
 };
@@ -68,9 +68,9 @@ pub const MAX_ZOOM: f32 = 10.0;
 /// Owned snapshot passed to a Heist worker for asynchronous Math View evaluation.
 pub struct FrescoEvalJobSnapshot
 {
-    pub doc:         FrescoDocument,
-    pub controller:  FrescoEvalController,
-    pub request:     crate::fenst::fresco_properties::EvalRequest,
+    pub doc_snapshot: FrescoEvalSnapshot,
+    pub controller:   FrescoEvalController,
+    pub request:      crate::fenst::fresco_properties::EvalRequest,
 }
 
 pub struct FrescoViewerState
@@ -265,9 +265,21 @@ impl FrescoViewerState
             return Err(msg);
         }
         let coords = self.SelectedOccurrence().and_then(|occ| occ._Coords);
+        let elemIndex = match self._Document.RootAt(self._SelectedRoot).and_then(|r| r.Shape())
+        {
+            Some(shape) => match coords
+            {
+                Some(c) => shape.LinearIndex(c.Indices()).unwrap_or(u32::MAX),
+                None => 0,
+            },
+            None => 0,
+        };
+        let docSnapshot = self._Document
+                              .BuildEvalSnapshot(self._SelectedRoot, elemIndex, &FrescoDocLimits::default())
+                              .map_err(|e| e.to_string())?;
         let request = self._EvalController.CreateRequest(self._SelectedRoot, coords);
         return Ok(FrescoEvalJobSnapshot {
-            doc: self._Document.clone(),
+            doc_snapshot: docSnapshot,
             controller: self._EvalController.clone(),
             request,
         });

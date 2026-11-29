@@ -12,6 +12,7 @@ pub struct DiffLimits
 {
     pub _MaxDepth: u32,
     pub _MaxNodes: u32,
+    pub _Intern:   bool,
 }
 
 impl Default for DiffLimits
@@ -21,6 +22,7 @@ impl Default for DiffLimits
         Self {
             _MaxDepth: ExprRepos::K_MAX_TREE_DEPTH,
             _MaxNodes: 100_000,
+            _Intern:   false,
         }
     }
 }
@@ -45,6 +47,96 @@ impl<'a> DiffCtx<'a>
             _Visited: 0,
             _Memo:    Buff::FromDispenser(initialExprCount, |_| u32::MAX),
         }
+    }
+
+    #[inline]
+    fn Real(&self, repos: &mut ExprRepos, value: f64) -> u32
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternRealCreate(value);
+        }
+        return repos.RealCreate(value);
+    }
+
+    #[inline]
+    fn Sum(&self, repos: &mut ExprRepos, adds: Arr<'_, u32>, subs: Arr<'_, u32>) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternSumCreate(adds, subs).map_err(|e| e.to_string());
+        }
+        return Ok(repos.SumCreate(adds, subs));
+    }
+
+    #[inline]
+    fn Add(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternAddCreate(first, second).map_err(|e| e.to_string());
+        }
+        return Ok(repos.AddCreate(first, second));
+    }
+
+    #[inline]
+    fn Diff(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternDiffCreate(first, second).map_err(|e| e.to_string());
+        }
+        return Ok(repos.DiffCreate(first, second));
+    }
+
+    #[inline]
+    fn Prod(&self, repos: &mut ExprRepos, numers: Arr<'_, u32>, denoms: Arr<'_, u32>) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternProdCreate(numers, denoms).map_err(|e| e.to_string());
+        }
+        return Ok(repos.ProdCreate(numers, denoms));
+    }
+
+    #[inline]
+    fn Mult(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternMultCreate(first, second).map_err(|e| e.to_string());
+        }
+        return Ok(repos.MultCreate(first, second));
+    }
+
+    #[inline]
+    fn Div(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternDivCreate(first, second).map_err(|e| e.to_string());
+        }
+        return Ok(repos.DivCreate(first, second));
+    }
+
+    #[inline]
+    fn Power(&self, repos: &mut ExprRepos, base: u32, exp: u32) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternPowerCreate(base, exp).map_err(|e| e.to_string());
+        }
+        return Ok(repos.PowerCreate(base, exp));
+    }
+
+    #[inline]
+    fn Func(&self, repos: &mut ExprRepos, name: String, arg: u32) -> Result<u32, String>
+    {
+        if self._Limits._Intern
+        {
+            return repos.InternFuncCreate(name, arg).map_err(|e| e.to_string());
+        }
+        return Ok(repos.FuncCreate(name, arg));
     }
 }
 
@@ -152,9 +244,9 @@ fn DifferentiateInner(
 
     let result = match node
     {
-        ExprView::Real(_) => Ok(repos.RealCreate(0.0)),
+        ExprView::Real(_) => Ok(dctx.Real(repos, 0.0)),
         ExprView::Var(varIndex) => {
-            Ok(repos.RealCreate(if varIndex == dctx._VarId { 1.0 } else { 0.0 }))
+            Ok(dctx.Real(repos, if varIndex == dctx._VarId { 1.0 } else { 0.0 }))
         }
         ExprView::Sum(poly) =>
         {
@@ -229,11 +321,11 @@ fn DiffSum(
 
     if addsStash.Size() == 0 && subsStash.Size() == 0
     {
-        return Ok(repos.RealCreate(0.0));
+        return Ok(dctx.Real(repos, 0.0));
     }
     let adds = addsStash.IntoBuff();
     let subs = subsStash.IntoBuff();
-    return Ok(repos.SumCreate(adds.Arr(), subs.Arr()));
+    return dctx.Sum(repos, adds.Arr(), subs.Arr());
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -249,7 +341,7 @@ fn DiffProd(
 
     if size == 0
     {
-        return Ok(repos.RealCreate(0.0));
+        return Ok(dctx.Real(repos, 0.0));
     }
 
     let numChild = coSize;
@@ -269,7 +361,7 @@ fn DiffProd(
 
     if dnZero && ddZero
     {
-        return Ok(repos.RealCreate(0.0));
+        return Ok(dctx.Real(repos, 0.0));
     }
 
     let dExpr = if denChild == 1
@@ -281,12 +373,12 @@ fn DiffProd(
         let mut denStash = Stash::New();
         USeg::FromLen(denChild).Traverse(|idx| denStash.Push(poly.Child(coSize + idx)));
         let denBuff = denStash.IntoBuff();
-        repos.ProdCreate(denBuff.Arr(), Arr::Empty())
+        dctx.Prod(repos, denBuff.Arr(), Arr::Empty())?
     };
 
     if ddZero
     {
-        return Ok(repos.DivCreate(dnExpr, dExpr));
+        return dctx.Div(repos, dnExpr, dExpr);
     }
 
     let nExpr = if numChild == 1
@@ -298,24 +390,24 @@ fn DiffProd(
         let mut numStash = Stash::New();
         USeg::FromLen(numChild).Traverse(|idx| numStash.Push(poly.Child(idx)));
         let numBuff = numStash.IntoBuff();
-        repos.ProdCreate(numBuff.Arr(), Arr::Empty())
+        dctx.Prod(repos, numBuff.Arr(), Arr::Empty())?
     };
 
-    let term1 = repos.MultCreate(dnExpr, dExpr);
-    let term2 = repos.MultCreate(nExpr, ddExpr);
+    let term1 = dctx.Mult(repos, dnExpr, dExpr)?;
+    let term2 = dctx.Mult(repos, nExpr, ddExpr)?;
     let numRes = if dnZero
     {
-        let zero = repos.RealCreate(0.0);
-        repos.DiffCreate(zero, term2)
+        let zero = dctx.Real(repos, 0.0);
+        dctx.Diff(repos, zero, term2)?
     }
     else
     {
-        repos.DiffCreate(term1, term2)
+        dctx.Diff(repos, term1, term2)?
     };
 
-    let two = repos.RealCreate(2.0);
-    let denSq = repos.PowerCreate(dExpr, two);
-    return Ok(repos.DivCreate(numRes, denSq));
+    let two = dctx.Real(repos, 2.0);
+    let denSq = dctx.Power(repos, dExpr, two)?;
+    return dctx.Div(repos, numRes, denSq);
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -330,7 +422,7 @@ fn DiffPureProduct(
 {
     if count == 0
     {
-        return Ok(repos.RealCreate(0.0));
+        return Ok(dctx.Real(repos, 0.0));
     }
     if count == 1
     {
@@ -359,7 +451,7 @@ fn DiffPureProduct(
             }
 
             let factorsBuff = factorsStash.IntoBuff();
-            let term = repos.ProdCreate(factorsBuff.Arr(), Arr::Empty());
+            let term = dctx.Prod(repos, factorsBuff.Arr(), Arr::Empty())?;
             termsStash.Push(term);
         }
         i += 1;
@@ -367,14 +459,14 @@ fn DiffPureProduct(
 
     if termsStash.Size() == 0
     {
-        return Ok(repos.RealCreate(0.0));
+        return Ok(dctx.Real(repos, 0.0));
     }
     if termsStash.Size() == 1
     {
         return Ok(termsStash[0]);
     }
     let termsBuff = termsStash.IntoBuff();
-    return Ok(repos.SumCreate(termsBuff.Arr(), Arr::Empty()));
+    return dctx.Sum(repos, termsBuff.Arr(), Arr::Empty());
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -391,12 +483,12 @@ fn DiffPow(
     {
         if nVal == 0.0
         {
-            return Ok(repos.RealCreate(0.0));
+            return Ok(dctx.Real(repos, 0.0));
         }
         let dBase = DifferentiateInner(repos, base, depth + 1, dctx)?;
         if IsZeroExpr(repos, dBase)
         {
-            return Ok(repos.RealCreate(0.0));
+            return Ok(dctx.Real(repos, 0.0));
         }
         if nVal == 1.0
         {
@@ -404,15 +496,15 @@ fn DiffPow(
         }
         if nVal == 2.0
         {
-            let two = repos.RealCreate(2.0);
-            let t1 = repos.MultCreate(two, base);
-            return Ok(repos.MultCreate(t1, dBase));
+            let two = dctx.Real(repos, 2.0);
+            let t1 = dctx.Mult(repos, two, base)?;
+            return dctx.Mult(repos, t1, dBase);
         }
-        let nConst = repos.RealCreate(nVal);
-        let nMinus1 = repos.RealCreate(nVal - 1.0);
-        let uPow = repos.PowerCreate(base, nMinus1);
-        let t1 = repos.MultCreate(nConst, uPow);
-        return Ok(repos.MultCreate(t1, dBase));
+        let nConst = dctx.Real(repos, nVal);
+        let nMinus1 = dctx.Real(repos, nVal - 1.0);
+        let uPow = dctx.Power(repos, base, nMinus1)?;
+        let t1 = dctx.Mult(repos, nConst, uPow)?;
+        return dctx.Mult(repos, t1, dBase);
     }
 
     let dBase = DifferentiateInner(repos, base, depth + 1, dctx)?;
@@ -422,28 +514,28 @@ fn DiffPow(
     let expZero = IsZeroExpr(repos, dExp);
     if baseZero && expZero
     {
-        return Ok(repos.RealCreate(0.0));
+        return Ok(dctx.Real(repos, 0.0));
     }
 
     // General power: u^v * (v' * ln(u) + v * u' / u)
-    let orig = repos.PowerCreate(base, exp);
+    let orig = dctx.Power(repos, base, exp)?;
     if expZero
     {
-        let vUPrime = repos.MultCreate(exp, dBase);
-        let part2 = repos.DivCreate(vUPrime, base);
-        return Ok(repos.MultCreate(orig, part2));
+        let vUPrime = dctx.Mult(repos, exp, dBase)?;
+        let part2 = dctx.Div(repos, vUPrime, base)?;
+        return dctx.Mult(repos, orig, part2);
     }
-    let lnU = repos.FuncCreate("ln".to_string(), base);
-    let part1 = repos.MultCreate(dExp, lnU);
+    let lnU = dctx.Func(repos, "ln".to_string(), base)?;
+    let part1 = dctx.Mult(repos, dExp, lnU)?;
     if baseZero
     {
-        return Ok(repos.MultCreate(orig, part1));
+        return dctx.Mult(repos, orig, part1);
     }
 
-    let vUPrime = repos.MultCreate(exp, dBase);
-    let part2 = repos.DivCreate(vUPrime, base);
-    let innerSum = repos.AddCreate(part1, part2);
-    return Ok(repos.MultCreate(orig, innerSum));
+    let vUPrime = dctx.Mult(repos, exp, dBase)?;
+    let part2 = dctx.Div(repos, vUPrime, base)?;
+    let innerSum = dctx.Add(repos, part1, part2)?;
+    return dctx.Mult(repos, orig, innerSum);
 }
 
 //--------------------------------------------------------------------------------------------------
@@ -458,36 +550,36 @@ fn DiffFunc(
     let dArg = DifferentiateInner(repos, arg, depth + 1, dctx)?;
     if IsZeroExpr(repos, dArg)
     {
-        return Ok(repos.RealCreate(0.0));
+        return Ok(dctx.Real(repos, 0.0));
     }
 
     let fPrime = match name
     {
-        "sin" => repos.FuncCreate("cos".to_string(), arg),
+        "sin" => dctx.Func(repos, "cos".to_string(), arg)?,
         "cos" =>
         {
-            let sinArg = repos.FuncCreate("sin".to_string(), arg);
-            let zero = repos.RealCreate(0.0);
-            repos.DiffCreate(zero, sinArg)
+            let sinArg = dctx.Func(repos, "sin".to_string(), arg)?;
+            let zero = dctx.Real(repos, 0.0);
+            dctx.Diff(repos, zero, sinArg)?
         }
-        "exp" => repos.FuncCreate("exp".to_string(), arg),
+        "exp" => dctx.Func(repos, "exp".to_string(), arg)?,
         "ln" =>
         {
-            let one = repos.RealCreate(1.0);
-            repos.DivCreate(one, arg)
+            let one = dctx.Real(repos, 1.0);
+            dctx.Div(repos, one, arg)?
         }
         "sqrt" =>
         {
-            let sqrtArg = repos.FuncCreate("sqrt".to_string(), arg);
-            let two = repos.RealCreate(2.0);
-            let twoSqrt = repos.MultCreate(two, sqrtArg);
-            let one = repos.RealCreate(1.0);
-            repos.DivCreate(one, twoSqrt)
+            let sqrtArg = dctx.Func(repos, "sqrt".to_string(), arg)?;
+            let two = dctx.Real(repos, 2.0);
+            let twoSqrt = dctx.Mult(repos, two, sqrtArg)?;
+            let one = dctx.Real(repos, 1.0);
+            dctx.Div(repos, one, twoSqrt)?
         }
         other => return Err(format!("Unsupported function for differentiation: {other}")),
     };
 
-    return Ok(repos.MultCreate(fPrime, dArg));
+    return dctx.Mult(repos, fPrime, dArg);
 }
 
 //--------------------------------------------------------------------------------------------------

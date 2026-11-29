@@ -2,9 +2,10 @@
 //! Owned Fresco expression document, named roots, revisions, and validation boundaries.
 
 use crate::fresco::{
-    ExprReadError, ExprRepos, ExprView, K_MAX_TENSOR_RANK, LogicOp, TensorShape,
+    CompactExprStore, ExprReadError, ExprRepos, ExprView, K_MAX_TENSOR_RANK, LogicOp,
+    ReachableCompactError, TensorShape,
 };
-use crate::silo::{Buff, Stash, USeg};
+use crate::silo::{Arr, Buff, Stash, USeg};
 use core::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -406,6 +407,85 @@ impl FrescoDocument
         Ok(())
     }
 
+    /// Validates and builds an immutable, reachable-only evaluation snapshot for a worker job.
+    /// Falls back to cloning the validated document if the reachable subgraph contains an
+    /// unsupported extension node.
+    pub fn BuildEvalSnapshot(
+        &self,
+        rootIndex: u32,
+        elemIndex: u32,
+        limits: &FrescoDocLimits,
+    ) -> Result<FrescoEvalSnapshot, FrescoDocError>
+    {
+        let Some(root) = self.RootAt(rootIndex) else {
+            return Err(FrescoDocError::InvalidExprId(u32::MAX));
+        };
+        let mut textBytes = 0u32;
+        Self::ValidateText(root.Name(), limits, &mut textBytes)?;
+
+        let (rawExprId, shape) = match root.Kind()
+        {
+            FrescoRootKind::Scalar { _ExprId } => (*_ExprId, None),
+            FrescoRootKind::Tensor { _Shape, _Elems, .. } =>
+            {
+                let id = if elemIndex < _Elems.Size()
+                {
+                    _Elems[elemIndex]
+                }
+                else
+                {
+                    return Err(FrescoDocError::InvalidExprId(u32::MAX));
+                };
+                (id, Some(*_Shape))
+            }
+        };
+
+        match CompactExprStore::FromReachable(
+            &self._Repos,
+            Arr::from(&[rawExprId]),
+            limits._MaxDepth,
+            limits._MaxNodes,
+        )
+        {
+            Ok((compact, remapped)) =>
+            {
+                return Ok(FrescoEvalSnapshot {
+                    _DocumentId:       self._Id,
+                    _DocumentRevision: self._Revision,
+                    _RootIndex:        rootIndex,
+                    _RootName:         root.Name().to_string(),
+                    _Shape:            shape,
+                    _TargetExprId:     remapped[0],
+                    _IsFallback:       false,
+                    _Store:            FrescoSnapshotStore::Compact(compact),
+                });
+            }
+            Err(ReachableCompactError::UnsupportedNode(_)) =>
+            {
+                self.Validate(limits)?;
+                return Ok(FrescoEvalSnapshot {
+                    _DocumentId:       self._Id,
+                    _DocumentRevision: self._Revision,
+                    _RootIndex:        rootIndex,
+                    _RootName:         root.Name().to_string(),
+                    _Shape:            shape,
+                    _TargetExprId:     rawExprId,
+                    _IsFallback:       true,
+                    _Store:            FrescoSnapshotStore::Fallback(self.clone()),
+                });
+            }
+            Err(ReachableCompactError::InvalidId(id)) => Err(FrescoDocError::InvalidExprId(id)),
+            Err(ReachableCompactError::EmptyNode(id)) => Err(FrescoDocError::EmptyNode(id)),
+            Err(ReachableCompactError::CycleDetected(id)) => Err(FrescoDocError::CycleDetected(id)),
+            Err(ReachableCompactError::DepthExceeded(d)) => Err(FrescoDocError::DepthExceeded(d)),
+            Err(ReachableCompactError::NodeBudgetExceeded(n)) =>
+            {
+                Err(FrescoDocError::NodeBudgetExceeded(n))
+            }
+            Err(ReachableCompactError::InvalidArity(id)) => Err(FrescoDocError::InvalidArity(id)),
+        }
+    }
+
     /// Replaces a scalar root with newly parsed expression text and validates the resulting document.
     ///
     /// If candidate parsing or compilation fails, the original document, revision, roots, and
@@ -735,3 +815,76 @@ impl FrescoDocument
                _Roots:    roots.IntoBuff(), }
     }
 }
+
+//-------------------------------------------------------------------------------------------------
+
+/// Backing storage for an immutable worker evaluation snapshot.
+pub enum FrescoSnapshotStore
+{
+    Compact(CompactExprStore),
+    Fallback(FrescoDocument),
+}
+
+/// Validated, immutable snapshot of one requested root for asynchronous evaluation.
+pub struct FrescoEvalSnapshot
+{
+    _DocumentId:       u64,
+    _DocumentRevision: u64,
+    _RootIndex:        u32,
+    _RootName:         String,
+    _Shape:            Option<TensorShape>,
+    _TargetExprId:     u32,
+    _IsFallback:       bool,
+    _Store:            FrescoSnapshotStore,
+}
+
+impl FrescoEvalSnapshot
+{
+    pub fn DocumentId(&self) -> u64 { return self._DocumentId; }
+    pub fn DocumentRevision(&self) -> u64 { return self._DocumentRevision; }
+    pub fn RootIndex(&self) -> u32 { return self._RootIndex; }
+    pub fn RootName(&self) -> &str { return &self._RootName; }
+    pub fn Shape(&self) -> Option<&TensorShape> { return self._Shape.as_ref(); }
+    pub fn TargetExprId(&self) -> u32 { return self._TargetExprId; }
+    pub fn IsFallback(&self) -> bool { return self._IsFallback; }
+
+    pub fn CompactStore(&self) -> Option<&CompactExprStore>
+    {
+        return match &self._Store
+        {
+            FrescoSnapshotStore::Compact(c) => Some(c),
+            FrescoSnapshotStore::Fallback(_) => None,
+        };
+    }
+
+    pub fn FallbackDoc(&self) -> Option<&FrescoDocument>
+    {
+        return match &self._Store
+        {
+            FrescoSnapshotStore::Compact(_) => None,
+            FrescoSnapshotStore::Fallback(d) => Some(d),
+        };
+    }
+
+    pub fn ReachableNodeCount(&self) -> u32
+    {
+        return match &self._Store
+        {
+            FrescoSnapshotStore::Compact(c) => c.Size(),
+            FrescoSnapshotStore::Fallback(d) => d.Repos().Size(),
+        };
+    }
+
+    pub fn MemoryFootprintBytes(&self) -> u64
+    {
+        return match &self._Store
+        {
+            FrescoSnapshotStore::Compact(c) => c.MemoryFootprintBytes(),
+            FrescoSnapshotStore::Fallback(d) => {
+                u64::from(d.Repos().Size()) * core::mem::size_of::<crate::fresco::ExprEntry>() as u64
+            }
+        };
+    }
+}
+
+//-------------------------------------------------------------------------------------------------

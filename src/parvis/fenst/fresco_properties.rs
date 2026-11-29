@@ -1,12 +1,13 @@
 // fresco_properties.rs ----------------------------------------------------------------------------
 //! Read-only Fresco properties shared by workbench front ends.
 
-use crate::fenst::fresco_document::{FrescoDocument, FrescoRootKind};
+use crate::fenst::fresco_document::{FrescoDocument, FrescoEvalSnapshot, FrescoRootKind};
 use crate::fenst::math_layout::{MathCoordinates, MathOccurrence};
 use crate::fresco::{
-    EvalCounters, EvalError, EvalLimits, ExprReadError, ExprView, TensorShape, VarKind,
+    EvalCounters, EvalError, EvalLimits, EvalWorkspace, ExprReadError, ExprView, TensorShape,
+    VarKind,
 };
-use crate::silo::{Arr, Stash};
+use crate::silo::{Arr, Buff, Stash};
 
 //-------------------------------------------------------------------------------------------------
 
@@ -372,6 +373,75 @@ impl FrescoEvalController
         }
 
         let outcome = doc.Repos().EvaluateNamedOutcomeWithLimits(targetExprId, bindingsStash.Arr(), limits);
+        return EvalResponse {
+            _DocumentId:        request._DocumentId,
+            _DocumentRevision:  request._DocumentRevision,
+            _BindingGeneration: request._BindingGeneration,
+            _RequestGeneration: request._RequestGeneration,
+            _RootIndex:         request._RootIndex,
+            _Coords:            request._Coords,
+            _Result:            outcome._Value,
+            _Counters:          outcome._Counters,
+        };
+    }
+
+    /// Evaluates an immutable, reachable-only snapshot using a worker-local `EvalWorkspace`.
+    pub fn EvaluateSnapshot(
+        &self,
+        snapshot: &FrescoEvalSnapshot,
+        request: &EvalRequest,
+        limits: &EvalLimits<'_>,
+    ) -> EvalResponse
+    {
+        if let Some(doc) = snapshot.FallbackDoc()
+        {
+            return self.EvaluateRequest(doc, request, limits);
+        }
+        let Some(compact) = snapshot.CompactStore() else {
+            return EvalResponse {
+                _DocumentId:        request._DocumentId,
+                _DocumentRevision:  request._DocumentRevision,
+                _BindingGeneration: request._BindingGeneration,
+                _RequestGeneration: request._RequestGeneration,
+                _RootIndex:         request._RootIndex,
+                _Coords:            request._Coords,
+                _Result:            Err(EvalError::InvalidNode(u32::MAX)),
+                _Counters:          EvalCounters::default(),
+            };
+        };
+
+        let varCount = compact.SzVar();
+        let mut values = Buff::<f64>::FromDispenser(varCount, |_| f64::NAN);
+        let bindCount = self._Bindings.Size();
+        let mut b = 0u32;
+        while b < bindCount
+        {
+            let (ref name, val) = self._Bindings[b];
+            let varId = compact.FindVarExact(name);
+            if varId == u32::MAX
+            {
+                return EvalResponse {
+                    _DocumentId:        request._DocumentId,
+                    _DocumentRevision:  request._DocumentRevision,
+                    _BindingGeneration: request._BindingGeneration,
+                    _RequestGeneration: request._RequestGeneration,
+                    _RootIndex:         request._RootIndex,
+                    _Coords:            request._Coords,
+                    _Result:            Err(EvalError::UndefinedVariableName(name.clone())),
+                    _Counters:          EvalCounters::default(),
+                };
+            }
+            values[varId] = val;
+            b += 1;
+        }
+
+        let mut ws = EvalWorkspace::New();
+        let outcome = ws.EvaluateReadOutcomeWithLimits(
+            compact,
+            snapshot.TargetExprId(),
+            values.Arr(),
+            limits,
+        );
         return EvalResponse {
             _DocumentId:        request._DocumentId,
             _DocumentRevision:  request._DocumentRevision,

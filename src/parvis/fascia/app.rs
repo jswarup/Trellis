@@ -697,8 +697,8 @@ impl AppState
                             _CancelFlag: Some(token.CancelFlag()),
                             ..crate::fresco::EvalLimits::default()
                         };
-                        let response = snapshot.controller.EvaluateRequest(
-                            &snapshot.doc,
+                        let response = snapshot.controller.EvaluateSnapshot(
+                            &snapshot.doc_snapshot,
                             &snapshot.request,
                             &limits,
                         );

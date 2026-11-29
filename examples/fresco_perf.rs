@@ -4,14 +4,16 @@
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+use trellis::fascia::math_view::{FrescoAction, FrescoViewerState};
+use trellis::fenst::fresco_document::{FrescoDocument, FrescoRoot};
 use trellis::flux::{FieldImp, FixedStream, IFluxExportSource};
 use trellis::fresco::{
-    CanonicalPolynomial, Differentiate, EvalLimits, ExprGrammar, ExprParseCtx, ExprRepos,
-    LeastSquaresLimits, LeastSquaresOptions, LeastSquaresProblem, LeastSquaresSpec, TensorExpr,
-    TensorShape,
+    CanonicalPolynomial, Differentiate, EvalLimits, EvalWorkspace, ExprGrammar, ExprParseCtx,
+    ExprRepos, LeastSquaresLimits, LeastSquaresOptions, LeastSquaresProblem, LeastSquaresSpec,
+    TensorExpr, TensorShape,
 };
 use trellis::shard::{JsonGrammar, JsonParseCtx, Parser};
-use trellis::silo::{Arr, Buff};
+use trellis::silo::{Arr, Buff, Stash};
 
 //-------------------------------------------------------------------------------------------------
 
@@ -110,6 +112,61 @@ fn SnapshotAllocations() -> (u64, u64)
 fn SnapshotPeakLiveBytes() -> u64
 {
     PEAK_LIVE_BYTES.load(Ordering::Relaxed)
+}
+
+struct PerfSummary<T>
+{
+    _Last:     T,
+    _MedianUs: f64,
+    _MinUs:    f64,
+    _MaxUs:    f64,
+    _Allocs:   u64,
+    _Bytes:    u64,
+    _PeakLive: u64,
+    _Runs:     u32,
+}
+
+fn MeasureRepeated<T, F>(runs: u32, mut f: F) -> PerfSummary<T>
+where
+    F: FnMut() -> T,
+{
+    let count = runs.max(1);
+    let mut times = Vec::with_capacity(count as usize);
+    let mut last = None;
+    let mut allocs = 0u64;
+    let mut bytes = 0u64;
+    let mut peakLive = 0u64;
+    let mut i = 0u32;
+    while i < count
+    {
+        ResetCounters();
+        let t0 = Instant::now();
+        let val = std::hint::black_box(f());
+        let elapsedUs = t0.elapsed().as_secs_f64() * 1e6;
+        let (a, b) = SnapshotAllocations();
+        let p = SnapshotPeakLiveBytes();
+        times.push(elapsedUs);
+        last = Some(val);
+        if i == count - 1
+        {
+            allocs = a;
+            bytes = b;
+            peakLive = p;
+        }
+        i += 1;
+    }
+    times.sort_by(|a, b| a.total_cmp(b));
+    let mid = times.len() / 2;
+    PerfSummary {
+        _Last:     last.expect("at least one run"),
+        _MedianUs: times[mid],
+        _MinUs:    times[0],
+        _MaxUs:    times[times.len() - 1],
+        _Allocs:   allocs,
+        _Bytes:    bytes,
+        _PeakLive: peakLive,
+        _Runs:     count,
+    }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -234,6 +291,23 @@ fn main()
             elapsed.as_secs_f64() * 1e6,
             allocs,
             bytes
+        );
+
+        let mut ws = EvalWorkspace::New();
+        let memoSummary = MeasureRepeated(11, || {
+            ws.EvaluateWithLimits(&repo, x4, Arr::from(&bindings), &limits)
+                .expect("memoized shared DAG eval")
+        });
+        assert_eq!(memoSummary._Last._Value, 5000.0);
+        println!(
+            "  Memoized ({} runs): median {:>6.2} us | Allocs: {:>3} | Bytes: {:>4} | Req: {}, Hits: {}, Comp: {}",
+            memoSummary._Runs,
+            memoSummary._MedianUs,
+            memoSummary._Allocs,
+            memoSummary._Bytes,
+            memoSummary._Last._Memo._Requests,
+            memoSummary._Last._Memo._MemoHits,
+            memoSummary._Last._Memo._Computations
         );
         println!();
     }
@@ -571,6 +645,183 @@ fn main()
             solveAllocs,
             solveBytes,
             SnapshotPeakLiveBytes()
+        );
+        println!();
+    }
+
+    // 8. Sparse Root in Large Repository (5,000 unrelated nodes + 5-node root)
+    {
+        let mut repo = ExprRepos::New();
+        let x = repo.VarCreate("x".to_string(), true);
+        let one = repo.RealCreate(1.0);
+        let mut filler = one;
+        let mut i = 0u32;
+        while i < 5000
+        {
+            let c = repo.RealCreate(f64::from(i));
+            filler = repo.AddCreate(filler, c);
+            i += 1;
+        }
+        let _unused = filler;
+        let xp1 = repo.AddCreate(x, one);
+        let xm1 = repo.DiffCreate(x, one);
+        let smallRoot = repo.MultCreate(xp1, xm1);
+
+        let bindings = [5.0f64];
+        let limits = EvalLimits::default();
+        let summary = MeasureRepeated(11, || {
+            repo.EvaluateWithLimits(smallRoot, Arr::from(&bindings), &limits)
+                .expect("sparse root eval")
+        });
+        assert_eq!(summary._Last._Value, 24.0);
+
+        println!("-- 8. Sparse Root in Large Repository (5,000 unrelated nodes) --");
+        println!(
+            "  Repo Nodes: {}, Value: {}, Visited Nodes: {}",
+            repo.Size(),
+            summary._Last._Value,
+            summary._Last._Counters._NodesVisited
+        );
+        println!(
+            "  Evaluation ({} runs): median {:>7.2} us (min {:>6.2}, max {:>6.2}) | Allocs: {:>3} | Bytes: {:>6} | PeakLive: {:>6}",
+            summary._Runs,
+            summary._MedianUs,
+            summary._MinUs,
+            summary._MaxUs,
+            summary._Allocs,
+            summary._Bytes,
+            summary._PeakLive
+        );
+        println!();
+    }
+
+    // 9. Repeated Independently Constructed Subexpressions
+    {
+        let mut repo = ExprRepos::New();
+        let x = repo.VarCreate("x".to_string(), true);
+        let one = repo.RealCreate(1.0);
+        let mut total = repo.RealCreate(0.0);
+
+        ResetCounters();
+        let tPrep = Instant::now();
+        let mut i = 0u32;
+        while i < 12
+        {
+            let xSq = repo.MultCreate(x, x);
+            let t = repo.AddCreate(xSq, one);
+            total = repo.AddCreate(total, t);
+            i += 1;
+        }
+        let prepElapsed = tPrep.elapsed();
+        let (prepAllocs, prepBytes) = SnapshotAllocations();
+
+        let bindings = [3.0f64];
+        let limits = EvalLimits::default();
+        let summary = MeasureRepeated(11, || {
+            repo.EvaluateWithLimits(total, Arr::from(&bindings), &limits)
+                .expect("repeated independent eval")
+        });
+        assert_eq!(summary._Last._Value, 120.0);
+
+        println!("-- 9. Repeated Independently Constructed Subexpressions (12x (x*x + 1)) --");
+        println!(
+            "  Repo Nodes: {}, Value: {}, Visited Nodes: {}",
+            repo.Size(),
+            summary._Last._Value,
+            summary._Last._Counters._NodesVisited
+        );
+        println!(
+            "  Construction:  {:>8.2} us | Allocs: {:>4} | Bytes: {:>6}",
+            prepElapsed.as_secs_f64() * 1e6,
+            prepAllocs,
+            prepBytes
+        );
+        println!(
+            "  Evaluation ({} runs): median {:>7.2} us (min {:>6.2}, max {:>6.2}) | Allocs: {:>3} | Bytes: {:>6} | PeakLive: {:>6}",
+            summary._Runs,
+            summary._MedianUs,
+            summary._MinUs,
+            summary._MaxUs,
+            summary._Allocs,
+            summary._Bytes,
+            summary._PeakLive
+        );
+        println!();
+    }
+
+    // 10. Math View Document: One Small Selected Root + Many Unrelated Roots
+    {
+        let mut repo = ExprRepos::New();
+        let x = repo.VarCreate("x".to_string(), true);
+        let one = repo.RealCreate(1.0);
+        let xSq = repo.MultCreate(x, x);
+        let smallRootId = repo.AddCreate(xSq, one);
+
+        let mut roots = Stash::New();
+        roots.Push(FrescoRoot::Scalar("small_selected", smallRootId));
+
+        let mut r = 1u32;
+        while r < 100
+        {
+            let mut cur = x;
+            let mut j = 0u32;
+            while j < 49
+            {
+                let c = repo.RealCreate(f64::from(r + j));
+                cur = repo.AddCreate(cur, c);
+                j += 1;
+            }
+            roots.Push(FrescoRoot::Scalar(format!("unrelated_{}", r), cur));
+            r += 1;
+        }
+
+        let doc = FrescoDocument::New(repo, roots.IntoBuff()).expect("math view doc");
+        let mut viewer = FrescoViewerState::New(doc);
+        viewer.Update(FrescoAction::SetVarBinding("x".to_string(), 3.0));
+
+        let prepSummary = MeasureRepeated(11, || {
+            viewer.PrepareEvalSnapshot().expect("prepare eval snapshot")
+        });
+        let snapshot = prepSummary._Last;
+
+        let limits = EvalLimits::default();
+        let execSummary = MeasureRepeated(11, || {
+            snapshot
+                .controller
+                .EvaluateSnapshot(&snapshot.doc_snapshot, &snapshot.request, &limits)
+        });
+
+        let evalOutcome = execSummary._Last;
+        assert_eq!(evalOutcome._Result, Ok(10.0));
+
+        println!("-- 10. Math View Document (1 Small Selected Root + 99 Unrelated Roots) --");
+        println!(
+            "  Total Repo Nodes: {}, Snapshot Nodes: {}, Snapshot Bytes: {}, Selected Reachable Nodes: {}, Edges: {}",
+            viewer.Document().Repos().Size(),
+            snapshot.doc_snapshot.ReachableNodeCount(),
+            snapshot.doc_snapshot.MemoryFootprintBytes(),
+            evalOutcome._Counters._NodesVisited,
+            evalOutcome._Counters._EdgesTraversed
+        );
+        println!(
+            "  UI Snapshot Prep ({} runs): median {:>7.2} us (min {:>6.2}, max {:>6.2}) | Allocs: {:>4} | Bytes Copied: {:>6} | PeakLive: {:>6}",
+            prepSummary._Runs,
+            prepSummary._MedianUs,
+            prepSummary._MinUs,
+            prepSummary._MaxUs,
+            prepSummary._Allocs,
+            prepSummary._Bytes,
+            prepSummary._PeakLive
+        );
+        println!(
+            "  Worker Eval      ({} runs): median {:>7.2} us (min {:>6.2}, max {:>6.2}) | Allocs: {:>4} | Bytes:        {:>6} | PeakLive: {:>6}",
+            execSummary._Runs,
+            execSummary._MedianUs,
+            execSummary._MinUs,
+            execSummary._MaxUs,
+            execSummary._Allocs,
+            execSummary._Bytes,
+            execSummary._PeakLive
         );
         println!();
     }
