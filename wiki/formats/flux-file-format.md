@@ -1,7 +1,13 @@
 # Flux file storage: `.flx` and `.tflx`
 
+## Follow a saved circle
+
+Suppose your sketch has one circle. Tomorrow you want to reopen it and still be able to change its radius. A stored document therefore needs to preserve what kind of shape it is and the numbers that describe it. A schema is the agreement that lets the reader interpret those stored fields. A preamble is the opening information that tells the reader how to interpret what follows.
+
+Try saving a simple sketch as **Text .tflx** and opening it in a plain-text editor to inspect its structure. Save the same sketch as **Binary .flx** from the workbench and reopen it there. The files use different encodings but should restore the same editable geometry. The limits and version rules below matter when a file comes from a different writer or a newer application.
+
 Design date: 2026-11-14. Source baseline: `41bf95b`.
-Status: version 1.0 design with an initial bounded implementation in [flux/file.rs](../../src/flux/file.rs) and sketch integration. The initial codec stages owned values, supports files up to 16 MiB, rejects more than 100,000 values per region or nesting beyond 64, and writes through a sibling temporary file. General streaming descriptor import, configurable limits, inspect/verify/conversion facades, and optional newer-version header extensions remain planned.
+Status: version 1.0 design with an initial bounded implementation in [flux/file.rs](../../src/pedestel/flux/file.rs) and sketch integration. The initial codec stages owned values, supports files up to 16 MiB, rejects more than 100,000 values per region or nesting beyond 64, and writes through a sibling temporary file. General streaming descriptor import, configurable limits, inspect/verify/conversion facades, and optional newer-version header extensions remain planned.
 
 Remaining execution work is tracked in the [consolidated roadmap](../plans/remaining-implementation-roadmap.md#complete-flux-file-boundaries); this document remains the version 1 wire-format specification and detailed acceptance reference.
 
@@ -148,7 +154,15 @@ End;
 
 The example explicitly omits checksums for hand editing. Normal application writers emit `Integrity crc32c(0xMMMMMMMM, 0xPPPPPPPP);`, where the first argument checks metadata and the second checks payload as defined below. The [paired reference files](examples/minimal.tflx) include actual checksums and a matching [binary file](examples/minimal.flx).
 
-Informal EBNF, after the first version line:
+### Read the example as a document
+
+Start at `Data` and find `"Count": u64(42)`. The stored value is the integer 42. The name `Count` belongs to this example’s schema. Flux supplies `u64`, which means a whole number from zero up to the largest value that fits in 64 bits. On the next line, `f64(1.0)` records a floating-point number, the type that can also represent fractional coordinates. These labels tell a reader which kind of value to reconstruct even when the number could be written both ways.
+
+Now look up at `Metadata`. The schema name tells an application what kind of document it is opening. The document ID lets it recognize the same document after another save. Finally, look down at `Integrity`. A checksum is a number computed from the stored values that the reader can compute again and compare. In a text file with checksums, changing indentation leaves that comparison intact. Changing 42 to 43 while keeping the old checksum causes a mismatch. The hand-editable example above explicitly requests no checksum comparison.
+
+### How to read the grammar
+
+The grammar below describes which sequences of symbols a reader accepts. A quoted word is written literally in the file. A vertical bar offers a choice, square brackets mark an optional part, and braces around a grammar term mean it can repeat. For example, the `array` rule allows both an empty list and a comma-separated list of values. The square brackets **inside quotes** are the actual characters you type around the list.
 
 ```text
 file       = "Features", uint, ";",
@@ -273,6 +287,6 @@ Use private operational fields and project `Arr`/`Buff`/`Stash`, sorted key inde
 
 ### Verification
 
-Register tests with `jeeves_test!` in `src/flux/_tests.rs`. Required cases include the reference pair, every primitive/root kind, empty/nested collections, escaped Unicode/NUL, maximum u64, negative zero, subnormals, infinities, distinct NaN bit patterns, malformed/overlong varints, duplicate/empty keys, truncated values/headers, bad lengths/CRCs, trailing bytes, unsupported versions/features, allocation/depth/count limits, unknown-field skipping, failed validation, fixed-array sizes, and write/finalization failures. Test both text integrity modes and whitespace-only edits with unchanged checksums. Test truncation at every byte boundary of the small golden binary and deterministic mutation cases without unbounded fuzz allocations.
+Register tests with `jeeves_test!` in `src/pedestel/flux/_tests.rs`. Required cases include the reference pair, every primitive/root kind, empty/nested collections, escaped Unicode/NUL, maximum u64, negative zero, subnormals, infinities, distinct NaN bit patterns, malformed/overlong varints, duplicate/empty keys, truncated values/headers, bad lengths/CRCs, trailing bytes, unsupported versions/features, allocation/depth/count limits, unknown-field skipping, failed validation, fixed-array sizes, and write/finalization failures. Test both text integrity modes and whitespace-only edits with unchanged checksums. Test truncation at every byte boundary of the small golden binary and deterministic mutation cases without unbounded fuzz allocations.
 
 Run narrow Flux tests and a clean offline build for each implementation slice; include Shard regressions if shared descriptor contracts change. The paired example files are design vectors verified independently of the future codecs, not evidence that native storage has already been implemented.

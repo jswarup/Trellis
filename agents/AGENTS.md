@@ -12,6 +12,10 @@ Build a human–AI coworking model that produces Rust code people can read, reas
 
 `CpuOutputPartition` is the reference pattern. It owns one disjoint mutable range, can split that range without overlap, preserves the global index base, and joins scoped workers before returning. New execution abstractions should make equivalent ownership, range, and completion facts visible in their APIs.
 
+## Writing documentation
+
+Write the README and wiki for someone meeting Trellis for the first time, including readers new to Rust and the subject of the page. Use a conversational voice. Open with a problem the reader can picture, walk through a small example, and explain the reasoning behind each step. Introduce technical terms in plain language when they first matter. For commands, say where to run them and what a successful result looks like. Keep precise implementation details available after the introduction and identify proposals as future work.
+
 ## Architecture and Performance
 
 - Keep hot paths allocation-conscious. Prefer stack storage, borrowing (`Arr`, `MutArr`, `USeg`), moves, and compact contiguous representations.

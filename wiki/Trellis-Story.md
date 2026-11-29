@@ -1,5 +1,11 @@
 # The Trellis Story: A Comprehensive Bottom-Up Exposition of Systems Architecture, Data Structures, and Implementation Mechanics
 
+## Start with a single piece of data
+
+Imagine opening a file containing three corners of a triangle. The program has to recognize the coordinates, keep them somewhere, and lend them to the code that draws the picture. You can ask the same three questions throughout this guide. What do these values mean? Who keeps them alive? Which operation gets to change them?
+
+If Rust is new to you, start with the storage discussion. Read a diagram, follow one value through it, and then look for that value in the accompanying code. You can return to the details of memory layout once you understand who owns the value. For a shorter, hands-on introduction, visit the [wiki home](README.md).
+
 > **Document Type:** Foundational Technical Monograph & Engineering Implementation Guide
 > **Author:** The Trellis Core Systems Engineering Team
 > **Target Audience:** Systems Architects, Engine Developers, Computational Physicists, Hardware Emulation Engineers
@@ -144,7 +150,7 @@ These principles describe the preferred path through the system, not a claim tha
 The standard library `Vec<T>` stores three fields: a pointer (`*mut T`), a capacity (`usize`), and a length (`usize`), consuming 24 bytes on 64-bit systems. `Buff<T>` represents an immutable or fixed-capacity owned heap allocation:
 
 ```rust
-// In src/silo/buff.rs
+// In src/pedestel/silo/buff.rs
 pub struct Buff<T> {
     _Ptr: *mut T,
     _Cap: u32,
@@ -199,7 +205,7 @@ let buff = Buff::FromDispenser(100, |i| {
 If the function panics without catching, standard stack unwinding drops the `Buff`. However, elements $50 \dots 99$ are uninitialized garbage. Calling `drop_in_place` on garbage memory results in undefined behavior (invalid pointers, double-frees).
 
 > **[The Trick] `BuffGuard<T>` Unwind Interception**:
-> In [src/silo/buff.rs](../src/silo/buff.rs), Trellis wraps the raw pointer in an ephemeral `BuffGuard`:
+> In [src/pedestel/silo/buff.rs](../src/pedestel/silo/buff.rs), Trellis wraps the raw pointer in an ephemeral `BuffGuard`:
 > ```rust
 > struct BuffGuard<T> {
 >     ptr: *mut T,
@@ -228,7 +234,7 @@ If the function panics without catching, standard stack unwinding drops the `Buf
 When parsing files or building simulation graphs, final counts are unknown. `Stash<T>` provides dynamic growth:
 
 ```rust
-// In src/silo/stash.rs
+// In src/pedestel/silo/stash.rs
 pub struct Stash<T> {
     _Buff: Buff<T>,
     _Sz:   AtomicU32,
@@ -268,7 +274,7 @@ This distinction matters because reserving a slot and constructing its value are
 Trellis avoids raw slice types (`&[T]` / `&mut [T]`) in storage interfaces, preferring `Arr<'a, T>` and `MutArr<'a, T>`:
 
 ```rust
-// In src/silo/arr.rs
+// In src/pedestel/silo/arr.rs
 pub struct Arr<'a, T> {
     _Ptr: *const T,
     _Len: u32,
@@ -307,7 +313,7 @@ The alias operation is an unsafe escape hatch, not a general replacement for Rus
 A key innovation in Trellis is `USeg`, which represents an interval of unsigned 32-bit integers:
 
 ```rust
-// In src/silo/useg.rs
+// In src/pedestel/silo/useg.rs
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct USeg {
     pub _First: u32,
@@ -380,7 +386,7 @@ Storing both endpoints does **not** mean every operation can represent the cardi
 When loading binary geometry files or parsing network flits, data enters as raw bytes (`Buff<u8>`). Converting bytes into typed structs (`f32`, `u32`, `Vertex`) without copying requires careful alignment checks:
 
 ```rust
-// In src/silo/cast.rs
+// In src/pedestel/silo/cast.rs
 pub unsafe fn CastArrFrom<T>(bytes: Arr<u8>) -> Arr<T> {
     let size = std::mem::size_of::<T>();
     let align = std::mem::align_of::<T>();
@@ -415,7 +421,7 @@ Trellis uses spin-based locks for selected small, in-memory critical sections su
 `stalks::Spinlock` keeps execution entirely within userspace:
 
 ```rust
-// In src/stalks/work.rs
+// In src/pedestel/stalks/work.rs
 pub struct Spinlock {
     _Locked: AtomicBool,
 }
@@ -465,7 +471,7 @@ The `Acquire`/`Release` pair also carries a memory-ordering contract. An acquire
 Trellis integrates `corosensei` to supply stackful coroutines:
 
 ```rust
-// In src/stalks/coro.rs
+// In src/pedestel/stalks/coro.rs
 pub struct Coro<I, O, R> {
     _Coro: corosensei::Coroutine<I, O, R>,
 }
@@ -506,7 +512,7 @@ Traditional task schedulers dynamically allocate tasks (`Box<dyn Task>`) onto th
 `heist::Atelier` pre-allocates an arena of 65,536 slots:
 
 ```rust
-// In src/heist/atelier.rs
+// In src/salvus/heist/atelier.rs
 pub const K_JOB_CAPACITY: usize = 65536;
 
 pub struct AtelierState {
@@ -542,7 +548,7 @@ The arena bounds the number of simultaneously available job identifiers and avoi
 Each worker thread owns a `Maestro` context containing three queues:
 
 ```rust
-// In src/heist/maestro.rs
+// In src/salvus/heist/maestro.rs
 pub struct Maestro {
     pub _Index:         u32,
     pub _RunQueue:      SpinMutex<Stash<u16>>,
@@ -588,7 +594,7 @@ Eligibility is distinct from execution: once all prerequisites are complete, the
 `shard` constructs recursive-descent parsers using combinator trees:
 
 ```rust
-// In src/shard/parser.rs
+// In src/pedestel/shard/parser.rs
 pub struct Parser<'a> {
     _Stream:  &'a mut dyn IStream,
     _Markers: Stash<u32>,
@@ -598,7 +604,7 @@ pub struct Parser<'a> {
 - **`Marker` Backtracking**: Calling `let m = parser.Mark()` records the current stream offset in a flat `Stash<u32>`. If an alternative branch fails, `parser.Reset(m)` restores the read position without copying the input stream or building a token list. The marker stash itself may need to grow as nesting depth increases.
 - **`Charset` Bitfield**: A 256-bit character set represented as four 64-bit words:
   ```rust
-  // In src/shard/charset.rs
+  // In src/pedestel/shard/charset.rs
   pub struct Charset {
       pub _Bits: [u64; 4],
   }
@@ -735,7 +741,7 @@ The writer and viewer optimize different phases. The writer records changes in s
 Transactions across the network fabric are represented as 64-bit flits:
 
 ```rust
-// In src/karst/link.rs
+// In src/nexome/karst/link.rs
 pub struct KarstFlit {
     pub _Addr:    u32,
     pub _Data:    u32,
@@ -801,7 +807,7 @@ The abstraction lets callers describe work in terms of inputs, outputs, and disp
 Instead of writing shaders in HLSL or GLSL, Trellis uses **Rust-GPU**:
 
 ```rust
-// In src/drove/src/compute.rs
+// In src/salvus/drove/src/compute.rs
 #![cfg_attr(target_arch = "spirv", no_std)]
 use spirv_std::{glam::UVec3, spirv};
 
@@ -848,7 +854,7 @@ Offscreen rendering separates the viewport's render targets from the native wind
 The asset groups the vertex data and index-like topology needed by the renderer, along with the original bounds and a flag distinguishing point clouds from meshes. The example below shows the core fields; optional label, sample, and level-of-detail data are omitted to keep the layout readable.
 
 ```rust
-// In src/fleck/geometry.rs
+// In src/nexome/fleck/geometry.rs
 #[repr(C)]
 pub struct GeometryVertex {
     _Position: [f32; 3],
@@ -965,7 +971,7 @@ Large EDA netlists and hierarchical architectural diagrams easily encompass hund
 `fenst::cask_scene::ViewBox` solves this by introducing a viewport-driven level-of-detail (LOD) and frustum culling engine:
 
 ```rust
-// In src/fenst/cask_scene.rs
+// In src/parvis/fenst/cask_scene.rs
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewBox {
     _ViewSize: [f32; 2],             // [width, height] in screen pixels
@@ -1129,7 +1135,7 @@ extension-module = ["python", "pyo3/extension-module"]
 In-process Python needs to run `import trellis` without requiring a compiled `.pyd` file on disk:
 
 ```rust
-// In src/python/mod.rs
+// In src/parvis/python/mod.rs
 pub fn register_inittab() -> PyResult<()> {
     pyo3::append_to_inittab!(trellis);
     Ok(())
@@ -1147,7 +1153,7 @@ On Windows, embedded Python applications crash with `STATUS_DLL_NOT_FOUND (0xc00
 Trellis handles this automatically before acquiring the GIL:
 
 ```rust
-// In src/python/mod.rs
+// In src/parvis/python/mod.rs
 fn ensure_python_home() {
     if std::env::var("PYTHONHOME").is_ok() {
         return;
@@ -1172,7 +1178,7 @@ fn ensure_python_home() {
 
 ### 12.4 Zero-Copy Geometry and Session Binding Facade
 
-The Python API exposes Trellis's core 3D geometry engine and runtime state through a lightweight, typed facade implemented in `src/python/geometry.rs` and `src/python/session.rs`:
+The Python API exposes Trellis's core 3D geometry engine and runtime state through a lightweight, typed facade implemented in `src/parvis/python/geometry.rs` and `src/parvis/python/session.rs`:
 
 ```python
 import trellis
@@ -1208,7 +1214,7 @@ Key implementation invariants:
 
 ### 12.5 Interactive Console Engine and Asynchronous Thread Interruption
 
-The embedded Python console in Fascia is powered by `PythonConsoleEngine` (`src/python/console.rs`), which wraps Python's standard `code.InteractiveConsole` in a persistent in-process environment:
+The embedded Python console in Fascia is powered by `PythonConsoleEngine` (`src/parvis/python/console.rs`), which wraps Python's standard `code.InteractiveConsole` in a persistent in-process environment:
 
 ```
 +-------------------------------------------------------------------------+
@@ -1229,7 +1235,7 @@ The embedded Python console in Fascia is powered by `PythonConsoleEngine` (`src/
 1. **Stream Interception**: Before invoking `push(line)`, standard streams `sys.stdout` and `sys.stderr` are redirected to an in-memory `io.StringIO` buffer. All `print()` outputs, warnings, and compilation stack traces are captured as native UTF-8 strings and routed to the UI message loop.
 2. **Asynchronous Thread Interruption (`PyThreadState_SetAsyncExc`)**: If a Python command enters an infinite loop, UI cancellation cannot simply terminate the thread without risking heap corruption. Instead, `PythonConsoleEngine::interrupt()` queries the active OS thread ID via `threading.get_ident()` and invokes CPython's asynchronous exception API:
    ```rust
-   // In src/python/console.rs
+   // In src/parvis/python/console.rs
    pub fn interrupt(&self) {
        self.cancelled.store(true, Ordering::SeqCst);
        let thread_id = self.active_thread_id.load(Ordering::SeqCst);

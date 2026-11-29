@@ -1,6 +1,12 @@
 # Fascia: Desktop Shell, Interactive Workbench & Visualization
 
-**Path:** `src/parvis/fascia/`\
+## Follow a click through the workbench
+
+When you open a sketch, the window needs to remember which tab is active, turn pointer movement into editing actions, and draw the result. Fascia connects those parts. If you use the wheel to zoom, the view changes. If you edit a circle’s radius, the document changes and the view needs to show the new shape.
+
+You can see the distinction yourself. Launch `cargo run -- --ui`, choose **New Sketch**, choose **Circle**, and draw one. Zoom the canvas and inspect the circle’s radius in the properties panel. Read the sketch canvas section with that interaction in mind, then follow the document model into [Fenst](fenst.md).
+
+**Path:** [`src/parvis/fascia/`](../../src/parvis/fascia/)\
 **Crate Member:** `trellis::fascia`  
 **Status:** Desktop GUI & Visualization Subsystem
 

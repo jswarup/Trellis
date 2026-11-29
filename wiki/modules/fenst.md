@@ -1,6 +1,12 @@
 # Fenst: Presentation Abstractions, Parametric 2D Sketching & Constraint Solving
 
-**Path:** `src/fenst/`  
+## What does a circle remember?
+
+Draw a circle in the workbench and imagine zooming in. Its outline grows on screen, but its radius in the sketch should stay the same. The document therefore needs a model of the circle, with a center and a radius that survive redrawing the window. Fenst holds sketch models like this and the operations used to edit them.
+
+A constraint expresses a relationship the sketch should preserve. For example, a horizontal line’s endpoints should share a vertical coordinate. This gives the constraint solver a condition to check as the geometry changes. Follow the sketch sections for document behavior and [Fascia](fascia.md) for the controls a person uses.
+
+**Path:** [`src/parvis/fenst/`](../../src/parvis/fenst/)\
 **Crate Member:** `trellis::fenst`  
 **Status:** Presentation, Parametric CAD & Explorer Subsystem
 

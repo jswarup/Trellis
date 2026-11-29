@@ -1,6 +1,12 @@
 # Stalks: Synchronization, Work Primitives, Coroutines & CPU Affinity
 
-**Path:** `src/stalks/`  
+## What happens when two workers need the same queue?
+
+Picture two threads, each ready to take the next job. A thread is a sequence of instructions the operating system can schedule independently. If both threads read and update the front of a shared queue at once, they could take the same job. A lock gives one thread exclusive access while it updates the queue. Once it releases the lock, the other can see the updated state.
+
+This is the scale at which Stalks works. In the sections on synchronization, look for the shared value and the exact part of the operation that needs exclusive access. To see how Trellis decides which job to run, continue to [Heist](heist.md).
+
+**Path:** [`src/pedestel/stalks/`](../../src/pedestel/stalks/)\
 **Crate Member:** `trellis::stalks`  
 **Status:** Core Foundation Module
 

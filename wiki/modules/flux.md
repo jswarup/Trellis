@@ -1,6 +1,12 @@
 # Flux: Serialization, Compression & Stream Transport
 
-**Path:** `src/flux/`  
+## What happens when you press Save?
+
+Think of a sketch containing a circle. While you edit it, the program can read the circle’s center and radius from memory. To open it tomorrow, another run of the program needs those values in a form it can recognize. Serialization means encoding values for storage or transmission. Decoding recovers values that the receiving program can use.
+
+Flux provides the representation. The sketch code gives the values their meaning, including which field describes the radius. Follow one value from the document into a file and back in the [Flux file guide](../formats/flux-file-format.md).
+
+**Path:** [`src/pedestel/flux/`](../../src/pedestel/flux/)\
 **Crate Member:** `trellis::flux`  
 **Status:** Binary Serialization & Compression Subsystem
 

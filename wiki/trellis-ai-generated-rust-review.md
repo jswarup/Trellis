@@ -1,5 +1,11 @@
 # Trellis framework review for AI-generated Rust
 
+## Practice on four output positions
+
+Imagine reviewing code that asks two workers to fill four output positions. You need to know which worker may write each position and when someone else can read all four. If one worker owns positions 0 and 1 and the other owns 2 and 3, their writes are disjoint. Waiting for both workers gives the caller a clear completion point.
+
+Keep those two questions in mind as you read the proposed review techniques below. You can see the existing partition and its handoff in the [Flock walkthrough](modules/flock.md).
+
 Trellis already has the beginnings of a restricted Rust vocabulary for reviewing AI-generated code. Silo gives storage and traversal recognizable names, and Flock makes disjoint writes explicit. The main gap is that a reviewer still has to follow several layers to see what an operation reads, writes, allocates, and hands off. Start with one checked contract in Swarm and use it to generate a memory map and a flow diagram.
 
 ## Where Trellis already supports spatial reasoning

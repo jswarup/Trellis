@@ -1,5 +1,18 @@
 # GPU geometry viewer
 
+## Try a triangle you can recognize
+
+You can make a model small enough to check by eye. With a plain-text editor, save the following four lines as `triangle.obj` in a directory you can reach from the workbench Explorer. Make sure the filename ends in `.obj` when you save it.
+
+```text
+v 0 0 0
+v 1 0 0
+v 0 1 0
+f 1 2 3
+```
+
+Each `v` declares one vertex, or corner, with three coordinates. The `f` line makes one face by connecting the first, second, and third vertices. Start `cargo run -- --ui` from the repository root, open the file in Explorer, put the pointer over the viewport, and press **F** to fit it. You should see a single triangular surface when looking at its face. Drag to orbit it. Seen edge-on, a flat triangle can look like a line. Press **1** for the front view and **F** to frame it again.
+
 ## Shared 3D viewer
 
 Selecting an `.obj` or `.pts` file, or choosing **Cask (3D)** from any Explorer

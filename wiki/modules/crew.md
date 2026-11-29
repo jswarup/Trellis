@@ -1,6 +1,12 @@
 # Crew: Guest-Host Co-Simulation Protocol & MMIO Hub
 
-**Path:** `src/crew/`  
+## How can a guest send a message?
+
+A guest is the program or machine running inside a simulation. The host is the environment running that simulation. A guest can communicate with a simulated device by reading and writing designated addresses. This arrangement is called memory-mapped input/output (MMIO). An address can represent a device register, a named value with a defined meaning.
+
+Read the register map from the guest’s point of view. Which values describe a message? Which action submits it? Then follow the host side into `CrewHub`, which routes messages between nodes. [Zephyr](zephyr.md) covers the separate question of how the guest starts and runs.
+
+**Path:** [`src/nexome/crew/`](../../src/nexome/crew/)\
 **Crate Member:** `trellis::crew`  
 **Status:** Co-Simulation & Hardware Emulation Interface
 

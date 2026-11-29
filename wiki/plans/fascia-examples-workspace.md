@@ -1,5 +1,11 @@
 # Fascia Examples & Workbench UI Implementation Proposal
 
+## Walk through the proposed experience
+
+Imagine you want to try a circuit example and you have no circuit file of your own. In the proposed layout you would find it in the Examples tree, select it, and inspect its schematic in the large central area. A calculation with a numeric result needs a different destination. Its result should be easy to find in Output or Properties.
+
+Use that scenario to read the proposal. The sidebar is for finding an item. The content pane is where you work with the selected item. When a section names a Rust component, look for the part of that interaction it is responsible for. The [Fascia guide](../modules/fascia.md) introduces the workbench itself.
+
 **Updated after UI layout & implementation review · 27 November 2026**
 
 Give Fascia a cohesive, native-feeling workbench where **Explorer**, **Examples**, and **Settings** live as **tree-view tabs** in the Activity Bar / Explorer sidebar (`view_explorer_tab`), while **Schematics** and **Fresco graphics** (`MathView`, 2D curves, 3D surfaces) render directly in the **Content-Pane**. Non-circuit examples execute on `HeistUiRuntime` and publish results to **Output** and **Properties** without generic `Cask2d` / `Cask3d` placeholder box views. Context menus with zero actionable items are suppressed.

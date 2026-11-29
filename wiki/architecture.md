@@ -1,5 +1,11 @@
 # Trellis architecture and folder guide
 
+## Trace one action before reading the map
+
+Open a geometry file in the workbench. The window receives your click, a loader reads the file, the geometry code turns its contents into points and faces, and a renderer draws them. If you orbit the model, the window needs a new picture, but the loader already did its job. Following that one action gives you a reason for several boxes in the diagram below.
+
+In Rust, a module groups related code under a name. For example, `trellis::fleck` is the public name for the geometry module. A crate is a unit Rust compiles, and a Cargo workspace groups packages that build together. You can use the workbench without building each module separately. For a hands-on introduction, start with the [wiki home](README.md).
+
 Reviewed against the repository source on 2026-09-21. This document describes the current implementation; planned capabilities are identified explicitly. Here, a module's **framework** means its abstractions, execution model, dependencies, and integration boundaries, including custom frameworks built inside Trellis.
 
 ## 1. High-level architecture
@@ -11,7 +17,7 @@ Most subsystems are Rust modules within the `trellis` crate, rather than separat
 | Boundary | Entry point | Role |
 | --- | --- | --- |
 | Main Rust package | [`src/lib.rs`](../src/lib.rs), [`src/main.rs`](../src/main.rs) | Public subsystem library plus CLI and desktop executable. |
-| GPU workspace member | [`src/drove/Cargo.toml`](../src/drove/Cargo.toml), [`src/drove/src/lib.rs`](../src/drove/src/lib.rs) | Rust-GPU shader crate compiled to SPIR-V by the root build script. |
+| GPU workspace member | [`src/salvus/drove/Cargo.toml`](../src/salvus/drove/Cargo.toml), [`src/salvus/drove/src/lib.rs`](../src/salvus/drove/src/lib.rs) | Rust-GPU shader crate compiled to SPIR-V by the root build script. |
 | Separate firmware application | [`tools/zephyr-firmware/app/Cargo.toml`](../tools/zephyr-firmware/app/Cargo.toml) | Bare-metal RISC-V guest, explicitly excluded from the root workspace. |
 
 The following diagram shows major uses and data paths, not every Rust import. Cove tests span the modules; Silo storage underlies most of them.
@@ -111,91 +117,91 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 
 [`lib.rs`](../src/lib.rs) declares the 19 public subsystem modules and re-exports Cove types and registration support. [`main.rs`](../src/main.rs) handles GUI selection, test/example flags, filtering, verbosity, and runner exit status. Most source folders use `mod.rs` as their public API assembly point.
 
-### `src/cove/`: verification framework
+### `src/pedestel/cove/`: verification framework
 *Detailed Architecture Specification: [`wiki/modules/cove.md`](modules/cove.md)*
 
 **Framework:** custom test registration through `inventory`, shared test contexts, and macros that also generate standard Rust tests. `context.rs` defines cases, kinds, and assertion state; `jeeves.rs` defines registration/assertion/output macros; `runner.rs` discovers and executes cases.
 
 **Boundary:** every subsystem can register tests without a central hand-maintained list. CLI assertion checking is enabled by `-t`/`-test`; console/example selection alone does not enable assertions. Tests live in `_tests.rs`.
 
-### `src/silo/`: storage and traversal framework
+### `src/pedestel/silo/`: storage and traversal framework
 *Detailed Architecture Specification: [`wiki/modules/silo.md`](modules/silo.md)*
 
 **Framework:** explicit ownership and contiguous storage. `Buff<T>` owns fixed-capacity heap storage, `Stash<T>` provides growable construction, and `Arr`/`MutArr` provide borrowed views. `USeg` supplies range traversal/search/sort; `Fifo`, `Stk`, and `DisjointSet` cover queues, an atomic stack view, and union-find. `traits.rs` and `cast.rs` contain indexed-access and low-level conversion helpers.
 
 **Boundary:** foundational storage for most modules. Callers must respect ownership, aliasing, bounds, and lifetime contracts, especially around raw-pointer helpers. The current exported range type is `USeg`; the old README's `seg.rs` layout is historical.
 
-### `src/stalks/`: work, synchronization, and tree primitives
+### `src/pedestel/stalks/`: work, synchronization, and tree primitives
 *Detailed Architecture Specification: [`wiki/modules/stalks.md`](modules/stalks.md)*
 
 **Framework:** `work.rs` defines worker interfaces, work handles, and spin-based synchronization; `affinity.rs` manages CPU core masks (`CpuCoreMask`) and OS thread binding (via Win32 `SetThreadAffinityMask`); `coro.rs` wraps `corosensei` with `ICoro`, `Coro`, and yield/resume results; `node.rs` supplies reusable binary-tree operations and construction macros.
 
 **Boundary:** supplies mechanisms to Heist, Karst, Rube, Shard, and Fresco. Heist owns higher-level scheduling; Karst uses thread affinity for NUMA multi-die scaling.
 
-### `src/heist/`: job execution framework
+### `src/salvus/heist/`: job execution framework
 *Detailed Architecture Specification: [`wiki/modules/heist.md`](modules/heist.md)*
 
 **Framework:** `Atelier` owns execution state and worker lifecycle; `Maestro` manages worker queues and stealing. `scheduler.rs` provides a 4-tier `PriorityScheduler` (`High`, `Normal`, `Low`, `Background`) with cross-worker priority stealing; `token.rs` provides `CancellationToken` and `PreemptionEpoch` for cooperative preemption. Chore trees describe job composition; `CoroChore` adapts coroutine work.
 
 **Boundary:** runs Swarm CPU work, Rube parallel work, and background geometry imports. It uses Stalks synchronization/work handles and Silo storage. Callers such as Fascia place blocking execution off the UI thread.
 
-### `src/flux/`: stream, compression, and serialization framework
+### `src/pedestel/flux/`: stream, compression, and serialization framework
 *Detailed Architecture Specification: [`wiki/modules/flux.md`](modules/flux.md)*
 
 **Framework:** `IStream`, `BuffStream`, and `FixedStream` abstract input; `compress.rs` provides `FlxCompressKind` (RLE, Chunked LZ) and 64KB bounded `ChunkedStreamWriter` and `ChunkedStreamReader`; `file.rs` manages `.flx` binary headers and chunk directories. Field descriptors and import/export source/sink traits describe object data separately from output formatting. `OutStream` and `JsonOutStream` provide output support.
 
 **Boundary:** supplies input to Shard and serialization contracts to domain objects such as Fresco expressions, CAD sketches, and Rube artifacts. Flux owns data transfer and compression contracts.
 
-### `src/shard/`: composable parsing framework
+### `src/pedestel/shard/`: composable parsing framework
 *Detailed Architecture Specification: [`wiki/modules/shard.md`](modules/shard.md)*
 
 **Framework:** `IGrammar::Match` operates on a `Parser` backed by Flux's `IStream`. Markers track parsing progress and nested matches. Leaf, binary, repetition, action, character-set, whitespace, numeric, and JSON grammars compose through `ShardTree!` macro trees.
 
 **Boundary:** reusable syntax machinery for Fleck (OBJ), Rube (Verilog, VCD, SDF), and Fresco (algebraic expressions). Domain actions construct and validate their own models.
 
-### `src/fresco/`: symbolic expression and differentiation framework
+### `src/nexome/fresco/`: symbolic expression and differentiation framework
 *Detailed Architecture Specification: [`wiki/modules/fresco.md`](modules/fresco.md)*
 
 **Framework:** an `ExprRepos` stores expression entries and variable attributes. `diff.rs` implements recursive analytical symbolic differentiation (`Differentiate`) across sum, product, quotient, power, and elementary functions. `polyexpr.rs` provides `CanonicalPolynomial` and `Monomial` with graded lexicographical ordering and algebraic operations. `termtree.rs` maps reusable Stalks tree structures into expressions.
 
 **Boundary:** uses Silo for compact storage and Flux for serialization. Supplies symbolic representations and exact analytical gradients to Fenst's constraint solver and Python scripting.
 
-### `src/fenst/`: explorer, sketch drafting, and constraint framework
+### `src/parvis/fenst/`: explorer, sketch drafting, and constraint framework
 *Detailed Architecture Specification: [`wiki/modules/fenst.md`](modules/fenst.md)*
 
 **Framework:** `sketch.rs` models 2D parametric entities (lines, arcs, circles, dimensions); `sketch_constraint.rs` provides an iterative Newton-Raphson `ConstraintSolver` supporting 10 geometric constraint types. `waveform.rs` models digital waveforms with multi-radix bus expansion (`WaveformRadix`) and dual measurement cursors. `Xplr`, `BranchXplr`, `LeafXplr`, and `CircuitXplr` describe filesystem nodes and circuit descriptors; `cask.rs`, `cask2d.rs`, and `circuit_layout.rs` provide presentation-independent 2D/3D layouts and classical EDA schematic solvers.
 
 **Boundary:** separates Fascia's UI from filesystem, CAD drafting, and hardware models. Trait-based adapters allow Rube circuits, Karst fabrics, and virtual configurations to render seamlessly in Cask2D.
 
-### `src/fleck/`: geometry, CAD solids, and import framework
+### `src/nexome/fleck/`: geometry, CAD solids, and import framework
 *Detailed Architecture Specification: [`wiki/modules/fleck.md`](modules/fleck.md)*
 
 **Framework:** `sketch_sweep.rs` implements 3D solid sweep along 3D curves using Frenet and Bishop parallel transport frames; `sketch_loft.rs` performs multi-profile lofting; `sketch_csg.rs` computes Boolean CSG Union/Difference/Intersection meshes. `sketch_extrude.rs` and `sketch_revolve.rs` provide linear and rotational solids. `ptio.rs` and `waveobjio.rs` parse PTS and OBJ assets into contiguous `GeometryAsset` buffers.
 
 **Boundary:** depends on Shard/Flux, Silo, and Fenst sketches. Owns 3D solid construction and geometry preparation; Fascia owns interaction and Swarm owns GPU resources. All solid operations guarantee watertight manifold boundary meshes.
 
-### `src/swarm/`: compute abstraction and GPU acceleration framework
+### `src/salvus/swarm/`: compute abstraction and GPU acceleration framework
 *Detailed Architecture Specification: [`wiki/modules/swarm.md`](modules/swarm.md)*
 
 **Framework:** `traits.rs` defines buffers, kernels, backend/source kinds, dimensions, and errors. `backend.rs` defines `IComputeBackend`; `wgpu_engine.rs` implements native `WgpuComputeEngine` compiling WGSL/SPIR-V compute pipelines and performing asynchronous staging readbacks; `cpu.rs` contains the CPU compute device. `ops.rs` maps shared operations to executable sources. `viewport.rs` owns persistent geometry uploads, render pipelines, depth/color targets, and composition.
 
 **Boundary:** integrates Heist, Flock, Symph, Drove, and Fleck. Guarantees bit-exact numerical parity between CPU kernels and GPU shaders.
 
-### `src/flock/`: CPU kernel framework
+### `src/salvus/flock/`: CPU kernel framework
 *Detailed Architecture Specification: [`wiki/modules/flock.md`](modules/flock.md)*
 
 **Framework:** `kernel.rs` contains CPU kernel function types and the standard-operation closure mapping, exposed by `mod.rs`.
 
 **Boundary:** consumed by Swarm's CPU device as the CPU equivalent of compute operations.
 
-### `src/symph/`: shared computation and shader logic
+### `src/salvus/symph/`: shared computation and shader logic
 *Detailed Architecture Specification: [`wiki/modules/symph.md`](modules/symph.md)*
 
 **Framework:** `compute.rs` defines standard operation identities and labels; `compshade.rs` supplies portable computation helpers; `vertshade.rs` defines camera/vertex transformation contracts. `viewport.wgsl`, `composite.wgsl`, `transparency.wgsl`, and `labels.wgsl` are active graphics and billboard shaders.
 
 **Boundary:** common operation/math definitions support the CPU/GPU separation. Active shaders are loaded by Swarm's viewport and Fascia's rendering passes.
 
-### `src/drove/` and `src/drove/src/`: GPU contracts and shader crate
+### `src/salvus/drove/` and `src/salvus/drove/src/`: GPU contracts and shader crate
 *Detailed Architecture Specification: [`wiki/modules/drove.md`](modules/drove.md)*
 
 **Framework:** this directory has two distinct compilation roles. The outer `mod.rs`, `compute.rs`, `geometry.rs`, and `composite.rs` compile as part of `trellis` and expose host-side entry-point contracts. The nested `src/lib.rs` and its modules form the separate `drove` workspace crate using `spirv-std`.
@@ -204,44 +210,44 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 
 ### `src/drove_host/`: empty local directory
 
-This directory is empty in the reviewed checkout and is not declared in `src/lib.rs` or the workspace manifest. Active host-side Drove contracts are in `src/drove/`; this directory contributes no additional module or build boundary.
+This directory is empty in the reviewed checkout and is not declared in `src/lib.rs` or the workspace manifest. Active host-side Drove contracts are in `src/salvus/drove/`; this directory contributes no additional module or build boundary.
 
-### `src/rube/`: digital circuit, EDA, and waveform framework
+### `src/nexome/rube/`: digital circuit, EDA, and waveform framework
 *Detailed Architecture Specification: [`wiki/modules/rube.md`](modules/rube.md)*
 
 **Framework:** `module.rs`, `netlist.rs`, and `layout.rs` represent circuit structure. `verilog_shard.rs` ingests IEEE-1364 structural netlists; `aiger.rs` ingests AIGER models and proves formal equivalence via CDCL SAT miters; `sta.rs` performs SDC-driven DAG Static Timing Analysis (WNS, TNS); `sdf.rs` back-annotates IEEE 1497 delays; `vcd_stream.rs` provides bounded $O(1)$ streaming VCD traces. `engine.rs` manages 4-state simulation and `StepCycle` lockstep co-sim.
 
 **Boundary:** uses Silo, Stalks, Heist, Shard, and Flux. Core domain structures maintain zero-`Arc` and zero-`Rc`/`RefCell` compliance. Fascia consumes its VCD display model and interactive 2D schematics.
 
-### `src/karst/`: interconnect and memory-fabric framework
+### `src/nexome/karst/`: interconnect and memory-fabric framework
 *Detailed Architecture Specification: [`wiki/modules/karst.md`](modules/karst.md)*
 
 **Framework:** `fabric.rs` coordinates the multi-fabric model. `worker.rs` implements `KarstWorker` and `KarstDmaRingBuffer` for zero-copy inter-die flit transfer. `AdvanceIndependentWithAffinity` binds die simulation threads to dedicated CPU cores. Host nodes issue transactions; fabric nodes combine NoC routing, links, queues, memory channels, and VPUs. `link.rs` defines flits and channels; `circuit_xplr.rs` and `scene.rs` expose the multi-die interconnect hierarchy to schematic capture.
 
 **Boundary:** uses Silo queues, Stalks CPU affinity, and Swarm compute buffers/kernels. Domain circuit structures maintain zero-`Arc` ownership. Registered as `example://Karst/System`.
 
-### `src/crew/`: guest communication framework
+### `src/nexome/crew/`: guest communication framework
 *Detailed Architecture Specification: [`wiki/modules/crew.md`](modules/crew.md)*
 
 **Framework:** `protocol.rs` defines MMIO registers, status bits, and co-simulation packets. `CrewNode` owns receive state and counters; `CrewHub` owns node lookup, configured routing, MMIO handling, callbacks, and reset behavior. `vm_adaptor.rs` and `vm_runner.rs` provide VM-facing adaptation/runner abstractions.
 
 **Boundary:** shared by Zephyr's library driver and Renode bridge, using Silo storage and Stalks synchronization. Zero-`Arc` ownership throughout `CrewHub` and `CrewNode`. The hub handles device semantics; CPU instruction execution belongs to the runtime/emulator.
 
-### `src/zephyr/` and `src/zephyr/_test/`: guest runtime & co-simulation framework
+### `src/nexome/zephyr/` and `src/nexome/zephyr/_test/`: guest runtime & co-simulation framework
 *Detailed Architecture Specification: [`wiki/modules/zephyr.md`](modules/zephyr.md)*
 
 **Framework:** `app.rs` owns `ZephyrVm`; `config.rs` holds flavor/machine/execution settings; `runtime.rs` defines `IZephyrRuntime`, `LibRuntime`, and `RenodeRuntime`; `driver.rs` implements the host-side Crew driver; `cosim.rs` implements `ZephyrCosimHarness`, `CosimPortMap`, and `CosimStepSummary` for lockstep co-simulation with Rube; `shm.rs` implements lock-free `ShmRingBuffer` shared memory.
 
 **Boundary:** depends on Crew and an external Renode executable/ELF for compiled guest execution. Bridges guest CPU instruction steps directly to digital hardware clock cycles.
 
-### `src/fascia/`: native desktop framework
+### `src/parvis/fascia/`: native desktop framework
 *Detailed Architecture Specification: [`wiki/modules/fascia.md`](modules/fascia.md)*
 
 **Framework:** Iced application state and messages in `app.rs` drive a shell composed of activity bar, explorer, menus, toolbar, tabs, and status bar. `theme.rs` owns appearance. `cask_view.rs` renders interactive 2D schematics with live signal probing (`LogicLevel`), pin badges, wire coloring, and breadcrumbs. `waveform.rs` renders digital buses with hex diamonds, radix formatting, and dual measurement cursors. `sketch_canvas.rs` renders 2D CAD sketches using sorted `USeg Buff` cache without `RefCell`. `python_console.rs` provides an embedded Python REPL tab. `camera.rs` and `geometry_view.rs` manage 3D viewport rendering.
 
 **Boundary:** orchestrates Fenst, Fleck, Rube, Karst, Heist, Swarm, and Python while keeping widget state in the UI layer. Per-document state belongs to tabs.
 
-### `src/python/`: in-process scripting runtime and PyO3 bindings
+### `src/parvis/python/`: in-process scripting runtime and PyO3 bindings
 *Detailed Architecture Specification: [`wiki/modules/python.md`](modules/python.md)*
 
 **Framework:** embedded CPython 3.12 interpreter and dual-mode PyO3 binding facade. Exposes `PyLayout` and `PySimEngine` (`circuit.rs`) for digital circuit construction, stepping, signal probing, and Verilog export; `PySketchDocument` (`sketch.rs`) for 2D parametric drafting, constraint relaxation, and watertight 3D solid extrusion; `PyGeometryAsset` (`geometry.rs`) for 3D meshes and point clouds; `PySession` (`session.rs`) for workspace state; and `PythonConsoleEngine` (`console.rs`) for the interactive GUI REPL tab.

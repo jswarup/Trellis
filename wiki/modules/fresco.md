@@ -1,6 +1,12 @@
 # Fresco: expressions, tensors, and symbolic mathematics
 
-**Path:** `src/nexome/fresco/` (facade export: `trellis::fresco`)
+## What can you do with a formula before you know its inputs?
+
+Take the formula `x * x`. If you immediately replace `x` with 3, the answer is 9. If you keep the multiplication and its two inputs as an expression, you can evaluate the same formula later with 4 and get 16. You can also ask how quickly the answer changes as `x` changes. For this formula the derivative is `2 * x`.
+
+Fresco stores the parts of an expression and the connections among them. This is what the guide means by a graph. Start with scalar expressions, where each result is a single number. The tensor sections extend that idea to collections of values with a shape, such as a row or a rectangular table.
+
+**Path:** [`src/nexome/fresco/`](../../src/nexome/fresco/) (facade export: `trellis::fresco`)\
 
 **Rust module:** `trellis::fresco`
 
@@ -99,6 +105,12 @@ Publication is recursive and lacks a complete preparation/budget boundary.
 These behaviors are outstanding work, not atomic-acceptance guarantees.
 
 ## Tensor shapes and expressions
+
+Picture a sheet with three rows and four columns. Its **shape** is `(3, 4)`, its **rank** is two because it takes two coordinates to locate a cell, and it contains twelve cells. In row-major order you store the first row’s four cells together, then the second row’s four, then the third row’s four. Count from zero. The cell at row 2, column 3 sits at flat index `2 × 4 + 3 = 11`. Selecting just row 2 leaves a vector of four cells. Selecting its column 3 leaves a single value, called a scalar.
+
+Now imagine adding a column of three adjustments to a row of four readings. For each pair, take the adjustment from its row and the reading from its column. You get a three-by-four result. This is **broadcasting**: a dimension of length one can supply the same entry across the matching dimension of the result. The shape calculation tells Fresco whether the pairing is possible before anyone evaluates the individual sums.
+
+From the repository root, run `cargo run -- -t Fresco::TensorShapeOperationsAndBroadcasting`. The test checks the offset 11 and combines shapes `(3, 1)` and `(1, 4)` to obtain `(3, 4)`. It checks the shape of the result, so you can work through it with an empty grid on paper. [Shape implementation](../../src/nexome/fresco/shape.rs) · [Fresco tests](../../src/nexome/fresco/_tests.rs)
 
 TensorShape supports rank zero through six. Scalar() returns a scalar shape.
 Vector, Matrix, and FromArr return Result and check zero dimensions/count overflow.

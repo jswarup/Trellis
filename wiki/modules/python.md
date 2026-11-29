@@ -1,6 +1,12 @@
 # Python: In-Process Scripting Runtime & Dual-Mode PyO3 Facade
 
-**Path:** `src/python/`, `truss/kaa/`  
+## Where does your Python command run?
+
+A Python console gives you a prompt where you can enter a command and see the result. In the workbench, Trellis hosts the interpreter that reads the command. In a standalone Python session, Python starts first and loads an extension that exposes Rust functionality. In both arrangements, a binding connects a Python name to code implemented in Rust.
+
+Decide which situation you are reading about before following setup instructions. An embedded session needs a Trellis build with Python support. An external script needs an extension its interpreter can load. The optional `python` feature and the extension build are described below.
+
+**Path:** [`src/parvis/python/`](../../src/parvis/python/), [`truss/kaa/`](../../truss/kaa/)\
 **Crate Member:** `trellis::python` (optional feature: `python`)  
 **Status:** Scripting, REPL & Python SDK Subsystem
 

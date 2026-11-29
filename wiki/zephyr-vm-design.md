@@ -1,5 +1,11 @@
 # Zephyr VM Flavors
 
+## Why have several ways to run a guest?
+
+Imagine a test that starts a guest, asks it to send a packet, and checks which node received it. The useful observation is the packet at the destination. You might want to make that observation once with a lightweight model and again while running compiled guest code in an emulator.
+
+A flavor is a choice of execution mechanism behind the same VM controls. Read the lifecycle diagram from the test’s point of view first. Then follow an individual flavor to see who advances the guest and where its results come from. References to a future hypervisor describe design work. For the host communication terms, see [Crew](modules/crew.md).
+
 ## Purpose
 
 Trellis needs one Zephyr guest framework with interchangeable execution engines. A test scenario, the Crew peripheral contract, and observability must remain the same when execution moves from the current Rust library simulation to Renode and, later, to an instruction-decoding hypervisor.

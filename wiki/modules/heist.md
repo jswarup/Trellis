@@ -1,6 +1,12 @@
 # Heist: Multi-Priority Work-Stealing Job Scheduler & Task Farm
 
-**Path:** `src/heist/`  
+## Why put a job on another thread?
+
+Imagine opening a large model and trying to move the window while the file loads. If the thread that handles window events also spends all its time parsing, it cannot respond until parsing finishes. The interface can instead submit that work as a job. A worker runs it, and the interface can handle more events while it waits for the result.
+
+A scheduler decides which ready job a worker should take. Work stealing lets an idle worker take queued work from another worker. When reading about scoped execution, watch for a different question: when is every worker finished, so the caller can safely use the results?
+
+**Path:** [`src/salvus/heist/`](../../src/salvus/heist/)\
 **Crate Member:** `trellis::heist`  
 **Status:** Concurrency & Work-Stealing Scheduling Subsystem
 

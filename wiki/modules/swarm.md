@@ -1,6 +1,12 @@
 # Swarm: Compute Abstraction & GPU Acceleration
 
-**Path:** `src/swarm/`  
+## What does it mean to dispatch a calculation?
+
+Imagine adding two lists element by element. With `[1, 2]` and `[10, 20]` as inputs, the desired output is `[11, 22]`. A kernel describes the work done at each position. A dispatch asks an execution backend to run that kernel over the requested positions. The backend is the part that knows how to carry out the request on a particular kind of processor.
+
+Follow the input buffers, the selected operation, and the output buffer through the compute sections. The viewport sections use graphics hardware for a different job, drawing pixels in a window. For the details of writing separate output ranges on the host processor, see [Flock](flock.md).
+
+**Path:** [`src/salvus/swarm/`](../../src/salvus/swarm/)\
 **Crate Member:** `trellis::swarm`  
 **Status:** Unified Compute & GPU Acceleration Subsystem
 

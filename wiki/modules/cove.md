@@ -1,6 +1,12 @@
 # Cove: Verification Framework & Test Harness
 
-**Path:** `src/cove/`  
+## How can you tell whether a change worked?
+
+Suppose you changed the way a simulator advances one step. You can give it a known starting state, advance it, and compare the result with the state you expected. That comparison is an assertion. A test harness finds tests like this one, runs them, and reports which comparisons failed.
+
+For a first run from the repository root, try `cargo run -- -t Karst`. Cargo builds and starts Trellis. The `-t` tells Cove to enable assertions, and `Karst` narrows the selection. If a case fails, use its name to find the corresponding `jeeves_test!` declaration and read the inputs alongside the expected result.
+
+**Path:** [`src/pedestel/cove/`](../../src/pedestel/cove/)\
 **Crate Member:** `trellis::cove`  
 **Status:** Verification Foundation
 

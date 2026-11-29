@@ -1,6 +1,12 @@
 # Shard: Composable Parser Combinator Framework
 
-**Path:** `src/shard/`  
+## How does a line of text become data?
+
+Consider the line `v 0 1 0` in a Wavefront OBJ geometry file. A person familiar with the format recognizes a vertex, a point with three coordinates. A program needs rules for recognizing the letter, separating the fields, and reading each number. A parser applies such rules to input.
+
+A parser combinator builds a larger rule from smaller ones. Sequence means that one rule must succeed and then the next. Choice lets the grammar try alternatives. When reading a grammar below, first describe in ordinary words one line it should accept. Then follow the rules that consume that line.
+
+**Path:** [`src/pedestel/shard/`](../../src/pedestel/shard/)\
 **Crate Member:** `trellis::shard`  
 **Status:** Parsing & Grammar Framework
 

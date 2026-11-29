@@ -1,6 +1,12 @@
 # Rube: Digital Circuit Simulation & Waveform Processing
 
-**Path:** `src/rube/`  
+## Read a waveform from left to right
+
+Imagine a two-input AND gate. Its output is 1 when both inputs are 1. Start with both inputs at 0, raise the first to 1, then raise the second. The output stays at 0 after the first change and becomes 1 after the second once the change has propagated. You have just described a small circuit and a sequence of events worth recording.
+
+A waveform puts time on the horizontal axis and gives each signal a row. A VCD (Value Change Dump) file records when signals change so you can inspect that history later. Start with the circuit model to understand what is connected, then read the simulation and trace sections to follow what changes over time.
+
+**Path:** [`src/nexome/rube/`](../../src/nexome/rube/)\
 **Crate Member:** `trellis::rube`  
 **Status:** Digital Simulation & EDA Subsystem
 
@@ -182,6 +188,17 @@ Ingests AIGER binary/ASCII format models and formally proves functional equivale
 6. **SDF Back-Annotation**: Parses IEEE 1497 standard delay format (`IOPATH`, `INTERCONNECT` min:typ:max triplets) and updates edge weights in the timing DAG prior to timing analysis.
 
 ### 4.5 Bounded Streaming VCD (`vcd_stream.rs`)
+
+To understand why a writer can emit changes as they happen, read a short trace from the parser test. It declares two signals, a one-bit wire called `sig1` and a four-bit group called `sig2`. The declarations assign the short identifiers `!` and `"` to those signals. This lets each subsequent change name its signal with a single character. The timescale is one nanosecond per tick.
+
+| Time | Entries in the trace | What the viewer can show |
+| --- | --- | --- |
+| Initially | `0!` and `b1010 "` | `sig1` is 0 and the four bits of `sig2` read 1010. |
+| `#1` | `1!` | `sig1` rises to 1. The last recorded value of `sig2` still applies. |
+| `#2` | `0!` and `b1100 "` | `sig1` falls to 0 and `sig2` changes to 1100. |
+
+If you placed a cursor between ticks 1 and 2, what would you read on the second wire? **1010**. There was no entry for that wire at tick 1 because its value held steady. This is how a file recording changes can describe a continuous stretch of simulated time. Run `cargo run -- -t Rube::VcdParserBasic` from the repository root to check what the parser produces for all three timestamps. [Trace and expected values](../../src/nexome/rube/_tests.rs)
+
 Designed for multi-million-cycle simulations where standard file buffers cause memory exhaustion:
 - Emits header, timescale, and scope definitions upfront.
 - Uses a bounded ring buffer that flushes chunks to disk whenever capacity thresholds are reached.

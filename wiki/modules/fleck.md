@@ -1,6 +1,12 @@
 # Fleck: 3D Geometry Ingestion, Parametric Solid CAD & Asset Models
 
-**Path:** `src/fleck/`  
+## Where does a triangle come from?
+
+Imagine a file listing three positions and a face that connects them. A position gives a location in three dimensions. The face refers back to the positions to describe a surface. Many such faces together form a mesh. A point cloud, by comparison, records samples in space and can be displayed as individual dots.
+
+Fleck turns source geometry into data the rest of Trellis can use. If you are following a file through the viewer, begin with import and the resulting positions and faces. The sections on extrusion and revolving answer a later question about how to *create* a solid from a shape. See the [viewer walkthrough](../geometry-viewer.md).
+
+**Path:** [`src/nexome/fleck/`](../../src/nexome/fleck/)\
 **Crate Member:** `trellis::fleck`  
 **Status:** 3D Geometry & Solid Modeling Subsystem
 

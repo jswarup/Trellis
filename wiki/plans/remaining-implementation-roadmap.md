@@ -1,5 +1,11 @@
 # Trellis Remaining Implementation Roadmap
 
+## How to read a work item
+
+Imagine you are picking up an unfinished file reader. Knowing that it should “open files” leaves an important question unanswered. What should the user see if the input ends halfway through a document? An acceptance example spells out an observable result, such as reporting the failure and keeping the currently open document usable.
+
+Read each work package by looking for the behavior it aims to deliver, what it depends on, and how someone could check the result. The order below helps contributors decide where to begin. For a first tour of features you can explore today, use the [wiki home](../README.md).
+
 Reviewed against `master` (`9042ea4`) on 2026-11-28. This roadmap tracks unfinished implementation and acceptance work.
 
 Humans define the intended behavior, constraints, and acceptance examples. AI implements them using Trellis conventions. Human review follows the owning data, permitted mutations and ranges, allocation points, and completion or rollback. Use `CpuOutputPartition` as the reference for explicit writes and handoff. Reuse a trait when two concrete consumers share the same guarantees.
@@ -67,6 +73,8 @@ Fresco has bounded staged publication and `ExprTransaction`. Flux import and Fle
 Compare one Rube simulation, Karst trace, and Crew/Zephyr co-simulation workflow. Identify the execution budget, progress, stop reason, trace truncation, and result owner. Preserve domain-specific step types. Use Cove examples to verify the shared expectations before introducing a new interface.
 
 ### Verify numerical and Python boundaries
+
+The [Fresco Architecture Evolution Plan](Fresco%20Architecture%20Evolution%20Plan.md) sequences the shared-expression evaluation pilot, structural interning, storage experiments, worker snapshots, and diagnostics. Each package identifies its Trellis ownership contract, baseline, and acceptance tests.
 
 Fresco already ships least squares, compiled multi-root evaluation, forward and reverse differentiation, and workload measurements in [fresco_perf.rs](../../examples/fresco_perf.rs). Python exposes tensors, NumPy exchange, and solver diagnostics with embedded and package smoke fixtures.
 

@@ -1,6 +1,12 @@
 # Symph: Portable Math, Shader Logic & Uniform Contracts
 
-**Path:** `src/symph/`  
+## How do three coordinates become a point on screen?
+
+Think of orbiting a model. Its points can stay at the same locations in the model while the picture changes with the camera. Projection is the calculation that uses a camera and a point’s location to determine where it appears in the view.
+
+The code preparing a frame and the program drawing it must agree on what the camera values mean and how they are arranged. A uniform is a parameter shared across a draw, such as a camera setting. Start with `CameraUniforms` to see what crosses that boundary, then follow `CameraProjection` for the calculation that uses camera values.
+
+**Path:** [`src/salvus/symph/`](../../src/salvus/symph/)\
 **Crate Member:** `trellis::symph`  
 **Status:** Compute & Graphics Math Framework
 

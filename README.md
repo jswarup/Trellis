@@ -16,6 +16,8 @@ Architecturally, Trellis favors explicit ownership, contiguous storage where app
 
 ## Start here
 
+New to Trellis or Rust? The [beginner’s guide](wiki/README.md) walks you through a first run, explains what the test output means, and follows a shape from a file to the screen.
+
 From the repository root:
 
 ```powershell

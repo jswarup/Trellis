@@ -1,5 +1,11 @@
 # Data abstraction review
 
+## Read one ownership decision first
+
+Suppose a worker finishes building a list of points and a viewer wants to draw them. Who keeps the list alive after the worker returns? May the viewer edit it? Would passing it to the viewer copy all the points? An abstraction is helpful when you can answer questions like these from the type or operation you see in the code.
+
+This dated review records findings from a particular checkout. Read the scope to see what was inspected, then pick a finding and identify the value whose owner or lifetime matters. The [Silo guide](modules/silo.md) explains the container names used throughout the review.
+
 Date: 2026-10-18
 
 ## Scope and criteria
@@ -20,7 +26,7 @@ another wrapper would add indirection without protecting an invariant.
 
 ### Kernel source ownership
 
-`src/swarm/traits.rs`: `KernelSource` previously stored a discriminator, a string,
+`src/salvus/swarm/traits.rs`: `KernelSource` previously stored a discriminator, a string,
 a byte buffer, an optional closure, and optional standard-operation metadata in
 parallel. A private `KernelPayload` enum now carries exactly one source payload.
 CPU metadata lives with the CPU closure. Constructors, accessors, and clone
@@ -46,7 +52,7 @@ These tests exercise the retained deadlock and ownership contracts.
 
 ### Shared-memory packet slots
 
-`src/zephyr/shm.rs`: push, pop, and skip now share a validated `USeg` slot
+`src/nexome/zephyr/shm.rs`: push, pop, and skip now share a validated `USeg` slot
 calculation. Offsets must be within physical capacity and aligned to packet size.
 Subtraction after bounds validation replaces overflow-prone offset addition.
 Unused tail bytes remain excluded; exact-end offsets wrap on the next operation.
@@ -65,7 +71,7 @@ the existing corruption recovery and long-running wrap tests.
 
 ### Link startup state
 
-`src/karst/link.rs`: channel `Default` now delegates to `new()`. This removes a
+`src/nexome/karst/link.rs`: channel `Default` now delegates to `new()`. This removes a
 second initialization policy that started default-constructed links with readiness
 false while explicitly constructed links started ready. A regression covers both
 channel and bidirectional-link equality, readiness, and idle transfer state.

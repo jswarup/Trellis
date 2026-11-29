@@ -1,6 +1,12 @@
 # Zephyr: Guest Virtual Machine Lifecycle & Emulation Runtime
 
-**Path:** `src/zephyr/`  
+## Who runs the guest?
+
+Imagine testing a small program that sends a message through a simulated device. You need a way to start a guest, let it make progress, observe the message, and stop it. A virtual machine (VM) gives the test a machine to control. A runtime supplies the mechanism that advances it.
+
+Start with `ZephyrVm` and follow one run from creation to shutdown. The in-process library runtime lets you follow modeled behavior inside Trellis. The Renode path adds an external emulator that executes guest firmware, the program built for the simulated processor. The [runtime design](../zephyr-vm-design.md) explains which observations the two paths aim to share.
+
+**Path:** [`src/nexome/zephyr/`](../../src/nexome/zephyr/)\
 **Crate Member:** `trellis::zephyr`  
 **Status:** Guest VM, Processor Emulation & Co-Simulation Subsystem
 
