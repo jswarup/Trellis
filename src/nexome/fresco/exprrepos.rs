@@ -390,6 +390,11 @@ impl ExprRepos
         self.Store( Box::new( VarExpr::New( varIndex)))
     }
 
+    pub(crate) fn CopySymbolIndex( &self) -> Buff<u32>
+    {
+        return Buff::FromArr( self._SymbolIndex.Arr());
+    }
+
     pub fn FindVarExact( &self, name: &str) -> u32
     {
         let (slot, found) = Self::FindSymbolSlot( &self._VarAttribs, &self._SymbolIndex, name);
@@ -402,7 +407,12 @@ impl ExprRepos
 
     pub fn  FindVar( &self, name: &str) -> u32
     {
-        let     exact = self.FindVarExact( name);
+        return Self::ResolveVarName( name, |key| self.FindVarExact( key));
+    }
+
+    pub(super) fn ResolveVarName( name: &str, lookup: impl Fn(&str) -> u32) -> u32
+    {
+        let     exact = lookup( name);
         if exact != u32::MAX
         {
             return exact;
@@ -410,7 +420,7 @@ impl ExprRepos
         if name.contains( "][")
         {
             let     normalized = name.replace( "][", ",");
-            return self.FindVarExact( &normalized);
+            return lookup( &normalized);
         }
         u32::MAX
     }

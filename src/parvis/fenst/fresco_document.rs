@@ -440,6 +440,8 @@ impl FrescoDocument
             }
         };
 
+        let mut visits = 0;
+        self.ValidateSubtree( rawExprId, limits, &mut visits, &mut textBytes)?;
         match CompactExprStore::FromReachable(
             &self._Repos,
             Arr::from(&[rawExprId]),
@@ -475,6 +477,7 @@ impl FrescoDocument
                 });
             }
             Err(ReachableCompactError::InvalidId(id)) => Err(FrescoDocError::InvalidExprId(id)),
+            Err(ReachableCompactError::InvalidVarId(id)) => Err(FrescoDocError::InvalidVarId(id)),
             Err(ReachableCompactError::EmptyNode(id)) => Err(FrescoDocError::EmptyNode(id)),
             Err(ReachableCompactError::CycleDetected(id)) => Err(FrescoDocError::CycleDetected(id)),
             Err(ReachableCompactError::DepthExceeded(d)) => Err(FrescoDocError::DepthExceeded(d)),

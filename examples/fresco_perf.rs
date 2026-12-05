@@ -779,6 +779,12 @@ fn main()
         let mut viewer = FrescoViewerState::New(doc);
         viewer.Update(FrescoAction::SetVarBinding("x".to_string(), 3.0));
 
+        let cloneSummary = MeasureRepeated(11, || viewer.Document().clone());
+        println!(
+            "  Full document clone ({} runs): median {:.2} us | allocations: {} | allocated bytes: {}",
+            cloneSummary._Runs, cloneSummary._MedianUs, cloneSummary._Allocs, cloneSummary._Bytes
+        );
+        drop(cloneSummary);
         let prepSummary = MeasureRepeated(11, || {
             viewer.PrepareEvalSnapshot().expect("prepare eval snapshot")
         });
@@ -804,7 +810,7 @@ fn main()
             evalOutcome._Counters._EdgesTraversed
         );
         println!(
-            "  UI Snapshot Prep ({} runs): median {:>7.2} us (min {:>6.2}, max {:>6.2}) | Allocs: {:>4} | Bytes Copied: {:>6} | PeakLive: {:>6}",
+            "  UI Snapshot Prep ({} runs): median {:>7.2} us (min {:>6.2}, max {:>6.2}) | Allocs: {:>4} | Allocated bytes: {:>6} | PeakLive: {:>6}",
             prepSummary._Runs,
             prepSummary._MedianUs,
             prepSummary._MinUs,

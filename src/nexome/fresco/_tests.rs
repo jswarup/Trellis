@@ -3229,6 +3229,34 @@ jeeves_test!(Fresco, StructuralInterningAndTransactionRollback, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fresco, ReachableSnapshotValidation, |ctx| {
+    use crate::fresco::{ CompactExprStore, ExprRepos, ReachableCompactError, VarExpr };
+    use crate::silo::Arr;
+
+    let mut repos = ExprRepos::New();
+    let first = repos.VarCreate( "x".into(), false);
+    repos.VarCreate( "x".into(), false);
+    repos.VarCreate( "x".into(), false);
+    let shared = repos.AddCreate( first, first);
+    let outer = repos.AddCreate( shared, first);
+    let root = repos.AddCreate( shared, outer);
+    let roots = [root];
+    let snapshot = |depth| CompactExprStore::FromReachable( &repos, Arr::from( &roots), depth, 4);
+    jeeves_assert_eq!( ctx, snapshot(2).err(), Some(ReachableCompactError::DepthExceeded(2)));
+    let (store, mapped) = snapshot(3).unwrap();
+    jeeves_assert_eq!( ctx, store.FindVarExact("x"), repos.FindVarExact("x"));
+    jeeves_assert_eq!( ctx, store.Evaluate(mapped[0], Arr::from(&[2.0])).unwrap(), 10.0);
+
+    let invalid = repos.Store( Box::new( VarExpr::New( 99u32)));
+    let result = CompactExprStore::FromReachable( &repos, Arr::from(&[invalid]), 3, 4);
+    jeeves_assert_eq!( ctx, result.err(), Some(ReachableCompactError::InvalidVarId(99)));
+    let power = repos.PowCreate( Arr::from(&[first, first]), Arr::from(&[first]));
+    let result = CompactExprStore::FromReachable( &repos, Arr::from(&[power]), 3, 4);
+    jeeves_assert_eq!( ctx, result.err(), Some(ReachableCompactError::InvalidArity(power)));
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fresco, CompactBuiltInStorageParityAndRollback, |ctx| {
     use crate::flux::{FieldImp, FixedStream, IFluxExportSource};
     use crate::fresco::{CompactExprStore, ExprReadError, ExprRepos, ExprView};
@@ -3322,6 +3350,7 @@ jeeves_test!(Fresco, CompactBuiltInStorageParityAndRollback, |ctx| {
 
     // 2. Flux export from CompactExprStore matches ExprRepos round-trip
     let compactJson = format!("{}", &compact as &dyn IFluxExportSource);
+    jeeves_assert_eq!(ctx, compactJson, format!("{}", &repos as &dyn IFluxExportSource));
     let mut restored = ExprRepos::New();
     {
         let mut stream = FixedStream::from(compactJson.as_str());

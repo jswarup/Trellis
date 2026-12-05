@@ -417,7 +417,7 @@ impl FrescoEvalController
         while b < bindCount
         {
             let (ref name, val) = self._Bindings[b];
-            let varId = compact.FindVarExact(name);
+            let varId = compact.FindVar( name);
             if varId == u32::MAX
             {
                 return EvalResponse {

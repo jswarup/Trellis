@@ -62,6 +62,7 @@ enum CompactNode
 pub enum ReachableCompactError
 {
     InvalidId(u32),
+    InvalidVarId(u32),
     EmptyNode(u32),
     UnsupportedNode(u32),
     CycleDetected(u32),
@@ -76,7 +77,7 @@ struct ReachableCollectCtx
 {
     _MaxDepth:   u32,
     _MaxNodes:   u32,
-    _VisitState: Buff<u8>,
+    _Height:     Buff<u32>,
     _Remap:      Buff<u32>,
     _Order:      Stash<u32>,
 }
@@ -90,8 +91,6 @@ pub struct CompactCheckpoint
     _NodeCount:        u32,
     _ChildCount:       u32,
     _NameByteCount:    u32,
-    _VarCount:         u32,
-    _SymbolIndexCount: u32,
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -104,7 +103,7 @@ pub struct CompactExprStore
     _Children:    Stash<u32>,
     _FuncNames:   Stash<u8>,
     _VarAttribs:  Stash<VarAttrib>,
-    _SymbolIndex: Stash<u32>,
+    _SymbolIndex: Buff<u32>,
 }
 
 impl Default for CompactExprStore
@@ -124,7 +123,7 @@ impl CompactExprStore
             _Children:    Stash::New(),
             _FuncNames:   Stash::New(),
             _VarAttribs:  Stash::New(),
-            _SymbolIndex: Stash::New(),
+            _SymbolIndex: Buff::New(),
         };
     }
 
@@ -137,7 +136,7 @@ impl CompactExprStore
             _Children:    Stash::New(),
             _FuncNames:   Stash::New(),
             _VarAttribs:  Stash::WithCapacity(varCount),
-            _SymbolIndex: Stash::New(),
+            _SymbolIndex: repos.CopySymbolIndex(),
         };
 
         let mut v = 0u32;
@@ -146,7 +145,6 @@ impl CompactExprStore
             store._VarAttribs.Push(repos.VarAttrAt(v).clone());
             v += 1;
         }
-        store.RebuildSymbolIndex();
 
         let mut id = 0u32;
         while id < nodeCount
@@ -250,7 +248,7 @@ impl CompactExprStore
         let mut ctx = ReachableCollectCtx {
             _MaxDepth:   maxDepth,
             _MaxNodes:   maxNodes,
-            _VisitState: Buff::FromDispenser(total, |_| 0u8),
+            _Height:     Buff::FromDispenser(total, |_| 0),
             _Remap:      Buff::FromDispenser(total, |_| u32::MAX),
             _Order:      Stash::<u32>::New(),
         };
@@ -270,7 +268,7 @@ impl CompactExprStore
             _Children:    Stash::New(),
             _FuncNames:   Stash::New(),
             _VarAttribs:  Stash::WithCapacity(repos.SzVar()),
-            _SymbolIndex: Stash::New(),
+            _SymbolIndex: repos.CopySymbolIndex(),
         };
 
         let mut v = 0u32;
@@ -279,7 +277,6 @@ impl CompactExprStore
             store._VarAttribs.Push(repos.VarAttrAt(v).clone());
             v += 1;
         }
-        store.RebuildSymbolIndex();
 
         let mut i = 0u32;
         while i < order.Size()
@@ -382,16 +379,18 @@ impl CompactExprStore
         {
             return Err(ReachableCompactError::InvalidId(id));
         }
-        let state = ctx._VisitState[id];
-        if state == 1
+        if ctx._Remap[id] != u32::MAX
         {
-            return Err(ReachableCompactError::CycleDetected(id));
-        }
-        if state == 2
-        {
+            if ctx._Height[id] > ctx._MaxDepth - depth
+            {
+                return Err( ReachableCompactError::DepthExceeded( ctx._MaxDepth));
+            }
             return Ok(());
         }
-
+        if ctx._Height[id] == u32::MAX
+        {
+            return Err( ReachableCompactError::CycleDetected( id));
+        }
         let view = repos.Inspect(id).map_err(|err| match err
         {
             ExprReadError::InvalidId(eid) => ReachableCompactError::InvalidId(eid),
@@ -399,35 +398,49 @@ impl CompactExprStore
             ExprReadError::UnsupportedNode(eid) => ReachableCompactError::UnsupportedNode(eid),
         })?;
 
-        ctx._VisitState[id] = 1;
+        ctx._Height[id] = u32::MAX;
+        let mut height = 0;
+        let mut visitChild = |child: u32| -> Result<(), ReachableCompactError>
+        {
+            Self::CollectReachablePostOrder( repos, child, depth + 1, ctx)?;
+            height = height.max( ctx._Height[child] + 1);
+            return Ok(());
+        };
         match view
         {
-            ExprView::Real(_) | ExprView::Var(_) => {}
+            ExprView::Real(_) => {}
+            ExprView::Var(varId) =>
+            {
+                if !repos.IsValidVarId( varId)
+                {
+                    return Err( ReachableCompactError::InvalidVarId( varId));
+                }
+            }
             ExprView::Sum(poly) | ExprView::Prod(poly) =>
             {
                 let mut c = 0u32;
                 while c < poly.SizeChild()
                 {
-                    Self::CollectReachablePostOrder(repos, poly.Child(c), depth + 1, ctx)?;
+                    visitChild( poly.Child(c))?;
                     c += 1;
                 }
             }
             ExprView::Pow(poly) =>
             {
-                if poly.SizeChild() < 2
+                if poly.SizeChild() != 2 || poly.CommonSize() != 1
                 {
                     return Err(ReachableCompactError::InvalidArity(id));
                 }
                 let mut c = 0u32;
                 while c < poly.SizeChild()
                 {
-                    Self::CollectReachablePostOrder(repos, poly.Child(c), depth + 1, ctx)?;
+                    visitChild( poly.Child(c))?;
                     c += 1;
                 }
             }
             ExprView::Func { arg, .. } =>
             {
-                Self::CollectReachablePostOrder(repos, arg, depth + 1, ctx)?;
+                visitChild( arg)?;
             }
             ExprView::Logic { op, left, right } =>
             {
@@ -436,17 +449,17 @@ impl CompactExprStore
                 {
                     return Err(ReachableCompactError::InvalidArity(id));
                 }
-                Self::CollectReachablePostOrder(repos, left, depth + 1, ctx)?;
+                visitChild( left)?;
                 if !isUnary
                 {
-                    Self::CollectReachablePostOrder(repos, right, depth + 1, ctx)?;
+                    visitChild( right)?;
                 }
             }
             ExprView::Cond { condition, ifTrue, ifFalse } =>
             {
-                Self::CollectReachablePostOrder(repos, condition, depth + 1, ctx)?;
-                Self::CollectReachablePostOrder(repos, ifTrue, depth + 1, ctx)?;
-                Self::CollectReachablePostOrder(repos, ifFalse, depth + 1, ctx)?;
+                visitChild( condition)?;
+                visitChild( ifTrue)?;
+                visitChild( ifFalse)?;
             }
         }
 
@@ -455,7 +468,7 @@ impl CompactExprStore
             return Err(ReachableCompactError::NodeBudgetExceeded(ctx._MaxNodes));
         }
         let newId = ctx._Order.Size();
-        ctx._VisitState[id] = 2;
+        ctx._Height[id] = height;
         ctx._Remap[id] = newId;
         ctx._Order.Push(id);
         return Ok(());
@@ -467,79 +480,14 @@ impl CompactExprStore
             _NodeCount:        self._Nodes.Size(),
             _ChildCount:       self._Children.Size(),
             _NameByteCount:    self._FuncNames.Size(),
-            _VarCount:         self._VarAttribs.Size(),
-            _SymbolIndexCount: self._SymbolIndex.Size(),
         };
     }
 
     pub fn Rollback(&mut self, cp: CompactCheckpoint)
     {
-        let symbolChanged = self._VarAttribs.Size() != cp._VarCount
-            || self._SymbolIndex.Size() != cp._SymbolIndexCount;
         self._Nodes.Resize(cp._NodeCount, |_| CompactNode::Empty);
         self._Children.Resize(cp._ChildCount, |_| 0);
         self._FuncNames.Resize(cp._NameByteCount, |_| 0);
-        self._VarAttribs.Resize(cp._VarCount, |_| VarAttrib::New(String::new()));
-        if symbolChanged
-        {
-            self.RebuildSymbolIndex();
-        }
-    }
-
-    pub fn RebuildSymbolIndex(&mut self)
-    {
-        self._SymbolIndex.Clear();
-        let varCount = self._VarAttribs.Size();
-        let mut v = 0u32;
-        while v < varCount
-        {
-            let name = self._VarAttribs[v].Name();
-            let (slot, _) = Self::FindSymbolSlot(&self._VarAttribs, &self._SymbolIndex, name);
-            Self::InsertSymbolAt(&mut self._SymbolIndex, slot, v);
-            v += 1;
-        }
-    }
-
-    fn FindSymbolSlot(
-        varAttribs: &Stash<VarAttrib>,
-        symbolIndex: &Stash<u32>,
-        name: &str,
-    ) -> (u32, bool)
-    {
-        let mut low = 0u32;
-        let mut high = symbolIndex.Size();
-        while low < high
-        {
-            let mid = low + (high - low) / 2;
-            let candVarId = symbolIndex[mid];
-            let candName = varAttribs[candVarId].Name();
-            if candName < name
-            {
-                low = mid + 1;
-            }
-            else if candName > name
-            {
-                high = mid;
-            }
-            else
-            {
-                return (mid, true);
-            }
-        }
-        return (low, false);
-    }
-
-    fn InsertSymbolAt(symbolIndex: &mut Stash<u32>, slot: u32, varId: u32)
-    {
-        let len = symbolIndex.Size();
-        symbolIndex.Push(varId);
-        let mut i = len;
-        while i > slot
-        {
-            symbolIndex[i] = symbolIndex[i - 1];
-            i -= 1;
-        }
-        symbolIndex[slot] = varId;
     }
 
     fn AppendChildrenRaw(&mut self, children: Arr<'_, u32>) -> u32
@@ -600,6 +548,11 @@ impl CompactExprStore
             return Err("Invalid child pool bounds or common count");
         }
         let id = self._Nodes.Size();
+        let children = self._Children.Arr().Slice( first, count);
+        if !children.USeg().Span( |i| children[i] < id)
+        {
+            return Err( "Invalid child expression ID");
+        }
         self._Nodes.Push(CompactNode::Sum {
             _First:  first,
             _Count:  count,
@@ -630,12 +583,14 @@ impl CompactExprStore
 
     pub fn FindVarExact(&self, name: &str) -> u32
     {
-        let (slot, found) = Self::FindSymbolSlot(&self._VarAttribs, &self._SymbolIndex, name);
-        if found
-        {
-            return self._SymbolIndex[slot];
-        }
-        return u32::MAX;
+        return self._SymbolIndex.Arr().USeg().BinarySearch( |i| {
+            self._VarAttribs[self._SymbolIndex[i]].Name().cmp( name)
+        }).map_or( u32::MAX, |i| self._SymbolIndex[i]);
+    }
+
+    pub fn FindVar( &self, name: &str) -> u32
+    {
+        return ExprRepos::ResolveVarName( name, |key| self.FindVarExact( key));
     }
 
     pub fn VarNameAt(&self, index: u32) -> &str
@@ -851,7 +806,7 @@ impl CompactExprStore
                 let poly = self
                     .SlicePoly(id, *_First, *_Count, *_CoSize)
                     .expect("valid poly bounds for flux export");
-                let children = Buff::FromArr(poly.Children());
+                let children = poly.Children();
                 let coSize = poly.CommonSize();
                 let mut step = 0u32;
                 return FieldExp::Obj(Box::new(move |key, item| {
@@ -866,29 +821,27 @@ impl CompactExprStore
                     {
                         *key = "_Poly".to_string();
                         let mut pStep = 0u32;
-                        let pChildren = children.clone();
                         *item = FieldExp::Obj(Box::new(move |pKey, pItem| {
                             if pStep == 0
                             {
-                                *pKey = "_CoSize".to_string();
-                                *pItem = FieldExp::U64(u64::from(coSize));
-                                pStep += 1;
-                                return true;
-                            }
-                            if pStep == 1
-                            {
                                 *pKey = "_Children".to_string();
                                 let mut cIdx = 0u32;
-                                let cArr = pChildren.clone();
                                 *pItem = FieldExp::Arr(Box::new(move |cItem| {
-                                    if cIdx < cArr.Size()
+                                    if cIdx < children.Size()
                                     {
-                                        *cItem = FieldExp::U64(u64::from(cArr[cIdx]));
+                                        *cItem = FieldExp::U64(u64::from(children[cIdx]));
                                         cIdx += 1;
                                         return true;
                                     }
                                     return false;
                                 }));
+                                pStep += 1;
+                                return true;
+                            }
+                            if pStep == 1
+                            {
+                                *pKey = "_CoSize".to_string();
+                                *pItem = FieldExp::U64(u64::from(coSize));
                                 pStep += 1;
                                 return true;
                             }

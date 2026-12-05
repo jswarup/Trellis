@@ -727,12 +727,14 @@ impl AppState
         }
     }
 
-    fn CancelMathJobs(&mut self, tab: Option<TabId>)
+    fn CancelMathJobs(&mut self, tab: Option<TabId>, kind: Option<MathJobKind>)
     {
         crate::silo::USeg::FromLen(self.output.Jobs().Len()).Traverse(|index| {
             let jobs = self.output.Jobs();
             let job = &jobs[index];
-            if !job.status.IsTerminal() && job.math.is_some_and(|(source, _)| tab.is_none_or(|id| id == source)) {
+            if !job.status.IsTerminal() && job.math.is_some_and(|(source, jobKind)| {
+                tab.is_none_or(|id| id == source) && kind.is_none_or(|expected| expected == jobKind)
+            }) {
                 self.CancelWorkbenchJob(job.id);
             }
         });
@@ -811,6 +813,7 @@ impl AppState
             }
         });
         let title = format!("{} · 2D Plot", base_title);
+        self.CancelMathJobs( Some(tab_id), Some(MathJobKind::Plot2d));
         let job_id = self.output.StartMathJob(format!("2D Plot {}", base_title), tab_id, MathJobKind::Plot2d);
         self.status_info.message = format!("Sampling 2D plot for {}...", base_title);
         self.heist.Submit(
@@ -844,6 +847,7 @@ impl AppState
             }
         });
         let title = format!("{} · 3D Surface", base_title);
+        self.CancelMathJobs( Some(tab_id), Some(MathJobKind::Plot3d));
         let job_id = self.output.StartMathJob(format!("3D Surface {}", base_title), tab_id, MathJobKind::Plot3d);
         self.status_info.message = format!("Sampling 3D surface for {}...", base_title);
         self.heist.Submit(
@@ -893,7 +897,7 @@ impl AppState
     {
         if let Some(closed) = self.tab_manager.close_tab(idx) {
             if closed.kind == TabKind::FrescoViewer {
-                self.CancelMathJobs(Some(closed.id));
+                self.CancelMathJobs(Some(closed.id), None);
             }
             let _ = self._Documents.Remove(closed.id);
             self.update_status_for_active_tab();
@@ -908,7 +912,7 @@ impl AppState
         self._CloseQueue.Clear();
         self._ClosePrompt = None;
         self._ExitAfterClose = false;
-        self.CancelMathJobs(None);
+        self.CancelMathJobs(None, None);
         self._Documents.Clear();
         self.tab_manager.close_all();
         self.update_status_for_active_tab();
@@ -1497,7 +1501,7 @@ impl AppState
                             | FrescoAction::NextRoot | FrescoAction::PrevRoot);
                         let changesBinding = matches!(&other,
                             FrescoAction::SetVarBinding(..) | FrescoAction::SetBindingInput(..));
-                        let invalidatedJob = self._Documents.FrescoMut(tab_id).and_then(|viewer| {
+                        let invalidated = self._Documents.FrescoMut(tab_id).is_some_and(|viewer| {
                             let selection = (viewer.SelectedRoot(), viewer.SelectedOccurrenceId(),
                                              viewer.Document().Revision());
                             viewer.Update(other);
@@ -1505,12 +1509,12 @@ impl AppState
                                                        viewer.Document().Revision());
                             if changed || changesBinding {
                                 viewer.ClearEvalResult();
-                                return viewer.ActiveEvalJobId();
+                                return true;
                             }
-                            return None;
+                            return false;
                         });
-                        if let Some(jobId) = invalidatedJob {
-                            self.CancelWorkbenchJob(jobId);
+                        if invalidated {
+                            self.CancelMathJobs( Some(tab_id), None);
                         }
                         if changesSelection && self.tab_manager.active_tab().is_some_and(|tab| tab.id == tab_id) {
                             self.InspectActiveFresco();

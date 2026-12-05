@@ -2390,6 +2390,8 @@ jeeves_test!(Fenst, FrescoLayoutInkCoordinatesAndTextBudgets, |ctx| {
         .WithLimits(limits).Build().is_err());
     let docLimits = FrescoDocLimits { _MaxTotalTextBytes: 12, ..FrescoDocLimits::default() };
     jeeves_assert_eq!(ctx, repeated.Validate(&docLimits), Err(FrescoDocError::TextBudgetExceeded));
+    jeeves_assert_eq!(ctx, repeated.BuildEvalSnapshot(0, 0, &docLimits).err(),
+                          Some(FrescoDocError::TextBudgetExceeded));
     let mut repos = ExprRepos::New();
     let x = repos.RealCreate(1.0);
     let mut roots = Stash::New();

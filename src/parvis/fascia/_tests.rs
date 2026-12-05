@@ -4279,6 +4279,21 @@ jeeves_test!( Fascia, MathPlotPublicationAndStop, |ctx| {
     jeeves_assert!(ctx, !app.Fresco(source).unwrap().IsEvaluating());
     jeeves_assert_eq!(ctx, app.output.GetJob(eval).unwrap().status, JobStatus::Cancelled);
 
+    // A superseded result and a result overtaken by an input change can arrive late.
+    let _ = app.ExecuteCommand(CommandId::MATH_PLOT_2D);
+    let old = app.output.StoppableJob().unwrap();
+    let _ = app.ExecuteCommand(CommandId::MATH_PLOT_2D);
+    let newer = app.output.StoppableJob().unwrap();
+    jeeves_assert_eq!(ctx, app.output.GetJob(old).unwrap().status, JobStatus::Cancelled);
+    let _ = app.update(AppMessage::Fresco(source, crate::fascia::math_view::FrescoAction::SetVarBinding("x".into(), 3.0)));
+    jeeves_assert_eq!(ctx, app.output.GetJob(newer).unwrap().status, JobStatus::Cancelled);
+    let mut late = queued.clone();
+    if let HeistUiEvent::FrescoPlot2dCompleted { job_id, .. } = &mut late {
+        *job_id = newer;
+    }
+    let _ = app.update(AppMessage::HeistEvent(late));
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount);
+
     let _ = app.ExecuteCommand(CommandId::MATH_PLOT_2D);
     let plot = app.output.StoppableJob().unwrap();
     DrainMathJob(&mut app, plot);
