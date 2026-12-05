@@ -1457,12 +1457,12 @@ jeeves_test!( Swarm, WgpuComputeBackendInterfaceAndParity, |ctx| {
     jeeves_assert_eq!( ctx, gpu_alias_err.unwrap_err().Kind(), SwarmErrorKind::BufferError);
 });
 
-jeeves_test!(Swarm, CudaOxideStandardOpAndNvrtcParity, |ctx| {
-    if std::env::var( "TRELLIS_GPU_TEST").as_deref() != Ok( "1")
+jeeves_test!(Swarm, CudaOxideStandardOpParity, |ctx| {
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
     {
         jeeves_println!(
             ctx,
-            "CudaOxide parity skipped; set TRELLIS_GPU_TEST=1 to exercise an NVIDIA adapter."
+            "CudaOxide parity skipped; set TRELLIS_CUDA_TEST=1 to exercise an NVIDIA adapter."
         );
         return;
     }
@@ -1471,7 +1471,7 @@ jeeves_test!(Swarm, CudaOxideStandardOpAndNvrtcParity, |ctx| {
     use crate::swarm::cuda_engine::CudaOxideEngine;
     use crate::silo::USeg;
 
-    let  	cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required when TRELLIS_GPU_TEST=1");
+    let  	cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required when TRELLIS_CUDA_TEST=1");
     let  	engine = SwarmEngine::Auto();
 
     // 1. VectorAdd via StandardOpPtx + SwarmEngine::ExecuteWith
@@ -1524,25 +1524,6 @@ jeeves_test!(Swarm, CudaOxideStandardOpAndNvrtcParity, |ctx| {
         jeeves_assert_eq!( ctx, collatz_res[i], Collatz( collatz_vals[i as usize]));
     });
 
-    // 4. Runtime NVRTC CUDA C++ -> PTX compilation & dispatch
-    let  	nvrtc_src = r#"
-    extern "C" __global__ void scale_add(const float* src, float* dst) {
-        unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
-        if (i < 4u) {
-            dst[i] = src[i] * 3.0f + 1.0f;
-        }
-    }
-    "#;
-    let  	nvrtc_kernel = cuda.CompileCuda( "scale_add", "scale_add", nvrtc_src).expect( "NVRTC compile");
-    let  	nvrtc_out = IComputeBackend::CreateBuffer( &cuda, "nvrtc_out", 16, BufferUsage::Storage()).unwrap();
-    IComputeBackend::Dispatch( &cuda, &nvrtc_kernel, (&[&d_a, &nvrtc_out]).into(), WorkgroupDim::Linear( 1)).unwrap();
-    IComputeBackend::Synchronize( &cuda).unwrap();
-    let  	nvrtc_res = cuda.ReadbackF32( &nvrtc_out, 4).unwrap();
-    USeg::FromLen( 4).Traverse( |i| {
-        let  	expected = a_vals[i as usize] * 3.0 + 1.0;
-        jeeves_assert!( ctx, ( nvrtc_res[i] - expected).abs() < 1e-5);
-    });
-
     // 5. Distinct-buffer validation parity
     let  	alias_err = engine.ExecuteWith(
         &cuda,
@@ -1554,9 +1535,48 @@ jeeves_test!(Swarm, CudaOxideStandardOpAndNvrtcParity, |ctx| {
 
     jeeves_println!(
         ctx,
-        "Swarm CudaOxide parity + NVRTC passed on '{}'",
+        "Swarm CudaOxide standard operation parity passed on '{}'",
         cuda.DeviceName()
     );
+});
+
+jeeves_test!( Swarm, CudaNvrtcParity, |ctx| {
+    if std::env::var( "TRELLIS_NVRTC_TEST").as_deref() != Ok( "1")
+    {
+        return;
+    }
+    use crate::swarm::backend::IComputeBackend;
+    use crate::swarm::CudaOxideEngine;
+    use crate::silo::USeg;
+
+    let     cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required for NVRTC");
+    let     a_vals = [1.0_f32, 2.5, 3.75, 4.25];
+    let     d_a = cuda.CreateBufferInit( "a", bytemuck::cast_slice( &a_vals).into(), BufferUsage::Storage()).unwrap();
+    // 4. Runtime NVRTC CUDA C++ -> PTX compilation & dispatch
+    let  	nvrtc_src = r#"
+    extern "C" __global__ void scale_add(const float* src, float* dst) {
+        unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if (i < 4u) {
+            dst[i] = src[i] * 3.0f + 1.0f;
+        }
+    }
+    "#;
+    let  	nvrtc_kernel = cuda.CompileCuda( "scale_add", "scale_add", nvrtc_src).expect( "NVRTC compile");
+    let  	nvrtc_out = IComputeBackend::CreateBuffer( &cuda, "nvrtc_out", 16, BufferUsage::Storage()).unwrap();
+    let error = cuda.Dispatch( &nvrtc_kernel, (&[&d_a, &nvrtc_out]).into(), WorkgroupDim::Linear( 1)).unwrap_err();
+    jeeves_assert_eq!( ctx, error.Kind(), SwarmErrorKind::InvalidKernelSource);
+    let     mut src = d_a.DevicePtr();
+    let     mut dst = nvrtc_out.DevicePtr();
+    let     mut params = [(&mut src as *mut u64).cast(), (&mut dst as *mut u64).cast()];
+    // The fixture's source declares two pointers and touches exactly four floats per buffer.
+    unsafe { cuda.LaunchRaw( &nvrtc_kernel, (1, 1, 1), (64, 1, 1), (&mut params).into()) }.unwrap();
+    IComputeBackend::Synchronize( &cuda).unwrap();
+    let  	nvrtc_res = cuda.ReadbackF32( &nvrtc_out, 4).unwrap();
+    USeg::FromLen( 4).Traverse( |i| {
+        let  	expected = a_vals[i as usize] * 3.0 + 1.0;
+        jeeves_assert!( ctx, ( nvrtc_res[i] - expected).abs() < 1e-5);
+    });
+
 });
 
 //-------------------------------------------------------------------------------------------------

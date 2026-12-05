@@ -5,6 +5,9 @@ use crate::heist::token::CancellationToken;
 use crate::labyrinth::affine::{
     AffineConfig, AffineStopReason, ForwardIntoPartition, PreparedAffineModel,
 };
+use crate::labyrinth::cosim::{
+    AffineCommand, AffineCommandId, AffineController, AffineExecution, AffineOutcome, ControllerDrive, DeviceReply,
+};
 use crate::labyrinth::error::LabyrinthErrorKind;
 use crate::labyrinth::gpu::{ CudaAffineSession, K_AFFINE_RELU_WGSL, WgpuAffineSession };
 use crate::labyrinth::tensor::TensorDesc;
@@ -12,6 +15,120 @@ use crate::silo::{ Arr, Buff, USeg };
 use crate::swarm::cuda_engine::CudaOxideEngine;
 use crate::swarm::wgpu_engine::WgpuComputeEngine;
 use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
+use std::time::Duration;
+
+//-------------------------------------------------------------------------------------------------
+
+fn  ControllerCommand( attempt: u32) -> AffineCommand
+{
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size: 1, in_dim: 2, out_dim: 1, learning_rate: 0.1,
+    }).unwrap();
+    return AffineCommand::Prepare(
+        AffineCommandId { run: 7, revision: 3, step: 0, attempt }, &model,
+        Arr::from( &[2.0, 1.0]), Arr::from( &[1.0, -1.0]), Arr::from( &[0.0]),
+    ).unwrap();
+}
+
+jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, |ctx| {
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 5);
+    let     cpu = ControllerCommand( 11).Run( AffineExecution::Cpu, 0, budget, &token);
+    let     replay = ControllerCommand( 11).Run( AffineExecution::RubeCpu, 5, budget, &token);
+    let     (AffineOutcome::Completed( reference), AffineOutcome::Completed( output)) = (&cpu.outcome, &replay.outcome) else
+    {
+        panic!( "direct CPU and Rube replay must complete");
+    };
+    jeeves_assert_eq!( ctx, output[0], reference[0]);
+    jeeves_assert_eq!( ctx, output[0], 1.0);
+    jeeves_assert_eq!( ctx, replay.command, cpu.command);
+    jeeves_assert_eq!( ctx, replay.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, replay.device_submissions, 0);
+    jeeves_assert_eq!( ctx, replay.matched_completions, 1);
+    jeeves_assert_eq!( ctx, replay.published_results, 1);
+    jeeves_assert_eq!( ctx, replay.simulated_ticks, 5);
+    jeeves_assert!( ctx, replay.waveform.contains( "result_transfer"));
+    let     retraced = ControllerCommand( 11).Run( AffineExecution::RubeCpu, 5, budget, &token);
+    jeeves_assert_eq!( ctx, replay.waveform.as_str(), retraced.waveform.as_str());
+
+    let     stopped = ControllerCommand( 12).Run( AffineExecution::RubeCpu, 4, budget, &token);
+    jeeves_assert!( ctx, matches!( stopped.outcome, AffineOutcome::BudgetReached));
+    jeeves_assert_eq!( ctx, stopped.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, stopped.published_results, 0);
+    token.Cancel();
+    let     cancelled = ControllerCommand( 13).Run( AffineExecution::RubeCpu, 5, budget, &token);
+    jeeves_assert!( ctx, matches!( cancelled.outcome, AffineOutcome::Cancelled));
+    jeeves_assert_eq!( ctx, cancelled.accepted_commands, 0);
+});
+
+jeeves_test!( Labyrinth, AffineRubeResetAndBackpressure, |ctx| {
+    let     mut controller = AffineController::New( 10);
+    let     offer = |tag| ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
+    let     complete = |tag| ControllerDrive { completion: tag, completion_ok: true, ..ControllerDrive::default() };
+    let     blocked = controller.Tick( ControllerDrive { command: 4, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert!( ctx, !blocked.command_ready);
+    jeeves_assert_eq!( ctx, blocked.accepted, u32::MAX);
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 4)).unwrap().accepted, 4);
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, u32::MAX);
+    controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, 5);
+    controller.Tick( complete( 4)).unwrap();
+    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, u32::MAX);
+    let     held = controller.Tick( complete( 5)).unwrap();
+    jeeves_assert_eq!( ctx, held.result, 5);
+    jeeves_assert!( ctx, !held.transferred);
+    let     transferred = controller.Tick( ControllerDrive { result_ready: true, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert_eq!( ctx, transferred.result, 5);
+    jeeves_assert!( ctx, transferred.transferred);
+    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, u32::MAX);
+});
+
+jeeves_test!( Labyrinth, AffineHeistDrainsRejectedCompletion, |ctx| {
+    let     token = CancellationToken::New();
+    let     (drained, observed) = std::sync::mpsc::sync_channel( 1);
+    let     report = ControllerCommand( 14).RunWith(
+        AffineExecution::RubeCpu, 5, Duration::from_secs( 5), &token,
+        move |command, _, cancel| {
+            // The responder owns an admitted submission while cancellation requests a reset.
+            cancel.Cancel();
+            drained.send(()).unwrap();
+            return DeviceReply::Inject( command, Ok( Buff::FromArr( Arr::from( &[1.0]))));
+        },
+    );
+    jeeves_assert!( ctx, matches!( report.outcome, AffineOutcome::Cancelled));
+    jeeves_assert_eq!( ctx, report.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, report.device_submissions, 1);
+    jeeves_assert_eq!( ctx, report.published_results, 0);
+    jeeves_assert!( ctx, observed.try_recv().is_ok());
+});
+
+jeeves_test!( Labyrinth, AffineHeistCudaAndRubeParity, |ctx| {
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        return;
+    }
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 15);
+    let     modes = [AffineExecution::HeistCuda, AffineExecution::RubeCuda];
+    Arr::from( &modes).USeg().Traverse( |idx| {
+        let     execution = modes[idx as usize];
+        let     report = ControllerCommand( idx).Run( execution, 5, budget, &token);
+        let     output = match report.outcome
+        {
+            AffineOutcome::Completed( output) => output,
+            AffineOutcome::Failed( err) => panic!( "Heist CUDA affine job failed: {err}"),
+            _ => panic!( "Heist CUDA affine job stopped before publication"),
+        };
+        jeeves_assert!( ctx, ApproxEq( output[0], 1.0, 1e-6, 1e-6));
+        jeeves_assert_eq!( ctx, report.accepted_commands, 1);
+        jeeves_assert_eq!( ctx, report.device_submissions, 1);
+        jeeves_assert_eq!( ctx, report.matched_completions, 1);
+        jeeves_assert_eq!( ctx, report.published_results, 1);
+    });
+    let     engine = CudaOxideEngine::New().unwrap();
+    jeeves_println!( ctx, "Heist and Rube CUDA affine parity on '{}' (driver API {})",
+        engine.DeviceName(), engine.DriverVersion().unwrap());
+});
 
 //-------------------------------------------------------------------------------------------------
 
@@ -466,16 +583,16 @@ jeeves_test!( Labyrinth, AffineWgslValidationAndGpuParity, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Labyrinth, AffineCudaOxideParity, |ctx| {
-    if std::env::var( "TRELLIS_GPU_TEST").as_deref() != Ok( "1")
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
     {
         jeeves_println!(
             ctx,
-            "Labyrinth CudaOxide parity skipped; set TRELLIS_GPU_TEST=1 to exercise an NVIDIA adapter."
+            "Labyrinth CudaOxide parity skipped; set TRELLIS_CUDA_TEST=1 to exercise an NVIDIA adapter."
         );
         return;
     }
 
-    let     engine = CudaOxideEngine::New().expect( "CUDA adapter required when TRELLIS_GPU_TEST=1");
+    let     engine = CudaOxideEngine::New().expect( "CUDA adapter required when TRELLIS_CUDA_TEST=1");
     let     model = PreparedAffineModel::Prepare( AffineConfig {
         batch_size:    2,
         in_dim:        3,
