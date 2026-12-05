@@ -2,8 +2,6 @@
     "recommendations": [
         "rust-lang.rust-analyzer",
         "ms-vscode.cpptools",
-        "vadimcn.vscode-lldb",
-        "tamasfe.even-better-toml",
-        "editorconfig.editorconfig"
+        "vadimcn.vscode-lldb", 
     ]
 }
