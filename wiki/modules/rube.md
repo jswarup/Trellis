@@ -6,6 +6,8 @@ Imagine a two-input AND gate. Its output is 1 when both inputs are 1. Start with
 
 A waveform puts time on the horizontal axis and gives each signal a row. A VCD (Value Change Dump) file records when signals change so you can inspect that history later. Start with the circuit model to understand what is connected, then read the simulation and trace sections to follow what changes over time.
 
+The workbench roadmap uses Dadda to connect circuit inputs, settled values, and the recording you open from Output. [Dadda recording and inspection plan](../plans/remaining-implementation-roadmap.md#record-and-inspect-dadda)
+
 ### Predict three rows of a waveform
 
 Here is the AND example after each change has had time to propagate. You can read each column as the state at one observation.
