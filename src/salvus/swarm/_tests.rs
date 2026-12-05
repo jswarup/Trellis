@@ -1457,4 +1457,106 @@ jeeves_test!( Swarm, WgpuComputeBackendInterfaceAndParity, |ctx| {
     jeeves_assert_eq!( ctx, gpu_alias_err.unwrap_err().Kind(), SwarmErrorKind::BufferError);
 });
 
+jeeves_test!(Swarm, CudaOxideStandardOpAndNvrtcParity, |ctx| {
+    if std::env::var( "TRELLIS_GPU_TEST").as_deref() != Ok( "1")
+    {
+        jeeves_println!(
+            ctx,
+            "CudaOxide parity skipped; set TRELLIS_GPU_TEST=1 to exercise an NVIDIA adapter."
+        );
+        return;
+    }
+
+    use crate::swarm::backend::IComputeBackend;
+    use crate::swarm::cuda_engine::CudaOxideEngine;
+    use crate::silo::USeg;
+
+    let  	cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required when TRELLIS_GPU_TEST=1");
+    let  	engine = SwarmEngine::Auto();
+
+    // 1. VectorAdd via StandardOpPtx + SwarmEngine::ExecuteWith
+    let  	a_vals = [1.0_f32, 2.5, 3.75, 4.25];
+    let  	b_vals = [10.0_f32, 20.0, 30.0, 40.0];
+    let  	d_a = IComputeBackend::CreateBufferInit( &cuda, "a", bytemuck::cast_slice( &a_vals).into(), BufferUsage::Storage()).unwrap();
+    let  	d_b = IComputeBackend::CreateBufferInit( &cuda, "b", bytemuck::cast_slice( &b_vals).into(), BufferUsage::Storage()).unwrap();
+    let  	d_out = IComputeBackend::CreateBufferInit( &cuda, "out", bytemuck::cast_slice( &[0.0_f32; 4]).into(), BufferUsage::Storage()).unwrap();
+
+    engine.ExecuteWith(
+        &cuda,
+        StandardOp::VectorAdd,
+        (&[&d_a, &d_b, &d_out]).into(),
+        WorkgroupDim::Linear( 1),
+    )
+    .expect( "CudaOxide VectorAdd");
+    let  	vec_res = cuda.ReadbackF32( &d_out, 4).unwrap();
+    USeg::FromLen( 4).Traverse( |i| {
+        let  	expected = a_vals[i as usize] + b_vals[i as usize];
+        jeeves_assert!( ctx, ( vec_res[i] - expected).abs() < 1e-5);
+    });
+
+    // 2. Double in-place via StandardOpPtx
+    engine.ExecuteWith(
+        &cuda,
+        StandardOp::Double,
+        (&[&d_out]).into(),
+        WorkgroupDim::Linear( 1),
+    )
+    .expect( "CudaOxide Double");
+    let  	dbl_res = cuda.ReadbackF32( &d_out, 4).unwrap();
+    USeg::FromLen( 4).Traverse( |i| {
+        let  	expected = ( a_vals[i as usize] + b_vals[i as usize]) * 2.0;
+        jeeves_assert!( ctx, ( dbl_res[i] - expected).abs() < 1e-5);
+    });
+
+    // 3. Collatz via StandardOpPtx
+    let  	collatz_vals = [0_u32, 1, 5, 27, u32::MAX];
+    let  	c_in = IComputeBackend::CreateBufferInit( &cuda, "cin", bytemuck::cast_slice( &collatz_vals).into(), BufferUsage::Storage()).unwrap();
+    let  	c_out = IComputeBackend::CreateBufferInit( &cuda, "cout", bytemuck::cast_slice( &[0_u32; 5]).into(), BufferUsage::Storage()).unwrap();
+    engine.ExecuteWith(
+        &cuda,
+        StandardOp::Collatz,
+        (&[&c_in, &c_out]).into(),
+        WorkgroupDim::Linear( 1),
+    )
+    .expect( "CudaOxide Collatz");
+    let  	collatz_res = cuda.ReadbackU32( &c_out, 5).unwrap();
+    USeg::FromLen( 5).Traverse( |i| {
+        jeeves_assert_eq!( ctx, collatz_res[i], Collatz( collatz_vals[i as usize]));
+    });
+
+    // 4. Runtime NVRTC CUDA C++ -> PTX compilation & dispatch
+    let  	nvrtc_src = r#"
+    extern "C" __global__ void scale_add(const float* src, float* dst) {
+        unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if (i < 4u) {
+            dst[i] = src[i] * 3.0f + 1.0f;
+        }
+    }
+    "#;
+    let  	nvrtc_kernel = cuda.CompileCuda( "scale_add", "scale_add", nvrtc_src).expect( "NVRTC compile");
+    let  	nvrtc_out = IComputeBackend::CreateBuffer( &cuda, "nvrtc_out", 16, BufferUsage::Storage()).unwrap();
+    IComputeBackend::Dispatch( &cuda, &nvrtc_kernel, (&[&d_a, &nvrtc_out]).into(), WorkgroupDim::Linear( 1)).unwrap();
+    IComputeBackend::Synchronize( &cuda).unwrap();
+    let  	nvrtc_res = cuda.ReadbackF32( &nvrtc_out, 4).unwrap();
+    USeg::FromLen( 4).Traverse( |i| {
+        let  	expected = a_vals[i as usize] * 3.0 + 1.0;
+        jeeves_assert!( ctx, ( nvrtc_res[i] - expected).abs() < 1e-5);
+    });
+
+    // 5. Distinct-buffer validation parity
+    let  	alias_err = engine.ExecuteWith(
+        &cuda,
+        StandardOp::VectorAdd,
+        (&[&d_a, &d_a, &d_out]).into(),
+        WorkgroupDim::Linear( 1),
+    );
+    jeeves_assert_eq!( ctx, alias_err.unwrap_err().Kind(), SwarmErrorKind::BufferError);
+
+    jeeves_println!(
+        ctx,
+        "Swarm CudaOxide parity + NVRTC passed on '{}'",
+        cuda.DeviceName()
+    );
+});
+
 //-------------------------------------------------------------------------------------------------

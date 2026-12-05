@@ -6,9 +6,10 @@ use crate::labyrinth::affine::{
     AffineConfig, AffineStopReason, ForwardIntoPartition, PreparedAffineModel,
 };
 use crate::labyrinth::error::LabyrinthErrorKind;
-use crate::labyrinth::gpu::{ K_AFFINE_RELU_WGSL, WgpuAffineSession };
+use crate::labyrinth::gpu::{ CudaAffineSession, K_AFFINE_RELU_WGSL, WgpuAffineSession };
 use crate::labyrinth::tensor::TensorDesc;
 use crate::silo::{ Arr, Buff, USeg };
+use crate::swarm::cuda_engine::CudaOxideEngine;
 use crate::swarm::wgpu_engine::WgpuComputeEngine;
 use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
 
@@ -459,6 +460,90 @@ jeeves_test!( Labyrinth, AffineWgslValidationAndGpuParity, |ctx| {
         ctx,
         "Labyrinth GPU parity passed on adapter '{}'",
         gpuReport.adapter_name
+    );
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, AffineCudaOxideParity, |ctx| {
+    if std::env::var( "TRELLIS_GPU_TEST").as_deref() != Ok( "1")
+    {
+        jeeves_println!(
+            ctx,
+            "Labyrinth CudaOxide parity skipped; set TRELLIS_GPU_TEST=1 to exercise an NVIDIA adapter."
+        );
+        return;
+    }
+
+    let     engine = CudaOxideEngine::New().expect( "CUDA adapter required when TRELLIS_GPU_TEST=1");
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    2,
+        in_dim:        3,
+        out_dim:       4,
+        learning_rate: 0.1,
+    })
+    .unwrap();
+    let     inputs = [
+        2.0f32, 1.0f32, -0.5f32,
+        -1.0f32, 0.5f32, 3.0f32,
+    ];
+    let     weights = [
+        1.0f32, -1.0f32, 0.5f32,
+        -2.0f32, 1.0f32, 0.0f32,
+        0.25f32, 0.75f32, -1.5f32,
+        0.0f32, -1.0f32, 2.0f32,
+    ];
+    let     bias = [0.0f32, 0.5f32, -0.25f32, 1.0f32];
+
+    let     mut cpuRun = model.AllocRun( Arr::from( &weights), Arr::from( &bias)).unwrap();
+    let     cpuOut = cpuRun.ForwardCpu( Arr::from( &inputs), 2).unwrap();
+
+    let     wrongWeights = CudaAffineSession::Prepare( &engine, &model, Arr::from( &[0.0]), Arr::from( &bias));
+    jeeves_assert_eq!( ctx, wrongWeights.err().unwrap().Kind(), LabyrinthErrorKind::ElementCountMismatch);
+
+    let     mut session = CudaAffineSession::Prepare(
+        &engine,
+        &model,
+        Arr::from( &weights),
+        Arr::from( &bias),
+    )
+    .expect( "prepare CudaOxide affine session");
+    let     mut cudaOut = Buff::FromDispenser( 8, |_| 0.0f32);
+    let     cudaReport = session
+        .Forward( Arr::from( &inputs), cudaOut.MutArr(), None)
+        .expect( "CudaOxide affine forward");
+
+    jeeves_assert_eq!( ctx, cudaReport.stop_reason, AffineStopReason::Completed);
+    jeeves_assert_eq!( ctx, cudaReport.backend_label, "CudaOxide");
+    jeeves_assert!( ctx, !cudaReport.adapter_name.is_empty());
+    USeg::FromLen( 8).Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( cudaOut[i], cpuOut[i], 1e-5, 1e-5));
+    });
+
+    let     overflow = [f32::MAX, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let     firstOutput = cudaOut[0];
+    let     cudaError = session.Forward( Arr::from( &overflow), cudaOut.MutArr(), None).unwrap_err();
+    jeeves_assert_eq!( ctx, cudaError.Kind(), LabyrinthErrorKind::NonFiniteValue);
+    jeeves_assert_eq!( ctx, cudaOut[0], firstOutput);
+
+    let     zeros = [0.0; 6];
+    session.Forward( Arr::from( &zeros), cudaOut.MutArr(), None).unwrap();
+    cudaOut.USeg().Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( cudaOut[i], bias[( i % 4) as usize].max( 0.0), 1e-5, 1e-5));
+    });
+
+    let     cancel = CancellationToken::New();
+    cancel.Cancel();
+    let     cancelled = session.Forward( Arr::from( &inputs), cudaOut.MutArr(), Some( &cancel)).unwrap();
+    jeeves_assert_eq!( ctx, cancelled.stop_reason, AffineStopReason::Cancelled);
+    cudaOut.USeg().Traverse( |i| {
+        jeeves_assert_eq!( ctx, cudaOut[i], bias[( i % 4) as usize].max( 0.0));
+    });
+
+    jeeves_println!(
+        ctx,
+        "Labyrinth CudaOxide parity passed on adapter '{}'",
+        cudaReport.adapter_name
     );
 });
 

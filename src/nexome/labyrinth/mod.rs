@@ -11,7 +11,10 @@ pub use	affine::{
     ForwardPreActIntoPartition, PreparedAffineModel,
 };
 pub use	error::{ LabyrinthError, LabyrinthErrorKind };
-pub use	gpu::{ K_AFFINE_RELU_WGSL, K_AFFINE_WORKGROUP_WIDTH, WgpuAffineSession };
+pub use	gpu::{
+    CudaAffineSession, K_AFFINE_RELU_PTX, K_AFFINE_RELU_WGSL, K_AFFINE_WORKGROUP_WIDTH,
+    WgpuAffineSession,
+};
 pub use	tensor::{ CheckedF32Bytes, K_F32_BYTE_WIDTH, TensorDesc, ValidateFiniteF32 };
 
 //-------------------------------------------------------------------------------------------------
