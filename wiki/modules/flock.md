@@ -31,6 +31,8 @@ From the repository root, run `cargo run -- -t Flock::CpuOutputPartitionSplitsDi
 
 A thread is an independently scheduled sequence of work. Two threads can safely use the partitions above because their writable slots do not overlap. The remaining question is when the caller can use the completed values. `ExecuteScoped` takes a Heist `ScopedExecutor`, lends partitions to its workers, and returns after the workers finish. The scope gives the output borrow an end the caller can identify.
 
+Read the handoff as a timeline. Before the call, the caller owns the output storage and can create a mutable view. During the call, each worker can write the positions covered by its partition. The caller waits while the workers have those borrows. At return, the workers have joined, meaning they have finished and their temporary access has ended. The caller can now inspect the original storage and see every worker’s writes.
+
 The scoped test uses 96 slots, a global base of 10, and three workers. Each worker writes the global index plus 1,000 times its worker number. Predict what happens at the boundary between the first two groups of 32. Slot 31 receives 41 from worker zero. Slot 32 has global index 42 and receives 1,042 from worker one. That difference lets the test check placement as well as completion. Run `cargo run -- -t Flock::CpuOutputPartitionExecutesInScopedHeistWorkers` to check the full array. [Scoped executor](../../src/salvus/heist/scoped.rs) · [Test inputs and expected values](../../src/salvus/flock/_tests.rs)
 
 ## 3. What work does a kernel do?

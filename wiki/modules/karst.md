@@ -38,6 +38,8 @@ A link exposes two signals. **Valid** means the sender is offering data. **Ready
 
 For a longer trace, choose one port and read its valid and ready signals for the same cycle. Valid with ready clear tells you there is offered traffic waiting at that boundary. Seeing that condition for several cycles explains how a request can take longer even when its destination address stays the same. `KarstCycleTrace` records incoming and outgoing signals by die and port. The fabric also keeps accumulated counts of accepted and stalled transfers. [Trace and counter definitions](../../src/nexome/karst/fabric.rs)
 
+For a hand-worked example, watch a port over three cycles. On cycle 1 the sender offers a flit and the receiver is full, so `valid = 1` and `ready = 0` leave the flit waiting. On cycle 2 the receiver makes room. With both signals set, the transfer takes place. On cycle 3 the sender has no further flits, so `valid = 0` leaves the link idle even if the receiver is ready. Those observations tell you about one boundary. To find out when a write takes effect in memory, follow the same request to the destination channel.
+
 ## 4. Which things run in parallel?
 
 There are two levels to keep straight. Within one simulated fabric, a host, a router, and a memory channel represent different pieces of hardware. Separately, the computer running Trellis can advance several independent fabric instances on its CPU threads. `AdvanceIndependentWithAffinity` gives each scoped thread a writable view of one fabric and asks it to advance that fabric by the requested tick count. An affinity mask tells the system which CPU cores the thread may use. The scope finishes before the caller regains access to the batch. [Independent fabric execution](../../src/nexome/karst/fabric.rs)

@@ -6,12 +6,7 @@ Imagine opening a file containing three corners of a triangle. The program has t
 
 If Rust is new to you, start with the storage discussion. Read a diagram, follow one value through it, and then look for that value in the accompanying code. You can return to the details of memory layout once you understand who owns the value. For a shorter, hands-on introduction, visit the [wiki home](README.md).
 
-> **Document Type:** Foundational Technical Monograph & Engineering Implementation Guide
-> **Author:** The Trellis Core Systems Engineering Team
-> **Target Audience:** Systems Architects, Engine Developers, Computational Physicists, Hardware Emulation Engineers
-> **Scope:** Architectural discussion of the Trellis subsystems covered here: `silo`, `stalks`, `heist`, `flux`, `shard`, `fresco`, `rube`, `karst`, `swarm`, `flock`, `symph`, `drove`, `fleck`, `crew`, `zephyr`, `fenst`, `fascia`, and `python`.
-
-> **How to read this guide:** The diagrams and code fragments are explanatory examples, not substitutes for the public API or a benchmark report. Hardware timings, allocation costs, and throughput depend on the target machine, build configuration, and workload. Where a design relies on an invariant—such as disjoint index ranges or a bounded critical section—the text calls out that invariant because it is part of the design, not an automatic property of the data structure.
+You can read this guide in chapters. Begin with **Chapter 1** if you want to understand ownership, **Chapter 8** if you want to trace the triangle, or **Chapter 11** if you want to see how a click reaches the workbench code. The diagrams and code fragments illustrate the designs. Check the owning source for exact signatures and use the measured workload when comparing performance. [Glossary](glossary.md) · [Source and module map](architecture.md)
 
 ---
 
@@ -22,7 +17,7 @@ If Rust is new to you, start with the storage discussion. Read a diagram, follow
    - 1.1 The Contiguous Heap Model and Fixed Buffers (`Buff<T>`)
    - 1.2 Panic-Safe RAII Initialization via `BuffGuard<T>`
    - 1.3 Growable Accumulation into Buffer Freezing (`Stash<T>`)
-   - 1.4 Borrowed Fat-Pointer Views (`Arr` / `MutArr`) and the Unsafe Aliasing Trick
+   - 1.4 Borrowed Views and Disjoint Writes
    - 1.5 Closed-Interval Range Mathematics (`USeg`)
    - 1.6 High-Performance Cache-Local Containers (`Fifo`, `Stk`, `DisjointSet`)
    - 1.7 Zero-Copy Type Reinterpretation and Alignment Casting (`cast.rs`)
@@ -82,9 +77,9 @@ If Rust is new to you, start with the storage discussion. Read a diagram, follow
 
 ## Prologue: The Philosophy, Memory Invariants, and Hardware Reality
 
-Modern software engineering frequently abstracts away hardware realities: garbage-collected heaps, deeply nested pointer graphs, virtual method dispatch tables, and dynamically resizing vectors. While suitable for high-level business logic, these abstractions degrade systems intended for ultra-high-throughput simulation, cycle-accurate timing, and low-latency interaction.
+Suppose you need to add one to a million numbers. If those numbers sit next to one another in memory, the processor can often reuse nearby data that it has already fetched. If each number lives in a separate object linked by a pointer, it may need to find the next object before it can continue. The calculation is simple in both cases. Where the values live can change how much work it takes to do the calculation.
 
-Trellis is built upon **mechanical sympathy**—an explicit recognition of modern CPU, memory, and GPU architecture:
+The processor keeps recently used data in small stores called **caches**. A cache closer to a CPU core is typically faster and smaller than a cache farther away. The table gives illustrative orders of magnitude for how long access can take and how much data each level may hold. The exact figures vary across machines. Trellis uses contiguous storage and explicit ownership where those choices help keep access and movement predictable.
 
 ```
 +-------------------------------------------------------------------------+
@@ -119,6 +114,8 @@ These principles describe the preferred path through the system, not a claim tha
 ---
 
 ## Chapter 1: Foundational Memory and Storage (`silo`)
+
+Here is a small distinction to keep in view. A document can own three coordinates and lend the renderer access long enough to draw them. The document still keeps the coordinates alive. If a tool needs to change one coordinate, it must receive permission to write there. The following types give the owner and each kind of borrower a name. [Silo walkthrough](modules/silo.md)
 
 `silo` is the lowest-level Rust module in Trellis. It contains no external dependencies, interacting directly with the Rust core allocator (`std::alloc`).
 
@@ -269,7 +266,7 @@ This distinction matters because reserving a slot and constructing its value are
 
 ---
 
-### 1.4 Borrowed Fat-Pointer Views (`Arr` / `MutArr`) and the Unsafe Aliasing Trick
+### 1.4 Borrowed Views and Disjoint Writes
 
 Trellis avoids raw slice types (`&[T]` / `&mut [T]`) in storage interfaces, preferring `Arr<'a, T>` and `MutArr<'a, T>`:
 
@@ -288,23 +285,9 @@ pub struct MutArr<'a, T> {
 }
 ```
 
-> **[The Nuance] The `MutArr::Alias()` Primitive**:
-> In parallel computation engines, work is partitioned across $W$ threads. For example, an array of $1,000,000$ elements might be divided such that Worker 0 updates indices $[0, 250,000)$, Worker 1 updates $[250,000, 500,000)$, etc.
-> Standard Rust prevents sharing a mutable reference: you cannot pass `&mut [T]` to multiple threads simultaneously. Rust provides `split_at_mut()`, but recursively splitting an array into arbitrary uneven ranges generates branching overhead and cannot express complex partitioned index maps.
-> Trellis provides `MutArr::Alias(&self) -> MutArr<'a, T>`:
-> ```rust
-> #[inline]
-> pub unsafe fn Alias(&self) -> MutArr<'a, T> {
->     MutArr {
->         _Ptr: self._Ptr,
->         _Len: self._Len,
->         _marker: PhantomData,
->     }
-> }
-> ```
-> `heist` and `swarm` use `USeg` bounds to prove index disjointness mathematically before dispatching aliased `MutArr` views to worker threads, enabling zero-overhead parallel mutation without atomic locks.
+Take four writable slots and split the view at index 2. One returned view covers the first two positions and the other covers the last two. `MutArr::SplitAt` takes the original view by value, so the caller hands over the original write permission when it obtains the two smaller ones.
 
-The alias operation is an unsafe escape hatch, not a general replacement for Rust's borrowing rules. Its caller must ensure that each concurrently executing worker writes only to its assigned indices, that no worker reads an element while another worker mutates it unless the access is otherwise synchronized, and that the allocation remains alive for the full duration of the work. Overlapping segments, unchecked indices, early destruction, or a failed partition proof can turn an otherwise fast path into undefined behavior. The range partition is therefore part of the safety argument and should be reviewed together with the dispatch code.
+Flock’s `CpuOutputPartition` adds the global starting position. If the original base was 10, the first slot in the right-hand view represents global index 12. A scoped worker can take that view, write its values, then give up the borrow when it finishes. The join marks the point when the caller can use the output again. This is the reference pattern for reading where writes happen and when they are complete. [Mutable view](../src/pedestel/silo/arr.rs) · [Flock walkthrough](modules/flock.md)
 
 ---
 
@@ -408,6 +391,8 @@ Alignment and byte-count checks are necessary but not sufficient to make every c
 
 ## Chapter 2: Concurrency, Synchronization, and Coroutines (`stalks`)
 
+Suppose two workers want the first entry in a shared queue. One of them must finish taking that entry before the other can inspect the new front. That coordination is **synchronization**. The discussion below follows what makes a short shared operation exclusive. It also covers coroutines, which can give up control and resume later at the point where they paused. [Stalks walkthrough](modules/stalks.md)
+
 ### 2.1 Choosing Between Mutexes and Spinlocks
 
 An uncontended `std::sync::Mutex` can often be acquired through a fast userspace path. Under sustained contention, however, a mutex may park a thread and ask the operating system to schedule it again later. Parking avoids burning CPU while waiting, but wake-up and scheduling overhead can be disproportionate when the protected operation is extremely short.
@@ -503,6 +488,8 @@ These are **cooperative** context switches: a coroutine runs until it explicitly
 
 ## Chapter 3: The Job Execution Engine (`heist`)
 
+Take two jobs for a model. The first reads its positions. The second measures the distance between two of those positions. The scheduler can run the reading job as soon as a worker is available, and it can mark the distance job ready once its input is available. Look for the place where the job is stored, the condition that makes it ready, and the worker that takes it. [Heist walkthrough](modules/heist.md)
+
 `heist` is Trellis’s multi-threaded work-stealing job scheduler.
 
 ### 3.1 The 65,536 Pre-Allocated Task Arena (`AtelierState`)
@@ -581,6 +568,8 @@ Eligibility is distinct from execution: once all prerequisites are complete, the
 
 ## Chapter 4: Serialization, Grammars, and Parsing (`flux`, `shard`, `fresco`)
 
+Think of reading the text `x + 2`. A stream gives the parser a way to read the characters. The grammar recognizes the variable, the plus sign, and the number in order. Fresco can then keep the formula and use different values of `x` each time it evaluates it. Each step answers a different question about the same input. [Flux](modules/flux.md) · [Shard](modules/shard.md) · [Fresco](modules/fresco.md)
+
 ### 4.1 Low-Overhead Streaming and Memory Sinks (`flux`)
 
 `flux` replaces reflection-heavy serializers with explicit stream sinks:
@@ -601,7 +590,7 @@ pub struct Parser<'a> {
 }
 ```
 
-- **`Marker` Backtracking**: Calling `let m = parser.Mark()` records the current stream offset in a flat `Stash<u32>`. If an alternative branch fails, `parser.Reset(m)` restores the read position without copying the input stream or building a token list. The marker stash itself may need to grow as nesting depth increases.
+- **Backtracking with marks.** `ParseGrammar` pushes the starting offset onto the marker stack. When an alternative fails, its marker is dropped and the enclosing rule can try another alternative from its original position. `Transaction` also supports explicitly restoring the active mark on failure. A mark records the input position. A grammar that changes its context must also account for those changes. [Parser implementation](../src/pedestel/shard/parser.rs)
 - **`Charset` Bitfield**: A 256-bit character set represented as four 64-bit words:
   ```rust
   // In src/pedestel/shard/charset.rs
@@ -631,6 +620,8 @@ An identifier-based representation makes sharing and repeated traversal straight
 ---
 
 ## Chapter 5: Digital Circuit Simulation & Waveform Modeling (`rube`)
+
+Picture an AND gate with two inputs. Set the first input to 1 and leave the second at 0. The output stays at 0. Then set the second input to 1 and the output becomes 1 after the change propagates. The circuit model describes the connection between these signals. The waveform describes their changing values over time. [Rube walkthrough](modules/rube.md)
 
 ### 5.1 The Four-State Logic Engine (0, 1, X, Z)
 
@@ -718,6 +709,8 @@ The writer and viewer optimize different phases. The writer records changes in s
 
 ## Chapter 6: The Interconnect & Memory Fabric Simulator (`karst`)
 
+Suppose a processor sends a write to memory. One link carries the request, a router chooses the next connection, and a memory channel stores the bytes. If a receiver is full, it takes more cycles for the request to travel. The sections below describe how small pieces of traffic move through that route and how the simulation advances them. [Karst walkthrough](modules/karst.md)
+
 `karst` models multi-die Systems-on-Chip (SoCs), high-speed NoC crossbars, and memory controllers.
 
 ```
@@ -792,6 +785,8 @@ An epoch acts as a boundary on which work from one die may depend on another die
 
 ## Chapter 7: Compute Abstraction & GPU Acceleration (`swarm`, `flock`, `symph`, `drove`)
 
+To add two lists, decide what happens at each position and which input and output positions the calculation may access. That is the work a kernel describes. A backend knows how to run the kernel on a device. For a CPU run, you can trace the writable ranges into Flock. For graphics, follow the shared camera calculations and the shader that turns geometry into a frame. [Swarm walkthrough](modules/swarm.md)
+
 ### 7.1 Unified Compute Contract (`IComputeBackend`, `SwarmEngine`)
 
 `swarm` provides a unified hardware execution contract:
@@ -847,6 +842,8 @@ Offscreen rendering separates the viewport's render targets from the native wind
 
 ## Chapter 8: 3D Geometry Processing (`fleck`)
 
+Return to the three-point triangle from the introduction. One line in the file connects the corners into a face. Once the importer has valid positions and face references, it can prepare geometry the viewport can draw. One further step helps the camera start at a useful distance. The importer computes the bounds and prepares centered, scaled positions for display. [Try the triangle](geometry-viewer.md)
+
 `fleck` parses and processes 3D models and point clouds:
 
 ### 8.1 The Renderable Geometry Model (`GeometryAsset`)
@@ -891,6 +888,8 @@ Using the bounding-box center is not the same as calculating a mass-weighted or 
 
 ## Chapter 9: Guest Machine Co-Simulation (`crew`, `zephyr`)
 
+Imagine software inside a modeled machine writing a message to a simulated device. The guest writes to a designated address, the device receives the value, and Crew can route it to another node. Reading the chapter in that order gives a purpose to the addresses, bridge, and queues in the diagram. [Crew walkthrough](modules/crew.md) · [Zephyr walkthrough](modules/zephyr.md)
+
 Trellis supports hardware-in-the-loop co-simulation, executing real firmware compiled for bare-metal RISC-V processors.
 
 ### 9.1 The `0x50000000` Memory-Mapped I/O Bridge
@@ -920,6 +919,8 @@ The in-process and external-emulator paths make different operational trade-offs
 ---
 
 ## Chapter 10: Virtual Filesystem & Hierarchical Scene Modeling (`fenst`)
+
+Look at a folder with a file inside it. Explorer needs to represent a node that can have children and a node you can open as a file. Some Trellis examples can use the same browsing pattern through a provider. A provider supplies the tree’s content and the operations users can perform on its nodes. [Fenst guide](modules/fenst.md)
 
 ### 10.1 The Virtual Filesystem Provider Tree
 
@@ -996,6 +997,8 @@ Key mechanics implemented in `ViewBox`:
 ---
 
 ## Chapter 11: The Desktop Workbench (`fascia`)
+
+Open a sketch and scroll over the canvas. The workbench receives an input event and updates the tab’s view. Then change a radius through the properties panel. That input updates the document before the workbench draws it. In the model, view, and update discussion, identify which state each action changes and which piece of interface reads it back. [Fascia walkthrough](modules/fascia.md)
 
 `fascia` is the native desktop GUI shell built on Iced:
 
@@ -1107,6 +1110,8 @@ Key UI and runtime characteristics:
 ---
 
 ## Chapter 12: Python In-Process Runtime & Binding Facade (`python`)
+
+Run a calculation from a Python prompt and ask where the interpreter lives. In the workbench it runs inside Trellis. When an external Python script imports a built extension, Python already owns the running process. A binding exposes selected operations in either setting so Python code can call them. [Python walkthrough](modules/python.md)
 
 Trellis includes a full Python integration serving both standalone CPython (`import trellis`) and an embedded in-process console inside Fascia.
 
@@ -1296,7 +1301,7 @@ Trellis/
 |---|---|---|
 | `silo` | **16-Byte `Buff<T>` Layout** | Raw pointer + `u32` capacity fits exactly in 16 bytes. Cuts 33% struct overhead compared to standard 24-byte `Vec`. |
 | `silo` | **`BuffGuard<T>` Panic Guard** | Custom RAII guard drops only validly initialized elements if dispenser closure panics during heap allocation. |
-| `silo` | **`MutArr::Alias()`** | Unsafe explicit aliasing of mutable slices allowing parallel worker threads to mutate disjoint index ranges safely. |
+| `silo` and `flock` | **Disjoint mutable views** | Splitting a view produces separate writable regions. Flock also tracks the global starting index and waits for scoped workers. |
 | `silo` | **Closed `USeg` Interval** | Represents $0 \dots 2^{32}-1$ in 8 bytes without 64-bit integer overflow; empty is encoded as `_First: 1, _Last: 0`. |
 | `silo` | **Power-of-Two `Fifo` Masking** | Replaces modulo division (`%`) with bitwise AND (`& (cap - 1)`), eliminating high-latency CPU division instructions. |
 | `stalks` | **TTAS Spinlock with CPU Yield** | Double-checked atomic load loop using `std::hint::spin_loop()` prevents cache-line invalidation storms across CPU interconnects. |

@@ -6,6 +6,12 @@ Imagine you are picking up an unfinished file reader. Knowing that it should “
 
 Read each work package by looking for the behavior it aims to deliver, what it depends on, and how someone could check the result. The order below helps contributors decide where to begin. For a first tour of features you can explore today, use the [wiki home](../README.md).
 
+### Read the Math View item as a scenario
+
+Imagine entering a value for `x` and starting an evaluation. Before the worker finishes, you change `x` and start again. The result you want on the screen is the one for the current value. One acceptance test can arrange for the older job to finish last and then check that its result stays out of the view. In the code, the job needs its own inputs and the response needs enough identity to tell which request it answers.
+
+That example gives concrete meaning to terms used later. **Preparation** is the work needed to assemble the job’s inputs. **Supersession** happens when a new request makes an earlier one obsolete. **Acceptance evidence** is something you can observe and repeat, such as the newer answer still being on screen after both jobs finish. Read the implementation task and its acceptance examples together so you can tell when a proposed change is ready to use. [Math View jobs and inputs](../modules/fresco.md#native-math-view-and-layout-engine)
+
 Reviewed against `master` (`9042ea4`) on 2026-11-28. This roadmap tracks unfinished implementation and acceptance work.
 
 Humans define the intended behavior, constraints, and acceptance examples. AI implements them using Trellis conventions. Human review follows the owning data, permitted mutations and ranges, allocation points, and completion or rollback. Use `CpuOutputPartition` as the reference for explicit writes and handoff. Reuse a trait when two concrete consumers share the same guarantees.
@@ -25,7 +31,7 @@ Humans define the intended behavior, constraints, and acceptance examples. AI im
 
 ### Connect prepared Math View services to Fascia
 
-1. Measure UI-thread snapshot costs for evaluation and both plot commands (`example://Fresco/Plot2dCurves` and `example://Fresco/Plot3dSurface` in `OpenFile` also still sample on the UI thread). Each plot launch clones the document before submission.
+1. Measure the cost of preparing the owned snapshot for evaluation and the input for each plot command, including the built-in plot example routes. Separate time spent preparing inputs on the UI thread from time waiting in the queue and time spent sampling.
 2. Verify that bindings, `Actions` menu, keyboard focus, narrow layout, and light and dark themes work cleanly in the desktop app, and keep the evaluation/plot completion, supersession, input invalidation, and cancellation regressions. [Math View regressions](../../src/parvis/fascia/_tests.rs)
 
 ### Simplify Examples and workbench chrome

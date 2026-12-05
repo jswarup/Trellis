@@ -6,6 +6,12 @@ Think of a sketch containing a circle. While you edit it, the program can read t
 
 Flux provides the representation. The sketch code gives the values their meaning, including which field describes the radius. Follow one value from the document into a file and back in the [Flux file guide](../formats/flux-file-format.md).
 
+### Follow a value across a stream
+
+Suppose the program writes a circle’s radius of `2.5`. The sketch writer identifies the field as a radius and supplies a floating-point value. A Flux writer handles the representation and passes bytes to a destination, such as a file. A **stream** is the source or destination you work through as you read or write bytes in order. The next application run reads the typed value and gives it back to the sketch reader, which restores the radius in the document.
+
+There are two useful checks at different stages. A codec can check that the input describes a floating-point number. Sketch rules can then check that a radius makes sense for a circle. These checks serve different readers. The codec can be reused for another type of document with its own rules about values. Compression is another layer that can reduce the bytes needed to store certain streams. The current version 1 sketch files have their own format and limits. [Version 1 file guide](../formats/flux-file-format.md)
+
 **Path:** [`src/pedestel/flux/`](../../src/pedestel/flux/)\
 **Crate Member:** `trellis::flux`  
 **Status:** Binary Serialization & Compression Subsystem
@@ -111,7 +117,7 @@ Writes and reads payload data framed into bounded chunks with chunk length prefi
 ## 4. Feature-by-Feature Deep Dive
 
 ### 4.1 Bounded-Memory Chunked Streaming (`compress.rs`)
-Standard compression algorithms (such as whole-file gzip or zstd) require buffering entire multi-hundred-megabyte streams in RAM:
+Flux’s chunked writer divides a long stream into bounded blocks. Framing each block gives the reader a unit it can decode before reading the next one.
 1. `ChunkedStreamWriter` accumulates uncompressed bytes into a local 64KB staging buffer.
 2. When the buffer reaches 64KB, `CompressBlock` executes in-place and flushes the compressed frame to the underlying I/O writer.
 3. `ChunkedStreamReader` reads one frame at a time, decompresses it into a fixed buffer, and delivers bytes to the consumer.

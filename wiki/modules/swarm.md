@@ -6,6 +6,12 @@ Imagine adding two lists element by element. With `[1, 2]` and `[10, 20]` as inp
 
 Follow the input buffers, the selected operation, and the output buffer through the compute sections. The viewport sections use graphics hardware for a different job, drawing pixels in a window. For the details of writing separate output ranges on the host processor, see [Flock](flock.md).
 
+### Follow a calculation from inputs to output
+
+The `VectorAdd` example needs three buffers, or blocks of storage. The first two contain values to read. The third contains output slots to write. At index 0, the kernel reads one value from each input, adds them, and writes the sum to index 0 in the output. Index 1 follows the same rule with its own pair of values. The caller must also know when the backend has finished writing so it can read the result.
+
+From the repository root, run `cargo run -- -t Swarm::CpuDeviceVectorAddOp`. Expect one passing case that compares output values with the sums of its input pairs. `SwarmEngine::Auto()` selects the CPU. An application or test can explicitly request a wgpu compute device when a compatible adapter is available. [Vector addition tests](../../src/salvus/swarm/_tests.rs) · [Backend selection](../../src/salvus/swarm/engine.rs)
+
 **Path:** [`src/salvus/swarm/`](../../src/salvus/swarm/)\
 **Crate Member:** `trellis::swarm`  
 **Status:** Unified Compute & GPU Acceleration Subsystem
@@ -14,16 +20,12 @@ Follow the input buffers, the selected operation, and the output buffer through 
 
 ## 1. Module Overview & Mission
 
-`swarm` is Trellis's unified data-parallel compute and GPU acceleration engine. It decouples high-level algorithms from physical execution backends (`IComputeBackend`), dynamically scheduling work across:
-1. **Multi-Threaded Host CPU**: Parallel SIMD execution across CPU cores managed via `heist` or thread pools.
-2. **Native WGPU Compute Pipelines (`WgpuComputeEngine`)**: Direct GPU compute execution via `wgpu`, compiling WGSL shaders or SPIR-V bytecodes and performing asynchronous non-blocking readbacks.
-3. **Interactive 3D Viewport Renderer**: Hardware-accelerated offscreen rendering pipeline for 3D polygon meshes and point clouds in the desktop GUI (`fascia`).
+`IComputeBackend` gives shared names to operations such as creating a buffer, compiling a kernel, and dispatching it. The CPU option can run a kernel on the calling thread or use the scoped execution path for partitioned work. `WgpuComputeEngine` offers explicit GPU compute through wgpu. It needs an available adapter and a kernel and bindings that it supports. The viewport uses wgpu’s render pipeline to produce images of meshes and point clouds for Fascia.
 
 ### Design Principles
 - **Backend Polymorphism (`IComputeBackend`)**: Unified kernel dispatch, buffer allocation, and memory transfers regardless of whether the hardware target is CPU, Vulkan, Metal, DX12, or WebGPU.
-- **Direct GPU Shader Pipelines**: Compiles compute shaders directly into native GPU pipelines with zero intermediate runtime translation.
-- **Bit-Exact Numerical Parity**: Guarantees identical numerical output between CPU reference kernels and GPU shader dispatches (verified by Collatz and vector math suites).
-- **Asynchronous Readback Sinks**: Decouples GPU execution from host CPU synchronization via non-blocking staging buffers.
+- GPU compute submits commands through a wgpu queue. To inspect a result on the CPU, the engine copies data to a staging buffer and waits for it to become readable.
+- GPU tests check the operations and inputs in their fixtures and require hardware opt-in. [Swarm tests](../../src/salvus/swarm/_tests.rs)
 
 ---
 
@@ -72,19 +74,7 @@ flowchart TD
 ## 3. Core Data Structures & Types
 
 ### 3.1 `WgpuComputeEngine` (Direct GPU Compute)
-Manages native WGPU hardware instances, devices, and compute queues:
-```rust
-pub struct WgpuComputeEngine {
-    _Instance: wgpu::Instance,
-    _Adapter:  wgpu::Adapter,
-    _Device:   wgpu::Device,
-    _Queue:    wgpu::Queue,
-}
-```
-- `New() -> Option<Self>`: Asynchronously probes and initializes the highest-performance GPU adapter available.
-- `CreatePipelineFromWgsl(wgsl_src) -> Result<wgpu::ComputePipeline, SwarmError>`: Compiles WGSL source code into an executable GPU pipeline.
-- `DispatchStandardOp(op, input, output, dim)`: Dispatches standardized arithmetic and algorithmic compute passes on the GPU.
-- `ReadbackBuffer(buffer, size) -> Vec<u8>`: Stages GPU storage memory into host-visible memory and reads back results asynchronously.
+`TryNew()` returns an engine when wgpu provides a compatible adapter and device. `New()` presents failure as a `SwarmError`, and `WithDevice` accepts an existing device and queue. The engine implements the backend operations for creating storage, compiling a supported compute pipeline, dispatching work, and reading results into CPU-visible memory. [Wgpu compute engine](../../src/salvus/swarm/wgpu_engine.rs)
 
 ### 3.2 `WorkgroupDim`
 Specifies 3D dispatch dimensions through constructors and read accessors:
@@ -105,16 +95,16 @@ assert_eq!( dim.Z(), 1);
 
 ### 4.1 Native WGPU Compute Engine (`wgpu_engine.rs`)
 Directly drives GPU compute hardware:
-1. **Device Initialization**: Probes physical adapters using `wgpu::Backends::all()`, requesting high-performance power profiles and compute-compatible limits.
+1. **Device initialization.** Requests an adapter and device through wgpu.
 2. **Shader Compilation**: Converts WGSL shaders (or SPIR-V compiled from `drove`) into native GPU shader modules.
 3. **Bind Group Layouts**: Automatically creates bind group entries for input storage buffers (`read_only_storage`) and output storage buffers (`storage`).
 4. **Compute Pass Execution**: Encodes compute passes, binds buffers, sets workgroup counts, and submits command buffers to `wgpu::Queue`.
-5. **Staging Buffer Readback**: Uses host-mappable staging buffers to read GPU execution results back to CPU memory with exact bit-level parity.
+5. **Readback.** Copies results into a buffer the CPU can map and read.
 
 ### 4.2 Built-In CPU Compute Device (`cpu.rs`)
 CPU compilation accepts `KernelSource::Cpu` closures or explicit standard operation sources. Provides two execution modes:
 - **Serial `Dispatch`**: Runs on the calling thread for low-latency small-batch tasks.
-- **Parallel `DispatchScoped`**: Borrows `heist::Atelier` workers, partitions output buffers via `flock::CpuOutputPartition`, and runs concurrently across host CPU cores.
+- **Parallel `DispatchScoped`.** Uses Heist scoped workers and gives each one a disjoint output region through `flock::CpuOutputPartition`.
 
 ### 4.3 Interactive 3D Viewport (`viewport.rs`)
 The viewport translates user camera manipulations from `fascia` into GPU rendering passes:

@@ -6,6 +6,12 @@ Draw a circle in the workbench and imagine zooming in. Its outline grows on scre
 
 A constraint expresses a relationship the sketch should preserve. For example, a horizontal line’s endpoints should share a vertical coordinate. This gives the constraint solver a condition to check as the geometry changes. Follow the sketch sections for document behavior and [Fascia](fascia.md) for the controls a person uses.
 
+### Describe the shape using coordinates
+
+On paper, give a circle the center `(3, 4)` and radius `2`. A point two units to the right of that center is `(5, 4)`. If you change the radius to 3, the right-hand edge moves to `(6, 4)` and the center stays put. The document stores the shape’s defining values, so the canvas can draw the updated outline from those values each time.
+
+Try the same reasoning for a horizontal line from `(0, 2)` to `(4, 2)`. Both endpoints have a vertical coordinate of 2. If the second endpoint moves to `(4, 3)`, the vertical coordinates differ by 1. That difference is a way to measure how far the sketch is from satisfying the horizontal constraint. When reading the solver, look for where it obtains the current endpoints, evaluates a relationship, and applies a change to the sketch. [Sketch model](../../src/parvis/fenst/sketch.rs) · [Constraint implementation](../../src/parvis/fenst/sketch_constraint.rs)
+
 **Path:** [`src/parvis/fenst/`](../../src/parvis/fenst/)\
 **Crate Member:** `trellis::fenst`  
 **Status:** Presentation, Parametric CAD & Explorer Subsystem

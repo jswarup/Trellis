@@ -4,7 +4,16 @@
 
 Suppose your sketch has one circle. Tomorrow you want to reopen it and still be able to change its radius. A stored document therefore needs to preserve what kind of shape it is and the numbers that describe it. A schema is the agreement that lets the reader interpret those stored fields. A preamble is the opening information that tells the reader how to interpret what follows.
 
-Try saving a simple sketch as **Text .tflx** and opening it in a plain-text editor to inspect its structure. Save the same sketch as **Binary .flx** from the workbench and reopen it there. The files use different encodings but should restore the same editable geometry. The limits and version rules below matter when a file comes from a different writer or a newer application.
+In the workbench, draw a circle and use the properties panel to give it a radius you’ll recognize, such as 3. Choose **Save Text (.tflx)** from the sketch tab’s **File** menu. Open the saved text file in an editor and look for the document information near the beginning and the sketch data that follows. Return to the workbench and choose **Save Binary (.flx)**. Reopen each file from Explorer, select its circle, and check that the field still shows radius 3. [First sketch walkthrough](../README.md#put-something-on-screen)
+
+### Read a file as a series of questions
+
+1. **What kind of file is this?** The preamble identifies Flux and its storage version. That tells the reader which encoding rules to use.
+2. **Which application meaning should the values have?** The metadata identifies the schema and its version. A generic Flux reader can recover the values, and the sketch reader can interpret them as circles, lines, and other sketch data.
+3. **What did I save?** The payload holds the document content. Here it includes the information needed to restore an editable circle with the stored radius.
+4. **Did I get the complete data?** The file has length or integrity information that lets the reader detect problems such as missing data or accidental corruption.
+
+These pieces form the **envelope**, the structure that carries the content. If you want to see the envelope before looking through a full sketch, use the small text and binary reference files below. Both represent the same values. The text file is convenient to read in an editor and the byte table shows where to find the same information in the binary file. [Paired reference vector](#paired-reference-vector)
 
 Design date: 2026-11-14. Source baseline: `41bf95b`.
 Status: version 1.0 design with an initial bounded implementation in [flux/file.rs](../../src/pedestel/flux/file.rs) and sketch integration. The initial codec stages owned values, supports files up to 16 MiB, rejects more than 100,000 values per region or nesting beyond 64, and writes through a sibling temporary file. General streaming descriptor import, configurable limits, inspect/verify/conversion facades, and optional newer-version header extensions remain planned.

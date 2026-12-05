@@ -13,6 +13,16 @@ f 1 2 3
 
 Each `v` declares one vertex, or corner, with three coordinates. The `f` line makes one face by connecting the first, second, and third vertices. Start `cargo run -- --ui` from the repository root, open the file in Explorer, put the pointer over the viewport, and press **F** to fit it. You should see a single triangular surface when looking at its face. Drag to orbit it. Seen edge-on, a flat triangle can look like a line. Press **1** for the front view and **F** to frame it again.
 
+### See what changes between viewing modes
+
+In **Solid** mode, you see the filled face. Switch to **Wireframe** to trace the three edges, then to **Points** to see the positions individually. Each mode uses the same triangle data. When you orbit, the camera moves relative to that data. When you fit, the viewer chooses a camera scale and target that bring the triangle into view. If the file is hard to find in Explorer, make sure the editor saved it as `triangle.obj` and check the directory you saved it in.
+
+For a comparison, a PTS file supplies points to display as separate samples. Think of three dots on a page and the outline you would get by joining them. The face line in the OBJ supplies those connections explicitly. A point cloud can still describe the shape of an object through many samples, but the dots are what the viewer is given to draw. [Geometry models in Fleck](modules/fleck.md)
+
+### Follow the load and redraw
+
+Opening the file gives the tab a loading job. Once the import succeeds, the tab can show a prepared asset and the renderer can upload the geometry to the graphics device. Dragging the camera after that changes a small set of inputs to the draw. The asset and its uploaded geometry are already available. This is what the implementation section means by reusing a geometry buffer. If you refresh a model and the new load fails, look for the inspector message and **Retry** while the previous successful scene remains visible. [Architecture walkthrough](architecture.md#follow-the-triangles-three-coordinates)
+
 ## Shared 3D viewer
 
 Selecting an `.obj` or `.pts` file, or choosing **Cask (3D)** from any Explorer

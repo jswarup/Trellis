@@ -4,7 +4,17 @@
 
 Suppose you changed the way a simulator advances one step. You can give it a known starting state, advance it, and compare the result with the state you expected. That comparison is an assertion. A test harness finds tests like this one, runs them, and reports which comparisons failed.
 
-For a first run from the repository root, try `cargo run -- -t Karst`. Cargo builds and starts Trellis. The `-t` tells Cove to enable assertions, and `Karst` narrows the selection. If a case fails, use its name to find the corresponding `jeeves_test!` declaration and read the inputs alongside the expected result.
+### Read one result from the runner
+
+From the repository root, use this command to select a single case.
+
+```powershell
+cargo run -- -t Karst::FlitAndLinkWireFormat
+```
+
+Cove prints the case name next to `[ RUN ]`, followed by `[ PASS ]` when the comparisons succeed. The summary should begin with `1 tests run, 1 passed, 0 failed.` The name has two pieces. `Karst` is the suite, and `FlitAndLinkWireFormat` is the case. Filtering matches text anywhere in the full name and ignores capitalization. Try removing everything after `Karst` to see how a broader filter selects a whole group.
+
+The `-t` flag is what enables Cove assertions. If you use `-c` or `-e` alone, you can see console or example output while assertions are bypassed. Use the summary to check both how many cases ran and whether you asked the runner to verify them. If a case fails, find its `jeeves_test!` declaration and read the setup, the action, and the expected result in that order. [Case used in this example](../../src/nexome/karst/_tests.rs)
 
 **Path:** [`src/pedestel/cove/`](../../src/pedestel/cove/)\
 **Crate Member:** `trellis::cove`  

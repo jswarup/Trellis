@@ -6,6 +6,12 @@ Picture two threads, each ready to take the next job. A thread is a sequence of 
 
 This is the scale at which Stalks works. In the sections on synchronization, look for the shared value and the exact part of the operation that needs exclusive access. To see how Trellis decides which job to run, continue to [Heist](heist.md).
 
+### Walk through two workers taking jobs
+
+Imagine a queue with jobs A and B. Worker one acquires the lock and removes A. While it updates the queue, worker two waits at the lock. When worker one releases it, worker two acquires it and sees B at the front. The short region under the lock is a **critical section** because the shared queue must stay consistent through the whole change.
+
+After that, each worker can carry out its own job. That is why the location of the lock matters. Keeping it for the entire job would also make the next worker wait through the calculation. A spinlock retries while it waits, which trades CPU time for a potentially quick handoff on a short operation. Compare that shared-queue case with Flock, where workers receive separate output ranges and can write those ranges independently. [Synchronization source](../../src/pedestel/stalks/) · [Disjoint output ranges](flock.md)
+
 **Path:** [`src/pedestel/stalks/`](../../src/pedestel/stalks/)\
 **Crate Member:** `trellis::stalks`  
 **Status:** Core Foundation Module

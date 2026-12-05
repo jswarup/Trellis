@@ -1,18 +1,26 @@
 # Your first session with Trellis
 
-Trellis is a collection of Rust tools with a desktop application called the **workbench**. You can use it to draw a sketch, inspect a 3D model, or watch signals change in a simulated circuit. Those activities share a basic problem. The program needs to bring data into memory, do something with it, and show you a result you can understand.
+Open a drawing program, create a circle, and imagine closing it for the day. You expect to reopen it tomorrow and still be able to change its radius. To make that possible, the program needs somewhere to keep the shape while you edit it, a way to turn it into a file, and a way to draw it again when you return. That one task gives you a way into Trellis.
+
+Trellis is a collection of tools written in Rust and a desktop application called the **workbench**. The workbench also lets you inspect a 3D model, explore a circuit, or see how its signals change over time. You can follow this guide without knowing Rust or having a model of your own.
+
+## Find the right folder
+
+Open a terminal in your local copy of Trellis. On Windows, PowerShell is an example of a terminal shell you can use. The **repository root** means the top-level Trellis folder. It contains `README.md`, `Cargo.toml`, `rust-toolchain.toml`, and the `src` and `wiki` folders. In PowerShell, `Get-Location` tells you where you are, and `Get-ChildItem -Name` lists the entries there. Use `cd` followed by the path to your checkout if you started somewhere else.
+
+You’ll need Rust managed by **rustup**, which selects the compiler and installs toolchain components. **Cargo** is Rust’s build and test tool. `Cargo.toml` describes what Cargo should build, while `rust-toolchain.toml` specifies the nightly compiler and components this checkout needs. Run `cargo --version` from the repository root to check that your shell can find Cargo. Then continue in that same terminal. [Pinned toolchain](../rust-toolchain.toml)
 
 ## Run one small check
 
-You’ll need a local copy of the repository and a Rust installation managed by rustup. Open a terminal (PowerShell works on Windows) in the folder containing the top-level `Cargo.toml`. That file describes what Cargo, Rust’s build tool, needs to compile. Trellis also specifies a particular nightly Rust compiler and components in [rust-toolchain.toml](../rust-toolchain.toml).
-
-Start with a command that prints help and exits.
+Start by asking Trellis what it can do.
 
 ```powershell
 cargo run -- --help
 ```
 
-Cargo builds Trellis, then runs it. The first `--` ends Cargo’s options, so `--help` reaches Trellis. The first build can take time and needs access to dependencies and compiler components. Seeing shader compilation here is expected. The build includes programs for the graphics processor even when you plan to use the terminal. Once Trellis starts, look for a usage list with `--ui` and `-t`.
+Cargo builds Trellis and starts it. Read the command in two parts. Everything before `--` tells Cargo what to do. Everything after it is passed to Trellis. When it starts, you should see a usage list that includes `--ui` for the desktop and `-t` for tests. Your terminal prompt then returns.
+
+The first build can take time because it needs to prepare dependencies and compiler components. Trellis also compiles a shader, a small program for the graphics processor, during a normal root build. Once dependencies and components are available locally, you can put `--offline` before the separator, as in `cargo run --offline -- --help`.
 
 Now try a small part of the built-in test suite.
 
@@ -20,13 +28,28 @@ Now try a small part of the built-in test suite.
 cargo run -- -t Karst::FlitAndLinkWireFormat
 ```
 
-Karst models how requests travel between processors and memory. Here you’re asking Cove, the test runner, to run one case that checks how a small unit of traffic is encoded for a link. An assertion compares an observed result with an expectation. Read the summary at the bottom. A successful run has at least one test run and zero failed. If a test fails, its name tells you which scenario to investigate. If Cargo stops before the usage list or any tests appear, the first compiler or dependency error is the place to start.
+Karst models how requests travel between processors and memory. Cove, the Trellis test runner, looks for a test whose name contains `Karst::FlitAndLinkWireFormat`. The `-t` flag enables assertions, the comparisons between what happened and what the test expected. In this case, one assertion checks that a write request eventually puts the expected bytes in simulated memory.
+
+Look for `[ PASS ] Karst::FlitAndLinkWireFormat` and a summary beginning with `1 tests run, 1 passed, 0 failed.` You may also see a count of skipped tests. Those are the cases outside the filter. If the summary says zero tests ran, check the spelling of the filter. [Walk through the memory request](modules/karst.md)
+
+| What you see | What to check |
+| --- | --- |
+| Cargo cannot find `Cargo.toml` | Change to the folder that contains the top-level manifest and run the same command there. |
+| The shell cannot find `cargo` | Check that Rust is installed through rustup and open a fresh terminal after setup. |
+| Offline mode cannot find a dependency | Use the command without `--offline` when you have network access so Cargo can fetch it. |
+| The build stops before Trellis starts | Read the first compiler, toolchain, or dependency error. A test result appears only after the build succeeds and the executable runs. |
 
 ## Put something on screen
 
-Run `cargo run -- --ui` from the same folder. In the workbench, choose **New Sketch**, select **Circle**, and draw one on the canvas. Zoom with the wheel, then select the circle and edit its radius in the properties panel. Both actions change the picture. Only editing the radius changes the geometry that should come back when you save and reopen the sketch.
+Run `cargo run -- --ui` from the same folder. Leave the terminal open while the workbench window is running.
 
-That little experiment gives three modules a purpose. **Fenst** holds the sketch model, including the radius. **Fascia** handles the window, the controls, and what you see on the canvas. **Flux** encodes the document when you save it. If you prefer working with a file you can inspect by eye, the viewer guide includes a complete four-line triangle model you can type yourself. [Geometry viewer walkthrough](geometry-viewer.md)
+1. Choose **New Sketch** from the toolbar or the **File** menu. This opens a blank canvas, the area where you draw.
+2. Choose **Circle**. Click once for the center, move the pointer outward, and click again to set the radius. The outline should remain when you move away.
+3. Switch to **Select** and click the circle’s outline. In the properties panel, look for **Radius**. Move the pointer back over the canvas and zoom with the wheel. The circle takes up more or fewer pixels and the radius field keeps its value.
+4. Enter a different positive radius and choose **Apply changes**. The stored geometry now describes a different circle. You can check the new radius in the same field.
+5. In the sketch tab’s **File** menu, choose **Save Text (.tflx)**. For a new sketch, this uses `Sketch.tflx` in the folder where you launched Trellis. Wait for the **Saved** message. If Trellis asks whether to replace an existing file, cancel to keep that file and continue to the viewer walkthrough. Otherwise, close the saved tab, open `Sketch.tflx` from Explorer, select the circle, and check its radius.
+
+That experiment gives three modules a purpose. **Fenst** holds the sketch model, including the radius. **Fascia** handles the window, the controls, and what you see on the canvas. **Flux** encodes the document when you save it. You can open the saved text file in an editor to inspect what the program stored, or try the viewer walkthrough to load a four-line triangle model. [Sketch model](modules/fenst.md) · [Saved sketch walkthrough](formats/flux-file-format.md) · [Geometry viewer walkthrough](geometry-viewer.md)
 
 ## Choose a subject to explore
 
@@ -34,9 +57,15 @@ That little experiment gives three modules a purpose. **Fenst** holds the sketch
 | --- | --- |
 | Where do values live, and who can change them? | [Silo and borrowed views](modules/silo.md), then [Flock and shared work](modules/flock.md) |
 | How does a line of text turn into a shape? | [Shard and parsing](modules/shard.md), then [Fleck and geometry](modules/fleck.md) |
+| Where does work go after I click a button? | [Fascia and the desktop](modules/fascia.md), [Heist and jobs](modules/heist.md), then [Stalks and synchronization](modules/stalks.md) |
+| What does the computer run to produce an answer or draw a frame? | [Swarm and compute](modules/swarm.md), [Symph and camera math](modules/symph.md), and [Drove and shaders](modules/drove.md) |
 | How does a circuit remember what happened over time? | [Rube and waveforms](modules/rube.md) |
+| How does a memory request travel? | [Karst and the modeled interconnect](modules/karst.md) |
 | What does it mean to run a machine inside a simulator? | [Zephyr and guest machines](modules/zephyr.md), then [Crew and messages](modules/crew.md) |
 | How can a program do algebra with an unknown number? | [Fresco and expressions](modules/fresco.md) |
+| Can I use Trellis from a Python prompt? | [The optional Python module](modules/python.md) |
 | How do all the parts fit together? | [Architecture and the complete module map](architecture.md), then [the bottom-up Trellis Story](Trellis-Story.md) |
 
-Each module guide begins with an example and goes on to describe the implementation. A name such as `trellis::silo` is how Rust code refers to a module. The **Path** near the top of its page tells you where its source lives in the checkout. When you want to know what contributors are still building, the [implementation roadmap](plans/remaining-implementation-roadmap.md) records outstanding work and how its results will be checked.
+A name such as `trellis::silo` is how Rust code refers to a group of related code called a module. The **Path** near the top of each module page takes you to its source. Start with the example, then use the file map to find the function that makes the example work. Look up unfamiliar terms as you encounter them. [Glossary](glossary.md)
+
+If you’re contributing, use the roadmap for open work and its acceptance checks, the format guide for details of the saved representation, and the engineering directives for conventions that apply to changes. [Implementation roadmap](plans/remaining-implementation-roadmap.md) · [Flux file format](formats/flux-file-format.md) · [Trellis engineering and documentation guidance](../agents/AGENTS.md#writing-documentation)

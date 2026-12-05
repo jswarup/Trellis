@@ -6,6 +6,12 @@ Suppose a file contains three points and you want to draw them twice. Somewhere,
 
 When you see `USeg`, think of positions within those values. A segment tells you which indexes to visit. The buffer or view supplies the actual values. This distinction matters when two operations visit the same positions in different buffers.
 
+### Draw the owner and its view on paper
+
+Write `[8, 13, 21]` inside a box labeled `Buff`. Below it, draw an arrow from `Arr` to the same box. The arrow gives the caller a way to read the elements while the owner makes them available. There is still one list of numbers. Index 1 means the second slot and reads as 13.
+
+Now imagine the owner lending that box through `MutArr` for an edit. A write to index 1 replaces 13 with 34. When the exclusive borrow ends, the owner can use the same three slots and sees `[8, 34, 21]`. Thinking through that handoff makes it easier to read a signature that asks for a mutable view and to identify when the caller can use the changed values. [Borrowed views](../../src/pedestel/silo/arr.rs) · [Flock’s writable partition](flock.md)
+
 **Path:** [`src/pedestel/silo/`](../../src/pedestel/silo/)\
 **Crate Member:** `trellis::silo`  
 **Status:** Core Foundation Module

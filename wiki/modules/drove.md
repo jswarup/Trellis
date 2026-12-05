@@ -6,6 +6,12 @@ The desktop program runs on the host processor. A shader is a small program buil
 
 Follow `double_cs` as a small example. Its job is to double a number at an output position. The shader build produces SPIR-V, an instruction format for shader programs. The host side needs the compiled program and its entry point, the name used to select which function should run. The two directories below show those two sides.
 
+### Follow the doubling shader from source to build output
+
+As a hand calculation, imagine storage that starts with `[3, 5]`. Work at position zero reads 3 and writes 6. Work at position one reads 5 and writes 10. The positions tell separate invocations, or individual executions of the shader, which value to update.
+
+During a root build, the build script compiles the shader crate and makes the resulting program available to the host. The host-side contract records such details as the name of the entry point and where its storage buffer is bound. You can read the shader and then find that matching name on the host side. Building the artifact is the step that makes it available to a backend. Dispatch and result readback belong to the compute path. [Build script](../../tools/build.rs) · [Host contracts](../../src/salvus/drove/) · [Shader implementation](../../src/salvus/drove/src/) · [Swarm compute guide](swarm.md)
+
 **Path:** [`src/salvus/drove/`](../../src/salvus/drove/)\
 **Crate Member:** `trellis::drove` (Host Contracts) and nested `drove` (Rust-GPU Workspace Member)  
 **Status:** GPU Shader Compilation Framework

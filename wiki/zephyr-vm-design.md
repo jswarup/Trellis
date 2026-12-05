@@ -6,6 +6,12 @@ Imagine a test that starts a guest, asks it to send a packet, and checks which n
 
 A flavor is a choice of execution mechanism behind the same VM controls. Read the lifecycle diagram from the test’s point of view first. Then follow an individual flavor to see who advances the guest and where its results come from. References to a future hypervisor describe design work. For the host communication terms, see [Crew](modules/crew.md).
 
+### Use the same observation with different runtimes
+
+Imagine a test with two participants. It makes one participant send the word `hello`, then lets the machines make progress and looks for that word at the destination. The expected bytes can stay the same whether Trellis models the sender directly in Rust or an emulator runs a firmware program that sends the bytes. Each runtime has its own mechanism for advancing the sender. Crew gives the test a shared way to observe delivery.
+
+When you read about **virtual time**, think of the time that passes inside the simulation as the runtime advances. A test can ask the runtime to take a step and then inspect what changed. The elapsed time on your computer is a separate measurement. Start with the library exchange test to see a modeled send and receive, then use the firmware setup guide for the executable and tools used by the emulator path. [Zephyr exchange walkthrough](modules/zephyr.md#watch-two-modeled-guests-exchange-a-greeting) · [Firmware setup](../tools/zephyr-firmware/README.md)
+
 ## Purpose
 
 Trellis needs one Zephyr guest framework with interchangeable execution engines. A test scenario, the Crew peripheral contract, and observability must remain the same when execution moves from the current Rust library simulation to Renode and, later, to an instruction-decoding hypervisor.

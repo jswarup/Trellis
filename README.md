@@ -1,22 +1,12 @@
 # Trellis
 
-## Aims and Overview
+Trellis is a Rust library for modeling and processing data, with a desktop application called the **workbench**. You can draw an editable sketch, open a 3D model, or inspect a simulated circuit. These activities share a set of tools for reading files, storing values in memory, running calculations, and showing the results.
 
-Trellis is a Rust systems and algorithms framework equipped with a native desktop workbench. The project is designed to support high-performance 3D visualization of diverse dynamic data, originating from domains such as mechanical assemblies, ASIC/SoC simulations, and reaction kinetics. At its core, the software is built around a highly parallel simulation engine.
-
-The framework consolidates several critical capabilities:
-
-* Compact storage, parsing, and serialization
-* Task execution and CPU/GPU-oriented compute
-* Geometry viewing
-* Circuit and memory-fabric simulation
-* Guest-machine co-simulation
-
-Architecturally, Trellis favors explicit ownership, contiguous storage where applicable, bounded queues, and deterministic, testable boundaries. As an active research and engineering workspace, its documentation deliberately separates currently implemented behavior from planned future work.
+Suppose you open a file that lists the three corners of a triangle. Trellis reads the coordinates, puts them in a geometry model, and draws that model in a tab. You can turn the view without rebuilding the triangle. The same idea of following a value from its source to its result also helps explain how Trellis saves a sketch or traces a request through simulated memory. [Architecture walkthrough](wiki/architecture.md)
 
 ## Start here
 
-New to Trellis or Rust? The [beginner’s guide](wiki/README.md) walks you through a first run, explains what the test output means, and follows a shape from a file to the screen.
+If you’re new to Trellis or Rust, start with the walkthrough. It explains where to type commands, what a passing test looks like, and how to draw, save, and reopen your first sketch. [Your first session with Trellis](wiki/README.md)
 
 From the repository root:
 
@@ -37,7 +27,7 @@ Offline commands require dependencies and the pinned Rust-GPU toolchain
 components to be installed already. Root builds compile the shader workspace
 member even when the intended runtime path is CPU-only.
 
-The CLI also supports:
+The command-line interface (CLI) is the part of Trellis you use from a terminal. The examples below show the arguments to the executable. To pass one to Trellis through Cargo, put it after the separator, as in `cargo run -- -t Karst`.
 
 ```text
 trellis -t [filter]       Run all or matching tests with assertions enabled
@@ -60,6 +50,7 @@ The main library modules are:
 | `cove` | Self-registering tests, assertions, and the command-line test runner. |
 | `heist` and `stalks` | Job execution, work stealing, synchronization, and coroutine primitives. |
 | `flux` and `shard` | Stream/field serialization and composable parsing. |
+| `fresco` | Formula storage, symbolic mathematics, numerical evaluation, and fitting. |
 | `fleck`, `fenst`, and `fascia` | Geometry import, explorer providers, and the Iced desktop workbench. |
 | `swarm`, `flock`, `symph`, and `drove` | Compute contracts, CPU kernels, shared math/shaders, and Rust-GPU artifacts. |
 | `rube` | Digital-circuit simulation, VCD handling, and waveform models. |
@@ -69,44 +60,41 @@ The main library modules are:
 For the full dependency map, execution flows, and current implementation
 boundaries, see the [architecture guide](wiki/architecture.md).
 
-## Interactive Desktop Viewers & Workbench
+## What you can do in the workbench
 
-Trellis integrates a native desktop application (`cargo run -- --ui`) built on Iced and wgpu with specialized viewers and a planar sketch editor:
+Run `cargo run -- --ui` from the repository root to open the desktop application. The Explorer helps you find files and built-in examples. The tab you open determines the controls and information you see. [Fascia desktop guide](wiki/modules/fascia.md)
 
-### 1. Classical Circuit Schematic & Cask Viewer
-Built on `fenst::circuit_layout` and `fascia::cask_view`, this viewer renders publication-grade 2D EDA block schematics and 3D Cask component scenes from any entity implementing `CircuitXplr`:
-- **Topological Component Staging**: Submodules and gates are staged from left to right according to signal flow.
-- **Perimeter Pin Terminals**: Inputs are positioned along the West (left) boundary with horizontal lead stubs, outputs along the East (right) boundary, accompanied by directional port arrowheads.
-- **Orthogonal Manhattan Routing**: Interconnect wires route through dedicated collision-free channels with soldered junction dots (`•`) at net fanout split points.
-- **Interactive Net & Pin Hit-Testing**: Hovering over wires dynamically highlights connected netpaths; hovering over terminal pins displays port names and driver/sink metadata.
-- **Virtual Example Navigation**: Opening `example://` URIs allows interactive browsing and submodule drill-down for hardware models such as the 4x4 Dadda Multiplier (`example://Rube/DaddaMultiplier4x4`) and the Karst multi-die memory fabric (`example://Karst/System`).
+### Follow a circuit connection
 
-### 2. GPU-Backed 3D Geometry Viewport
-Embedded `wgpu` shader canvas rendering complex 3D meshes (Wavefront OBJ) and dense point clouds (PTS):
-- **Real-Time Orbit Camera**: Interactive spherical orbit controls (`OrbitCamera`) supporting smooth azimuth, elevation, zoom, and pan.
-- **Asynchronous Ingestion**: Multi-stage loading pipeline delegating file parsing and normal calculations to background `heist` worker threads, keeping the desktop UI responsive during multi-hundred-megabyte asset loading.
+A **schematic** shows the pieces of a circuit and the wires that connect them. Open the built-in 4×4 Dadda multiplier (`example://Rube/DaddaMultiplier4x4`) or Karst memory system (`example://Karst/System`) from Examples. In the 2D schematic, follow a signal from an input on the left toward an output on the right. When one wire branches to several destinations, a dot marks the join. Hover over a wire to highlight its connected path, or hover over a pin to inspect its name and direction. Cask 3D offers a view of the component hierarchy. [Circuit exploration](wiki/modules/fascia.md#31-live-signal-probing--breadcrumbs-cask_viewrs) · [Rube circuit guide](wiki/modules/rube.md)
 
-### 3. Digital Waveform Timing Viewer
-Timeline diagram visualizer rendering IEEE 1364 four-state logic (`0`, `1`, `X`, `Z`/`I`) signal transitions parsed from standard Value Change Dump (VCD) traces:
-- **Hierarchical Scope Browser**: Expandable signal scopes preserving net declaration hierarchy.
-- **Interactive Navigation**: Horizontal timeline panning and temporal zooming with transition edge markers.
+### Inspect a 3D model
 
-### 4. Sketch Editor & Native Flux Files
+Open a Wavefront OBJ file to see faces joined into a surface, or a PTS file to see a collection of points in space. Drag with the left mouse button to orbit around the model. Use the mouse wheel to zoom and **F** to fit the object within the view. Trellis loads and prepares geometry in the background, then the graphics processor draws it. The viewer guide includes a four-line OBJ file you can create yourself. [Geometry viewer and controls](wiki/geometry-viewer.md)
+
+### Read a signal over time
+
+Open a Value Change Dump (VCD) file to see a circuit’s signal history. Expand a group in the signal browser to find signals, then read their rows from left to right. Time moves across the screen. A transition marks where a value changed. The model can represent a known 0 or 1, an unknown value, and a high-impedance state where an output is not driving the signal. [Read a waveform](wiki/modules/rube.md#read-a-waveform-from-left-to-right)
+
+### Draw and save an editable sketch
 
 Choose **New Sketch** in the toolbar or File menu (`Ctrl+Shift+N`). Draw lines, polylines, circles, circular arcs, ellipses, and elliptical arcs with live previews. Use Select to move objects and drag their grips; use the angle fields to set an arc's start and signed sweep in degrees. Enter finishes a polyline, Escape cancels, middle-drag pans, and the wheel zooms.
 
 Drawing shortcuts are `V` (Select), `L` (Line), `P` (Polyline), `C` (Circle), `A` (Arc), and `E` (Ellipse) while the canvas has focus. Hold Shift to constrain lines to 15-degree increments. The right panel provides object navigation and full-precision property editing. Hidden layers are omitted from the canvas; hidden and locked layers cannot be edited. Arc controls appear when a curve is selected. **Restore** asks before discarding unsaved changes.
 
-Enter a file path in the sketch tab, choose **Binary .flx** or **Text .tflx**, and select **Save As**. **Open** restores the path in a tab; files also open from the Explorer. Both formats retain analytic parameters, stable entity IDs, layers/groups, units, workplane, and document identity. Save checksums and atomic file replacement protect stored data; errors leave the current document open. Closing an unsaved sketch prompts to save, discard, or cancel.
+Choose **Save Binary (.flx)** or **Save Text (.tflx)** from the sketch tab’s **File** menu. A new sketch starts with the name `Sketch` in the folder where you launched Trellis. Wait for the save to finish, then reopen the file from Explorer. Both formats retain editable shape parameters, stable entity IDs, layers and groups, units, workplane, and document identity. Save checksums and atomic file replacement help protect stored data. Closing an unsaved sketch prompts you to save, discard, or cancel. [First sketch walkthrough](wiki/README.md#put-something-on-screen)
 
 The initial Flux implementation uses bounded owned staging: files up to 16 MiB, 100,000 decoded values per region, and 64 nesting levels. It supports the version 1.0 preamble and typed values in the [format specification](wiki/formats/flux-file-format.md). General streaming import adapters and larger-document optimization remain follow-up work.
+
+### Give a formula input values
+
+Choose **File > New Math View** to explore the built-in formulas. Choose one, enter numbers for its variables in **Bindings**, and select **Eval**. Try changing just one number and evaluating again. You can also inspect terms on the canvas and use **Actions** for plotting or export. [Work through a formula with Fresco](wiki/modules/fresco.md#evaluate-a-formula-in-the-workbench)
 
 ## Current capabilities
 
 - The desktop workbench includes GPU-backed 3D geometry viewing, digital waveform inspection, and interactive 2D/3D circuit schematic capture.
-- General compute executes on the CPU today. Backend contracts and a
-  Rust-to-SPIR-V artifact exist, but built-in hardware compute dispatch is not
-  yet complete.
+- General compute uses the CPU by default. The explicit wgpu compute backend
+  can run supported GPU kernels on a compatible adapter. [Swarm compute guide](wiki/modules/swarm.md)
 - Rube provides circuit and VCD model infrastructure; Karst provides a
   cycle-stepped interconnect and memory-fabric model.
 - Karst transport includes bounded backpressure handling, non-aliasing striped

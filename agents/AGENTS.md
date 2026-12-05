@@ -14,7 +14,13 @@ Build a human–AI coworking model that produces Rust code people can read, reas
 
 ## Writing documentation
 
-Write the README and wiki for someone meeting Trellis for the first time, including readers new to Rust and the subject of the page. Use a conversational voice. Open with a problem the reader can picture, walk through a small example, and explain the reasoning behind each step. Introduce technical terms in plain language when they first matter. For commands, say where to run them and what a successful result looks like. Keep precise implementation details available after the introduction and identify proposals as future work.
+Write the README and wiki for an absolute beginner. Assume the reader has never used Trellis and may also be new to terminals, Rust, or the domain. Use a conversational voice and give the reader enough detail to follow the reasoning at their own pace.
+
+- Start with a concrete goal or situation. Walk through a small example using specific inputs, explain why each step matters, and show the result the reader can observe or calculate.
+- Explain unfamiliar terms and acronyms in plain language when they first matter. Connect them to the example and link to the [wiki glossary](../wiki/glossary.md) or a focused guide where useful.
+- When giving a command, explain where to run it, what the reader needs beforehand, and how to recognize success. Explain common failure output when it helps the reader finish the example. Label hand-worked examples as such when there is no corresponding command.
+- Keep detailed reference material available after the walkthrough. Explain who owns the data, who can change it, where it goes next, and when an operation is complete whenever those details matter.
+- Mark dated findings and proposals as such. Check statements about current behavior against the owning code or tests when revising a guide, and link to the source or a relevant test that readers can follow.
 
 ## Architecture and Performance
 

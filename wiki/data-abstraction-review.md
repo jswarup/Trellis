@@ -6,6 +6,12 @@ Suppose a worker finishes building a list of points and a viewer wants to draw t
 
 This dated review records findings from a particular checkout. Read the scope to see what was inspected, then pick a finding and identify the value whose owner or lifetime matters. The [Silo guide](modules/silo.md) explains the container names used throughout the review.
 
+### Practice on a program stored for later
+
+Imagine a caller gives Swarm a compiled program as bytes. It creates the source object in one function and returns that object to another function that will compile or dispatch it. Ask what will keep the bytes alive after the first function returns. If the returned object owns the bytes, they travel with it to the next operation. If it borrows the bytes, the original owner must remain alive while the borrower uses them.
+
+Now imagine placing a CPU function and a GPU bytecode program into the same public type. A Rust enum can give each alternative its own required fields. In the kernel finding below, this makes it possible to see which alternative owns the bytes and which carries the CPU function and its metadata. The performance section shows another part of the review method. A simpler-looking implementation still needs to be measured on the execution path it changes. [Kernel source ownership](#kernel-source-ownership) · [Performance measurements](#performance-measurements)
+
 Date: 2026-10-18
 
 ## Scope and criteria

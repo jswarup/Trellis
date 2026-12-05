@@ -6,6 +6,12 @@ Imagine you want to try a circuit example and you have no circuit file of your o
 
 Use that scenario to read the proposal. The sidebar is for finding an item. The content pane is where you work with the selected item. When a section names a Rust component, look for the part of that interaction it is responsible for. The [Fascia guide](../modules/fascia.md) introduces the workbench itself.
 
+### What should happen after you pick an example?
+
+Take the Dadda multiplier from the list below. It is a circuit that multiplies binary numbers. A useful first view lets you see the circuit’s components and the paths that connect them. Choosing a Fresco plotting example should instead give you a curve or surface to explore. For a calculation that reports a numeric value, you should be able to find the result and see whether the run finished successfully.
+
+When a proposed action runs in the background, a job carries the request to a worker. The view needs enough feedback to tell you that the request is running and where the result will appear. This gives you an acceptance check as you read the catalog. Pick one example, find its proposed first view, and ask what visible result would tell you that the requested work finished. Use the roadmap for current workbench follow-up. [Catalog coverage](#catalog-coverage) · [Workbench roadmap](remaining-implementation-roadmap.md#simplify-examples-and-workbench-chrome)
+
 **Updated after UI layout & implementation review · 27 November 2026**
 
 Give Fascia a cohesive, native-feeling workbench where **Explorer**, **Examples**, and **Settings** live as **tree-view tabs** in the Activity Bar / Explorer sidebar (`view_explorer_tab`), while **Schematics** and **Fresco graphics** (`MathView`, 2D curves, 3D surfaces) render directly in the **Content-Pane**. Non-circuit examples execute on `HeistUiRuntime` and publish results to **Output** and **Properties** without generic `Cask2d` / `Cask3d` placeholder box views. Context menus with zero actionable items are suppressed.

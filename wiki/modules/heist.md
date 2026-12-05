@@ -6,6 +6,12 @@ Imagine opening a large model and trying to move the window while the file loads
 
 A scheduler decides which ready job a worker should take. Work stealing lets an idle worker take queued work from another worker. When reading about scoped execution, watch for a different question: when is every worker finished, so the caller can safely use the results?
 
+### Follow a job that depends on an earlier result
+
+Imagine one job prepares positions from a geometry file and a second job computes a display property using those positions. The second job has a **dependency** on the first job’s result. It becomes eligible when the first job finishes and its dependency has been resolved. A third job using a different input can be ready while the second is waiting.
+
+The scheduler can decide which ready job to give a worker. A scoped caller has a different decision to make. It can lend an output region to workers, then wait for workers to finish before it reads their results. You can check the actual handoff with `cargo run -- -t Flock::CpuOutputPartitionExecutesInScopedHeistWorkers` from the repository root. Expect one passing case that compares 96 output positions after the call returns. [Partition and worker walkthrough](flock.md#2-hand-the-work-to-threads) · [Scoped executor](../../src/salvus/heist/scoped.rs)
+
 **Path:** [`src/salvus/heist/`](../../src/salvus/heist/)\
 **Crate Member:** `trellis::heist`  
 **Status:** Concurrency & Work-Stealing Scheduling Subsystem

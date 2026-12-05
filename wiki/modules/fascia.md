@@ -6,6 +6,12 @@ When you open a sketch, the window needs to remember which tab is active, turn p
 
 You can see the distinction yourself. Launch `cargo run -- --ui`, choose **New Sketch**, choose **Circle**, and draw one. Zoom the canvas and inspect the circle’s radius in the properties panel. Read the sketch canvas section with that interaction in mind, then follow the document model into [Fenst](fenst.md).
 
+### Follow one edit from the pointer to the document
+
+When you place the circle, the pointer gives the canvas a location on the screen. The view uses its current zoom and pan to find the corresponding point in the sketch. The drawing tool interprets the first click as the center and the second as a point on the circumference. That gives the document two meaningful values to store, a center and a radius.
+
+Switch to **Select** and edit the radius through **Apply changes** in the properties panel. The edit updates the sketch data. As the workbench redraws, it uses the updated radius and the existing view settings. If you open a second sketch, it has its own document and view state. This is why it helps to ask which tab owns the state whenever you read an action handler. [First sketch walkthrough](../README.md#put-something-on-screen) · [Sketch canvas](../../src/parvis/fascia/sketch_canvas.rs) · [Sketch view](../../src/parvis/fascia/sketch_view.rs)
+
 **Path:** [`src/parvis/fascia/`](../../src/parvis/fascia/)\
 **Crate Member:** `trellis::fascia`  
 **Status:** Desktop GUI & Visualization Subsystem

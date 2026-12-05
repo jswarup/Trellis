@@ -6,6 +6,12 @@ Imagine reviewing code that asks two workers to fill four output positions. You 
 
 Keep those two questions in mind as you read the proposed review techniques below. You can see the existing partition and its handoff in the [Flock walkthrough](modules/flock.md).
 
+### Compare the declared range with a result you can predict
+
+Work out a vector addition with an output longer than the inputs. Suppose A has `[2, 5]`, B has `[10, 20]`, and the output starts as `[0, 0, 99]`. If the dispatch asks for three positions and the operation writes the prefix that all three buffers can support, the expected output is `[12, 25, 99]`. The value 99 gives the reviewer a simple way to see whether the third position stayed untouched.
+
+To reason through a generated implementation, look for the two read permissions, the exclusive output write permission, the limit that reduces the active prefix to two, and the point where the result becomes available to the caller. Then check whether the implementation and its tests describe the same result. This is the kind of evidence the proposed review record would put next to the operation. [Swarm compute walkthrough](modules/swarm.md#follow-a-calculation-from-inputs-to-output)
+
 Trellis already has the beginnings of a restricted Rust vocabulary for reviewing AI-generated code. Silo gives storage and traversal recognizable names, and Flock makes disjoint writes explicit. The main gap is that a reviewer still has to follow several layers to see what an operation reads, writes, allocates, and hands off. Start with one checked contract in Swarm and use it to generate a memory map and a flow diagram.
 
 ## Where Trellis already supports spatial reasoning

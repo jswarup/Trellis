@@ -6,6 +6,16 @@ A Python console gives you a prompt where you can enter a command and see the re
 
 Decide which situation you are reading about before following setup instructions. An embedded session needs a Trellis build with Python support. An external script needs an extension its interpreter can load. The optional `python` feature and the extension build are described below.
 
+### Check the embedded interpreter before opening a model
+
+From the repository root, run `python --version` to check that your shell can find a Python interpreter. It should print a Python 3 version. Then run the Trellis probe. The Cargo feature enables the code that lets Trellis start Python inside its own process.
+
+```powershell
+cargo run --features python -- --probe-python
+```
+
+A successful probe prints `SUCCESS`, then reports that Python initialized and imported `trellis`. If Cargo fails during the build, start with its first build error. If the probe runs and reports a failure, the message comes from the embedded runtime setup. For the desktop console, launch `cargo run --features python -- --ui`, open **View > Python Console**, and run `print(2 + 3)`. Look for `5` in the console output. That small check establishes where the result appears before you try a Trellis-specific command. [Embedded setup and bindings](../../truss/kaa/README.md)
+
 **Path:** [`src/parvis/python/`](../../src/parvis/python/), [`truss/kaa/`](../../truss/kaa/)\
 **Crate Member:** `trellis::python` (optional feature: `python`)  
 **Status:** Scripting, REPL & Python SDK Subsystem

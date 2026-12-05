@@ -1,6 +1,6 @@
 # Fresco Architecture Evolution Plan
 
-**Status.** Proposed implementation sequence for design review. The source baseline is Trellis commit `845922d`, reviewed on 29 November 2026. Measurements below are from the existing implementation. Types and operations introduced in the work packages are proposals.
+**Status.** This is the original design and acceptance plan. It was written against commit `845922d` and records measurements of that baseline. Commit `aa7d4a4` implemented the first pass of packages 0–5. Read the package descriptions as the design rationale and use the Fresco module guide for current entry points. [Current Fresco guide](../modules/fresco.md)
 
 ## The calculation we want to improve
 
@@ -9,6 +9,10 @@ Imagine that two plotted curves both use the same expression, `t = x * x + 1`. F
 That example exposes three different decisions. The repository owns the formula. One evaluation owns the temporary answers for one set of inputs. The document owns the identity of each visible occurrence. Keeping these lifetimes explicit lets us reduce repeated work while preserving numerical results, editing behavior, and cancellation.
 
 ## Starting point and delivery order
+
+Try a smaller version of the shared calculation on paper. Let `p = x + y`, and use `p` twice in `p * p`. If `x = 2` and `y = 3`, you get 25. You can calculate `p` once and use 5 twice. Change `x` to 4, and you must calculate `p` again under the new inputs. This is what the plan means by **memoization** within an input set.
+
+The next packages ask related questions about different kinds of reuse. **Interning** can give identical stored expressions the same ID during construction. **Compact storage** can keep supported nodes in a representation that uses fewer separate allocations. A **snapshot** is the owned expression data a worker can use even while the editor moves on to another request. The acceptance checks ask which of those changes helps a particular workload, how much it costs, and whether the answer and the program’s failure behavior stay correct.
 
 | Package | Current behavior in the checkout | Proposed deliverable and prerequisite |
 | --- | --- | --- |
@@ -112,4 +116,4 @@ cargo run --offline -- -t
 git diff --check
 ```
 
-Record each package’s before/after results, affected callers, directive review, and disposition in its implementation review. A meaningful improvement must exceed run-to-run variation on the named workload. Report cost increases on the comparison workloads and make the adoption decision explicit. Semantic parity, exact rollback for newly staged state, and correct stale-result handling are required regardless of speed. The first implementable change is the shared-evaluation pilot and its sparse comparison fixture. [Consolidated roadmap](remaining-implementation-roadmap.md)
+Record each package’s before/after results, affected callers, directive review, and disposition in its implementation review. A meaningful improvement must exceed run-to-run variation on the named workload. Report cost increases on the comparison workloads and make the adoption decision explicit. Semantic parity, exact rollback for newly staged state, and correct stale-result handling are required regardless of speed. [Consolidated roadmap](remaining-implementation-roadmap.md)

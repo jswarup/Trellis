@@ -6,6 +6,12 @@ Imagine testing a small program that sends a message through a simulated device.
 
 Start with `ZephyrVm` and follow one run from creation to shutdown. The in-process library runtime lets you follow modeled behavior inside Trellis. The Renode path adds an external emulator that executes guest firmware, the program built for the simulated processor. The [runtime design](../zephyr-vm-design.md) explains which observations the two paths aim to share.
 
+### Watch two modeled guests exchange a greeting
+
+From the repository root, run `cargo run -- -t Zephyr::DualVmExchange`. Expect one passing case. The example sets up two VMs, gives each one a route to the other through Crew, and advances their heartbeat counters once. One VM sends a greeting and the other receives it and sends a reply. The test compares the received text and the counts of bytes sent and received.
+
+The two main roles are visible in this example. Zephyr supplies the machines that send and receive. Crew holds the connections and routes the bytes to their destination. The library path exercises the exchange with Rust objects inside Trellis. If you later run the Renode path with a guest executable, the emulator is responsible for advancing firmware instructions. [Exchange test](../../src/nexome/zephyr/_test/mod.rs) · [Crew guide](crew.md) · [Firmware setup](../../tools/zephyr-firmware/README.md)
+
 **Path:** [`src/nexome/zephyr/`](../../src/nexome/zephyr/)\
 **Crate Member:** `trellis::zephyr`  
 **Status:** Guest VM, Processor Emulation & Co-Simulation Subsystem

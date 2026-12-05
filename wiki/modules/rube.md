@@ -6,6 +6,18 @@ Imagine a two-input AND gate. Its output is 1 when both inputs are 1. Start with
 
 A waveform puts time on the horizontal axis and gives each signal a row. A VCD (Value Change Dump) file records when signals change so you can inspect that history later. Start with the circuit model to understand what is connected, then read the simulation and trace sections to follow what changes over time.
 
+### Predict three rows of a waveform
+
+Here is the AND example after each change has had time to propagate. You can read each column as the state at one observation.
+
+| Observation | Input A | Input B | Output |
+| --- | --- | --- | --- |
+| Both inputs start low | 0 | 0 | 0 |
+| Only A has risen | 1 | 0 | 0 |
+| B has risen as well | 1 | 1 | 1 |
+
+If a trace reader asks for the output at the second observation, it needs the most recent recorded output value. A VCD records changes, so the output can still be 0 even when that time has no new output entry. From the repository root, run `cargo run -- -t Rube::VcdDisplayModelTimeline` to see a passing example of a display model answering queries over a short trace. The fixture uses its own signals and times. [Timeline test](../../src/nexome/rube/_tests.rs)
+
 **Path:** [`src/nexome/rube/`](../../src/nexome/rube/)\
 **Crate Member:** `trellis::rube`  
 **Status:** Digital Simulation & EDA Subsystem

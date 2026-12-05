@@ -6,6 +6,19 @@ Open a geometry file in the workbench. The window receives your click, a loader 
 
 In Rust, a module groups related code under a name. For example, `trellis::fleck` is the public name for the geometry module. A crate is a unit Rust compiles, and a Cargo workspace groups packages that build together. You can use the workbench without building each module separately. For a hands-on introduction, start with the [wiki home](README.md).
 
+### Follow the triangle’s three coordinates
+
+Start with an OBJ file containing three positions and a face. The file is text. The face refers to the positions by number. As the file moves through Trellis, the same triangle has several representations.
+
+| Where you’re looking | What that stage knows | What it hands to the next stage |
+| --- | --- | --- |
+| Fascia Explorer | Which path you opened and which tab should show the result | A load request for that file |
+| Fleck, using parsing and stream tools | Which coordinates the text contains and which positions the face refers to | A geometry asset that owns its prepared positions and faces |
+| Fascia viewer state | Which asset and camera belong to this tab | The information a draw needs, including the current view |
+| Swarm viewport | Which geometry buffers the graphics device has and how to draw the frame | The image shown in the tab |
+
+If you turn the camera, follow the last two rows. The tab updates its camera and the viewport draws another frame with geometry it already has. If you open a different file, start again at the first row because the model data must be loaded. Those paths explain why file import, camera interaction, and rendering have different owners in the architecture. [Triangle walkthrough](geometry-viewer.md)
+
 Reviewed against the repository source on 2026-09-21. This document describes the current implementation; planned capabilities are identified explicitly. Here, a module's **framework** means its abstractions, execution model, dependencies, and integration boundaries, including custom frameworks built inside Trellis.
 
 ## 1. High-level architecture
@@ -95,7 +108,7 @@ Geometry must currently fit in CPU/GPU memory. Progressive loading, a complete m
 
 `SwarmEngine` selects a standard operation and delegates source selection, compilation, dispatch, and synchronization through `IComputeBackend`. Its associated buffer and kernel types permit backend-specific resources. The built-in `ComputeDevice` runs CPU kernels from Flock using Heist workers; `SwarmEngine::Auto()` explicitly selects CPU.
 
-Drove supplies host-side entry-point contracts and an embedded SPIR-V artifact for the `Double` operation. This is an initial shader-build capability, not a complete built-in GPU compute backend. GPU geometry rendering is a separate, implemented wgpu path.
+Drove supplies host-side entry-point contracts and an embedded SPIR-V artifact for the `Double` operation. Explicit GPU compute uses `WgpuComputeEngine` on an available adapter. The viewport uses wgpu to render geometry. [Swarm compute and rendering](modules/swarm.md)
 
 ### Circuit simulation and waveform viewing
 
@@ -183,9 +196,9 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 ### `src/salvus/swarm/`: compute abstraction and GPU acceleration framework
 *Detailed Architecture Specification: [`wiki/modules/swarm.md`](modules/swarm.md)*
 
-**Framework:** `traits.rs` defines buffers, kernels, backend/source kinds, dimensions, and errors. `backend.rs` defines `IComputeBackend`; `wgpu_engine.rs` implements native `WgpuComputeEngine` compiling WGSL/SPIR-V compute pipelines and performing asynchronous staging readbacks; `cpu.rs` contains the CPU compute device. `ops.rs` maps shared operations to executable sources. `viewport.rs` owns persistent geometry uploads, render pipelines, depth/color targets, and composition.
+**Framework:** `traits.rs` defines buffers, kernels, backend/source kinds, dimensions, and errors. `backend.rs` defines `IComputeBackend`. `wgpu_engine.rs` implements `WgpuComputeEngine` for compute pipelines and staging-buffer readback. `cpu.rs` contains the CPU compute device. `ops.rs` maps shared operations to executable sources. `viewport.rs` owns persistent geometry uploads, render pipelines, depth/color targets, and composition.
 
-**Boundary:** integrates Heist, Flock, Symph, Drove, and Fleck. Guarantees bit-exact numerical parity between CPU kernels and GPU shaders.
+**Boundary:** integrates Heist, Flock, Symph, Drove, and Fleck. The CPU path is the default. GPU tests cover specific workloads on an available adapter.
 
 ### `src/salvus/flock/`: CPU kernel framework
 *Detailed Architecture Specification: [`wiki/modules/flock.md`](modules/flock.md)*
@@ -314,6 +327,8 @@ cargo run --offline -- --ui
 
 Offline commands require dependencies and the pinned compiler components to be installed already. Root builds invoke Rust-GPU even when the intended runtime use is CPU-only. The firmware application is built separately from its own directory and requires its RISC-V target.
 
+`cargo build` makes the executable you can run. `cargo check --all-targets` checks types across targets such as the library and examples. `cargo test` starts Rust’s test harness and prints a result for each test target. The commands with `cargo run -- -t` start Trellis’s own test runner and select cases by name. In a focused run, look for a positive test count and zero failures. [Reading Cove output](modules/cove.md#read-one-result-from-the-runner)
+
 Hardware tests require an available adapter and `TRELLIS_GPU_TEST=1`; Renode tests require the emulator, guest ELF, and `TRELLIS_RUN_RENODE_TESTS=1`. Ordinary test success therefore does not establish hardware or emulator integration success. Manual UI input, window composition, and DPI behavior need separate interactive verification.
 
 ## 6. Implementation status and further reading
@@ -321,7 +336,7 @@ Hardware tests require an available adapter and `TRELLIS_GPU_TEST=1`; Renode tes
 | Area | Current boundary |
 | --- | --- |
 | Desktop geometry | GPU-backed viewer is implemented; large-asset streaming and advanced import/rendering features remain follow-up work. |
-| General compute | CPU execution is active. Backend interfaces and an initial Rust-to-SPIR-V shader exist; complete built-in GPU compute dispatch is pending. |
+| General compute | The default engine uses the CPU. Explicit wgpu compute supports the backend’s available kernels and requires a compatible adapter. |
 | Rust graphics shaders | Host contracts exist; actual geometry/composite shaders remain WGSL. |
 | Guest execution | Library and Renode runtime implementations exist; Hypervisor selection is unimplemented. |
 | Guest firmware | Checked-in guest is bare-metal Rust; full Zephyr RTOS/vendor board integration is a separate undertaking. |
