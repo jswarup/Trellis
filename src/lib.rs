@@ -27,6 +27,7 @@ pub use nexome::crew;
 pub use nexome::fleck;
 pub use nexome::fresco;
 pub use nexome::karst;
+pub use nexome::labyrinth;
 pub use nexome::rube;
 pub use nexome::zephyr;
 

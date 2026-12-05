@@ -1,6 +1,6 @@
 // kernel.rs ------------------------------------------------------------------------------------------------------
 use crate::heist::ScopedExecutor;
-use crate::silo::{Arr, MutArr};
+use crate::silo::{Arr, IArrMut, MutArr};
 use	crate::symph::{ Collatz, HashToFloat, StandardOp, WangHash };
 use	std::sync::Arc;
 
@@ -63,6 +63,14 @@ impl< 'a, T> CpuOutputPartition< 'a, T>
             let  	global = base.checked_add( local).expect( "CPU output partition index overflow");
             action( global, self._Output.GetMut( local).unwrap());
         });
+    }
+    /// Visit the output elements with global indices and join the workers before returning.
+    pub fn  ForEachScoped( &mut self, executor: &ScopedExecutor, action: impl Fn( u32, &mut T) + Sync)
+    where
+        T: Send,
+    {
+        CpuOutputPartition::New( self._GlobalBase, self._Output.MutArr())
+            .ExecuteScoped( executor, |_, mut partition| partition.ForEach( &action));
     }
     pub fn	IntoOutput( self) -> MutArr< 'a, T>
     {

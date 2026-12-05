@@ -155,16 +155,9 @@ impl ComputeDevice {
             let  	values = raw.CastMutArr::< f32>();
             let  	count = invocations.min( values.Len());
             let  	( active, _remaining) = values.SplitAt( count);
-            let  	output = CpuOutputPartition::New( 0, active);
-            match executor {
-                Some(executor) => output.ExecuteScoped(executor, |_worker, mut partition| {
-                    partition.ForEach( |_idx, value| *value *= 2.0);
-                }),
-                None => {
-                    let  	mut output = output;
-                    output.ForEach( |_idx, value| *value *= 2.0);
-                }
-            }
+            let     mut output = CpuOutputPartition::New( 0, active);
+            let     executor = executor.copied().unwrap_or_else( || ScopedExecutor::New( 1));
+            output.ForEachScoped( &executor, |_idx, value| *value *= 2.0);
         })?;
         Ok( ())
     }
@@ -190,16 +183,9 @@ impl ComputeDevice {
             let  	output = output_raw.CastMutArr::< u32>();
             let  	count = invocations.min( input.Len()).min( output.Len());
             let  	( active, _remaining) = output.SplitAt( count);
-            let  	partition = CpuOutputPartition::New( 0, active);
-            match executor {
-                Some(executor) => partition.ExecuteScoped(executor, |_worker, mut partition| {
-                    partition.ForEach( |index, value| *value = Collatz( input[index]));
-                }),
-                None => {
-                    let  	mut partition = partition;
-                    partition.ForEach( |index, value| *value = Collatz( input[index]));
-                }
-            }
+            let     mut partition = CpuOutputPartition::New( 0, active);
+            let     executor = executor.copied().unwrap_or_else( || ScopedExecutor::New( 1));
+            partition.ForEachScoped( &executor, |index, value| *value = Collatz( input[index]));
             Ok( ())
         })??;
         Ok( ())
@@ -231,16 +217,9 @@ impl ComputeDevice {
                 let  	output = output_raw.CastMutArr::< f32>();
                 let  	count = invocations.min( a.Len()).min( b.Len()).min( output.Len());
                 let  	( active, _remaining) = output.SplitAt( count);
-                let  	partition = CpuOutputPartition::New( 0, active);
-                match executor {
-                    Some(executor) => partition.ExecuteScoped(executor, |_worker, mut partition| {
-                        partition.ForEach( |index, value| *value = a[index] + b[index]);
-                    }),
-                    None => {
-                        let  	mut partition = partition;
-                        partition.ForEach( |index, value| *value = a[index] + b[index]);
-                    }
-                }
+                let     mut partition = CpuOutputPartition::New( 0, active);
+                let     executor = executor.copied().unwrap_or_else( || ScopedExecutor::New( 1));
+                partition.ForEachScoped( &executor, |index, value| *value = a[index] + b[index]);
                 Ok( ())
             },
         )??;
