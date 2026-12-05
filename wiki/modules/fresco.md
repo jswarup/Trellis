@@ -217,7 +217,7 @@ variable/function names (including repeated occurrences). Validation checks thes
 limits before comparing or copying labels. It uses an explicit work stack and
 checks wide-node work before enqueueing its children.
 
-[FrescoViewerState](../../src/parvis/fascia/math_view.rs) owns its document and optional layout. Opening a document moves it into a tab. Evaluation prepares an owned snapshot for the worker, typically from the reachable portion of the selected expression. An unsupported extension can use a cloned document snapshot. The worker gets its own evaluation state, and Fascia checks the result against the current request before displaying it. [Snapshot construction](../../src/parvis/fenst/fresco_document.rs) · [Evaluation controller](../../src/parvis/fenst/fresco_properties.rs)
+The Math View tab owns its document and optional layout. Evaluation prepares an owned snapshot of the reachable portion of the selected expression. Extensions that expose a supported expression view can be included. Document validation rejects opaque expressions before the handoff. The worker gets its own evaluation state, and Fascia checks the result against the current request before displaying it. [Viewer state](../../src/parvis/fascia/math_view.rs) · [Snapshot construction](../../src/parvis/fenst/fresco_document.rs) · [Evaluation controller](../../src/parvis/fenst/fresco_properties.rs)
 
 ### Layout and semantic fidelity
 

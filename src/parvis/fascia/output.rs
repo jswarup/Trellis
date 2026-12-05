@@ -56,12 +56,20 @@ pub(super) enum MathJobKind
     Plot3d,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MathJobSource
+{
+    Document(TabId),
+    BuiltinExample(&'static str),
+    ExampleRun(u64),
+}
+
 /// Record tracking a background job's lifecycle and emitted output.
 #[derive(Debug, Clone)]
 pub struct JobRecord
 {
     pub id:           JobId,
-    pub(super) math:  Option<(TabId, MathJobKind)>,
+    pub(super) math:  Option<(MathJobSource, MathJobKind)>,
     pub title:        String,
     pub uri:          Option<String>,
     pub status:       JobStatus,
@@ -198,12 +206,13 @@ impl OutputStore
         return self.StartJobRecord(title.into(), uri, None);
     }
 
-    pub(super) fn StartMathJob(&mut self, title: String, tabId: TabId, kind: MathJobKind) -> JobId
+    pub(super) fn StartMathJob(&mut self, title: String, source: MathJobSource, kind: MathJobKind) -> JobId
     {
-        return self.StartJobRecord(title, None, Some((tabId, kind)));
+        return self.StartJobRecord(title, None, Some((source, kind)));
     }
 
-    fn StartJobRecord(&mut self, title_str: String, uri: Option<String>, math: Option<(TabId, MathJobKind)>) -> JobId
+    fn StartJobRecord(&mut self, title_str: String, uri: Option<String>,
+                      math: Option<(MathJobSource, MathJobKind)>) -> JobId
     {
         let id = JobId(self._NextJobId);
         self._NextJobId += 1;

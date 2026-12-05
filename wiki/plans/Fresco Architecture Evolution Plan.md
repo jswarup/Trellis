@@ -1,6 +1,6 @@
 # Fresco Architecture Evolution Plan
 
-**Status.** This is the original design and acceptance plan. It was written against commit `845922d` and records measurements of that baseline. Commit `aa7d4a4` implemented the first pass of packages 0–5. Read the package descriptions as the design rationale and use the Fresco module guide for current entry points. [Current Fresco guide](../modules/fresco.md)
+**Status.** This design plan records the baseline at `845922d`. Commit `aa7d4a4` implemented the first pass of packages 0–5, and `a449a22` tightened snapshot validation and stale-job cancellation. Read the packages for design rationale and acceptance cases. The integrated roadmap tracks current workbench, numerical, and Python follow-up. [Current Fresco guide](../modules/fresco.md) · [Integrated evolution roadmap](remaining-implementation-roadmap.md#stage-3-reuse-proven-model-contracts)
 
 ## The calculation we want to improve
 
@@ -14,7 +14,7 @@ Try a smaller version of the shared calculation on paper. Let `p = x + y`, and u
 
 The next packages ask related questions about different kinds of reuse. **Interning** can give identical stored expressions the same ID during construction. **Compact storage** can keep supported nodes in a representation that uses fewer separate allocations. A **snapshot** is the owned expression data a worker can use even while the editor moves on to another request. The acceptance checks ask which of those changes helps a particular workload, how much it costs, and whether the answer and the program’s failure behavior stay correct.
 
-| Package | Current behavior in the checkout | Proposed deliverable and prerequisite |
+| Package | Behavior at the original baseline | Proposed deliverable and prerequisite |
 | --- | --- | --- |
 | 0. Record the baseline | The performance example exercises seven workloads. The focused library test filter passed 50 tests during review. | Add measurements for missing cases and record the public contracts before changing storage or execution. |
 | 1. Reuse work in a graph | The reference evaluator tracks repeated visits. Differentiation already has a dense ID-indexed memo per variable. The compiler already produces a reusable multi-root program and a separate workspace. | After 0, pilot per-pass value reuse in the reference evaluator. Keep existing differentiation and compilation as comparison cases. |

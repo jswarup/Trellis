@@ -32,6 +32,8 @@ Trellis already has the beginnings of a restricted Rust vocabulary for reviewing
 
 ## Pilot a checked contract for VectorAdd
 
+The integrated roadmap starts this review with Swarm's existing validation record and a Cove example. The proposal below supplies the review questions and acceptance cases. [Swarm review work](plans/remaining-implementation-roadmap.md#expose-the-swarm-review-record)
+
 1. **Extend the existing operation descriptor.** Give each binding a name, element format, access mode, and alias rule. Record the active range and completion semantics for the CPU path first. Use the same contract to validate bindings and generate the review view. For later GPU support, compare shader bindings and element stride with the shared contract, and show transfer and synchronization where they occur.
 
 2. **Scope the Rust subset to the kernel body.** Allow typed views, explicit traversal, and a small set of reviewed calls. Keep allocation, lock acquisition, raw construction, and backend submission in the surrounding code, where their costs and invariants can be shown. For a zero-allocation kernel, check the permitted call chain with a conservative allowlist and use an allocation counter as a regression test. Keep formatting rules distinct from checks that guarantee a memory or execution property.

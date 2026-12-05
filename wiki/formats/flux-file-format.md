@@ -16,7 +16,7 @@ In the workbench, draw a circle and use the properties panel to give it a radius
 These pieces form the **envelope**, the structure that carries the content. If you want to see the envelope before looking through a full sketch, use the small text and binary reference files below. Both represent the same values. The text file is convenient to read in an editor and the byte table shows where to find the same information in the binary file. [Paired reference vector](#paired-reference-vector)
 
 Design date: 2026-11-14. Source baseline: `41bf95b`.
-Status: version 1.0 design with an initial bounded implementation in [flux/file.rs](../../src/pedestel/flux/file.rs) and sketch integration. The initial codec stages owned values, supports files up to 16 MiB, rejects more than 100,000 values per region or nesting beyond 64, and writes through a sibling temporary file. General streaming descriptor import, configurable limits, inspect/verify/conversion facades, and optional newer-version header extensions remain planned.
+The version 1.0 codec supports bounded staging and descriptor streaming paths, configurable limits, and file inspection, verification, and conversion. Default codec limits include 64 MiB per file, 1,000,000 items per container, and 64 nesting levels. The strict preset has a 16 MiB file limit and a 100,000-item container limit. Sketch persistence uses a sibling temporary file for save publication. [Codec and limit presets](../../src/pedestel/flux/file.rs) · [Sketch persistence](../../src/nexome/fleck/sketch_flux.rs)
 
 Remaining execution work is tracked in the [consolidated roadmap](../plans/remaining-implementation-roadmap.md#complete-flux-file-boundaries); this document remains the version 1 wire-format specification and detailed acceptance reference.
 
@@ -273,6 +273,8 @@ The version 1 binary file writer requires `Write + Seek`. A non-seekable output 
 
 ## 6. Implementation plan in Trellis
 
+The steps below record the original delivery design and acceptance cases. The integrated roadmap tracks remaining implementation and verification. [Current Flux work](../plans/remaining-implementation-roadmap.md#complete-flux-file-boundaries)
+
 Keep generic envelopes/codecs in Flux and application schema mapping in the owning module. In particular, Fleck's sketch persistence supplies a Flux source/import target; it does not own the general `.flx` header implementation. No Serde or Tokio dependency is needed.
 
 | Step | Files and responsibilities | Acceptance gate |
@@ -298,4 +300,4 @@ Use private operational fields and project `Arr`/`Buff`/`Stash`, sorted key inde
 
 Register tests with `jeeves_test!` in `src/pedestel/flux/_tests.rs`. Required cases include the reference pair, every primitive/root kind, empty/nested collections, escaped Unicode/NUL, maximum u64, negative zero, subnormals, infinities, distinct NaN bit patterns, malformed/overlong varints, duplicate/empty keys, truncated values/headers, bad lengths/CRCs, trailing bytes, unsupported versions/features, allocation/depth/count limits, unknown-field skipping, failed validation, fixed-array sizes, and write/finalization failures. Test both text integrity modes and whitespace-only edits with unchanged checksums. Test truncation at every byte boundary of the small golden binary and deterministic mutation cases without unbounded fuzz allocations.
 
-Run narrow Flux tests and a clean offline build for each implementation slice; include Shard regressions if shared descriptor contracts change. The paired example files are design vectors verified independently of the future codecs, not evidence that native storage has already been implemented.
+Run narrow Flux tests and a clean offline build for each implementation slice. Include Shard regressions when shared descriptor contracts change. Use the paired examples as reference vectors when verifying the native codec.

@@ -4334,6 +4334,61 @@ jeeves_test!( Fascia, MathPlotPublicationAndStop, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!(Fascia, BuiltinPlotLinksPublishThroughHeist, |ctx| {
+    use crate::fascia::{CommandId, HeistUiEvent, output::JobStatus};
+    use crate::fenst::fresco_document::FrescoDocument;
+
+    let mut app = AppState::new();
+    app.OpenFrescoDocument(FrescoDocument::CreateExample());
+    let sourceIndex = app.tab_manager.active_index().unwrap();
+    let tabCount    = app.tab_manager.tabs().Len();
+    let curvesPath  = PathBuf::from("example://Fresco/Plot2dCurves");
+    let surfacePath = PathBuf::from("example://Fresco/Plot3dSurface");
+
+    let _ = app.update(AppMessage::OpenFile(curvesPath.clone()));
+    let first = app.output.StoppableJob().unwrap();
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let late = loop
+    {
+        assert!(std::time::Instant::now() < deadline, "Built-in plot worker did not report success");
+        match app.heist.PollTestEvent() {
+            Some(event @ HeistUiEvent::FrescoPlot2dCompleted { job_id, result: Ok(_), .. })
+                if job_id == first => break event,
+            Some(event) => { let _ = app.update(AppMessage::HeistEvent(event)); }
+            None => std::thread::yield_now(),
+        }
+    };
+    let _ = app.update(AppMessage::OpenFile(curvesPath));
+    let second = app.output.StoppableJob().unwrap();
+    jeeves_assert_eq!(ctx, app.output.GetJob(first).unwrap().status, JobStatus::Cancelled);
+    let _ = app.update(AppMessage::HeistEvent(late));
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount);
+    app.close_tab_internal(sourceIndex);
+    jeeves_assert_eq!(ctx, app.output.StoppableJob(), Some(second));
+    DrainMathJob(&mut app, second);
+    let plot = app.tab_manager.active_tab().unwrap();
+    jeeves_assert_eq!(ctx, plot.kind, TabKind::Plot2d);
+    jeeves_assert_eq!(ctx, &plot.title, "2D Plot: Plot2dCurves");
+    jeeves_assert!(ctx, matches!(app.output.GetJob(second).unwrap().status, JobStatus::Completed { .. }));
+
+    let _ = app.update(AppMessage::OpenFile(surfacePath.clone()));
+    let stopped = app.output.StoppableJob().unwrap();
+    let _ = app.ExecuteCommand(CommandId::RUN_STOP);
+    jeeves_assert_eq!(ctx, app.output.GetJob(stopped).unwrap().status, JobStatus::Cancelled);
+    let _ = app.update(AppMessage::OpenFile(surfacePath));
+    let surface = app.output.StoppableJob().unwrap();
+    DrainMathJob(&mut app, surface);
+    let geometry = app.tab_manager.active_tab().unwrap();
+    jeeves_assert_eq!(ctx, geometry.kind, TabKind::ObjViewer);
+    jeeves_assert_eq!(ctx, &geometry.title, "3D Surface: Plot3dSurface");
+    jeeves_assert!(ctx, app.Geometry(geometry.id).is_some());
+    jeeves_assert!(ctx, matches!(app.output.GetJob(surface).unwrap().status, JobStatus::Completed { .. }));
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount + 1);
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fascia, FrescoViewerEditEvalExportAndKeyboardNavigation, |ctx| {
     use crate::fascia::app::AppState;
     use crate::fascia::command::CommandId;
@@ -4473,13 +4528,85 @@ jeeves_test!(Fascia, ExamplesWorkspaceCatalogAndRunStateMachine, |ctx| {
 
     // 4. Navigation between Gallery and Detail preserves search & filter state
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SearchChanged("dadda".into())));
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SelectSuite(Some("Rube".into()))));
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::OpenDetail(0)));
     jeeves_assert!(ctx, matches!(app.examples_ws.screen, WorkspaceScreen::Detail(0)));
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::BackToGallery));
     jeeves_assert!(ctx, matches!(app.examples_ws.screen, WorkspaceScreen::Gallery));
     jeeves_assert_eq!(ctx, app.examples_ws.search_query, "dadda");
+    jeeves_assert_eq!(ctx, app.examples_ws.suite_filter.as_deref(), Some("Rube"));
 
     let _ = DetailViewMode::ResultTree;
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fascia, ExampleOutputReopensTheOriginalRun, |ctx| {
+    use crate::fascia::examples::ExampleCompletion;
+    use crate::fascia::examples_workspace::{DetailViewMode, ExampleRunStatus, ExamplesWorkspaceAction, WorkspaceScreen};
+    use crate::fascia::output::JobStatus;
+    use crate::fascia::HeistUiEvent;
+
+    let mut app = AppState::new();
+    let uri = "example://Fresco/Plot2dCurves";
+    let index = app.examples_ws.Catalog().iter().position(|item| item.uri == uri).unwrap();
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(PathBuf::from(uri))));
+    jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Detail(index));
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 0);
+    let tabCount = app.tab_manager.tabs().Len();
+
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(index)));
+    let firstRun = app.examples_ws.active_run_id.unwrap();
+    let firstJob = app.examples_ws.runs[&firstRun].job_id;
+    DrainMathJob(&mut app, firstJob);
+    let plotJob = app.output.StoppableJob().unwrap();
+    DrainMathJob(&mut app, plotJob);
+    let original = &app.examples_ws.runs[&firstRun];
+    jeeves_assert_eq!(ctx, original.view_mode, DetailViewMode::Plot2d);
+    jeeves_assert!(ctx, original.plot_2d.is_some());
+    jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount);
+    let JobStatus::Completed { result_uri: Some(link), .. } = &app.output.GetJob(firstJob).unwrap().status else {
+        panic!("The successful example must have a result link");
+    };
+    let link = link.clone();
+
+    let failedJob = app.output.StartJob("Failing example", None);
+    let (failedRun, _) = app.examples_ws.AllocateRun(index, failedJob).unwrap();
+    let rejected = ExampleCompletion::New(Err("Failed example run".into()));
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::ExampleCompleted {
+        run_id: failedRun, job_id: firstJob, completion: rejected.clone(),
+    }));
+    jeeves_assert!(ctx, app.examples_ws.IsBusy());
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::ExampleCompleted {
+        run_id: failedRun, job_id: failedJob, completion: rejected,
+    }));
+    let latest = app.examples_ws.LatestRunFor(index).unwrap();
+    jeeves_assert_eq!(ctx, latest.run_id, failedRun);
+    jeeves_assert!(ctx, matches!(latest.status, ExampleRunStatus::Failed(_)));
+
+    let fleckUri = "example://Fleck/ExtrudeAndCsg3d";
+    let fleckIndex = app.examples_ws.Catalog().iter().position(|item| item.uri == fleckUri).unwrap();
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(PathBuf::from(fleckUri))));
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(fleckIndex)));
+    let fleckRun = app.examples_ws.active_run_id.unwrap();
+    let fleckJob = app.examples_ws.runs[&fleckRun].job_id;
+    DrainMathJob(&mut app, fleckJob);
+    let geometry = &app.examples_ws.runs[&fleckRun];
+    jeeves_assert_eq!(ctx, geometry.view_mode, DetailViewMode::Plot3d);
+    jeeves_assert!(ctx, geometry.plot_3d.as_ref().and_then(|view| view.Asset()).is_some());
+
+    let jobCount = app.output.Jobs().Len();
+    let tabIndex = app.tab_manager.active_index().unwrap();
+    app.close_tab_internal(tabIndex);
+    let _ = app.update(AppMessage::OpenOutputLink(link));
+    jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Run(firstRun));
+    jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::ExamplesWorkspace);
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), jobCount);
+    jeeves_assert_eq!(ctx, app.examples_ws.runs[&firstRun].status, ExampleRunStatus::Passed);
+
+    let circuit = PathBuf::from("example://Rube/FullAdderExample");
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(circuit)));
+    jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::Cask2dViewer);
 });
 
 //-------------------------------------------------------------------------------------------------

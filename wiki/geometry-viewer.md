@@ -173,8 +173,7 @@ the document instead of blocking the shell.
 
 ## Remaining milestones
 
-This is a GPU rendering foundation, not the complete high-scale viewer roadmap.
-Known boundaries and next work:
+Use these viewer milestones as design context. The integrated roadmap ties their order to import, GPU, and desktop verification and measurements on a benchmark scene. [Geometry in the integrated roadmap](plans/remaining-implementation-roadmap.md#domain-extensions)
 
 1. Import fidelity: concave-polygon triangulation, OBJ smoothing/normal seams,
    materials/MTL and textures, diagnostics, and double-precision source coordinates.

@@ -290,12 +290,12 @@ Renode is an external installation. Do not assume `tools/renode/bin/` exists sim
 | Folder | Role |
 | --- | --- |
 | `wiki/` | This architecture guide plus viewer documentation and VM design. |
-| `wiki/plans/` | The source-reviewed roadmap containing work that remains to be implemented. |
+| `wiki/plans/` | The integrated evolution roadmap and supporting design records. |
 | `agents/` | Engineering and formatting directives. These specify intended ownership/API conventions, testing practices, and change discipline. |
 | `truss/` | Python binding extension package (`truss/kaa/`) and interactive Jupyter notebooks (`truss/notebooks/`). |
 | `.vscode/` | Editor settings, extension suggestions, build tasks, and debugger launch profiles. `tools/trellis.natvis` supplies MSVC debugger visualizations. |
 | `workdir/testfiles/` | Checked-in OBJ meshes and a PTS point cloud used for geometry exploration and testing. `workdir/` is local working data, not another application package. |
-| `tests/` | Empty in the reviewed checkout. Most actual tests are colocated in source modules; proposed `tests/artifacts/` fixtures are roadmap work. |
+| `tests/` | Empty in the reviewed checkout. Component tests live with their source modules. |
 | `out/` | Ignored generated outputs, including VCD traces, `gen/` JSON output, and `zephyr/ae350-n25/zephyr.elf`. These are artifacts rather than source packages. |
 | `target/` | Ignored root Cargo build products, compiler caches, and shader-build outputs. |
 | `.git/` | Version-control metadata; outside the application architecture. |
@@ -371,7 +371,7 @@ Comprehensive, feature-by-feature architecture specifications are provided for e
 Consult these documents for current architecture, design context, and remaining work:
 
 - [Geometry viewer](geometry-viewer.md)
-- [Remaining implementation roadmap](plans/remaining-implementation-roadmap.md)
+- [Integrated evolution roadmap](plans/remaining-implementation-roadmap.md)
 - [Zephyr VM design](zephyr-vm-design.md)
 - [Firmware setup notes](../tools/zephyr-firmware/README.md)
 - [Engineering directives](../agents/AGENTS.md) and [formatting guide](../agents/FORMATTING.md)

@@ -4,12 +4,12 @@ pub use crate::fascia::document::TabDocument;
 use crate::fascia::document::{DocumentStore, IWorkbenchDocument};
 use crate::fascia::examples::ExampleCompletion;
 use crate::fascia::examples_workspace::{
-    ExamplesWorkspaceAction, ExamplesWorkspaceState, ViewExamplesWorkspace,
+    DetailViewMode, EXAMPLE_RUN_LINK_PREFIX, ExamplesWorkspaceAction, ExamplesWorkspaceState, ViewExamplesWorkspace,
 };
 use crate::fascia::explorer::{default_initial_dir, is_text_file};
 use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState, ViewGeometry};
 use crate::fascia::menubar::ViewMenubarWithContext;
-use crate::fascia::output::{JobId, MathJobKind};
+use crate::fascia::output::{JobId, MathJobKind, MathJobSource};
 use crate::fascia::plot2d::SampleFrescoPlot2dUntilCancelled;
 use crate::fascia::plot3d::SampleFrescoSurface3dUntilCancelled;
 use crate::fascia::python_console::ConsoleExecutionResult;
@@ -18,15 +18,16 @@ use crate::fascia::{
     ActiveToolContext, ActivityTab, Cask2dAction, Cask2dViewerState, CommandContext, CommandId,
     CommandRegistry, ExplorerAction, ExplorerState, FasciaStyle, FasciaTheme, HeistUiEvent,
     HeistUiRuntime, MenuAction, Plot2dAction, Plot2dState, PopupAction, PopupMode, PopupState,
-    PythonConsoleAction, PythonConsoleState, SampleFrescoPlot2d, SampleFrescoSurface3d,
+    PythonConsoleAction, PythonConsoleState,
     ShellAction, StatusBarInfo, TabBarAction, TabId, TabItem, TabKind, TabManager, ThemePalette,
     ToastLevel, ToolBarAction, ViewPlot2d, ViewPopupOverlay, WaveformAction, WaveformState,
     WorkbenchLayout, view_activity_bar, view_cask2d_tab, view_contextual_toolbar,
     view_python_console, view_shell_with_layout, view_status_bar, view_tab_bar, view_top_bar,
     view_waveform,
 };
-use crate::fenst::geometry::GeometryAsset;
+use crate::fenst::fresco_document::FrescoDocument;
 use crate::fenst::fresco_resource::{FRESCO_EXAMPLE_TITLE, FRESCO_EXAMPLE_URI, OpenFrescoExample};
+use crate::fenst::geometry::GeometryAsset;
 use crate::fenst::rube_resource::{DADDA_EXAMPLE_URI, DADDA_STIMULUS, DaddaRunError, RunDadda};
 use crate::fenst::waveform::ParseWaveform;
 use crate::silo::{Arr, IArr, Stash};
@@ -118,6 +119,26 @@ pub enum SketchCloseDecision
     Cancel,
 }
 
+enum MathPlot
+{
+    Curves,
+    Surface(u32),
+}
+
+impl MathPlot
+{
+    fn Label(&self) -> &'static str
+    {
+        return match self {
+            Self::Curves     => "2D Plot",
+            Self::Surface(_) => "3D Surface",
+        };
+    }
+}
+
+const PLOT_2D_EXAMPLE_URI: &str = "example://Fresco/Plot2dCurves";
+const PLOT_3D_EXAMPLE_URI: &str = "example://Fresco/Plot3dSurface";
+
 //-------------------------------------------------------------------------------------------------
 
 pub struct AppState
@@ -206,11 +227,10 @@ impl AppState
     fn RunnableExampleUri(&self) -> Option<&str>
     {
         if self.tab_manager.active_tab().is_some_and(|tab| tab.kind == TabKind::ExamplesWorkspace) {
-            return match self.examples_ws.screen {
-                crate::fascia::examples_workspace::WorkspaceScreen::Detail(index) if !self.examples_ws.IsBusy() =>
-                    self.examples_ws.Catalog().get(index).map(|entry| entry.uri.as_str()),
-                _ => None,
-            };
+            return self.examples_ws.SelectedCatalogIndex()
+                .filter(|_| !self.examples_ws.IsBusy())
+                .and_then(|index| self.examples_ws.Catalog().get(index))
+                .map(|entry| entry.uri.as_str());
         }
         let selected = self.explorer.selected_path.as_deref().and_then(|path| path.to_str())
             .filter(|uri| uri.starts_with("example://"));
@@ -287,12 +307,12 @@ impl AppState
             }
             CommandId::MATH_PLOT_2D => {
                 if let Some(tab) = self.tab_manager.active_tab() {
-                    self.LaunchMathPlot2d(tab.id);
+                    return self.update(AppMessage::Fresco(tab.id, crate::fascia::math_view::FrescoAction::Plot2d));
                 }
             }
             CommandId::MATH_PLOT_3D => {
                 if let Some(tab) = self.tab_manager.active_tab() {
-                    self.LaunchMathPlot3d(tab.id);
+                    return self.update(AppMessage::Fresco(tab.id, crate::fascia::math_view::FrescoAction::Plot3d));
                 }
             }
             CommandId::FILE_OPEN | CommandId::FOLDER_OPEN => {
@@ -683,7 +703,8 @@ impl AppState
                 if let Some(old_job) = prev_job {
                     self.CancelWorkbenchJob(old_job);
                 }
-                let job_id = self.output.StartMathJob(format!("Evaluate {}", root_name), tab_id, MathJobKind::Evaluate);
+                let job_id = self.output.StartMathJob(format!("Evaluate {}", root_name),
+                    MathJobSource::Document(tab_id), MathJobKind::Evaluate);
                 if let Some(viewer) = self._Documents.FrescoMut(tab_id) {
                     viewer.SetActiveEvalJob(job_id, snapshot.request.clone());
                 }
@@ -719,7 +740,8 @@ impl AppState
 
     fn RetireMathJob(&mut self, jobId: JobId)
     {
-        if let Some((source, MathJobKind::Evaluate)) = self.output.GetJob(jobId).and_then(|job| job.math)
+        if let Some((MathJobSource::Document(source), MathJobKind::Evaluate)) =
+            self.output.GetJob(jobId).and_then(|job| job.math)
             && let Some(viewer) = self.FrescoMut(source)
             && viewer.ActiveEvalJobId() == Some(jobId)
         {
@@ -727,13 +749,14 @@ impl AppState
         }
     }
 
-    fn CancelMathJobs(&mut self, tab: Option<TabId>, kind: Option<MathJobKind>)
+    fn CancelMathJobs(&mut self, source: Option<MathJobSource>, kind: Option<MathJobKind>)
     {
         crate::silo::USeg::FromLen(self.output.Jobs().Len()).Traverse(|index| {
             let jobs = self.output.Jobs();
             let job = &jobs[index];
-            if !job.status.IsTerminal() && job.math.is_some_and(|(source, jobKind)| {
-                tab.is_none_or(|id| id == source) && kind.is_none_or(|expected| expected == jobKind)
+            if !job.status.IsTerminal() && job.math.is_some_and(|(jobSource, jobKind)| {
+                source.is_none_or(|expected| expected == jobSource)
+                    && kind.is_none_or(|expected| expected == jobKind)
             }) {
                 self.CancelWorkbenchJob(job.id);
             }
@@ -791,76 +814,101 @@ impl AppState
         return Task::none();
     }
 
-    fn CanPublishMathPlot(&self, jobId: JobId, kind: MathJobKind) -> bool
+    fn MathPlotDestination(&self, jobId: JobId, kind: MathJobKind) -> Option<MathJobSource>
     {
-        return self.output.GetJob(jobId).is_some_and(|job| {
-            !job.status.IsTerminal() && job.math.is_some_and(|(source, expected)| {
-                expected == kind && self.Fresco(source).is_some()
-            })
-        });
+        let job = self.output.GetJob(jobId)?;
+        let (source, expected) = job.math?;
+        if job.status.IsTerminal() || expected != kind {
+            return None;
+        }
+        let available = match source {
+            MathJobSource::Document(tabId)   => self.Fresco(tabId).is_some(),
+            MathJobSource::BuiltinExample(_) => true,
+            MathJobSource::ExampleRun(runId) => self.examples_ws.runs.contains_key(&runId),
+        };
+        return available.then_some(source);
     }
 
-    fn LaunchMathPlot2d(&mut self, tab_id: TabId)
+    fn LaunchMathPlot(&mut self, tabId: TabId, plot: MathPlot)
     {
-        let Some(viewer) = self._Documents.Fresco(tab_id) else {
+        let Some(viewer) = self._Documents.Fresco(tabId) else {
             return;
         };
         let doc = viewer.Document().clone();
-        let mut base_title = "Math".to_string();
-        self.tab_manager.tabs().Traverse(|t| {
-            if t.id == tab_id {
-                base_title = t.title.clone();
+        let mut baseTitle = "Math".to_string();
+        self.tab_manager.tabs().Traverse(|tab| {
+            if tab.id == tabId {
+                baseTitle = tab.title.clone();
             }
         });
-        let title = format!("{} · 2D Plot", base_title);
-        self.CancelMathJobs( Some(tab_id), Some(MathJobKind::Plot2d));
-        let job_id = self.output.StartMathJob(format!("2D Plot {}", base_title), tab_id, MathJobKind::Plot2d);
-        self.status_info.message = format!("Sampling 2D plot for {}...", base_title);
-        self.heist.Submit(
-            job_id,
-            crate::heist::scheduler::JobPriority::Normal,
-            format!("2D Plot {}", base_title),
-            move |token, reporter| {
-                let result = SampleFrescoPlot2dUntilCancelled(&doc, -5.0, 5.0, 240, || token.IsCancelled());
-                reporter.Emit(HeistUiEvent::FrescoPlot2dCompleted {
-                    job_id,
-                    title,
-                    x_min: -5.0,
-                    x_max: 5.0,
-                    result,
-                });
-            },
-        );
+        let title = format!("{baseTitle} · {}", plot.Label());
+        self.SubmitMathPlot(MathJobSource::Document(tabId), plot, title, move || Ok(doc));
     }
 
-    fn LaunchMathPlot3d(&mut self, tab_id: TabId)
+    fn SwitchExampleView(&mut self, runId: u64, mode: DetailViewMode)
     {
-        let Some(viewer) = self._Documents.Fresco(tab_id) else {
+        let Some(run) = self.examples_ws.runs.get_mut(&runId) else {
             return;
         };
-        let doc = viewer.Document().clone();
-        let root_idx = viewer.SelectedRoot();
-        let mut base_title = "Math".to_string();
-        self.tab_manager.tabs().Traverse(|t| {
-            if t.id == tab_id {
-                base_title = t.title.clone();
-            }
+        run.view_mode = mode;
+        let Some(viewer) = run.fresco.as_ref() else {
+            return;
+        };
+        let plot = match mode {
+            DetailViewMode::Plot2d if run.plot_2d.is_none() => MathPlot::Curves,
+            DetailViewMode::Plot3d if run.plot_3d.is_none() => MathPlot::Surface(viewer.SelectedRoot()),
+            _ => return,
+        };
+        let title = format!("{} · {}", run.title, plot.Label());
+        let doc   = viewer.Document().clone();
+        self.SubmitMathPlot(MathJobSource::ExampleRun(runId), plot, title, move || Ok(doc));
+    }
+
+    fn LaunchBuiltinPlot(&mut self, uri: &'static str, plot: MathPlot, title: &str)
+    {
+        self.SubmitMathPlot(MathJobSource::BuiltinExample(uri), plot, title.to_string(), move || {
+            return OpenFrescoExample(uri).ok_or_else(|| format!("Could not prepare {uri}"));
         });
-        let title = format!("{} · 3D Surface", base_title);
-        self.CancelMathJobs( Some(tab_id), Some(MathJobKind::Plot3d));
-        let job_id = self.output.StartMathJob(format!("3D Surface {}", base_title), tab_id, MathJobKind::Plot3d);
-        self.status_info.message = format!("Sampling 3D surface for {}...", base_title);
+    }
+
+    fn SubmitMathPlot(&mut self, source: MathJobSource, plot: MathPlot, title: String,
+                      prepare: impl FnOnce() -> Result<FrescoDocument, String> + Send + 'static)
+    {
+        let kind = match plot {
+            MathPlot::Curves     => MathJobKind::Plot2d,
+            MathPlot::Surface(_) => MathJobKind::Plot3d,
+        };
+        self.CancelMathJobs(Some(source), Some(kind));
+        let jobId = self.output.StartMathJob(title.clone(), source, kind);
+        self.status_info.message = format!("Preparing {title}...");
         self.heist.Submit(
-            job_id,
+            jobId,
             crate::heist::scheduler::JobPriority::Normal,
-            format!("3D Surface {}", base_title),
-            move |token, reporter| {
-                let result = SampleFrescoSurface3dUntilCancelled(&doc, root_idx, (-3.0, 3.0), (-3.0, 3.0), 40, || token.IsCancelled());
-                reporter.Emit(HeistUiEvent::FrescoPlot3dCompleted {
-                    job_id,
-                    title,
-                    result,
-                });
+            title.clone(),
+            move |token, reporter|
+            {
+                if token.IsCancelled() {
+                    return;
+                }
+                let doc = prepare();
+                let cancelled = || token.IsCancelled();
+                let event = match plot {
+                    MathPlot::Curves => {
+                        let (xMin, xMax) = (-5.0, 5.0);
+                        let result = doc.and_then(|doc| {
+                            return SampleFrescoPlot2dUntilCancelled(&doc, xMin, xMax, 240, cancelled);
+                        });
+                        HeistUiEvent::FrescoPlot2dCompleted { job_id: jobId, title, x_min: xMin, x_max: xMax, result }
+                    }
+                    MathPlot::Surface(root) => {
+                        let result = doc.and_then(|doc| {
+                            return SampleFrescoSurface3dUntilCancelled(&doc, root, (-3.0, 3.0), (-3.0, 3.0), 40,
+                                                                       cancelled);
+                        });
+                        HeistUiEvent::FrescoPlot3dCompleted { job_id: jobId, title, result }
+                    }
+                };
+                reporter.Emit(event);
             },
         );
     }
@@ -897,7 +945,7 @@ impl AppState
     {
         if let Some(closed) = self.tab_manager.close_tab(idx) {
             if closed.kind == TabKind::FrescoViewer {
-                self.CancelMathJobs(Some(closed.id), None);
+                self.CancelMathJobs(Some(MathJobSource::Document(closed.id)), None);
             }
             let _ = self._Documents.Remove(closed.id);
             self.update_status_for_active_tab();
@@ -1048,12 +1096,23 @@ impl AppState
                     }
                     HeistUiEvent::ExampleCompleted { run_id, job_id, completion } => {
                         let palette = self.palette();
-                        self.examples_ws.CompleteRun(run_id, completion, &palette);
-                        if let Some(rec) = self.examples_ws.runs.get(&run_id) {
+                        if self.examples_ws.runs.get(&run_id).is_some_and(|run| run.job_id == job_id)
+                            && self.examples_ws.CompleteRun(run_id, completion, &palette)
+                            && let Some(rec) = self.examples_ws.runs.get(&run_id)
+                        {
                             match &rec.status {
                                 crate::fascia::examples_workspace::ExampleRunStatus::Passed => {
-                                    self.output.CompleteJob(job_id, format!("Passed {}", rec.uri), Some(rec.uri.clone()));
+                                    let link = format!("{EXAMPLE_RUN_LINK_PREFIX}{run_id}");
+                                    self.output.CompleteJob(job_id, format!("Passed {}", rec.uri), Some(link));
                                     self.popups.PushToast(ToastLevel::Success, format!("Passed: {}", rec.title), None);
+                                    let view = match rec.uri.as_str() {
+                                        PLOT_2D_EXAMPLE_URI => Some(DetailViewMode::Plot2d),
+                                        PLOT_3D_EXAMPLE_URI => Some(DetailViewMode::Plot3d),
+                                        _ => None,
+                                    };
+                                    if let Some(view) = view {
+                                        self.SwitchExampleView(run_id, view);
+                                    }
                                 }
                                 crate::fascia::examples_workspace::ExampleRunStatus::Failed(err) => {
                                     self.output.FailJob(job_id, err.clone());
@@ -1092,14 +1151,19 @@ impl AppState
                         }
                     }
                     HeistUiEvent::FrescoPlot2dCompleted { job_id, title, x_min, x_max, result } => {
-                        if !self.CanPublishMathPlot(job_id, MathJobKind::Plot2d) {
+                        let Some(source) = self.MathPlotDestination(job_id, MathJobKind::Plot2d) else {
                             return Task::none();
-                        }
+                        };
                         match result {
                             Ok(series) => {
-                                let (_, _, plot_id) = self.tab_manager.OpenPlot2d(title.clone());
-                                self._Documents.InsertPlot2d(plot_id, Plot2dState::New(title.clone(), series, x_min, x_max));
-                                self.update_status_for_active_tab();
+                                let plot = Plot2dState::New(title.clone(), series, x_min, x_max);
+                                if let MathJobSource::ExampleRun(runId) = source {
+                                    self.examples_ws.runs.get_mut(&runId).unwrap().plot_2d = Some(plot);
+                                } else {
+                                    let (_, _, plotId) = self.tab_manager.OpenPlot2d(title.clone());
+                                    self._Documents.InsertPlot2d(plotId, plot);
+                                    self.update_status_for_active_tab();
+                                }
                                 self.output.CompleteJob(job_id, format!("2D Plot ready: {title}"), None);
                             }
                             Err(err) => {
@@ -1109,16 +1173,20 @@ impl AppState
                         }
                     }
                     HeistUiEvent::FrescoPlot3dCompleted { job_id, title, result } => {
-                        if !self.CanPublishMathPlot(job_id, MathJobKind::Plot3d) {
+                        let Some(source) = self.MathPlotDestination(job_id, MathJobKind::Plot3d) else {
                             return Task::none();
-                        }
+                        };
                         match result {
                             Ok(asset) => {
-                                let (_, _, geom_id) = self.tab_manager.open_geometry_tab(title.clone());
                                 let mut geom_state = GeometryViewerState::default();
                                 geom_state.Complete(Ok(Arc::new(asset)));
-                                self._Documents.InsertGeometry(geom_id, geom_state);
-                                self.update_status_for_active_tab();
+                                if let MathJobSource::ExampleRun(runId) = source {
+                                    self.examples_ws.runs.get_mut(&runId).unwrap().plot_3d = Some(geom_state);
+                                } else {
+                                    let (_, _, geomId) = self.tab_manager.open_geometry_tab(title.clone());
+                                    self._Documents.InsertGeometry(geomId, geom_state);
+                                    self.update_status_for_active_tab();
+                                }
                                 self.output.CompleteJob(job_id, format!("3D Surface ready: {title}"), None);
                             }
                             Err(err) => {
@@ -1329,20 +1397,26 @@ impl AppState
                         self.examples_ws.suite_filter = None;
                     }
                     ExamplesWorkspaceAction::OpenDetail(idx) => {
+                        self.tab_manager.OpenExamplesWorkspace();
                         self.examples_ws.screen = crate::fascia::examples_workspace::WorkspaceScreen::Detail(idx);
+                        self.update_status_for_active_tab();
                     }
                     ExamplesWorkspaceAction::BackToGallery => {
                         self.examples_ws.screen = crate::fascia::examples_workspace::WorkspaceScreen::Gallery;
                     }
                     ExamplesWorkspaceAction::RunExample(idx) => {
+                        if self.examples_ws.IsBusy() {
+                            return Task::none();
+                        }
                         let Some(item) = self.examples_ws.Catalog().get(idx).cloned() else {
                             return Task::none();
                         };
                         let job_id = self.output.StartJob(format!("Run {}", item.title), Some(item.uri.clone()));
                         let Some((run_id, example)) = self.examples_ws.AllocateRun(idx, job_id) else {
-                            self.output.FailJob(job_id, "Another example run is already in progress");
+                            self.output.FailJob(job_id, "Could not allocate example run");
                             return Task::none();
                         };
+                        self.examples_ws.SelectRun(run_id);
                         self.heist.Submit(
                             job_id,
                             crate::heist::scheduler::JobPriority::Normal,
@@ -1358,12 +1432,13 @@ impl AppState
                         );
                     }
                     ExamplesWorkspaceAction::SelectRun(run_id) => {
-                        if let Some(rec) = self.examples_ws.runs.get(&run_id) {
-                            self.examples_ws.screen = crate::fascia::examples_workspace::WorkspaceScreen::Detail(rec.catalog_index);
+                        if self.examples_ws.SelectRun(run_id) {
+                            self.tab_manager.OpenExamplesWorkspace();
+                            self.update_status_for_active_tab();
                         }
                     }
                     ExamplesWorkspaceAction::SwitchView(run_id, mode) => {
-                        self.examples_ws.EnsureViewPrepared(run_id, mode);
+                        self.SwitchExampleView(run_id, mode);
                     }
                     ExamplesWorkspaceAction::ToggleNode(run_id, nid) => {
                         self.examples_ws.ToggleOrExpandNode(run_id, nid);
@@ -1421,7 +1496,19 @@ impl AppState
                         if let Some(rec) = self.examples_ws.runs.get_mut(&run_id)
                             && let Some(ref mut mv) = rec.fresco
                         {
+                            let revision = mv.Document().Revision();
+                            let root = mv.SelectedRoot();
                             mv.Update(act);
+                            let edited = revision != mv.Document().Revision();
+                            let selected = root != mv.SelectedRoot();
+                            if edited {
+                                rec.plot_2d = None;
+                                rec.plot_3d = None;
+                                self.CancelMathJobs(Some(MathJobSource::ExampleRun(run_id)), None);
+                            } else if selected {
+                                rec.plot_3d = None;
+                                self.CancelMathJobs(Some(MathJobSource::ExampleRun(run_id)), Some(MathJobKind::Plot3d));
+                            }
                         }
                     }
                     ExamplesWorkspaceAction::Plot2d(run_id, act) => {
@@ -1482,10 +1569,12 @@ impl AppState
                         }
                     }
                     FrescoAction::Plot2d => {
-                        self.LaunchMathPlot2d(tab_id);
+                        self.LaunchMathPlot(tab_id, MathPlot::Curves);
                     }
                     FrescoAction::Plot3d => {
-                        self.LaunchMathPlot3d(tab_id);
+                        if let Some(viewer) = self.Fresco(tab_id) {
+                            self.LaunchMathPlot(tab_id, MathPlot::Surface(viewer.SelectedRoot()));
+                        }
                     }
                     FrescoAction::ExportDisplayText => {
                         return self.ExportMathTab(tab_id, false);
@@ -1514,7 +1603,7 @@ impl AppState
                             return false;
                         });
                         if invalidated {
-                            self.CancelMathJobs( Some(tab_id), None);
+                            self.CancelMathJobs(Some(MathJobSource::Document(tab_id)), None);
                         }
                         if changesSelection && self.tab_manager.active_tab().is_some_and(|tab| tab.id == tab_id) {
                             self.InspectActiveFresco();
@@ -1639,6 +1728,13 @@ impl AppState
                     ExplorerAction::OpenFile(path) => {
                         self.explorer.selected_path = Some(path.clone());
                         self.properties.InspectPath(&path);
+                        if let Some(uri) = path.to_str()
+                            && let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == uri)
+                            && !matches!(item.suite, "Rube" | "Karst")
+                        {
+                            return self.update(AppMessage::ExamplesWorkspace(
+                                ExamplesWorkspaceAction::OpenDetail(item.catalog_index)));
+                        }
                         return self.update(AppMessage::OpenFile(path));
                     }
                     ExplorerAction::SelectDrive(root) => {
@@ -1902,39 +1998,16 @@ impl AppState
             }
             AppMessage::OpenFile(path) => {
                 let path_str = path.to_string_lossy();
-                if path_str == "example://Fresco/Plot2dCurves"
-                    && let Some(doc) = OpenFrescoExample(&path_str)
-                {
-                    let title = "2D Plot: Plot2dCurves".to_string();
-                    match SampleFrescoPlot2d(&doc, -5.0, 5.0, 240) {
-                        Ok(series) => {
-                            let (_, _, plot_id) = self.tab_manager.OpenPlot2d(title.clone());
-                            self._Documents.InsertPlot2d(plot_id, Plot2dState::New(title, series, -5.0, 5.0));
-                            self.update_status_for_active_tab();
-                            return Task::none();
-                        }
-                        Err(err) => {
-                            self.popups.PushToast(ToastLevel::Warning, "2D Plot", Some(err));
-                        }
+                match path_str.as_ref() {
+                    PLOT_2D_EXAMPLE_URI => {
+                        self.LaunchBuiltinPlot(PLOT_2D_EXAMPLE_URI, MathPlot::Curves, "2D Plot: Plot2dCurves");
+                        return Task::none();
                     }
-                }
-                if path_str == "example://Fresco/Plot3dSurface"
-                    && let Some(doc) = OpenFrescoExample(&path_str)
-                {
-                    let title = "3D Surface: Plot3dSurface".to_string();
-                    match SampleFrescoSurface3d(&doc, 0, (-3.0, 3.0), (-3.0, 3.0), 40) {
-                        Ok(asset) => {
-                            let (_, _, geom_id) = self.tab_manager.open_geometry_tab(title);
-                            let mut geom_state = GeometryViewerState::default();
-                            geom_state.Complete(Ok(Arc::new(asset)));
-                            self._Documents.InsertGeometry(geom_id, geom_state);
-                            self.update_status_for_active_tab();
-                            return Task::none();
-                        }
-                        Err(err) => {
-                            self.popups.PushToast(ToastLevel::Warning, "3D Plot", Some(err));
-                        }
+                    PLOT_3D_EXAMPLE_URI => {
+                        self.LaunchBuiltinPlot(PLOT_3D_EXAMPLE_URI, MathPlot::Surface(0), "3D Surface: Plot3dSurface");
+                        return Task::none();
                     }
+                    _ => {}
                 }
                 if path_str.starts_with("example://Fleck/")
                     && let Some(ex) = crate::fenst::example::XplrExample::FindByUri(&path_str)
@@ -2199,6 +2272,15 @@ impl AppState
                     crate::fascia::bottom_tray::BottomTab::Output));
             }
             AppMessage::OpenOutputLink(uri) => {
+                if let Some(runId) = uri.strip_prefix(EXAMPLE_RUN_LINK_PREFIX) {
+                    if let Ok(runId) = runId.parse::<u64>()
+                        && self.examples_ws.runs.contains_key(&runId)
+                    {
+                        return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SelectRun(runId)));
+                    }
+                    self.status_info.message = "Example result is unavailable".into();
+                    return Task::none();
+                }
                 let path = PathBuf::from(&uri);
                 if uri.starts_with("waveform://") {
                     let vcd = uri.strip_prefix("waveform://job/")

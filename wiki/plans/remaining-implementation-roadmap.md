@@ -1,131 +1,106 @@
-# Trellis Remaining Implementation Roadmap
+# Trellis integrated evolution roadmap
 
-## How to read a work item
+## Purpose
 
-Imagine you are picking up an unfinished file reader. Knowing that it should “open files” leaves an important question unanswered. What should the user see if the input ends halfway through a document? An acceptance example spells out an observable result, such as reporting the failure and keeping the currently open document usable.
+Trellis develops a human–AI coworking model for building Rust software people can read, reason about, and maintain. The library and workbench put that model to work in mathematics, geometry, compute, and simulation. Humans define the intent, constraints, and expected behavior. AI implements the change using Trellis conventions. A human reviewer should be able to follow where the data lives, who may read or change which range, how work traverses the data, where allocation and synchronization happen, and when a result becomes usable. [Engineering directives](../../agents/AGENTS.md) · [Architecture walkthrough](../architecture.md)
 
-Read each work package by looking for the behavior it aims to deliver, what it depends on, and how someone could check the result. The order below helps contributors decide where to begin. For a first tour of features you can explore today, use the [wiki home](../README.md).
+Imagine entering `x = 2` in Math View for the formula `x * x + 1`. You choose **Eval**, change `x` to `3`, and choose **Eval** again. Even if the first job finishes last, the workbench should show `10` for the current inputs. The reviewer follows the document, the inputs each worker owns, and the request identity that lets the workbench accept the right result. Apply the same reasoning to a sketch save, a compute kernel, and a simulated circuit trace. [Math View walkthrough](../modules/fresco.md#evaluate-a-formula-in-the-workbench)
 
-### Read the Math View item as a scenario
+`CpuOutputPartition` is the reference. It owns one disjoint writable range, preserves the global starting index when split, and returns control to the caller after scoped workers join. At a file or job boundary, ask which state gets published, who can publish it, and what remains usable if the operation fails or is cancelled. Use existing Trellis views, traversal, and execution facilities. Introduce a shared interface when concrete callers need the same guarantees and the owning subsystem boundaries remain clear. [Reference implementation](../../src/salvus/flock/kernel.rs) · [Flock walkthrough](../modules/flock.md)
 
-Imagine entering a value for `x` and starting an evaluation. Before the worker finishes, you change `x` and start again. The result you want on the screen is the one for the current value. One acceptance test can arrange for the older job to finish last and then check that its result stays out of the view. In the code, the job needs its own inputs and the response needs enough identity to tell which request it answers.
+## Starting point and delivery order
 
-That example gives concrete meaning to terms used later. **Preparation** is the work needed to assemble the job’s inputs. **Supersession** happens when a new request makes an earlier one obsolete. **Acceptance evidence** is something you can observe and repeat, such as the newer answer still being on screen after both jobs finish. Read the implementation task and its acceptance examples together so you can tell when a proposed change is ready to use. [Math View jobs and inputs](../modules/fresco.md#native-math-view-and-layout-engine)
+Source reviewed on 2026-12-05 at `a449a22`. Math View already uses owned evaluation snapshots and cancels stale jobs. Fresco has the first pass of its six architecture packages, including compact snapshots and optional evaluator diagnostics. Fascia has a command registry, document store, Heist bridge, and Examples Workspace. Some direct built-in plot opens still sample inside the UI handler. Flux has file limits, structured errors, descriptor codecs, and inspect, verify, and conversion APIs. Swarm already plans and validates standard operation bindings. Zephyr has library and Renode runtime implementations. The root Cargo manifest still couples CPU builds to desktop, GPU, and the Rust-GPU builder. [Fascia dispatch](../../src/parvis/fascia/app.rs) · [Fresco design record](Fresco%20Architecture%20Evolution%20Plan.md) · [Flux implementation](../../src/pedestel/flux/file.rs) · [Swarm descriptors](../../src/salvus/swarm/ops.rs) · [Zephyr runtimes](../../src/nexome/zephyr/runtime.rs) · [Cargo manifest](../../Cargo.toml)
 
-Reviewed against `master` (`9042ea4`) on 2026-11-28. This roadmap tracks unfinished implementation and acceptance work.
-
-Humans define the intended behavior, constraints, and acceptance examples. AI implements them using Trellis conventions. Human review follows the owning data, permitted mutations and ranges, allocation points, and completion or rollback. Use `CpuOutputPartition` as the reference for explicit writes and handoff. Reuse a trait when two concrete consumers share the same guarantees.
-
-## Priority and dependencies
-
-| Order | Work package | Starting point |
+| Stage | Outcome | Dependency and acceptance gate |
 | --- | --- | --- |
-| 1 | Math View coworking pilot | Fascia command registry, document store, and Heist bridge |
-| 2 | Examples and workbench simplification | Math View command and job paths, existing Examples Workspace |
-| 3 | Auditable storage, import, and compute boundaries | Silo owner views, Flux codecs, and Swarm operation descriptors |
-| 4 | Reuse across model and Python boundaries | Fresco transactions, Fleck patches, and simulation step and trace records |
-| 5 | Headless profiles and remote host | Existing execution boundaries and verified desktop workflows |
-| 6 | Reference model workloads | Headless profiles and reusable compute contracts |
+| 1. Complete the workbench pilot | Follow a Math View job and an example run from request to visible result. | Start from the current app. Stale results stay out, inspection never reruns an example, and preparation costs are measured. |
+| 2. Verify storage, file, and compute boundaries | Writable ranges come from their owner, import distinguishes I/O failure from end of input, and compute exposes the validated range and handoff. | Begin independently of stage 1. Sketch failure cases also exercise the desktop lifecycle verified there. |
+| 3. Reuse proven model contracts | Publication and bounded execution have consistent meanings across domains and Python. | Use relevant evidence from stages 1 and 2. Demonstrate outcomes in existing workflows before extracting shared code. |
+| 4. Give consumers independent build profiles | CPU, GPU, desktop, shader artifacts, and Python build and run with the dependencies each needs. | Build work can begin independently. Acceptance uses established CPU and GPU fixtures and the verified desktop and Python workflows. |
+| 5. Prove a headless host and extend validated workloads | A local host runs existing models before a remote client is introduced. Reference workloads and domain extensions test specific limits. | Each extension starts after its relevant contract and build profile pass. Remote transport follows in-process host acceptance. |
 
-## Fascia command and workflow pilot
+## Stage 1. Complete the workbench pilot
 
 ### Connect prepared Math View services to Fascia
 
-1. Measure the cost of preparing the owned snapshot for evaluation and the input for each plot command, including the built-in plot example routes. Separate time spent preparing inputs on the UI thread from time waiting in the queue and time spent sampling.
-2. Verify that bindings, `Actions` menu, keyboard focus, narrow layout, and light and dark themes work cleanly in the desktop app, and keep the evaluation/plot completion, supersession, input invalidation, and cancellation regressions. [Math View regressions](../../src/parvis/fascia/_tests.rs)
+The direct links for `Fresco::Plot2dCurves` and `Fresco::Plot3dSurface` submit their example URI to Heist. The worker builds the document and samples it. A plot command from a Math View passes its own document copy to the same worker path, and the UI publishes the result only if the job is current for its origin. The tests cover completion, Stop, supersession, tab closure, and input invalidation. Document validation rejects opaque extensions before snapshot preparation. [Fascia dispatch](../../src/parvis/fascia/app.rs) · [Fascia tests](../../src/parvis/fascia/_tests.rs) · [Snapshot validation](../../src/parvis/fenst/fresco_document.rs)
+
+The 2026-12-05 benchmark used Windows, the pinned Rust nightly, and 11 release runs per case. Times below are medians in microseconds. UI time covers preparation before submission, and handoff covers submission to the start of an idle worker. The benchmark prints the spread in elapsed times and the process allocations during preparation and execution. [Performance harness](../../examples/fresco_perf.rs)
+
+| Workload | UI preparation | Handoff | Worker preparation | Evaluation or sampling |
+| --- | ---: | ---: | ---: | ---: |
+| Evaluate one small root | 6.0 | 17.6 | 0.1 | 3.0 |
+| Evaluate one root with 99 unrelated roots | 13.1 | 17.6 | 0.1 | 2.7 |
+| 2D Plot command | 6.2 | 14.2 | 0.1 | 90.1 |
+| Direct 2D Plot link | 0.1 | 12.8 | 58.6 | 63.3 |
+| 3D Surface command | 7.8 | 20.8 | 0.1 | 867.5 |
+| Direct 3D Surface link | 0.1 | 28.0 | 53.9 | 845.2 |
+
+Review bindings, the **Actions** menu, focus, narrow layouts, and light and dark themes in the desktop app to finish the pilot.
 
 ### Simplify Examples and workbench chrome
 
-- Reconcile the Explorer `Examples` tree with `ExamplesWorkspaceState`: either keep discovery in the Explorer tree and reserve `ExamplesWorkspaceState` for run inspection, or add `CatalogDescriptor` metadata for `Fleck::ExtrudeAndCsg3d`, `Fresco::Plot2dCurves`, and `Fresco::Plot3dSurface` and auto-select `Plot2d`/`Plot3d` detail views. Use one visible suite filter at a time and preserve it when returning from Example Detail.
-- Apply the command registry's availability rules to Quick Open, command search, menus, toolbars, context actions, and shortcuts. Give the launcher explicit modes wherever the results have different meanings.
-- Persist pane visibility and sizes across restart using the existing splitters. Route Settings through one validated editor with durable persistence. Preserve resource identity across path aliases and reveal operations.
-- Reuse Math and Sketch completion handling through the existing job bridge where their lifecycle matches. Move feature decisions out of `AppState::update` when the feature can own them directly.
+- The Explorer **Examples** tree opens an example's detail for inspection and explicit execution. Rube and Karst rows open the interactive schematic. The workspace's circuit results still need equivalent probing and drill-down from the owned run before those rows can use the detail path. The two Fresco examples prepare their plots through Heist, and the Fleck extrusion example shows its geometry. An Output link restores the exact run, including after a newer failure or after the tab is closed. Measure layout costs and retained results on Dadda and Karst before changing layout preparation or retention.
+- Use one availability decision for command search, Quick Open, menus, toolbars, context actions, and shortcuts. Give documents and commands distinct launcher modes. Restore pane sizes and visibility across restart, use one validated Settings editor with durable persistence, and preserve file identity through path aliases and reveal operations. Move feature decisions to the owning workflow and share Math and Sketch completion handling when their lifecycle guarantees match.
+- Review with the keyboard from discovery through Run, Output, and Back. Exercise the full adder schematic, Crew route inspection, Fresco plots, Fleck geometry, Fenst sketch and bounded leaf, Karst hierarchy, and Dadda waveform recording. Verify one execution per Run and zero executions on browse or reopen. Check duplicate and late completion, a failed run alongside a previous pass, provider errors and retry, truncated previews, and renderer fallback to the returned tree.
+- Prioritize focus and discoverability, then consider tree filtering and icons, schematic-to-Properties selection, plot pan/zoom and secondary bindings, Welcome shortcuts, and a read-only sketch canvas with a typed geometry and layer handoff. [Examples design and acceptance cases](fascia-examples-workspace.md) · [Command registry](../../src/parvis/fascia/command.rs) · [Document store](../../src/parvis/fascia/document.rs)
 
-Acceptance requires keyboard navigation from gallery to run result and back, restored filters and pane state, equivalent command routing, and a desktop review of the narrow layout.
-
-## Explicit memory and compute contracts
-
-### Keep Trellis direct use of `bytemuck`
-
-Leave `bytemuck` untouched across `Cargo.toml`, Silo, Fleck, Swarm, and tests; do not pursue plans to remove or censure it.
+## Stage 2. Verify storage, file, and compute boundaries
 
 ### Make writable views originate at the owner
 
-`Arr::FromRaw` already marks raw construction as unsafe. Audit `Arr::GetMut` and `Arr::MutView`, which recover mutable access from shared views. Migrate any callers to owner-derived `MutArr` and remove obsolete entry points after checking consumers. Keep raw operations confined to storage, FFI, and hardware boundaries where the owner can prove lifetime, initialized extent, and access.
+The audit found no in-tree callers of `Arr::GetMut` or `Arr::MutView`, and both entry points are removed. Slicing and typed casts derive writable ranges from the exclusive `MutArr` borrow. Silo storage constructs views over owned initialized buffers, Rube constructs atomic views within an exclusive bank borrow, and Heist reconstructs mutable views at its erased chore callbacks. Record and review the lifetime, initialized extent, and access proof for each remaining raw boundary. Verify disjoint partitions, global indices, and preserved output outside the writable range. Retain direct `bytemuck` use for typed byte reinterpretation and preserve backend-specific ownership. [Silo views](../../src/pedestel/silo/arr.rs) · [Rube trigger access](../../src/nexome/rube/eval.rs) · [Heist callbacks](../../src/salvus/heist/choretree.rs) · [Data abstraction review](../data-abstraction-review.md)
 
-Acceptance requires an inventory of remaining raw boundaries, a named owner for each, and Silo regressions for borrowed view and mutable partition behavior.
+### Complete Flux file boundaries
 
-### Expose and verify Swarm operation review records
+`BuffStream::ReadAt` now distinguishes a byte, end of input, and a read error. `ReadBytesAt` returns a short successful view at end of input and propagates an I/O failure. The legacy parser interface keeps its byte and view behavior. The in-tree `BuffStream` file client is a test. Check the file and descriptor behavior against the specification and fill gaps in parse, validation, and file replacement coverage. Verify that failed import leaves the live model usable and that failed save preserves the previous destination and the dirty sketch state. Retain binary/text golden vectors, round trips, and sketch persistence. Treat future minor-version headers as compatibility work for a concrete producer or reader. [Stream](../../src/pedestel/flux/instream.rs) · [Short-read tests](../../src/pedestel/flux/_tests.rs) · [File contract and fixtures](../formats/flux-file-format.md)
 
-CPU and WGPU already implement `IComputeBackend` and use `StandardOpDescriptor::ValidateAndPlan`. Expose its existing review record in a Cove example, including binding layout, touched ranges, alias rules, and completion. Show which facts were validated by the descriptor and which were observed in a run. Record real-adapter parity evidence separately from the default library suite. Track desktop-independent GPU builds under headless profiles.
+### Expose the Swarm review record
 
-## Complete Flux file boundaries
+From the repository root, run `cargo run --offline -- -t SwarmVectorAddExample` with the pinned toolchain and cached dependencies. The Cove example prints the planned bindings and ranges before dispatch. The short input limits the active prefix to two elements. The scoped CPU dispatch rejects aliased inputs before writing and produces `[11.0, 22.0, -1.0, -1.0]` after the workers join. On 2026-12-05, the opt-in WGPU parity fixture dispatched and read back VectorAdd and Collatz on the available adapter and verified alias rejection. The profile work still needs a GPU-only build that runs the parity fixture. Add a scoped kernel check when a concrete property needs evidence beyond the existing descriptor and tests. [Swarm fixtures](../../src/salvus/swarm/_tests.rs) · [Operation descriptors](../../src/salvus/swarm/ops.rs) · [Compute review experiment](../trellis-ai-generated-rust-review.md#pilot-a-checked-contract-for-vectoradd)
 
-The codecs already provide configurable limits, structured errors, descriptor streaming paths, and inspect, verify, and conversion entry points. The remaining review gap is the legacy `BuffStream` path, where `At` and `BytesAt` discard read failures.
+## Stage 3. Reuse proven model contracts
 
-- Give I/O-sensitive parsing a fallible boundary that distinguishes a byte, end of input, and a read failure. Choose the smallest adapter that preserves existing in-memory parsing behavior.
-- Check existing fault coverage before adding fixtures for missing failure cases at read, validation, or save. Verify the previous destination remains intact on failed publication or replacement. Align the format guide with executable defaults.
+- **Stage, validate, and publish.** Compare Fresco expression transactions, Flux imports, and Fleck sketch patches. Identify the authorized owner, changed state, point of publication, and what stays usable after rejection. Exercise failed numerical preparation, a failed import, and a rejected patch. Share checks or helpers when the guarantees match. [Fresco repository](../../src/nexome/fresco/exprrepos.rs) · [Fleck sketch persistence](../../src/nexome/fleck/sketch_flux.rs)
+- **Budget, step, and report.** Compare a Rube waveform, a Karst cycle trace, and a Crew/Zephyr co-simulation run. Use Cove examples to show the requested budget, work performed, stop reason, trace truncation, and result owner. Retain the domain step types and keep simulated time distinct from elapsed wall time. For Zephyr, check configured routing and deterministic guest order. Capture a normalized Renode boot, packet exchange, and reset trace with the matching firmware. Check MMIO and interrupt ordering, backpressure, disconnects, and lifecycle errors against the runtime design. [Rube walkthrough](../modules/rube.md) · [Karst trace](../../src/nexome/karst/fabric.rs) · [Co-simulation harness](../../src/nexome/zephyr/cosim.rs) · [Zephyr runtime design](../zephyr-vm-design.md)
+- **Validate numerical and Python boundaries.** Reproduce Fresco measurements with matched inputs, profile, and toolchain. Measure sparse and shared graphs, construction, snapshot preparation, evaluation, import, and solve before adopting storage, caching, or solver changes. Retain rollback, diagnostic limits, occurrence identity, and numerical results under regression coverage. Document Python repository ownership, handle lifetime, and copy behavior, including NumPy exchange. Compare context-owned handles with the existing tensor operator interface before changing it. Preserve cross-context rejection, embedded and installed-package behavior, and type-stub parity. [Fresco performance harness](../../examples/fresco_perf.rs) · [Fresco acceptance design](Fresco%20Architecture%20Evolution%20Plan.md#verification-and-release-decision) · [Python bindings](../../src/parvis/python/fresco.rs) · [Python smoke tests](../../truss/kaa/tests/test_smoke.py)
 
-Acceptance requires injected short reads and errors that identify the failure correctly, plus retained binary/text golden round trips and sketch persistence regressions.
+## Stage 4. Give consumers independent build profiles
 
-## Reuse across model and Python boundaries
+Use Cargo features to define CPU-headless, GPU-compute, desktop, SPIR-V artifact, and Python profiles. A headless build can run without opening a desktop window or compiling its toolkit. Gate exports, CLI branches, registration, examples, and shader generation together. Include the root build script and the workspace's default members in the dependency audit. Keep the root crate as the compatibility facade. Extract a package when an independent consumer or measured build improvement justifies it. [Root manifest](../../Cargo.toml) · [Shader build script](../../tools/build.rs) · [Compatibility exports](../../src/lib.rs)
 
-### Stage, validate, and publish
+| Profile | Evidence to accept it |
+| --- | --- |
+| CPU headless | A CPU example runs through the CLI. The selected build and dependency graph exclude Iced, WGPU, Cosmic Text, and `spirv-builder`. |
+| GPU compute | A real adapter runs the WGSL parity fixture. The build excludes Iced and the Rust-GPU builder. |
+| Desktop and SPIR-V artifacts | The default workbench retains its viewer, providers, and test registration. The artifact profile builds the shader explicitly. The resulting package graph is acyclic. |
+| Python | A freshly built wheel installs into a clean environment and passes smoke tests. The embedded console passes its own checks with the appropriate linking mode. |
 
-Fresco has bounded staged publication and `ExprTransaction`. Flux import and Fleck sketch patches have their own commit boundaries. Use the same vocabulary in each review. Specify the owner and changed state at commit and what remains usable on failure. Share small tests or helpers where guarantees match. Include failed parsing or import, a rejected sketch patch, and failed numerical preparation as cases.
+## Stage 5. Prove a headless host and extend validated workloads
 
-### Budget, step, and report
+### Local and remote host
 
-Compare one Rube simulation, Karst trace, and Crew/Zephyr co-simulation workflow. Identify the execution budget, progress, stop reason, trace truncation, and result owner. Preserve domain-specific step types. Use Cove examples to verify the shared expectations before introducing a new interface.
+First run Fresco inspection and a Rube waveform job through one CPU-headless host **in process**, using local document, job, diagnostic, and result contracts where they fit. Then define transport versioning, stale handles, cancellation acknowledgment, bounded event history, snapshot refresh, and result deduplication. A reconnecting client should recover the same Rube run and waveform once, with input and run identity that desktop and Python callers can also verify. Use the stage 3 execution contracts and the stage 4 CPU profile as prerequisites.
 
-### Verify numerical and Python boundaries
+### Reference model workloads
 
-The [Fresco Architecture Evolution Plan](Fresco%20Architecture%20Evolution%20Plan.md) sequences the shared-expression evaluation pilot, structural interning, storage experiments, worker snapshots, and diagnostics. Each package identifies its Trellis ownership contract, baseline, and acceptance tests.
+Add two workloads after CPU-headless and compute acceptance. Use CPU heat diffusion to check field layout, boundary conditions, refinement behavior, and preservation of the last accepted state when a step fails. Use a small affine neural-network layer with a fixed activation, hand-computed outputs, declared precision, and CPU/accelerator parity. Promote numerical contracts when these workloads and an existing consumer agree on layout, lifetime, precision, and error behavior.
 
-Fresco already ships least squares, compiled multi-root evaluation, forward and reverse differentiation, and workload measurements in [fresco_perf.rs](../../examples/fresco_perf.rs). Python exposes tensors, NumPy exchange, and solver diagnostics with embedded and package smoke fixtures.
+### Domain extensions
 
-- Record reproducible performance runs before proposing changes to expression storage or caching. Use existing preparation, evaluation, import, and solve measurements. If a measured consumer needs an extension, add its workload and acceptance criteria before expanding the solver.
-- Document Python repository ownership, handle lifetime, and copy semantics. Compare a context-owned handle design with the existing tensor operator interface before changing it. Preserve cross-context rejection, installed-package and embedded behavior, and type-stub parity.
-
-## Headless profiles and package boundaries
-
-The source has moved into Pedestel, Salvus, Nexome, and Parvis tiers with root compatibility re-exports. The root package still resolves Iced, WGPU, Cosmic Text, and the Rust-GPU build dependency under `--no-default-features`.
-
-Implement:
-
-- Add explicit CPU-headless, GPU-compute, desktop, SPIR-V-artifact, and Python feature boundaries.
-- Gate exports, CLI branches, tests, examples, and shader artifact generation consistently.
-- Keep the root crate as the compatibility facade while proving independent consumers.
-- Extract packages only when an independent consumer or measured build improvement justifies the boundary.
-
-Exit gates:
-
-- CPU-headless checks and dependency trees exclude Iced, WGPU, Cosmic Text, and `spirv-builder`.
-- GPU compute runs a WGSL parity fixture without Iced or the Rust-GPU builder.
-- Default desktop preserves the current viewer, test registration, and provider behavior.
-- Python builds and smoke tests run from a freshly built package.
-- The resulting package graph is acyclic.
-
-## Remote host boundary
-
-- Reuse owned document, inspection, job, diagnostic, and result records from the local workflows where their guarantees match. Define versioning and rules for stale handles and cancellation acknowledgment.
-- Prove Fresco inspection and Rube execution through one headless host in process before selecting a transport.
-- Add bounded event history, snapshot refresh, and result deduplication. Verify that a client can reconnect to a running Rube job and recover one waveform result with the same provenance as desktop and Python callers.
-
-## Reference model workloads
-
-Introduce these only after the headless and compute boundaries pass:
-
-- A CPU heat-diffusion workload with known refinement behavior, explicit field layout, boundary conditions, and accepted-state preservation.
-- A small affine neural-network layer with a fixed activation, hand-computed output, declared precision, and CPU/accelerator parity.
-
-Promote numerical storage or execution contracts only after these workloads and an existing consumer share the same layout, lifetime, precision, and error semantics.
+- **Geometry.** After desktop, import, and GPU checks pass, measure parsing, first upload, repaint, and cancellation on a benchmark scene. Use the evidence to prioritize import fidelity, bounded and progressive loading and display, device loss and allocation recovery, rendering quality, and interaction. Check sizing and DPI scaling on supported desktop platforms when the affected path is available. [Geometry milestones](../geometry-viewer.md#remaining-milestones)
+- **Guest runtimes.** Use the stage 3 Renode reference trace and matching board profile and firmware before starting the planned hypervisor. Establish ELF loading and memory, deterministic instruction stepping, shared Crew MMIO, timer and IRQ semantics, then snapshot and restore. Compare normalized traces and terminal state under the same inputs. Full Zephyr RTOS and vendor board integration and a public shared-memory transport each need a supported consumer and executable fixture. [Zephyr delivery design](../zephyr-vm-design.md#hypervisor-flavor) · [Firmware prerequisites](../../tools/zephyr-firmware/README.md)
+- **Interchange and shaders.** Bring a named consumer and compatibility fixture before extending EDA interchange beyond VCD. Evaluate Rust graphics shaders against the existing rendering path when a concrete workload needs them. [Current implementation boundaries](../architecture.md#6-implementation-status-and-further-reading)
 
 ## Verification for every completed work package
 
-Run the narrowest owning tests during implementation. Before removing a work package from this roadmap, run:
+For each change, the human defines a concrete example and failure case. The implementation review points to the owner, ranges and traversal, allocation and synchronization, and completion or rollback. Record the acceptance evidence and any pending checks. Use the owning component's `jeeves_test!` tests for regressions. When a core data layout changes, check the MSVC debugger visualizer. For a performance decision, report repeated before and after measurements and their variation. [Engineering and verification rules](../../agents/AGENTS.md#tests-and-verification)
+
+Run focused tests first. For a broad change, run these from the repository root with the pinned toolchain and dependencies available locally.
 
 ```powershell
+cargo build --offline
 cargo check --all-targets --offline
 cargo test --offline
 cargo clippy --all-targets --offline -- -D warnings
@@ -133,4 +108,4 @@ cargo run --offline -- -t
 git diff --check
 ```
 
-Also run feature-specific Python, GPU, Renode, packaging, and desktop checks when the work package touches those boundaries. Record unavailable hardware or external tools separately from source failures.
+Look for successful command exits, passing Rust and Cove summaries, and an empty diff check. Add the profile-specific build and package checks that apply. Test GPU execution with `TRELLIS_GPU_TEST=1` and a compatible adapter. Test Renode with `TRELLIS_RUN_RENODE_TESTS=1`, the emulator, and the matching guest ELF. Record manual desktop checks and unavailable hardware or external tools alongside the automation results. [Contributor walkthrough](../README.md#run-one-small-check) · [GPU fixtures](../../src/salvus/swarm/_tests.rs) · [Renode fixtures](../../src/nexome/zephyr/_test/mod.rs)

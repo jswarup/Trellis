@@ -9,8 +9,7 @@ use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState, ViewGeom
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::math_view::{FrescoAction, FrescoViewerState, ViewMathTab};
 use crate::fascia::output::JobId;
-use crate::fascia::plot2d::{Plot2dAction, Plot2dState, SampleFrescoPlot2d, ViewPlot2d};
-use crate::fascia::plot3d::SampleFrescoSurface3d;
+use crate::fascia::plot2d::{Plot2dAction, Plot2dState, ViewPlot2d};
 use crate::fascia::theme::{FasciaStyle, ThemePalette, default_code_font};
 use crate::fascia::waveform::{WaveformAction, WaveformState, view_waveform};
 use crate::fenst::Xplr;
@@ -51,6 +50,27 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
         title: "Function plotting in 2D and 3D",
         summary: "Explore curves and 3D heightfield surfaces",
         featured_rank: Some(2),
+    },
+    CatalogDescriptor {
+        suite: "Fresco",
+        name: "Plot2dCurves",
+        title: "2D curves",
+        summary: "Compare sampled curves on the same horizontal axis",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fresco",
+        name: "Plot3dSurface",
+        title: "3D surface",
+        summary: "Inspect a sampled surface in three dimensions",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "ExtrudeAndCsg3d",
+        title: "Sketch extrusion and solid operations",
+        summary: "Inspect the 3D geometry built from a sketch",
+        featured_rank: None,
     },
     CatalogDescriptor {
         suite: "Fenst",
@@ -211,7 +231,10 @@ pub enum WorkspaceScreen
 {
     Gallery,
     Detail(usize),
+    Run(u64),
 }
+
+pub(super) const EXAMPLE_RUN_LINK_PREFIX: &str = "example-run://";
 
 /// Active renderer mode inside an example's Detail screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -371,37 +394,43 @@ impl ExamplesWorkspaceState
             waveform_error: None,
         };
         self.runs.insert(run_id, record);
+        self.latest_by_uri.insert(item.uri.clone(), run_id);
         self.run_order.push(run_id);
         self.active_run_id = Some(run_id);
         return Some((run_id, ex));
     }
 
-    pub fn CompleteRun(&mut self, run_id: u64, completion: ExampleCompletion, palette: &ThemePalette)
+    pub fn CompleteRun(&mut self, run_id: u64, completion: ExampleCompletion, palette: &ThemePalette) -> bool
     {
         if self.active_run_id != Some(run_id) {
-            return;
+            return false;
         }
-        let Some(result) = completion.Take() else {
-            return;
-        };
-        self.active_run_id = None;
         let Some(rec) = self.runs.get_mut(&run_id) else {
-            return;
+            return false;
         };
         if !matches!(rec.status, ExampleRunStatus::Running) {
-            return;
+            return false;
         }
+        let Some(result) = completion.Take() else {
+            return false;
+        };
+        self.active_run_id = None;
         match result {
             Ok(root) => {
                 let root_dyn: Box<dyn Xplr> = root;
-                let has_circuit = root_dyn.Circuit().is_some();
-                let fresco_doc = root_dyn.BuildFrescoDocument();
-                if let Some(circuit) = root_dyn.Circuit() {
+                let circuit = root_dyn.Circuit();
+                let has_circuit = circuit.is_some();
+                if let Some(circuit) = circuit {
                     rec.schematic = Some(CircuitSchematic(circuit, palette));
                     rec.view_mode = DetailViewMode::Schematic;
-                } else if let Some(doc) = fresco_doc {
+                } else if let Some(doc) = root_dyn.BuildFrescoDocument() {
                     rec.fresco = Some(FrescoViewerState::New(doc));
                     rec.view_mode = DetailViewMode::MathView;
+                } else if let Some(asset) = root_dyn.BuildGeometryAsset() {
+                    let mut geometry = GeometryViewerState::default();
+                    geometry.Complete(Ok(Arc::new(asset)));
+                    rec.plot_3d = Some(geometry);
+                    rec.view_mode = DetailViewMode::Plot3d;
                 } else {
                     rec.view_mode = DetailViewMode::ResultTree;
                 }
@@ -414,12 +443,12 @@ impl ExamplesWorkspaceState
                 });
                 rec.selected_node = Some(0);
                 rec.status = ExampleRunStatus::Passed;
-                self.latest_by_uri.insert(rec.uri.clone(), run_id);
             }
             Err(err) => {
                 rec.status = ExampleRunStatus::Failed(err);
             }
         }
+        return true;
     }
 
     pub fn CompleteWaveform(&mut self, run_id: u64, result: Result<String, String>)
@@ -446,14 +475,25 @@ impl ExamplesWorkspaceState
     pub fn LatestRunFor(&self, catalog_idx: usize) -> Option<&ExampleRunRecord>
     {
         let item = self._Catalog.get(catalog_idx)?;
-        let latest_id = self.latest_by_uri.get(&item.uri).copied();
-        if let Some(active_id) = self.active_run_id
-            && let Some(active_rec) = self.runs.get(&active_id)
-            && active_rec.catalog_index == catalog_idx
-        {
-            return Some(active_rec);
+        return self.latest_by_uri.get(&item.uri).and_then(|id| self.runs.get(id));
+    }
+
+    pub(super) fn SelectedCatalogIndex(&self) -> Option<usize>
+    {
+        return match self.screen {
+            WorkspaceScreen::Gallery       => None,
+            WorkspaceScreen::Detail(index) => Some(index),
+            WorkspaceScreen::Run(runId)   => self.runs.get(&runId).map(|run| run.catalog_index),
+        };
+    }
+
+    pub(super) fn SelectRun(&mut self, runId: u64) -> bool
+    {
+        if !self.runs.contains_key(&runId) {
+            return false;
         }
-        return latest_id.and_then(|id| self.runs.get(&id));
+        self.screen = WorkspaceScreen::Run(runId);
+        return true;
     }
 
     pub fn ToggleOrExpandNode(&mut self, run_id: u64, node_id: u32)
@@ -510,36 +550,6 @@ impl ExamplesWorkspaceState
         }
     }
 
-    pub fn EnsureViewPrepared(&mut self, run_id: u64, mode: DetailViewMode)
-    {
-        let Some(rec) = self.runs.get_mut(&run_id) else { return; };
-        match mode {
-            DetailViewMode::Plot2d if rec.plot_2d.is_none() => {
-                if let Some(ref mv) = rec.fresco
-                    && let Ok(series) = SampleFrescoPlot2d(mv.Document(), -5.0, 5.0, 240)
-                {
-                    rec.plot_2d = Some(Plot2dState::New(
-                        format!("{} · 2D Plot", rec.title),
-                        series,
-                        -5.0,
-                        5.0,
-                    ));
-                }
-            }
-            DetailViewMode::Plot3d if rec.plot_3d.is_none() => {
-                if let Some(ref mv) = rec.fresco {
-                    let root_idx = mv.SelectedRoot();
-                    if let Ok(asset) = SampleFrescoSurface3d(mv.Document(), root_idx, (-3.0, 3.0), (-3.0, 3.0), 40) {
-                        let mut gs = GeometryViewerState::default();
-                        gs.Complete(Ok(Arc::new(asset)));
-                        rec.plot_3d = Some(gs);
-                    }
-                }
-            }
-            _ => {}
-        }
-        rec.view_mode = mode;
-    }
 }
 
 fn read_node_preview(node: &dyn Xplr) -> Option<String>
@@ -700,10 +710,14 @@ pub fn ViewExamplesWorkspace<'a, Message: 'static + Clone>(
     on_action: impl Fn(ExamplesWorkspaceAction) -> Message + Copy + 'static,
 ) -> Element<'a, Message>
 {
-    match state.screen {
-        WorkspaceScreen::Gallery => view_gallery(state, palette, on_action),
-        WorkspaceScreen::Detail(catalog_idx) => view_detail(state, catalog_idx, palette, on_action),
-    }
+    let Some(index) = state.SelectedCatalogIndex() else {
+        return view_gallery(state, palette, on_action);
+    };
+    let run = match state.screen {
+        WorkspaceScreen::Run(runId) => state.runs.get(&runId),
+        _                           => state.LatestRunFor(index),
+    };
+    return view_detail(state, index, run, palette, on_action);
 }
 
 fn view_gallery<'a, Message: 'static + Clone>(
@@ -943,6 +957,7 @@ fn view_catalog_row<'a, Message: 'static + Clone>(
 fn view_detail<'a, Message: 'static + Clone>(
     state: &'a ExamplesWorkspaceState,
     catalog_idx: usize,
+    run: Option<&'a ExampleRunRecord>,
     palette: ThemePalette,
     on_action: impl Fn(ExamplesWorkspaceAction) -> Message + Copy + 'static,
 ) -> Element<'a, Message>
@@ -950,7 +965,6 @@ fn view_detail<'a, Message: 'static + Clone>(
     let Some(item) = state.Catalog().get(catalog_idx) else {
         return view_gallery(state, palette, on_action);
     };
-    let run = state.LatestRunFor(catalog_idx);
     let is_busy = state.IsBusy();
 
     let run_label = match run.map(|r| &r.status) {
@@ -1024,6 +1038,8 @@ fn view_detail<'a, Message: 'static + Clone>(
         tabs_row = tabs_row.push(mode_tab("MathView", DetailViewMode::MathView, rec.view_mode, rid, palette, on_action));
         tabs_row = tabs_row.push(mode_tab("2D Plot", DetailViewMode::Plot2d, rec.view_mode, rid, palette, on_action));
         tabs_row = tabs_row.push(mode_tab("3D Surface", DetailViewMode::Plot3d, rec.view_mode, rid, palette, on_action));
+    } else if rec.plot_3d.is_some() {
+        tabs_row = tabs_row.push(mode_tab("3D View", DetailViewMode::Plot3d, rec.view_mode, rid, palette, on_action));
     }
     if rec.waveform.is_some() {
         tabs_row = tabs_row.push(mode_tab("Waveform", DetailViewMode::Waveform, rec.view_mode, rid, palette, on_action));
@@ -1161,7 +1177,7 @@ fn view_detail<'a, Message: 'static + Clone>(
         ExampleRunStatus::Passed => format!("Run {} · Passed", rec.run_id),
         ExampleRunStatus::Failed(_) => format!("Run {} · Failed", rec.run_id),
     };
-    let footer = row![
+    let mut footer = row![
         text(status_text).size(11).style(move |_| text::Style { color: Some(palette.text_secondary) }),
         Space::new().width(Length::Fill),
         button(text("View run details").size(11).style(move |_| text::Style { color: Some(palette.accent) }))
@@ -1170,6 +1186,24 @@ fn view_detail<'a, Message: 'static + Clone>(
             .on_press(on_action(ExamplesWorkspaceAction::ViewRunDetails(rec.job_id))),
     ]
     .align_y(Alignment::Center);
+
+    if let Some(latest) = state.LatestRunFor(catalog_idx)
+        && latest.run_id != rid
+    {
+        footer = footer.push(button(text("Latest run").size(11))
+            .padding([2, 8])
+            .style(move |_, st| FasciaStyle::toolbar_button(palette, st))
+            .on_press(on_action(ExamplesWorkspaceAction::SelectRun(latest.run_id))));
+    }
+    if matches!(rec.status, ExampleRunStatus::Failed(_))
+        && let Some(passed) = state.run_order.iter().rev().filter_map(|id| state.runs.get(id))
+            .find(|run| run.catalog_index == catalog_idx && matches!(run.status, ExampleRunStatus::Passed))
+    {
+        footer = footer.push(button(text("Last successful run").size(11))
+            .padding([2, 8])
+            .style(move |_, st| FasciaStyle::toolbar_button(palette, st))
+            .on_press(on_action(ExamplesWorkspaceAction::SelectRun(passed.run_id))));
+    }
 
     return container(
         column![

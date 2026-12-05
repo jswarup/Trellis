@@ -1,5 +1,7 @@
 # Zephyr VM Flavors
 
+The library and Renode runtimes are implemented. Use this design for runtime behavior, the reference trace scenarios, and the proposed hypervisor. The integrated roadmap gives the delivery dependencies for guest runtime work. [Runtime implementation](../src/nexome/zephyr/runtime.rs) · [Simulation review](plans/remaining-implementation-roadmap.md#stage-3-reuse-proven-model-contracts) · [Domain extensions](plans/remaining-implementation-roadmap.md#domain-extensions)
+
 ## Why have several ways to run a guest?
 
 Imagine a test that starts a guest, asks it to send a packet, and checks which node received it. The useful observation is the packet at the destination. You might want to make that observation once with a lightweight model and again while running compiled guest code in an emulator.
@@ -186,7 +188,7 @@ The VM coordinator owns global virtual time. It selects runnable VMs in a docume
 4. Compare normalized Crew MMIO traces and terminal state across flavors. Differences must be intentional and documented.
 5. Add fault cases: missing ELF, unsupported board, invalid MMIO mapping, runtime crash/disconnect, invalid instruction, and IRQ delivery while RX is empty.
 
-## Delivery Order
+## Original delivery order
 
 1. Extract `LibRuntime` from the current `ZephyrVm` without changing behavior.
 2. Add runtime lifecycle/configuration and the coordinator, retaining the library flavor as default.

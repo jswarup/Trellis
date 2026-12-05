@@ -84,7 +84,7 @@ Drawing shortcuts are `V` (Select), `L` (Line), `P` (Polyline), `C` (Circle), `A
 
 Choose **Save Binary (.flx)** or **Save Text (.tflx)** from the sketch tab’s **File** menu. A new sketch starts with the name `Sketch` in the folder where you launched Trellis. Wait for the save to finish, then reopen the file from Explorer. Both formats retain editable shape parameters, stable entity IDs, layers and groups, units, workplane, and document identity. Save checksums and atomic file replacement help protect stored data. Closing an unsaved sketch prompts you to save, discard, or cancel. [First sketch walkthrough](wiki/README.md#put-something-on-screen)
 
-The initial Flux implementation uses bounded owned staging: files up to 16 MiB, 100,000 decoded values per region, and 64 nesting levels. It supports the version 1.0 preamble and typed values in the [format specification](wiki/formats/flux-file-format.md). General streaming import adapters and larger-document optimization remain follow-up work.
+Flux uses configurable limits when reading files. The default codec limits include 64 MiB per file, 1,000,000 items per container, and 64 nesting levels. It supports the version 1.0 preamble and typed values, and provides inspection, verification, and conversion. [Flux file format](wiki/formats/flux-file-format.md) · [Codec defaults](src/pedestel/flux/file.rs)
 
 ### Give a formula input values
 
@@ -110,7 +110,7 @@ external integrations.
 ## Further reading
 
 - [Architecture and folder guide](wiki/architecture.md)
-- [Remaining implementation roadmap](wiki/plans/remaining-implementation-roadmap.md)
+- [Trellis purpose and integrated evolution roadmap](wiki/plans/remaining-implementation-roadmap.md)
 - [Geometry viewer](wiki/geometry-viewer.md)
 - [Flux binary and text file format design](wiki/formats/flux-file-format.md)
 - [Zephyr VM design](wiki/zephyr-vm-design.md)

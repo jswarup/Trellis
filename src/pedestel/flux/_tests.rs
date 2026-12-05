@@ -220,6 +220,44 @@ jeeves_test!( Flux, InStreamFromFile, |ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+jeeves_test!( Flux, BufferedReadsDistinguishBytesEndAndFailure, |ctx| {
+    use std::io::{self, Read};
+
+    struct FaultReader
+    {
+        _Calls: u8,
+    }
+
+    impl Read for FaultReader
+    {
+        fn read( &mut self, chunk: &mut [u8]) -> io::Result< usize>
+        {
+            self._Calls += 1;
+            match self._Calls
+            {
+                1 => return Err( io::ErrorKind::Interrupted.into()),
+                2 => chunk[0] = 0,
+                3 => return Err( io::ErrorKind::BrokenPipe.into()),
+                4 => chunk[0] = b'X',
+                _ => return Ok( 0),
+            }
+            return Ok( 1);
+        }
+    }
+
+    let     mut stream = BuffStream::from( FaultReader { _Calls: 0 });
+    jeeves_assert!( ctx, stream.ReadBytesAt( 100, 0).unwrap().IsEmpty());
+    jeeves_assert!( ctx, matches!( stream.ReadBytesAt( 0, 2),
+                                  Err(err) if err.kind() == io::ErrorKind::BrokenPipe));
+    jeeves_assert_eq!( ctx, stream.ReadAt( 0).unwrap(), Some( 0));
+    let     found = stream.ReadBytesAt( 0, 3).unwrap();
+    jeeves_assert_eq!( ctx, <&[u8]>::from( found), &[0, b'X']);
+    jeeves_assert_eq!( ctx, stream.ReadAt( 2).unwrap(), None);
+    jeeves_assert_eq!( ctx, stream.ReadAt( u32::MAX).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+});
+
+//---------------------------------------------------------------------------------------------------------------------------------
+
 jeeves_test!(Flux, ScopedArrayImportAndBounds, |ctx| {
     use crate::shard::{IGrammar, JsonGrammar, JsonParseCtx};
     use crate::silo::{Buff, MutArr, Stash, USeg};

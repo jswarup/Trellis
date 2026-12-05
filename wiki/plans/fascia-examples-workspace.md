@@ -1,5 +1,7 @@
 # Fascia Examples & Workbench UI Implementation Proposal
 
+This November 2026 proposal records the intended experience and acceptance scenarios for the initial workspace. The integrated roadmap gives the current delivery order and the decision on how discovery and run inspection fit together. [Workbench roadmap](remaining-implementation-roadmap.md#simplify-examples-and-workbench-chrome)
+
 ## Walk through the proposed experience
 
 Imagine you want to try a circuit example and you have no circuit file of your own. In the proposed layout you would find it in the Examples tree, select it, and inspect its schematic in the large central area. A calculation with a numeric result needs a different destination. Its result should be easy to find in Output or Properties.
@@ -16,7 +18,7 @@ When a proposed action runs in the background, a job carries the request to a wo
 
 Give Fascia a cohesive, native-feeling workbench where **Explorer**, **Examples**, and **Settings** live as **tree-view tabs** in the Activity Bar / Explorer sidebar (`view_explorer_tab`), while **Schematics** and **Fresco graphics** (`MathView`, 2D curves, 3D surfaces) render directly in the **Content-Pane**. Non-circuit examples execute on `HeistUiRuntime` and publish results to **Output** and **Properties** without generic `Cask2d` / `Cask3d` placeholder box views. Context menus with zero actionable items are suppressed.
 
-The catalog covers every `XplrExample` registered in the current build (18 across five suites: `Rube`, `Fresco`, `Fenst`, `Crew`, `Karst`). Membership and counts derive directly from `XplrExample::Registered()`.
+The November proposal covered 18 examples across five suites. The live catalog derives its membership and counts from `XplrExample::Registered()`. Use the registry when checking the examples available in a current build.
 
 ## Experience and layout
 

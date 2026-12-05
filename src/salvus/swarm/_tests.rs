@@ -875,33 +875,47 @@ jeeves_test!(Swarm, SwarmConsoleReport, Console, |ctx| {
     jeeves_assert_eq!(ctx, engine.Backend(), BackendKind::Cpu);
 });
 jeeves_test!(Swarm, SwarmVectorAddExample, Example, |ctx| {
-    let engine = SwarmEngine::Auto();
-    let a_data = [1.0f32, 2.0, 3.0, 4.0];
-    let b_data = [10.0f32, 20.0, 30.0, 40.0];
-    let c_data = [0.0f32; 4];
-    let a_bytes: &[u8] = bytemuck::cast_slice(&a_data);
-    let b_bytes: &[u8] = bytemuck::cast_slice(&b_data);
-    let c_bytes: &[u8] = bytemuck::cast_slice(&c_data);
-    let buf_a = engine.Device()
-                      .CreateBufferInit("a", a_bytes.into(), BufferUsage::Storage());
-    let buf_b = engine.Device()
-                      .CreateBufferInit("b", b_bytes.into(), BufferUsage::Storage());
-    let buf_c = engine.Device().CreateBufferInit("c",
-                                                 c_bytes.into(),
-                                                 BufferUsage::Storage() | BufferUsage::ReadWrite());
-    let res = engine.ExecuteOp(StandardOp::VectorAdd,
-                               (&[&buf_a, &buf_b, &buf_c]).into(),
-                               WorkgroupDim::Linear(1));
-    jeeves_assert!(ctx, res.is_ok());
-    let out_bytes = buf_c.Read();
-    let out_floats: &[f32] = out_bytes.CastArrFrom::<f32>().into();
-    jeeves_println!(ctx,
-                    "         [Example] VectorAdd result: [{:.1}, {:.1}, {:.1}, {:.1}]",
-                    out_floats[0],
-                    out_floats[1],
-                    out_floats[2],
-                    out_floats[3]);
-    jeeves_assert_eq!(ctx, out_floats[3], 44.0);
+    use crate::silo::{Arr, IArr};
+    use crate::swarm::StandardOpDescriptor;
+
+    let     device  = ComputeDevice::WithWorkers( 2);
+    let     aData   = [1.0f32, 2.0, 3.0, 4.0];
+    let     bData   = [10.0f32, 20.0];
+    let     initial = [-1.0f32; 4];
+    let     a       = device.CreateBufferInit( "a", bytemuck::cast_slice( &aData).into(), BufferUsage::Storage());
+    let     b       = device.CreateBufferInit( "b", bytemuck::cast_slice( &bData).into(), BufferUsage::Storage());
+    let     output  = device.CreateBufferInit( "out", bytemuck::cast_slice( &initial).into(),
+                                              BufferUsage::Storage() | BufferUsage::ReadWrite());
+    let     buffers = [&a, &b, &output];
+    let     groups  = WorkgroupDim::Linear( 1);
+    let     kernel  = ComputeDevice::VectorAddKernel();
+    let     desc    = StandardOpDescriptor::ForOp( StandardOp::VectorAdd);
+    let     review  = desc.ValidateAndPlan( Arr::from( &buffers), groups, BackendKind::Cpu).unwrap();
+
+    jeeves_println!(ctx, "  Validated {} invocation slots, {} active items, distinct buffers: {}",
+                    review.Invocations(), review.ActiveItems(), desc.requires_distinct_buffers);
+    review.Bindings().Traverse( |binding| {
+        jeeves_println!(ctx, "  {}: {:?} {:?}, stride {} bytes, bytes {}..{}",
+                        binding.name, binding.access, binding.element, binding.element.ByteWidth(),
+                        binding.byte_offset, binding.byte_offset + binding.byte_len);
+    });
+    jeeves_println!(ctx, "  Required completion: {:?}", review.Completion());
+    jeeves_assert_eq!(ctx, review.ActiveItems(), 2);
+    jeeves_assert_eq!(ctx, review.Bindings()[2].byte_len, 8);
+
+    let     aliased = device.DispatchScoped( &kernel, Arr::from( &[&a, &a, &output]), groups);
+    jeeves_assert_eq!(ctx, aliased.unwrap_err().Kind(), SwarmErrorKind::BufferError);
+    {
+        let     bytes  = output.Read();
+        let     values = <&[f32]>::from( bytes.CastArrFrom::<f32>());
+        jeeves_assert_eq!(ctx, values, &initial);
+    }
+
+    device.DispatchScoped( &kernel, Arr::from( &buffers), groups).unwrap();
+    let     bytes  = output.Read();
+    let     values = <&[f32]>::from( bytes.CastArrFrom::<f32>());
+    jeeves_println!(ctx, "  Observed after the scoped CPU dispatch joined: {values:?}");
+    jeeves_assert_eq!(ctx, values, &[11.0, 22.0, -1.0, -1.0]);
 });
 jeeves_test!(Swarm, ViewportGpuTransparency, |ctx| {
     if std::env::var("TRELLIS_GPU_TEST").as_deref() != Ok("1") {

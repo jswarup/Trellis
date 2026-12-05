@@ -184,22 +184,6 @@ impl< 'a, T> Arr<'a, T>
         }
     }
     #[inline]
-    /// # Safety
-    /// The storage must be writable and access must be coordinated with all other views.
-    pub unsafe fn	GetMut( &self, index: u32) -> Option< &'a mut T> {
-        if index < self._Size {
-            Some( self._Ptr.cast_mut().MutRefAt( index as usize))
-        } else {
-            None
-        }
-    }
-    /// # Safety
-    /// The storage must be writable and access must be coordinated with all other views.
-    #[inline]
-    pub unsafe fn	MutView( &self) -> MutArr< 'a, T> {
-        unsafe { MutArr::New( self._Ptr.cast_mut(), self._Size) }
-    }
-    #[inline]
     pub const fn	USeg( &self) -> USeg
     {
         USeg::FromLen( self._Size)
@@ -448,8 +432,13 @@ impl< 'a, T> MutArr<'a, T>
     #[inline]
     pub fn	Slice( &mut self, start: u32, count: u32) -> MutArr< '_, T>
     {
-        let  	arr = self.Arr().Slice( start, count);
-        unsafe { Self::New( arr._Ptr.cast_mut(), arr._Size) }
+        let     take = count.min( self._Size.saturating_sub( start));
+        if take == 0
+        {
+            return Self::Empty();
+        }
+        // SAFETY: the nonempty range fits within the exclusively borrowed view.
+        return unsafe { Self::New( self._Ptr.add( start as usize), take) };
     }
     /// Split this exclusive view into two disjoint exclusive views.
     #[inline]
@@ -611,8 +600,15 @@ impl< 'a, T: Pod> Arr<'a, T>
 impl< T: Pod> MutArr< '_, T> {
     #[inline]
     pub fn	CastMutArr< U: Pod>( &mut self) -> MutArr< '_, U> {
-        let  	arr = self.Arr().CastArrFrom::< U>();
-        unsafe { MutArr::New( arr._Ptr.cast_mut(), arr._Size) }
+        let     size = CastSize::< T, U>( self._Size);
+        if size == 0
+        {
+            return MutArr::Empty();
+        }
+        let     data = self._Ptr.cast::< U>();
+        assert!( data.is_aligned(), "Arr pointer not aligned to target type");
+        // SAFETY: Pod bounds, size and alignment checks cover the exclusively borrowed bytes.
+        return unsafe { MutArr::New( data, size) };
     }
 }
 

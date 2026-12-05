@@ -3,9 +3,13 @@
 
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+use trellis::fascia::output::JobId;
+use trellis::fascia::{HeistUiRuntime, SampleFrescoPlot2d, SampleFrescoSurface3d};
 use trellis::fascia::math_view::{FrescoAction, FrescoViewerState};
 use trellis::fenst::fresco_document::{FrescoDocument, FrescoRoot};
+use trellis::fenst::fresco_resource::OpenFrescoExample;
 use trellis::flux::{FieldImp, FixedStream, IFluxExportSource};
 use trellis::fresco::{
     CanonicalPolynomial, Differentiate, EvalLimits, EvalWorkspace, ExprGrammar, ExprParseCtx,
@@ -13,7 +17,8 @@ use trellis::fresco::{
     TensorExpr, TensorShape,
 };
 use trellis::shard::{JsonGrammar, JsonParseCtx, Parser};
-use trellis::silo::{Arr, Buff, Stash};
+use trellis::heist::scheduler::JobPriority;
+use trellis::silo::{Arr, Buff, Stash, USeg};
 
 //-------------------------------------------------------------------------------------------------
 
@@ -167,6 +172,69 @@ where
         _PeakLive: peakLive,
         _Runs:     count,
     }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+fn MeasureWorkbenchJob<Input, Prepared>(
+    heist: &HeistUiRuntime, label: &str,
+    mut prepareUi: impl FnMut() -> Input,
+    prepareWorker: impl Fn(Input) -> Prepared + Copy + Send + 'static,
+    run: impl Fn(Prepared) + Copy + Send + 'static,
+)
+where
+    Input: Send + 'static,
+{
+    const RUNS: u32 = 11;
+    let mut elapsed: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(RUNS as usize));
+    let mut allocations = [(0u64, 0u64); 4];
+    USeg::FromLen(RUNS).Traverse(|index| {
+        let (tx, rx) = mpsc::channel();
+        let beforeUi = SnapshotAllocations();
+        let uiStart  = Instant::now();
+        let input    = prepareUi();
+        let uiTime   = uiStart.elapsed();
+        let afterUi  = SnapshotAllocations();
+        let queued   = Instant::now();
+        heist.Submit(JobId(u64::from(index)), JobPriority::Normal, label, move |_, _| {
+            let workerStart = Instant::now();
+            let beforePrep  = SnapshotAllocations();
+            let prepared    = prepareWorker(input);
+            let runStart    = Instant::now();
+            let beforeRun   = SnapshotAllocations();
+            run(prepared);
+            let runTime  = runStart.elapsed();
+            let afterRun = SnapshotAllocations();
+            tx.send((workerStart - queued, runStart - workerStart, runTime, beforePrep, beforeRun, afterRun))
+                .expect("workbench measurement receiver");
+        });
+        let (queueTime, prepTime, runTime, beforePrep, beforeRun, afterRun) =
+            rx.recv_timeout(Duration::from_secs(15)).expect("workbench job measurement");
+        let times = [uiTime, queueTime, prepTime, runTime];
+        USeg::FromLen(4u32).Traverse(|phase| {
+            elapsed[phase as usize].push(times[phase as usize].as_secs_f64() * 1e6);
+        });
+        allocations = [
+            (afterUi.0 - beforeUi.0, afterUi.1 - beforeUi.1),
+            (0, 0),
+            (beforeRun.0 - beforePrep.0, beforeRun.1 - beforePrep.1),
+            (afterRun.0 - beforeRun.0, afterRun.1 - beforeRun.1),
+        ];
+    });
+    println!("  {label} ({RUNS} runs):");
+    let names = ["UI preparation", "Submit to worker", "Worker preparation", "Worker execution"];
+    USeg::FromLen(4u32).Traverse(|phase| {
+        let index = phase as usize;
+        let times = &mut elapsed[index];
+        times.sort_by(f64::total_cmp);
+        print!("    {:<20} median {:>8.2} us (min {:>8.2}, max {:>8.2})",
+               names[index], times[times.len() / 2], times[0], times[times.len() - 1]);
+        if index != 1 {
+            let (count, bytes) = allocations[index];
+            print!(" | last-run process allocations: {count} ({bytes} bytes)");
+        }
+        println!();
+    });
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -829,6 +897,55 @@ fn main()
             execSummary._Bytes,
             execSummary._PeakLive
         );
+        println!();
+
+        println!("-- 11. Workbench Heist Handoff --");
+        let heist = HeistUiRuntime::New();
+        MeasureWorkbenchJob(&heist, "Eval, 1 small root and 99 unrelated roots",
+            || viewer.PrepareEvalSnapshot().expect("prepare sparse evaluation"),
+            std::convert::identity,
+            |snapshot| {
+                let outcome = snapshot.controller.EvaluateSnapshot(
+                    &snapshot.doc_snapshot, &snapshot.request, &EvalLimits::default());
+                assert_eq!(outcome._Result, Ok(10.0));
+            });
+
+        let mut repo = ExprRepos::New();
+        let x = repo.VarCreate("x".to_string(), true);
+        let xSquared = repo.MultCreate(x, x);
+        let one = repo.RealCreate(1.0);
+        let root = repo.AddCreate(xSquared, one);
+        let small = FrescoDocument::New(repo, trellis::Buff![FrescoRoot::Scalar("small", root)])
+            .expect("small evaluation document");
+        let mut smallViewer = FrescoViewerState::New(small);
+        smallViewer.Update(FrescoAction::SetVarBinding("x".to_string(), 3.0));
+        MeasureWorkbenchJob(&heist, "Eval, 1 small root",
+            || smallViewer.PrepareEvalSnapshot().expect("prepare small evaluation"),
+            std::convert::identity,
+            |snapshot| {
+                let outcome = snapshot.controller.EvaluateSnapshot(
+                    &snapshot.doc_snapshot, &snapshot.request, &EvalLimits::default());
+                assert_eq!(outcome._Result, Ok(10.0));
+            });
+
+        let curvesUri  = "example://Fresco/Plot2dCurves";
+        let surfaceUri = "example://Fresco/Plot3dSurface";
+        let curves     = OpenFrescoExample(curvesUri).expect("2D plot fixture");
+        let surface    = OpenFrescoExample(surfaceUri).expect("3D plot fixture");
+        let sampleCurves = |doc| {
+            let result = SampleFrescoPlot2d(&doc, -5.0, 5.0, 240).expect("sample 2D curves");
+            assert!(!result.is_empty());
+        };
+        let sampleSurface = |doc| {
+            std::hint::black_box(SampleFrescoSurface3d(&doc, 0, (-3.0, 3.0), (-3.0, 3.0), 40)
+                .expect("sample 3D surface"));
+        };
+        MeasureWorkbenchJob(&heist, "2D Plot command", || curves.clone(), std::convert::identity, sampleCurves);
+        MeasureWorkbenchJob(&heist, "2D Plot example link", || curvesUri,
+            |uri| OpenFrescoExample(uri).expect("prepare built-in curves"), sampleCurves);
+        MeasureWorkbenchJob(&heist, "3D Surface command", || surface.clone(), std::convert::identity, sampleSurface);
+        MeasureWorkbenchJob(&heist, "3D Surface example link", || surfaceUri,
+            |uri| OpenFrescoExample(uri).expect("prepare built-in surface"), sampleSurface);
         println!();
     }
 

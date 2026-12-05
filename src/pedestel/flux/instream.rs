@@ -1,5 +1,5 @@
 //-- instream.rs -----------------------------------------------------------------------------------------------------------------------
-use	crate::silo::{ Arr, Buff };
+use	crate::silo::Arr;
 use	std::io::Read;
 use	std::{ cmp, fs, io, path::Path };
 
@@ -108,40 +108,72 @@ impl BuffStream< io::Stdin>
 }
 impl< R: Read> BuffStream< R>
 {
+    /// Read a byte, with end of input represented by `Ok(None)`.
+    pub fn	ReadAt( &mut self, offset: u32) -> io::Result< Option< u8>>
+    {
+        let     end = offset.checked_add( 1)
+                            .ok_or_else( || io::Error::new( io::ErrorKind::InvalidInput, "Byte offset exceeds stream range"))?;
+        self.EnsureCached( end)?;
+        return Ok( self._Buff.Arr().Get( offset).copied());
+    }
+
+    /// Read up to `count` bytes. A short successful view means end of input.
+    pub fn	ReadBytesAt( &mut self, offset: u32, count: u32) -> io::Result< Arr< '_, u8>>
+    {
+        if count == 0
+        {
+            return Ok( Arr::Empty());
+        }
+        let     end = offset.checked_add( count)
+                            .ok_or_else( || io::Error::new( io::ErrorKind::InvalidInput, "Byte range exceeds stream range"))?;
+        self.EnsureCached( end)?;
+        return Ok( self._Buff.Arr().Slice( offset, count));
+    }
+
     pub fn	EnsureCached( &mut self, required: u32) -> io::Result< ()>
     {
-        let  	mut currSize = self._Buff.Size();
-        while currSize < required {
-            let  	chunkSize = cmp::max( 4096, required - currSize);
-            let  	mut chunk = Buff::FromDispenser( chunkSize, |_| 0u8);
-            let  	readBytes = self._Inner.read( chunk.MutArr().into())? as u32;
-            if readBytes == 0 {
+        if self._Buff.Size() >= required
+        {
+            return Ok( ());
+        }
+        let     mut chunk = [0u8; 4096];
+        while self._Buff.Size() < required
+        {
+            if self.ReadChunk( &mut chunk)? == 0
+            {
                 break;
             }
-            let  	newSize = currSize + readBytes;
-            self._Buff.Resize( newSize, |_| 0u8);
-            let  	slice: &mut [u8] = self._Buff.MutArr().into();
-            slice[currSize as usize..newSize as usize]
-                .copy_from_slice( chunk.Arr().Slice( 0, readBytes).into());
-            currSize = newSize;
         }
-        Ok( ())
+        return Ok( ());
     }
+
     pub fn	ReadAll( &mut self) -> io::Result< ()>
     {
-        let  	mut chunk = [0u8; 65536];
-        loop {
-            let  	readBytes = self._Inner.read( &mut chunk)? as u32;
-            if readBytes == 0 {
-                break;
+        let     mut chunk = [0u8; 65536];
+        while self.ReadChunk( &mut chunk)? != 0 {}
+        return Ok( ());
+    }
+
+    fn  ReadChunk( &mut self, chunk: &mut [u8]) -> io::Result< u32>
+    {
+        let     readBytes = loop
+        {
+            match self._Inner.read( chunk)
+            {
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                result => break result? as u32,
             }
-            let  	currSize = self._Buff.Size();
-            let  	newSize = currSize + readBytes;
+        };
+        if readBytes != 0
+        {
+            let     currSize = self._Buff.Size();
+            let     newSize  = currSize.checked_add( readBytes)
+                                       .ok_or_else( || io::Error::new( io::ErrorKind::InvalidData, "Input exceeds stream range"))?;
             self._Buff.Resize( newSize, |_| 0u8);
-            let  	slice: &mut [u8] = self._Buff.MutArr().into();
-            slice[currSize as usize..newSize as usize].copy_from_slice( &chunk[..readBytes as usize]);
+            self._Buff.MutArr().Slice( currSize, readBytes)
+                               .CopyFrom( Arr::from( &chunk[..readBytes as usize]));
         }
-        Ok( ())
+        return Ok( readBytes);
     }
 }
 impl< R: Read> IStream for BuffStream< R> {
