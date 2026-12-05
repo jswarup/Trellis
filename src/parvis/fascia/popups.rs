@@ -23,6 +23,9 @@ pub enum PopupMode
     CommandPalette,
 }
 
+pub(super) const PALETTE_QUERY_ID: &str = "workbench-palette-query";
+pub(super) const PALETTE_RESULT_LIMIT: usize = 12;
+
 /// Actions emitted by context menu items.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContextAction
@@ -118,6 +121,7 @@ pub enum PopupAction
     ExecuteCommand(CommandId),
     SelectTab(usize),
     OpenFile(PathBuf),
+    OpenResult(String),
     DismissContextMenu,
     TriggerContextAction(ContextAction),
     DismissToast(u64),
@@ -228,6 +232,7 @@ impl PopupState
 pub enum QuickOpenEntry
 {
     Tab(usize, String),
+    Resource { title: String, uri: String },
     Command(CommandId, &'static str, &'static str, Option<&'static str>, bool),
 }
 
@@ -266,20 +271,6 @@ pub fn CollectPaletteEntries(
                 out.push(QuickOpenEntry::Tab(idx as usize, tab.title.clone()));
             }
         }
-        for cmd in CommandRegistry::All() {
-            if !needle.is_empty()
-                && (cmd.label.to_lowercase().contains(needle)
-                    || cmd.category.to_lowercase().contains(needle))
-            {
-                out.push(QuickOpenEntry::Command(
-                    cmd.id,
-                    cmd.category,
-                    cmd.label,
-                    cmd.ShortcutDisplay(),
-                    cmd.IsAvailable(ctx),
-                ));
-            }
-        }
     }
     return out;
 }
@@ -294,18 +285,34 @@ pub fn ViewPopupOverlay<'a, Message: 'static + Clone>(
     on_action: impl Fn(PopupAction) -> Message + Copy + 'static,
 ) -> Element<'a, Message>
 {
+    let entries = if state.IsModalOpen() {
+        CollectPaletteEntries(state.mode, &state.query, tabs, ctx)
+    } else {
+        Vec::new()
+    };
+    return ViewPopupEntries(base, state, entries, palette, on_action);
+}
+
+pub(super) fn  ViewPopupEntries<'a, Message: 'static + Clone>(
+    base: Element<'a, Message>,
+    state: &'a PopupState,
+    entries: Vec<QuickOpenEntry>,
+    palette: ThemePalette,
+    on_action: impl Fn( PopupAction) -> Message + Copy + 'static,
+) -> Element<'a, Message>
+{
     let mut layers = vec![base];
 
     if state.mode != PopupMode::None {
         let placeholder = if state.mode == PopupMode::CommandPalette {
             "> Type a command to run..."
         } else {
-            "Search open tabs or type > for commands..."
+            "Search tabs, examples, or runs. Type > for commands."
         };
-        let entries = CollectPaletteEntries(state.mode, &state.query, tabs, ctx);
         let selected_idx = state.selected_index.min(entries.len().saturating_sub(1));
 
         let input = text_input(placeholder, &state.query)
+            .id(PALETTE_QUERY_ID)
             .on_input(move |s| on_action(PopupAction::QueryChanged(s)))
             .on_submit(on_action(PopupAction::SubmitSelection))
             .padding([8, 12])
@@ -322,7 +329,7 @@ pub fn ViewPopupOverlay<'a, Message: 'static + Clone>(
                 .padding([10, 12]),
             );
         } else {
-            for (idx, entry) in entries.into_iter().take(12).enumerate() {
+            for (idx, entry) in entries.into_iter().take(PALETTE_RESULT_LIMIT).enumerate() {
                 let is_sel = idx == selected_idx;
                 let row_btn = match entry {
                     QuickOpenEntry::Tab(tab_idx, title) => {
@@ -343,6 +350,14 @@ pub fn ViewPopupOverlay<'a, Message: 'static + Clone>(
                             .padding([6, 10])
                             .style(move |_, status| FasciaStyle::tree_row_button(palette, is_sel, status))
                             .on_press(on_action(PopupAction::SelectTab(tab_idx)))
+                    }
+                    QuickOpenEntry::Resource { title, uri } =>
+                    {
+                        button(text(title).size(12))
+                            .width(Length::Fill)
+                            .padding([6, 10])
+                            .style(move |_, status| FasciaStyle::tree_row_button(palette, is_sel, status))
+                            .on_press(on_action(PopupAction::OpenResult(uri)))
                     }
                     QuickOpenEntry::Command(cmd_id, category, label, shortcut, enabled) => {
                         let label_color = if enabled { palette.text_primary } else { palette.text_muted };

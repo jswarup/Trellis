@@ -12,6 +12,14 @@ When you place the circle, the pointer gives the canvas a location on the screen
 
 Switch to **Select** and edit the radius through **Apply changes** in the properties panel. The edit updates the sketch data. As the workbench redraws, it uses the updated radius and the existing view settings. If you open a second sketch, it has its own document and view state. This is why it helps to ask which tab owns the state whenever you read an action handler. [First sketch walkthrough](../README.md#put-something-on-screen) · [Sketch canvas](../../src/parvis/fascia/sketch_canvas.rs) · [Sketch view](../../src/parvis/fascia/sketch_view.rs)
 
+The evolution roadmap follows similar tasks from the workbench into the framework. It gives the delivery order and acceptance checks for the Examples workflow, commands and settings, save and import, and result inspection. [Workbench and framework evolution roadmap](../plans/remaining-implementation-roadmap.md)
+
+### Inspect a Full Adder run
+
+In Explorer, open **Examples > Rube > FullAdderExample**, or press **Ctrl+P** and search for **Full adder**. Choose **Run example** or press **Ctrl+R**. In the schematic, select an input pin to highlight its connected wire and read its direction in **Properties**. Select a module and choose **Inspect module** to see its internal connections. The up and down arrows select modules, the left and right arrows select pins, Enter opens a selected module, and Backspace returns to the previous level.
+
+Open **Output** with **Ctrl+Shift+U** and use **Open Result** on the completed job. You can also find the result by its run number in Quick Open. Both paths restore the same run and schematic level. The result tree owns the circuit, and the schematic borrows it whenever you change levels. [Examples workflow roadmap](../plans/remaining-implementation-roadmap.md#simplify-examples-and-workbench-chrome)
+
 **Path:** [`src/parvis/fascia/`](../../src/parvis/fascia/)\
 **Crate Member:** `trellis::fascia`  
 **Status:** Desktop GUI & Visualization Subsystem

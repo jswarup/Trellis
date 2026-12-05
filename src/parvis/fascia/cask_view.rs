@@ -7,6 +7,7 @@ use crate::fenst::cask::{Cask, CaskRenderCommand, Color as CaskColor, LayoutAndR
 use crate::fenst::cask2d::{
     Cask2dColorScheme, Cask2dLayout, Cask2dLayoutMode, Cask2dNode, Cask2dOptions, Cask2dPinNode,
 };
+use crate::fenst::xplr::{CircuitXplr, WithCircuitAtPath};
 use iced::widget::canvas::{Frame, Geometry, Path, Program, Stroke, Text};
 use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, mouse};
@@ -424,6 +425,9 @@ pub enum Cask2dAction
     FitView,
     SelectNode(Option<usize>),
     SelectPin(Option<Cask2dPinNode>),
+    SelectAdjacentNode(i32),
+    SelectAdjacentPin(i32),
+    InspectSelection,
     SelectNet(Option<String>),
     Hover(Option<Cask2dPinNode>, Option<String>),
     OpenFile(PathBuf),
@@ -491,8 +495,6 @@ impl Cask2dViewerState
 
     pub fn FromUriWithPalette(uri: String, palette: ThemePalette) -> Self
     {
-        let path = PathBuf::from(&uri);
-        let is_dark = palette.is_dark();
         let mode = if let Ok((_, branch)) = crate::fenst::XplrRegistry::New().OpenRoot(&uri) {
             if branch.Circuit().is_some() {
                 Cask2dLayoutMode::CircuitSchematic
@@ -502,12 +504,19 @@ impl Cask2dViewerState
         } else {
             Cask2dLayoutMode::NestedBoxes
         };
-        let mut state = Self {
-            path,
+        let mut state = Self::NewView(uri, mode, palette);
+        state.Recompute();
+        return state;
+    }
+
+    fn  NewView( uri: String, mode: Cask2dLayoutMode, palette: ThemePalette) -> Self
+    {
+        return Self {
+            path: PathBuf::from(&uri),
             uri,
             mode,
             max_depth: 8,
-            dark_theme: is_dark,
+            dark_theme: palette.is_dark(),
             palette: Some(palette),
             layout: None,
             error: None,
@@ -523,8 +532,6 @@ impl Cask2dViewerState
             history: Vec::new(),
             probe: SchematicProbeState::New(),
         };
-        state.Recompute();
-        state
     }
 
     pub fn SetPalette(&mut self, palette: ThemePalette)
@@ -593,7 +600,8 @@ impl Cask2dViewerState
 
     pub fn HoveredNet(&self) -> Option<&str>
     {
-        self.hovered_net.as_deref()
+        return self.hovered_net.as_deref()
+            .or_else(|| self.hovered_pin.as_ref().map(Cask2dPinNode::NetName));
     }
 
     pub fn Breadcrumbs(&self) -> Vec<BreadcrumbSegment>
@@ -704,15 +712,6 @@ impl Cask2dViewerState
             Cask2dAction::NavigateBreadcrumb(idx) => {
                 self.NavigateToBreadcrumb(idx);
             }
-            Cask2dAction::ToggleProbeOverlay => {
-                self.probe.ToggleOverlay();
-            }
-            Cask2dAction::SetProbeSignal(name, lvl) => {
-                self.probe.SetSignal(&name, lvl);
-            }
-            Cask2dAction::ClearProbe => {
-                self.probe = SchematicProbeState::New();
-            }
             Cask2dAction::Mode(mode) => {
                 self.mode = mode;
                 self.Recompute();
@@ -721,6 +720,23 @@ impl Cask2dViewerState
                 self.max_depth = depth.clamp(1, 12);
                 self.Recompute();
             }
+            Cask2dAction::ToggleTheme => {
+                self.dark_theme = !self.dark_theme;
+                self.Recompute();
+            }
+            Cask2dAction::Refresh => {
+                self.Recompute();
+            }
+            other => self.UpdateInteraction(other),
+        }
+    }
+
+    fn  UpdateInteraction( &mut self, action: Cask2dAction)
+    {
+        match action {
+            Cask2dAction::ToggleProbeOverlay => self.probe.ToggleOverlay(),
+            Cask2dAction::SetProbeSignal(name, level) => self.probe.SetSignal(&name, level),
+            Cask2dAction::ClearProbe => self.probe = SchematicProbeState::New(),
             Cask2dAction::Zoom(factor) => {
                 self.zoom = (self.zoom * (1.0 + factor)).clamp(0.08, 8.0);
             }
@@ -770,18 +786,179 @@ impl Cask2dViewerState
             Cask2dAction::Search(query) => {
                 self.search_query = query;
             }
-            Cask2dAction::ToggleTheme => {
-                self.dark_theme = !self.dark_theme;
-                self.Recompute();
-            }
-            Cask2dAction::Refresh => {
-                self.Recompute();
-            }
             Cask2dAction::Resize(w, h) => {
                 self.size = [w, h];
             }
-            Cask2dAction::OpenFile(_) => {}
+            Cask2dAction::OpenFile(_) | Cask2dAction::Mode(_) | Cask2dAction::MaxDepth(_)
+            | Cask2dAction::Refresh | Cask2dAction::ToggleTheme | Cask2dAction::PushHierarchy(_)
+            | Cask2dAction::PopHierarchy | Cask2dAction::NavigateBreadcrumb(_)
+            | Cask2dAction::SelectAdjacentNode(_) | Cask2dAction::SelectAdjacentPin(_)
+            | Cask2dAction::InspectSelection => {}
         }
+    }
+}
+
+//---------------------------------------------------------------------------------------------------------------------------------
+
+/// The interactive view of a retained run. Rebuilding a layout borrows the run's circuit.
+pub struct RunSchematic
+{
+    _View: Cask2dViewerState,
+}
+
+impl RunSchematic
+{
+    pub(super) fn  New( root: &dyn CircuitXplr, palette: ThemePalette) -> Self
+    {
+        let     mut view = Cask2dViewerState::NewView(root.Path().to_string(),
+                                                    Cask2dLayoutMode::CircuitSchematic, palette);
+        view.layout = Some(crate::fascia::circuit_scene::CircuitSchematic(root, &palette));
+        return Self { _View: view };
+    }
+
+    pub(super) fn  Viewer( &self) -> &Cask2dViewerState
+    {
+        return &self._View;
+    }
+
+    pub(super) fn  InspectModule<T>( &self, root: &dyn CircuitXplr,
+                                   inspect: impl FnOnce( &dyn CircuitXplr) -> T) -> Option<T>
+    {
+        let     mut path = self._View.uri.clone();
+        if let Some(node) = self._View.SelectedNode()
+            && node.Path() != self._View.uri
+        {
+            path.push('/');
+            path.push_str(node.Name());
+        }
+        return Self::InspectPath(root, &path, inspect);
+    }
+
+    pub(super) fn  SetPalette( &mut self, root: &dyn CircuitXplr, palette: ThemePalette)
+    {
+        if self._View.palette != Some(palette)
+            && let Some(layout) = Self::Layout(root, &self._View.uri, palette)
+        {
+            self._View.palette = Some(palette);
+            self._View.dark_theme = palette.is_dark();
+            self._View.layout = Some(layout);
+        }
+    }
+
+    pub(super) fn  Update( &mut self, root: &dyn CircuitXplr, action: Cask2dAction)
+    {
+        let     palette = self._View.palette.expect("Run schematic owns its palette");
+        let     target  = match action {
+            Cask2dAction::PushHierarchy(name) => format!("{}/{}", self._View.uri, name),
+            Cask2dAction::InspectSelection =>
+            {
+                let Some(node) = self._View.SelectedNode().filter(|node| node.Path() != self._View.uri)
+                else { return; };
+                format!("{}/{}", self._View.uri, node.Name())
+            }
+            Cask2dAction::SelectAdjacentNode(delta) =>
+            {
+                let     count = self._View.layout.as_ref().map_or(0, Cask2dLayout::NodeCount);
+                let     next  = Self::Adjacent(self._View.selected_idx, count, delta);
+                self._View.UpdateInteraction(Cask2dAction::SelectNode(next));
+                return;
+            }
+            Cask2dAction::SelectAdjacentPin(delta) =>
+            {
+                if let Some(layout) = &self._View.layout
+                {
+                    let     pins = layout.Pins();
+                    let     current = self._View.SelectedPin()
+                        .and_then(|selected| pins.iter().position(|pin| pin == selected));
+                    let     next = Self::Adjacent(current, pins.len(), delta).map(|idx| pins[idx].clone());
+                    self._View.UpdateInteraction(Cask2dAction::SelectPin(next));
+                }
+                return;
+            }
+            Cask2dAction::PopHierarchy =>
+            {
+                let Some(entry) = self._View.history.last() else
+                {
+                    return;
+                };
+                let Some(layout) = Self::Layout(root, &entry._Uri, palette) else
+                {
+                    return;
+                };
+                let     entry = self._View.history.pop().unwrap();
+                self.Show(entry._Uri, layout, entry._Zoom, entry._Pan);
+                return;
+            }
+            Cask2dAction::NavigateBreadcrumb(index) =>
+            {
+                let Some(crumb) = self._View.Breadcrumbs().get(index).cloned() else { return; };
+                crumb.Uri().to_string()
+            }
+            Cask2dAction::Refresh =>
+            {
+                if let Some(layout) = Self::Layout(root, &self._View.uri, palette)
+                {
+                    self._View.layout = Some(layout);
+                }
+                return;
+            }
+            other =>
+            {
+                self._View.UpdateInteraction(other);
+                return;
+            }
+        };
+        if target != self._View.uri && let Some(layout) = Self::Layout(root, &target, palette)
+        {
+            self._View.history.push(NavStackEntry {
+                _Uri:  self._View.uri.clone(),
+                _Zoom: self._View.zoom,
+                _Pan:  self._View.pan,
+            });
+            self.Show(target, layout, 1.0, [40.0, 40.0]);
+        }
+    }
+
+    fn  Adjacent( current: Option<usize>, count: usize, delta: i32) -> Option<usize>
+    {
+        if count == 0
+        {
+            return None;
+        }
+        return Some(match current {
+            Some(index)        => (index as i64 + i64::from(delta)).rem_euclid(count as i64) as usize,
+            None if delta < 0  => count - 1,
+            None              => 0,
+        });
+    }
+
+    fn  InspectPath<T>( root: &dyn CircuitXplr, path: &str,
+                       inspect: impl FnOnce( &dyn CircuitXplr) -> T) -> Option<T>
+    {
+        if path == root.Path()
+        {
+            return Some(inspect(root));
+        }
+        let     relative = path.strip_prefix(root.Path())?.strip_prefix('/')?;
+        return WithCircuitAtPath(root, relative, inspect);
+    }
+
+    fn  Layout( root: &dyn CircuitXplr, path: &str, palette: ThemePalette) -> Option<Cask2dLayout>
+    {
+        return Self::InspectPath(root, path, |module| crate::fascia::circuit_scene::CircuitSchematic(module, &palette));
+    }
+
+    fn  Show( &mut self, path: String, layout: Cask2dLayout, zoom: f32, pan: [f32; 2])
+    {
+        self._View.uri = path;
+        self._View.layout = Some(layout);
+        self._View.zoom = zoom;
+        self._View.pan = pan;
+        self._View.selected_idx = None;
+        self._View.selected_pin = None;
+        self._View.selected_net = None;
+        self._View.hovered_pin = None;
+        self._View.hovered_net = None;
     }
 }
 
@@ -1190,6 +1367,25 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
     map_action: impl Fn(Cask2dAction) -> Message + Copy + 'static,
 ) -> Element<'a, Message>
 {
+    return ViewCask2d(state, false, palette, map_action);
+}
+
+pub(super) fn  ViewRunSchematic<'a, Message: 'static + Clone>(
+    schematic: &'a RunSchematic,
+    palette: ThemePalette,
+    mapAction: impl Fn(Cask2dAction) -> Message + Copy + 'static,
+) -> Element<'a, Message>
+{
+    return ViewCask2d(schematic.Viewer(), true, palette, mapAction);
+}
+
+fn  ViewCask2d<'a, Message: 'static + Clone>(
+    state: &'a Cask2dViewerState,
+    retained: bool,
+    palette: ThemePalette,
+    map_action: impl Fn(Cask2dAction) -> Message + Copy + 'static,
+) -> Element<'a, Message>
+{
     if let Some(error) = &state.error {
         return container(
             column![
@@ -1250,21 +1446,25 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
     let search_box = text_input("Filter nodes...", &state.search_query)
         .size(12)
         .padding([3, 6])
-        .width(Length::Fixed(160.0))
+        .width(if retained { Length::Fill } else { Length::Fixed(160.0) })
         .on_input(move |q| map_action(Cask2dAction::Search(q)));
 
-    let toolbar = row![
-        text("SCHEMATIC").size(12).style(move |_| text::Style {
-            color: Some(palette.accent),
-        }),
-        Space::new().width(Length::Fixed(12.0)),
-        zoom_group,
-        Space::new().width(Length::Fixed(12.0)),
-        theme_btn,
-        refresh_btn,
-        Space::new().width(Length::Fill),
-        search_box,
-    ]
+    let toolbar = if retained {
+        row![zoom_group, refresh_btn, search_box]
+    } else {
+        row![
+            text("SCHEMATIC").size(12).style(move |_| text::Style {
+                color: Some(palette.accent),
+            }),
+            Space::new().width(Length::Fixed(12.0)),
+            zoom_group,
+            Space::new().width(Length::Fixed(12.0)),
+            theme_btn,
+            refresh_btn,
+            Space::new().width(Length::Fill),
+            search_box,
+        ]
+    }
     .padding([5, 10])
     .spacing(6)
     .align_y(Alignment::Center);
@@ -1289,7 +1489,12 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
     }
 
     let crumbs = state.Breadcrumbs();
-    for (idx, crumb) in crumbs.iter().enumerate() {
+    let first = if retained {
+        crumbs.iter().position(|crumb| state.path.as_os_str() == crumb.Uri()).unwrap_or(0)
+    } else {
+        0
+    };
+    for (idx, crumb) in crumbs.iter().enumerate().skip(first) {
         let is_last = idx == crumbs.len() - 1;
         crumbs_row = crumbs_row.push(
             button(text(crumb.Name().to_string()).size(11).style(move |_| text::Style {
@@ -1316,7 +1521,14 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
     crumbs_row = crumbs_row.push(Space::new().width(Length::Fill));
     crumbs_row = crumbs_row.push(probe_btn);
 
-    let breadcrumbs_container = container(crumbs_row)
+    let breadcrumbs_container = container(if retained {
+        iced::widget::scrollable(crumbs_row)
+            .direction(iced::widget::scrollable::Direction::Horizontal(
+                iced::widget::scrollable::Scrollbar::new()))
+            .into()
+    } else {
+        Element::from(crumbs_row)
+    })
         .width(Length::Fill)
         .padding([3, 10])
         .style(move |_| FasciaStyle::toolbar_container(palette));
@@ -1404,15 +1616,25 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
                     color: Some(palette.text_secondary),
                 }),
             Space::new().width(Length::Fixed(10.0)),
-            text(node.Path()).size(11).style(move |_| text::Style {
-                color: Some(palette.text_muted),
-            }),
-            Space::new().width(Length::Fill),
         ]
         .spacing(6)
         .align_y(Alignment::Center);
 
-        if is_leaf {
+        if !retained {
+            row_elems = row_elems.push(text(node.Path()).size(11).style(move |_| text::Style {
+                color: Some(palette.text_muted),
+            }));
+        }
+        row_elems = row_elems.push(Space::new().width(Length::Fill));
+
+        if retained && node.Path() != state.uri {
+            row_elems = row_elems.push(
+                button(text("Inspect module").size(11))
+                    .padding([2, 8])
+                    .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+                    .on_press(map_action(Cask2dAction::PushHierarchy(node.Name().to_string()))),
+            );
+        } else if !retained && is_leaf {
             row_elems = row_elems.push(
                 button(text("📄 Open File").size(11))
                     .padding([2, 8])
@@ -1429,6 +1651,11 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
         );
 
         row_elems.into()
+    } else if retained {
+        text("↑ ↓ Select module · ← → Select pin · Enter Inspect · Backspace Back")
+            .size(11)
+            .style(move |_| text::Style { color: Some(palette.text_secondary) })
+            .into()
     } else if let Some(layout) = &state.layout {
         row![
             text(format!(

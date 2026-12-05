@@ -4,7 +4,8 @@ pub use crate::fascia::document::TabDocument;
 use crate::fascia::document::{DocumentStore, IWorkbenchDocument};
 use crate::fascia::examples::ExampleCompletion;
 use crate::fascia::examples_workspace::{
-    DetailViewMode, EXAMPLE_RUN_LINK_PREFIX, ExamplesWorkspaceAction, ExamplesWorkspaceState, ViewExamplesWorkspace,
+    DetailViewMode, EXAMPLE_RUN_LINK_PREFIX, EXAMPLE_SEARCH_ID, ExamplesWorkspaceAction, ExamplesWorkspaceState,
+    FULL_ADDER_EXAMPLE_URI, ViewExamplesWorkspace,
 };
 use crate::fascia::explorer::{default_initial_dir, is_text_file};
 use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState, ViewGeometry};
@@ -12,6 +13,9 @@ use crate::fascia::menubar::ViewMenubarWithContext;
 use crate::fascia::output::{JobId, MathJobKind, MathJobSource};
 use crate::fascia::plot2d::SampleFrescoPlot2dUntilCancelled;
 use crate::fascia::plot3d::SampleFrescoSurface3dUntilCancelled;
+use crate::fascia::popups::{
+    CollectPaletteEntries, PALETTE_QUERY_ID, PALETTE_RESULT_LIMIT, QuickOpenEntry, ViewPopupEntries,
+};
 use crate::fascia::python_console::ConsoleExecutionResult;
 use crate::fascia::theme::default_code_font;
 use crate::fascia::{
@@ -20,7 +24,7 @@ use crate::fascia::{
     HeistUiRuntime, MenuAction, Plot2dAction, Plot2dState, PopupAction, PopupMode, PopupState,
     PythonConsoleAction, PythonConsoleState,
     ShellAction, StatusBarInfo, TabBarAction, TabId, TabItem, TabKind, TabManager, ThemePalette,
-    ToastLevel, ToolBarAction, ViewPlot2d, ViewPopupOverlay, WaveformAction, WaveformState,
+    ToastLevel, ToolBarAction, ViewPlot2d, WaveformAction, WaveformState,
     WorkbenchLayout, view_activity_bar, view_cask2d_tab, view_contextual_toolbar,
     view_python_console, view_shell_with_layout, view_status_bar, view_tab_bar, view_top_bar,
     view_waveform,
@@ -50,6 +54,7 @@ pub enum AppMessage
     SelectActivityTab(ActivityTab),
     Explorer(ExplorerAction),
     ExamplesWorkspace(ExamplesWorkspaceAction),
+    ExampleSchematicKey(Cask2dAction),
     TabBar(TabBarAction),
     EditorAction(text_editor::Action),
     Waveform(WaveformAction),
@@ -397,7 +402,7 @@ impl AppState
                 self.show_sidebar = true;
             }
             CommandId::VIEW_QUICK_OPEN => {
-                self.popups.Open(PopupMode::QuickOpen);
+                return self.update(AppMessage::Popup(PopupAction::OpenQuickOpen));
             }
             CommandId::VIEW_OPEN_EXAMPLES => {
                 self.active_activity_tab = Some(ActivityTab::Examples);
@@ -406,7 +411,7 @@ impl AppState
                 self.explorer.select_tab(crate::fascia::ExplorerTab::Examples);
             }
             CommandId::VIEW_COMMAND_PALETTE => {
-                self.popups.Open(PopupMode::CommandPalette);
+                return self.update(AppMessage::Popup(PopupAction::OpenCommandPalette));
             }
             CommandId::VIEW_OPEN_SETTINGS => {
                 self.active_activity_tab = Some(ActivityTab::Settings);
@@ -524,6 +529,59 @@ impl AppState
         {
             self.properties.InspectFrescoResource(&props, tab.path.as_deref().and_then(|p| p.to_str()));
         }
+    }
+
+    fn  ActiveSchematicRun( &self) -> Option<u64>
+    {
+        let     tab = self.tab_manager.active_tab()?;
+        let     run = self.examples_ws.VisibleRun()?;
+        return (tab.kind == TabKind::ExamplesWorkspace && run.view_mode == DetailViewMode::Schematic)
+            .then_some(run.run_id);
+    }
+
+    fn  SyncActiveExampleSchematic( &mut self)
+    {
+        if let Some(runId) = self.ActiveSchematicRun()
+        {
+            self.examples_ws.SetSchematicPalette(runId, self.palette());
+            self.examples_ws.InspectSchematic(runId, &mut self.properties);
+        }
+    }
+
+    fn  WorkbenchPaletteEntries( &self, ctx: &CommandContext) -> Vec<QuickOpenEntry>
+    {
+        if self.popups.mode == PopupMode::None
+        {
+            return Vec::new();
+        }
+        let     query = self.popups.query.trim();
+        let     mut entries = CollectPaletteEntries(self.popups.mode, query, self.tab_manager.tabs(), ctx);
+        entries.truncate(PALETTE_RESULT_LIMIT);
+        if self.popups.mode != PopupMode::QuickOpen || query.is_empty() || query.starts_with('>')
+        {
+            return entries;
+        }
+        let     needle = query.to_lowercase();
+        self.examples_ws.Catalog().iter()
+            .filter(|item| item.title.to_lowercase().contains(&needle) || item.uri.to_lowercase().contains(&needle))
+            .take(PALETTE_RESULT_LIMIT - entries.len())
+            .for_each(|item| entries.push(QuickOpenEntry::Resource {
+                title: item.title.clone(),
+                uri:   item.uri.clone(),
+            }));
+        self.examples_ws.run_order.iter().rev()
+            .filter_map(|id| self.examples_ws.runs.get(id))
+            .filter(|run| matches!(run.status, crate::fascia::examples_workspace::ExampleRunStatus::Passed))
+            .filter_map(|run| {
+                let     title = format!("Run {} · {}", run.run_id, run.title);
+                return title.to_lowercase().contains(&needle).then(|| QuickOpenEntry::Resource {
+                    title,
+                    uri: format!("{EXAMPLE_RUN_LINK_PREFIX}{}", run.run_id),
+                });
+            })
+            .take(PALETTE_RESULT_LIMIT - entries.len())
+            .for_each(|entry| entries.push(entry));
+        return entries;
     }
 
     pub fn OpenWaveformDocumentWithPath(
@@ -1113,6 +1171,7 @@ impl AppState
                                     if let Some(view) = view {
                                         self.SwitchExampleView(run_id, view);
                                     }
+                                    self.SyncActiveExampleSchematic();
                                 }
                                 crate::fascia::examples_workspace::ExampleRunStatus::Failed(err) => {
                                     self.output.FailJob(job_id, err.clone());
@@ -1242,8 +1301,14 @@ impl AppState
             }
             AppMessage::Popup(action) => {
                 match action {
-                    PopupAction::OpenQuickOpen => self.popups.Open(PopupMode::QuickOpen),
-                    PopupAction::OpenCommandPalette => self.popups.Open(PopupMode::CommandPalette),
+                    PopupAction::OpenQuickOpen => {
+                        self.popups.Open(PopupMode::QuickOpen);
+                        return iced::widget::operation::focus(PALETTE_QUERY_ID);
+                    }
+                    PopupAction::OpenCommandPalette => {
+                        self.popups.Open(PopupMode::CommandPalette);
+                        return iced::widget::operation::focus(PALETTE_QUERY_ID);
+                    }
                     PopupAction::CloseModal => {
                         if self.popups.IsModalOpen() {
                             self.popups.CloseModal();
@@ -1252,7 +1317,7 @@ impl AppState
                         } else if self.tab_manager.active_tab().is_some_and(|t| t.kind == TabKind::ExamplesWorkspace)
                             && !matches!(self.examples_ws.screen, crate::fascia::examples_workspace::WorkspaceScreen::Gallery)
                         {
-                            self.examples_ws.screen = crate::fascia::examples_workspace::WorkspaceScreen::Gallery;
+                            return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::BackToGallery));
                         }
                     }
                     PopupAction::QueryChanged(q) => {
@@ -1260,14 +1325,7 @@ impl AppState
                         self.popups.selected_index = 0;
                     }
                     PopupAction::MoveSelection(delta) => {
-                        let count = crate::fascia::popups::CollectPaletteEntries(
-                            self.popups.mode,
-                            &self.popups.query,
-                            self.tab_manager.tabs(),
-                            &self.CommandContext(),
-                        )
-                        .len()
-                        .min(12);
+                        let count = self.WorkbenchPaletteEntries(&self.CommandContext()).len();
                         if count > 0 {
                             let cur = self.popups.selected_index as isize;
                             let next = (cur + delta as isize).rem_euclid(count as isize) as usize;
@@ -1275,18 +1333,16 @@ impl AppState
                         }
                     }
                     PopupAction::SubmitSelection => {
-                        let entries = crate::fascia::popups::CollectPaletteEntries(
-                            self.popups.mode,
-                            &self.popups.query,
-                            self.tab_manager.tabs(),
-                            &self.CommandContext(),
-                        );
+                        let entries = self.WorkbenchPaletteEntries(&self.CommandContext());
                         let idx = self.popups.selected_index.min(entries.len().saturating_sub(1));
                         if let Some(entry) = entries.into_iter().nth(idx) {
                             self.popups.CloseModal();
                             match entry {
                                 crate::fascia::popups::QuickOpenEntry::Tab(tab_idx, _) => {
                                     return self.update(AppMessage::SelectTab(tab_idx));
+                                }
+                                QuickOpenEntry::Resource { uri, .. } => {
+                                    return self.update(AppMessage::Popup(PopupAction::OpenResult(uri)));
                                 }
                                 crate::fascia::popups::QuickOpenEntry::Command(cmd, _, _, _, enabled) => {
                                     if enabled {
@@ -1309,6 +1365,13 @@ impl AppState
                     PopupAction::OpenFile(path) => {
                         self.popups.CloseModal();
                         return self.update(AppMessage::OpenFile(path));
+                    }
+                    PopupAction::OpenResult(uri) => {
+                        self.popups.CloseModal();
+                        if uri.starts_with("example://") {
+                            return self.update(AppMessage::Explorer(ExplorerAction::OpenFile(uri.into())));
+                        }
+                        return self.update(AppMessage::OpenOutputLink(uri));
                     }
                     PopupAction::DismissContextMenu => {
                         self.popups.DismissContextMenu();
@@ -1388,6 +1451,15 @@ impl AppState
             AppMessage::MouseButtonReleased => {
                 self.layout.EndDrag();
             }
+            AppMessage::ExampleSchematicKey(action) => {
+                if self.popups.IsModalOpen() {
+                    if let Cask2dAction::SelectAdjacentNode(delta) = action {
+                        return self.update(AppMessage::Popup(PopupAction::MoveSelection(delta)));
+                    }
+                } else if self.popups.context_menu.is_none() && let Some(runId) = self.ActiveSchematicRun() {
+                    return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, action)));
+                }
+            }
             AppMessage::ExamplesWorkspace(action) => {
                 match action {
                     ExamplesWorkspaceAction::SearchChanged(q) => self.examples_ws.search_query = q,
@@ -1400,9 +1472,14 @@ impl AppState
                         self.tab_manager.OpenExamplesWorkspace();
                         self.examples_ws.screen = crate::fascia::examples_workspace::WorkspaceScreen::Detail(idx);
                         self.update_status_for_active_tab();
+                        self.SyncActiveExampleSchematic();
                     }
                     ExamplesWorkspaceAction::BackToGallery => {
+                        if self.ActiveSchematicRun().is_some() {
+                            self.properties.Clear();
+                        }
                         self.examples_ws.screen = crate::fascia::examples_workspace::WorkspaceScreen::Gallery;
+                        return iced::widget::operation::focus(EXAMPLE_SEARCH_ID);
                     }
                     ExamplesWorkspaceAction::RunExample(idx) => {
                         if self.examples_ws.IsBusy() {
@@ -1435,10 +1512,15 @@ impl AppState
                         if self.examples_ws.SelectRun(run_id) {
                             self.tab_manager.OpenExamplesWorkspace();
                             self.update_status_for_active_tab();
+                            self.SyncActiveExampleSchematic();
                         }
                     }
                     ExamplesWorkspaceAction::SwitchView(run_id, mode) => {
+                        if mode != DetailViewMode::Schematic && self.ActiveSchematicRun() == Some(run_id) {
+                            self.properties.Clear();
+                        }
                         self.SwitchExampleView(run_id, mode);
+                        self.SyncActiveExampleSchematic();
                     }
                     ExamplesWorkspaceAction::ToggleNode(run_id, nid) => {
                         self.examples_ws.ToggleOrExpandNode(run_id, nid);
@@ -1480,16 +1562,14 @@ impl AppState
                         );
                     }
                     ExamplesWorkspaceAction::Schematic(run_id, act) => {
-                        if let Some(rec) = self.examples_ws.runs.get_mut(&run_id)
-                            && let Some(ref mut layout) = rec.schematic
+                        let     inspect = matches!(&act, Cask2dAction::SelectNode(_) | Cask2dAction::SelectPin(_)
+                            | Cask2dAction::SelectNet(_) | Cask2dAction::PushHierarchy(_) | Cask2dAction::PopHierarchy
+                            | Cask2dAction::NavigateBreadcrumb(_) | Cask2dAction::SelectAdjacentNode(_)
+                            | Cask2dAction::SelectAdjacentPin(_) | Cask2dAction::InspectSelection);
+                        self.examples_ws.UpdateSchematic(run_id, act);
+                        if inspect && self.ActiveSchematicRun() == Some(run_id)
                         {
-                            if let crate::fascia::cask_view::Cask2dAction::SelectNode(Some(idx)) = &act
-                                && *idx < rec.nodes.len()
-                            {
-                                rec.selected_node = Some(*idx as u32);
-                                rec.inspector_open = true;
-                            }
-                            let _ = layout;
+                            self.examples_ws.InspectSchematic(run_id, &mut self.properties);
                         }
                     }
                     ExamplesWorkspaceAction::MathView(run_id, act) => {
@@ -1730,7 +1810,7 @@ impl AppState
                         self.properties.InspectPath(&path);
                         if let Some(uri) = path.to_str()
                             && let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == uri)
-                            && !matches!(item.suite, "Rube" | "Karst")
+                            && (uri == FULL_ADDER_EXAMPLE_URI || !matches!(item.suite, "Rube" | "Karst"))
                         {
                             return self.update(AppMessage::ExamplesWorkspace(
                                 ExamplesWorkspaceAction::OpenDetail(item.catalog_index)));
@@ -1999,6 +2079,13 @@ impl AppState
             AppMessage::OpenFile(path) => {
                 let path_str = path.to_string_lossy();
                 match path_str.as_ref() {
+                    FULL_ADDER_EXAMPLE_URI => {
+                        if let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == FULL_ADDER_EXAMPLE_URI)
+                        {
+                            return self.update(AppMessage::ExamplesWorkspace(
+                                ExamplesWorkspaceAction::OpenDetail(item.catalog_index)));
+                        }
+                    }
                     PLOT_2D_EXAMPLE_URI => {
                         self.LaunchBuiltinPlot(PLOT_2D_EXAMPLE_URI, MathPlot::Curves, "2D Plot: Plot2dCurves");
                         return Task::none();
@@ -2182,6 +2269,7 @@ impl AppState
                 self.tab_manager.select_tab(idx);
                 self.update_status_for_active_tab();
                 self.InspectActiveFresco();
+                self.SyncActiveExampleSchematic();
             }
             AppMessage::ToggleSidebar => {
                 if self.show_sidebar {
@@ -2212,6 +2300,7 @@ impl AppState
                     }
                     _ => {}
                 });
+                self.SyncActiveExampleSchematic();
                 let mut reload_tasks = Vec::new();
                 self.tab_manager.tabs().Traverse(|tab| {
                     if tab.kind == TabKind::CaskViewer
@@ -2307,6 +2396,14 @@ impl AppState
                 }
             }
             AppMessage::RunExample(uri) => {
+                if uri == FULL_ADDER_EXAMPLE_URI
+                    && let Some(index) = self.examples_ws.Catalog().iter().find(|item| item.uri == uri)
+                        .map(|item| item.catalog_index)
+                {
+                    self.tab_manager.OpenExamplesWorkspace();
+                    self.update_status_for_active_tab();
+                    return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(index)));
+                }
                 if uri.starts_with("example://Fresco/")
                     && (uri == FRESCO_EXAMPLE_URI
                         || crate::fenst::example::XplrExample::FindByUri(&uri).is_some())
@@ -2776,11 +2873,10 @@ impl AppState
             palette,
             AppMessage::Shell,
         );
-        let with_popups = ViewPopupOverlay(
+        let with_popups = ViewPopupEntries(
             shell,
             &self.popups,
-            self.tab_manager.tabs(),
-            &ctx,
+            self.WorkbenchPaletteEntries(&ctx),
             palette,
             AppMessage::Popup,
         );
@@ -3300,11 +3396,30 @@ impl AppState
                 if matches!(key, iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape)) {
                     return Some(AppMessage::Popup(PopupAction::CloseModal));
                 }
-                if matches!(key, iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowDown)) {
-                    return Some(AppMessage::Popup(PopupAction::MoveSelection(1)));
+                use iced::keyboard::{Key, key::Named};
+                let delta = match key {
+                    Key::Named(Named::ArrowDown) => 1,
+                    Key::Named(Named::ArrowUp)   => -1,
+                    _                          => 0,
+                };
+                if delta != 0 {
+                    return Some(if status == iced::event::Status::Ignored {
+                        AppMessage::ExampleSchematicKey(Cask2dAction::SelectAdjacentNode(delta))
+                    } else {
+                        AppMessage::Popup(PopupAction::MoveSelection(delta))
+                    });
                 }
-                if matches!(key, iced::keyboard::Key::Named(iced::keyboard::key::Named::ArrowUp)) {
-                    return Some(AppMessage::Popup(PopupAction::MoveSelection(-1)));
+                if status == iced::event::Status::Ignored && modifiers.is_empty() {
+                    let action = match key {
+                        Key::Named(Named::ArrowLeft)  => Some(Cask2dAction::SelectAdjacentPin(-1)),
+                        Key::Named(Named::ArrowRight) => Some(Cask2dAction::SelectAdjacentPin(1)),
+                        Key::Named(Named::Enter)      => Some(Cask2dAction::InspectSelection),
+                        Key::Named(Named::Backspace)  => Some(Cask2dAction::PopHierarchy),
+                        _                           => None,
+                    };
+                    if let Some(action) = action {
+                        return Some(AppMessage::ExampleSchematicKey(action));
+                    }
                 }
                 if status == iced::event::Status::Ignored
                     && let iced::keyboard::Key::Character(character) = key

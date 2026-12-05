@@ -2,18 +2,17 @@
 //! Dedicated Examples Workspace: Gallery discovery, Heist-backed execution, run-owned
 //! result trees, and integrated Circuit / Fresco / Waveform / Tree inspection.
 
-use crate::fascia::cask_view::{Cask2dAction, view_cask2d};
-use crate::fascia::circuit_scene::CircuitSchematic;
+use crate::fascia::cask_view::{Cask2dAction, RunSchematic, ViewRunSchematic};
 use crate::fascia::examples::ExampleCompletion;
 use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState, ViewGeometry};
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::math_view::{FrescoAction, FrescoViewerState, ViewMathTab};
 use crate::fascia::output::JobId;
 use crate::fascia::plot2d::{Plot2dAction, Plot2dState, ViewPlot2d};
+use crate::fascia::properties::PropertiesState;
 use crate::fascia::theme::{FasciaStyle, ThemePalette, default_code_font};
 use crate::fascia::waveform::{WaveformAction, WaveformState, view_waveform};
 use crate::fenst::Xplr;
-use crate::fenst::cask2d::Cask2dLayout;
 use crate::fenst::example::XplrExample;
 use crate::fenst::rube_resource::DADDA_EXAMPLE_URI;
 use crate::fenst::waveform::ParseWaveform;
@@ -235,6 +234,8 @@ pub enum WorkspaceScreen
 }
 
 pub(super) const EXAMPLE_RUN_LINK_PREFIX: &str = "example-run://";
+pub(super) const FULL_ADDER_EXAMPLE_URI: &str = "example://Rube/FullAdderExample";
+pub(super) const EXAMPLE_SEARCH_ID: &str = "examples-workspace-search";
 
 /// Active renderer mode inside an example's Detail screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,7 +280,7 @@ pub struct ExampleRunRecord
     pub selected_node:   Option<u32>,
     pub inspector_open:  bool,
     pub view_mode:       DetailViewMode,
-    pub schematic:       Option<Cask2dLayout>,
+    pub schematic:       Option<RunSchematic>,
     pub fresco:          Option<FrescoViewerState>,
     pub plot_2d:         Option<Plot2dState>,
     pub plot_3d:         Option<GeometryViewerState>,
@@ -421,7 +422,7 @@ impl ExamplesWorkspaceState
                 let circuit = root_dyn.Circuit();
                 let has_circuit = circuit.is_some();
                 if let Some(circuit) = circuit {
-                    rec.schematic = Some(CircuitSchematic(circuit, palette));
+                    rec.schematic = Some(RunSchematic::New(circuit, *palette));
                     rec.view_mode = DetailViewMode::Schematic;
                 } else if let Some(doc) = root_dyn.BuildFrescoDocument() {
                     rec.fresco = Some(FrescoViewerState::New(doc));
@@ -494,6 +495,71 @@ impl ExamplesWorkspaceState
         }
         self.screen = WorkspaceScreen::Run(runId);
         return true;
+    }
+
+    pub(super) fn  VisibleRun( &self) -> Option<&ExampleRunRecord>
+    {
+        return match self.screen {
+            WorkspaceScreen::Gallery       => None,
+            WorkspaceScreen::Detail(index) => self.LatestRunFor(index),
+            WorkspaceScreen::Run(runId)    => self.runs.get(&runId),
+        };
+    }
+
+    pub(super) fn  UpdateSchematic( &mut self, runId: u64, action: Cask2dAction)
+    {
+        if let Some(run) = self.runs.get_mut(&runId)
+            && let (Some(schematic), Some(root)) = (&mut run.schematic, run.nodes.first())
+            && let Some(circuit) = root.xplr.Circuit()
+        {
+            schematic.Update(circuit, action);
+        }
+    }
+
+    pub(super) fn  SetSchematicPalette( &mut self, runId: u64, palette: ThemePalette)
+    {
+        if let Some(run) = self.runs.get_mut(&runId)
+            && let (Some(schematic), Some(root)) = (&mut run.schematic, run.nodes.first())
+            && let Some(circuit) = root.xplr.Circuit()
+        {
+            schematic.SetPalette(circuit, palette);
+        }
+    }
+
+    pub(super) fn  InspectSchematic( &self, runId: u64, properties: &mut PropertiesState)
+    {
+        if properties.IsPinned()
+        {
+            return;
+        }
+        let Some(run) = self.runs.get(&runId) else { return; };
+        let Some(schematic) = &run.schematic else { return; };
+        let     viewer = schematic.Viewer();
+        let     source = format!("Run {runId} · {}", viewer.uri);
+        if let Some(pin) = viewer.SelectedPin()
+        {
+            properties.InspectCustom("Circuit Pin", source, vec![
+                ("Module".into(),    pin.ModuleName().into()),
+                ("Port".into(),      pin.PortName().into()),
+                ("Direction".into(), format!("{:?}", pin.Direction())),
+                ("Net".into(),       pin.NetName().into()),
+            ]);
+        }
+        else if let Some(net) = viewer.SelectedNet()
+        {
+            properties.InspectCustom("Circuit Net", source, vec![("Net".into(), net.into())]);
+        }
+        else if let Some(circuit) = run.nodes.first().and_then(|node| node.xplr.Circuit())
+        {
+            schematic.InspectModule(circuit, |module| {
+                properties.InspectCustom("Circuit Module", source, vec![
+                    ("Module".into(),     module.Name().into()),
+                    ("Type".into(),       module.ComponentType().into()),
+                    ("Ports".into(),      module.Ports().len().to_string()),
+                    ("Submodules".into(), module.Submodules().len().to_string()),
+                ]);
+            });
+        }
     }
 
     pub fn ToggleOrExpandNode(&mut self, run_id: u64, node_id: u32)
@@ -713,11 +779,7 @@ pub fn ViewExamplesWorkspace<'a, Message: 'static + Clone>(
     let Some(index) = state.SelectedCatalogIndex() else {
         return view_gallery(state, palette, on_action);
     };
-    let run = match state.screen {
-        WorkspaceScreen::Run(runId) => state.runs.get(&runId),
-        _                           => state.LatestRunFor(index),
-    };
-    return view_detail(state, index, run, palette, on_action);
+    return view_detail(state, index, state.VisibleRun(), palette, on_action);
 }
 
 fn view_gallery<'a, Message: 'static + Clone>(
@@ -732,6 +794,7 @@ fn view_gallery<'a, Message: 'static + Clone>(
         text("Examples").size(18).style(move |_| text::Style { color: Some(palette.text_primary) }),
         Space::new().width(Length::Fill),
         text_input("Search examples...", &state.search_query)
+            .id(EXAMPLE_SEARCH_ID)
             .on_input(move |s| on_action(ExamplesWorkspaceAction::SearchChanged(s)))
             .width(Length::Fixed(240.0))
             .padding([6, 10])
@@ -1084,8 +1147,10 @@ fn view_detail<'a, Message: 'static + Clone>(
         .into(),
         ExampleRunStatus::Passed => match rec.view_mode {
             DetailViewMode::Schematic => {
-                if let Some(ref layout) = rec.schematic {
-                    view_cask2d(layout, Length::Fill, Length::Fill)
+                if let Some(ref schematic) = rec.schematic {
+                    ViewRunSchematic(schematic, palette, move |action| {
+                        return on_action(ExamplesWorkspaceAction::Schematic(rid, action));
+                    })
                 } else {
                     view_result_tree(rec, palette, on_action)
                 }
@@ -1132,7 +1197,9 @@ fn view_detail<'a, Message: 'static + Clone>(
     .width(Length::Fill)
     .height(Length::Fill);
 
-    if rec.inspector_open && let Some(sel) = rec.selected_node && let Some(node) = rec.nodes.get(sel as usize) {
+    if rec.view_mode == DetailViewMode::ResultTree && rec.inspector_open
+        && let Some(sel) = rec.selected_node && let Some(node) = rec.nodes.get(sel as usize)
+    {
         let mut insp = column![
             row![
                 text("Inspector").size(12).style(move |_| text::Style { color: Some(palette.text_primary) }),

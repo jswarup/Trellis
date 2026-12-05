@@ -110,7 +110,7 @@ external integrations.
 ## Further reading
 
 - [Architecture and folder guide](wiki/architecture.md)
-- [Trellis purpose and integrated evolution roadmap](wiki/plans/remaining-implementation-roadmap.md)
+- [Workbench and framework evolution roadmap](wiki/plans/remaining-implementation-roadmap.md)
 - [Geometry viewer](wiki/geometry-viewer.md)
 - [Flux binary and text file format design](wiki/formats/flux-file-format.md)
 - [Zephyr VM design](wiki/zephyr-vm-design.md)

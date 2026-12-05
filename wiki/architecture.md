@@ -371,7 +371,7 @@ Comprehensive, feature-by-feature architecture specifications are provided for e
 Consult these documents for current architecture, design context, and remaining work:
 
 - [Geometry viewer](geometry-viewer.md)
-- [Integrated evolution roadmap](plans/remaining-implementation-roadmap.md)
+- [Workbench and framework evolution roadmap](plans/remaining-implementation-roadmap.md)
 - [Zephyr VM design](zephyr-vm-design.md)
 - [Firmware setup notes](../tools/zephyr-firmware/README.md)
 - [Engineering directives](../agents/AGENTS.md) and [formatting guide](../agents/FORMATTING.md)

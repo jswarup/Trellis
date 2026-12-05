@@ -4604,9 +4604,112 @@ jeeves_test!(Fascia, ExampleOutputReopensTheOriginalRun, |ctx| {
     jeeves_assert_eq!(ctx, app.output.Jobs().Len(), jobCount);
     jeeves_assert_eq!(ctx, app.examples_ws.runs[&firstRun].status, ExampleRunStatus::Passed);
 
-    let circuit = PathBuf::from("example://Rube/FullAdderExample");
+    let circuit = PathBuf::from(crate::fenst::rube_resource::DADDA_EXAMPLE_URI);
     let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(circuit)));
     jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::Cask2dViewer);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fascia, FullAdderSchematicStaysWithItsExampleRun, |ctx| {
+    use crate::fascia::examples::ExampleCompletion;
+    use crate::fascia::examples_workspace::{
+        DetailViewMode, ExamplesWorkspaceAction, FULL_ADDER_EXAMPLE_URI, WorkspaceScreen,
+    };
+    use crate::fascia::output::JobStatus;
+    use crate::fascia::properties::InspectedTarget;
+    use crate::fascia::{Cask2dAction, CommandId, FasciaTheme, HeistUiEvent, PopupAction};
+    use crate::rube::{FullAdder, Layout};
+
+    let     mut app = AppState::new();
+    let     path    = PathBuf::from(FULL_ADDER_EXAMPLE_URI);
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(path)));
+    let     WorkspaceScreen::Detail(index) = app.examples_ws.screen else {
+        panic!("Full Adder should open its example detail");
+    };
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 0);
+    let _ = app.update(AppMessage::Popup(PopupAction::CloseModal));
+    let _ = app.ExecuteCommand(CommandId::VIEW_QUICK_OPEN);
+    let _ = app.update(AppMessage::Popup(PopupAction::QueryChanged("full adder".into())));
+    let _ = app.update(AppMessage::Popup(PopupAction::SubmitSelection));
+    jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Detail(index));
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 0);
+    let _ = app.ExecuteCommand(CommandId::RUN_EXAMPLE);
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(index)));
+    let     run = app.examples_ws.active_run_id.unwrap();
+    let     job = app.examples_ws.runs[&run].job_id;
+    DrainMathJob(&mut app, job);
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 1);
+    let     JobStatus::Completed { result_uri: Some(link), .. } = &app.output.GetJob(job).unwrap().status else {
+        panic!("Full Adder should have a link to its run");
+    };
+    let     link = link.clone();
+
+    let     view = app.examples_ws.runs[&run].schematic.as_ref().unwrap().Viewer();
+    let     layout = view.layout.as_ref().unwrap();
+    jeeves_assert!(ctx, layout.FindNodeByName("HA1").is_some());
+    let     halfAdderIndex = layout.Nodes().iter().position(|node| node.Name() == "HA1").unwrap();
+    jeeves_assert!(ctx, layout.Pins().iter().any(|pin| pin.PortName() == "sum"));
+    let     pin = layout.Pins().iter().find(|pin| pin.PortName() == "a" && !pin.NetName().is_empty()).unwrap().clone();
+    let     net = pin.NetName().to_string();
+    let     schematic = |runId, action| AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, action));
+    let _ = app.update(schematic(run, Cask2dAction::Hover(Some(pin.clone()), None)));
+    jeeves_assert_eq!(ctx, app.examples_ws.runs[&run].schematic.as_ref().unwrap().Viewer().HoveredNet(), Some(net.as_str()));
+    let _ = app.update(schematic(run, Cask2dAction::SelectPin(Some(pin))));
+    jeeves_assert!(ctx, matches!(app.properties.Target(), InspectedTarget::Custom { title, fields, .. }
+        if title == "Circuit Pin" && fields.iter().any(|(field, value)| field == "Net" && value == &net)));
+
+    let _ = app.update(AppMessage::ExampleSchematicKey(Cask2dAction::SelectAdjacentPin(1)));
+    jeeves_assert!(ctx, app.examples_ws.runs[&run].schematic.as_ref().unwrap().Viewer().SelectedPin().is_some());
+    let _ = app.update(AppMessage::ExampleSchematicKey(Cask2dAction::SelectAdjacentNode(1)));
+    let _ = app.update(AppMessage::ExampleSchematicKey(Cask2dAction::SelectAdjacentNode(halfAdderIndex as i32)));
+    let _ = app.update(AppMessage::ExampleSchematicKey(Cask2dAction::InspectSelection));
+    let _ = app.update(schematic(run, Cask2dAction::PushHierarchy("missing".into())));
+    let     view = app.examples_ws.runs[&run].schematic.as_ref().unwrap().Viewer();
+    jeeves_assert!(ctx, view.uri.ends_with("/HA1"));
+    jeeves_assert!(ctx, view.layout.as_ref().unwrap().FindNodeByName("Xor").is_some());
+    jeeves_assert_eq!(ctx, view.history.len(), 1);
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SwitchView(run, DetailViewMode::ResultTree)));
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SwitchView(run, DetailViewMode::Schematic)));
+
+    // A different result at the same catalog URI exposes any accidental provider lookup.
+    let     laterJob = app.output.StartJob("Alternate circuit", None);
+    let     (laterRun, _) = app.examples_ws.AllocateRun(index, laterJob).unwrap();
+    let     mut alternate = Layout::New();
+    let     adder = FullAdder::New(&mut alternate, "RetainedOnly");
+    let     alternate = alternate.IntoCircuitWithPath(adder.Id(), FULL_ADDER_EXAMPLE_URI);
+    let _ = app.update(AppMessage::HeistEvent(HeistUiEvent::ExampleCompleted {
+        job_id: laterJob,
+        run_id: laterRun,
+        completion: ExampleCompletion::New(Ok(Box::new(alternate))),
+    }));
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SelectRun(laterRun)));
+    let _ = app.update(schematic(laterRun, Cask2dAction::PushHierarchy("HA1".into())));
+    let _ = app.update(schematic(laterRun, Cask2dAction::NavigateBreadcrumb(1)));
+    let _ = app.update(schematic(laterRun, Cask2dAction::Refresh));
+    let     view = app.examples_ws.runs[&laterRun].schematic.as_ref().unwrap().Viewer();
+    jeeves_assert_eq!(ctx, view.layout.as_ref().unwrap().Nodes()[0].Name(), "RetainedOnly");
+
+    let     active = app.tab_manager.active_index().unwrap();
+    app.close_tab_internal(active);
+    let _ = app.update(AppMessage::OpenOutputLink(link));
+    jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Run(run));
+    jeeves_assert!(ctx, app.examples_ws.runs[&run].schematic.as_ref().unwrap().Viewer().uri.ends_with("/HA1"));
+    jeeves_assert!(ctx, matches!(app.properties.Target(), InspectedTarget::Custom { title, breadcrumb, .. }
+        if title == "Circuit Module" && breadcrumb == &format!("Run {run} · {FULL_ADDER_EXAMPLE_URI}/HA1")));
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 2);
+    let _ = app.ExecuteCommand(CommandId::VIEW_QUICK_OPEN);
+    let _ = app.update(AppMessage::Popup(PopupAction::QueryChanged(format!("run {laterRun}"))));
+    let _ = app.update(AppMessage::Popup(PopupAction::SubmitSelection));
+    jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Run(laterRun));
+    let _ = app.update(AppMessage::SelectTheme(FasciaTheme::WindowsLight));
+    let     view = app.examples_ws.runs[&laterRun].schematic.as_ref().unwrap().Viewer();
+    jeeves_assert_eq!(ctx, view.palette, Some(app.palette()));
+    jeeves_assert_eq!(ctx, view.layout.as_ref().unwrap().Nodes()[0].Name(), "RetainedOnly");
+    let _ = app.update(AppMessage::ExampleSchematicKey(Cask2dAction::PopHierarchy));
+    jeeves_assert!(ctx, app.examples_ws.runs[&laterRun].schematic.as_ref().unwrap().Viewer().uri.ends_with("/HA1"));
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 2);
+    let _ = app.view();
 });
 
 //-------------------------------------------------------------------------------------------------

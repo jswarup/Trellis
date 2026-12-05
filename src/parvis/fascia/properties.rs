@@ -367,7 +367,7 @@ impl PropertiesState
 //-------------------------------------------------------------------------------------------------
 
 fn property_row<'a, Message: 'static>(
-    label: &'static str,
+    label: &'a str,
     value: String,
     palette: ThemePalette,
 ) -> Element<'a, Message>
@@ -391,7 +391,7 @@ fn property_row<'a, Message: 'static>(
 
 /// Renders the Properties inspector pane widget.
 pub fn view_properties<'a, Message: 'static + Clone>(
-    state: &PropertiesState,
+    state: &'a PropertiesState,
     palette: ThemePalette,
     on_action: impl Fn(PropertiesAction) -> Message + Copy + 'static,
 ) -> Element<'a, Message>
@@ -574,7 +574,7 @@ pub fn view_properties<'a, Message: 'static + Clone>(
         InspectedTarget::Custom { title, fields, .. } => {
             body = body.push(property_row("Entity", title.clone(), palette));
             for (k, v) in fields {
-                body = body.push(property_row(Box::leak(k.clone().into_boxed_str()), v.clone(), palette));
+                body = body.push(property_row(k, v.clone(), palette));
             }
         }
     }

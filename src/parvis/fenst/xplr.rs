@@ -245,6 +245,25 @@ pub trait CircuitXplr: Xplr
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>;
 }
 
+/// Inspect a circuit beneath an already opened root using relative module names.
+/// The callback borrows the matched module only for this inspection.
+pub(crate) fn  WithCircuitAtPath<T>( root: &dyn CircuitXplr, path: &str,
+                                   inspect: impl FnOnce( &dyn CircuitXplr) -> T) -> Option<T>
+{
+    if path.is_empty()
+    {
+        return Some(inspect(root));
+    }
+    let     (name, rest) = path.split_once('/').unwrap_or((path, ""));
+    let     mut matches  = root.Submodules().into_iter().filter(|child| child.Name() == name);
+    let     child        = matches.next()?;
+    if matches.next().is_some()
+    {
+        return None;
+    }
+    return WithCircuitAtPath(child.as_ref(), rest, inspect);
+}
+
 //---------------------------------------------------------------------------------------------------------------------------------
 
 struct ChildCursor
