@@ -16,9 +16,9 @@ pub use	affine::{
 };
 pub use	checkpoint::{
     BuildModelArtifactFile, BuildTrainingCheckpointFile, DecodeModelArtifact,
-    DecodeTrainingCheckpoint, K_ARTIFACT_SCHEMA_VERSION, K_BYTE_TOKENIZER_ID,
+    DecodeDecoderInference, DecodeTrainingCheckpoint, K_ARTIFACT_SCHEMA_VERSION, K_BYTE_TOKENIZER_ID,
     K_MODEL_ARTIFACT_SCHEMA, K_TRAINING_CHECKPOINT_SCHEMA, LoadModelArtifact,
-    LoadTrainingCheckpoint, SaveModelArtifact, SaveTrainingCheckpoint,
+    LoadDecoderInference, LoadTrainingCheckpoint, SaveModelArtifact, SaveTrainingCheckpoint,
 };
 pub use	corpus::{
     ByteCorpus, DecodeByteTokens, EncodeFramedDocument, K_BOS_TOKEN, K_BYTE_VOCAB_SIZE,
@@ -26,7 +26,8 @@ pub use	corpus::{
 };
 pub use	cosim::{ AffineCommand, AffineCommandId, AffineExecution, AffineExecutionReport, AffineOutcome };
 pub use	decoder::{
-    DecoderConfig, DecoderRun, DecoderStepReport, DecoderStopReason, K_DEFAULT_LAYER_NORM_EPS,
+    DecoderConfig, DecoderInference, DecoderRun, DecoderStepReport, DecoderStopReason,
+    GenerationReport, GenerationRequest, GenerationStopReason, K_DEFAULT_LAYER_NORM_EPS,
     ParamRegionInfo, PreparedDecoderModel,
 };
 pub use	error::{ LabyrinthError, LabyrinthErrorKind };

@@ -9,6 +9,12 @@ use	crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
 
 //-------------------------------------------------------------------------------------------------
 
+#[path = "generation.rs"]
+mod generation;
+pub use generation::{ DecoderInference, GenerationReport, GenerationRequest, GenerationStopReason };
+
+//-------------------------------------------------------------------------------------------------
+
 pub const K_DEFAULT_LAYER_NORM_EPS: f32 = 1e-5;
 
 //-------------------------------------------------------------------------------------------------
@@ -1364,17 +1370,21 @@ fn	EmbeddingForward(
         let  	mut s = 0u32;
         while s < seqLen
         {
-            let  	tokIdx = tokens[b * seqLen + s];
-            let  	tBase = tokIdx * width;
-            let  	pBase = s * width;
-            let  	oBase = ( b * seqLen + s) * width;
-            USeg::FromLen( width).Traverse( |d| {
-                out[oBase + d] = tokEmb[tBase + d] + posEmb[pBase + d];
-            });
+            let     row = b * seqLen + s;
+            EmbedToken(
+                tokEmb.Slice( tokens[row] * width, width),
+                posEmb.Slice( s * width, width),
+                out.Slice( row * width, width),
+            );
             s += 1;
         }
         b += 1;
     }
+}
+
+fn  EmbedToken( tokenEmbedding: Arr< '_, f32>, positionEmbedding: Arr< '_, f32>, mut out: MutArr< '_, f32>)
+{
+    out.USeg().Traverse( |index| out[index] = tokenEmbedding[index] + positionEmbedding[index]);
 }
 
 fn	EmbeddingBackward(
@@ -1421,29 +1431,36 @@ fn	LayerNormForward(
     eps: f32,
 )
 {
-    let  	invWidth = 1.0f64 / f64::from( width);
-    let  	mut r = 0u32;
-    while r < rows
-    {
-        let  	base = r * width;
-        let  	mut sum = 0.0f64;
-        USeg::FromLen( width).Traverse( |d| sum += f64::from( x[base + d]));
-        let  	mean = sum * invWidth;
-        let  	mut varSum = 0.0f64;
-        USeg::FromLen( width).Traverse( |d| {
-            let  	diff = f64::from( x[base + d]) - mean;
-            varSum += diff * diff;
-        });
-        let  	invStd = ( 1.0f64 / ( varSum * invWidth + f64::from( eps)).sqrt()) as f32;
-        rstd[r] = invStd;
-        let  	meanF32 = mean as f32;
-        USeg::FromLen( width).Traverse( |d| {
-            let  	hat = ( x[base + d] - meanF32) * invStd;
-            xHat[base + d] = hat;
-            y[base + d] = gamma[d] * hat + beta[d];
-        });
-        r += 1;
-    }
+    USeg::FromLen( rows).Traverse( |row| {
+        let     base = row * width;
+        rstd[row] = LayerNormRow(
+            x.Slice( base, width), gamma, beta, y.Slice( base, width), xHat.Slice( base, width), eps,
+        );
+    });
+}
+
+fn  LayerNormRow(
+    x: Arr< '_, f32>, gamma: Arr< '_, f32>, beta: Arr< '_, f32>,
+    mut y: MutArr< '_, f32>, mut xHat: MutArr< '_, f32>, eps: f32,
+) -> f32
+{
+    let     invWidth = 1.0f64 / f64::from( x.Len());
+    let     mut sum = 0.0f64;
+    x.USeg().Traverse( |index| sum += f64::from( x[index]));
+    let     mean = sum * invWidth;
+    let     mut varSum = 0.0f64;
+    x.USeg().Traverse( |index| {
+        let     diff = f64::from( x[index]) - mean;
+        varSum += diff * diff;
+    });
+    let     invStd = (1.0f64 / (varSum * invWidth + f64::from( eps)).sqrt()) as f32;
+    let     meanF32 = mean as f32;
+    x.USeg().Traverse( |index| {
+        let     normalized = (x[index] - meanF32) * invStd;
+        xHat[index] = normalized;
+        y[index] = gamma[index] * normalized + beta[index];
+    });
+    return invStd;
 }
 
 #[allow( clippy::too_many_arguments)]
@@ -1553,10 +1570,12 @@ fn	LinearBackward(
 
 fn	ReluForward( pre: Arr< '_, f32>, mut act: MutArr< '_, f32>)
 {
-    USeg::FromLen( pre.Len()).Traverse( |i| {
-        let  	v = pre[i];
-        act[i] = if v > 0.0f32 { v } else { 0.0f32 };
-    });
+    pre.USeg().Traverse( |index| act[index] = Relu( pre[index]));
+}
+
+fn  Relu( value: f32) -> f32
+{
+    return if value > 0.0f32 { value } else { 0.0f32 };
 }
 
 fn	ReluBackward( pre: Arr< '_, f32>, mut gradAct: MutArr< '_, f32>)
@@ -1582,79 +1601,60 @@ fn	CausalAttentionForward(
     numHeads: u32,
 )
 {
-    let  	headDim = width / numHeads;
-    let  	scale = 1.0f32 / ( headDim as f32).sqrt();
-    let  	mut b = 0u32;
-    while b < batchSize
-    {
-        let  	mut h = 0u32;
-        while h < numHeads
+    let     headDim = width / numHeads;
+    USeg::FromLen( batchSize).Traverse( |batch| {
+        let     batchBase = batch * seqLen * width;
+        USeg::FromLen( numHeads).Traverse( |head| {
+            let     headOffset = head * headDim;
+            USeg::FromLen( seqLen).Traverse( |position| {
+                let     eligible = position + 1;
+                let     row = ((batch * numHeads + head) * seqLen + position) * seqLen;
+                let     queryBase = batchBase + position * width + headOffset;
+                let     prefixSize = eligible * width;
+                AttentionHeadForward(
+                    q.Slice( queryBase, headDim),
+                    k.Slice( batchBase, prefixSize),
+                    v.Slice( batchBase, prefixSize),
+                    width, headOffset, probs.Slice( row, eligible), out.Slice( queryBase, headDim),
+                );
+                ZeroMut( probs.Slice( row + eligible, seqLen - eligible));
+            });
+        });
+    });
+}
+
+fn  AttentionHeadForward(
+    query: Arr< '_, f32>, keys: Arr< '_, f32>, values: Arr< '_, f32>, width: u32, headOffset: u32,
+    mut probs: MutArr< '_, f32>, mut output: MutArr< '_, f32>,
+)
+{
+    let     scale = 1.0f32 / (query.Len() as f32).sqrt();
+    let     mut maxScore = f32::NEG_INFINITY;
+    probs.USeg().Traverse( |position| {
+        let     base = position * width + headOffset;
+        let     mut dot = 0.0f32;
+        query.USeg().Traverse( |index| dot += query[index] * keys[base + index]);
+        let     score = dot * scale;
+        probs[position] = score;
+        if score > maxScore
         {
-            let  	hOff = h * headDim;
-            let  	mut t = 0u32;
-            while t < seqLen
-            {
-                let  	qBase = ( b * seqLen + t) * width + hOff;
-                let  	pBase = ( ( b * numHeads + h) * seqLen + t) * seqLen;
-
-                let  	mut maxScore = f32::NEG_INFINITY;
-                let  	mut kp = 0u32;
-                while kp <= t
-                {
-                    let  	kBase = ( b * seqLen + kp) * width + hOff;
-                    let  	mut dot = 0.0f32;
-                    USeg::FromLen( headDim).Traverse( |j| {
-                        dot += q[qBase + j] * k[kBase + j];
-                    });
-                    let  	score = dot * scale;
-                    probs[pBase + kp] = score;
-                    if score > maxScore
-                    {
-                        maxScore = score;
-                    }
-                    kp += 1;
-                }
-
-                let  	mut sumExp = 0.0f32;
-                let  	mut kp2 = 0u32;
-                while kp2 <= t
-                {
-                    let  	e = ( probs[pBase + kp2] - maxScore).exp();
-                    probs[pBase + kp2] = e;
-                    sumExp += e;
-                    kp2 += 1;
-                }
-                let  	invSum = 1.0f32 / sumExp;
-                let  	mut kp3 = 0u32;
-                while kp3 <= t
-                {
-                    probs[pBase + kp3] *= invSum;
-                    kp3 += 1;
-                }
-                while kp3 < seqLen
-                {
-                    probs[pBase + kp3] = 0.0f32;
-                    kp3 += 1;
-                }
-
-                let  	oBase = qBase;
-                USeg::FromLen( headDim).Traverse( |j| out[oBase + j] = 0.0f32);
-                let  	mut kv = 0u32;
-                while kv <= t
-                {
-                    let  	w = probs[pBase + kv];
-                    let  	vBase = ( b * seqLen + kv) * width + hOff;
-                    USeg::FromLen( headDim).Traverse( |j| {
-                        out[oBase + j] += w * v[vBase + j];
-                    });
-                    kv += 1;
-                }
-                t += 1;
-            }
-            h += 1;
+            maxScore = score;
         }
-        b += 1;
-    }
+    });
+    let     mut sumExp = 0.0f32;
+    probs.USeg().Traverse( |position| {
+        let     exp = (probs[position] - maxScore).exp();
+        probs[position] = exp;
+        sumExp += exp;
+    });
+    let     invSum = 1.0f32 / sumExp;
+    output.USeg().Traverse( |index| output[index] = 0.0f32);
+    probs.USeg().Traverse( |position| {
+        let     weight = probs[position] * invSum;
+        probs[position] = weight;
+        let     base = position * width + headOffset;
+        output.USeg().Traverse( |index| output[index] += weight * values[base + index]);
+    });
 }
 
 #[allow( clippy::too_many_arguments)]

@@ -258,7 +258,7 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
         suite: "Labyrinth",
         name: "DecoderTrainsBelowUniformAndCheckpointsReplay",
         title: "Train and resume a byte decoder",
-        summary: "Compare validation loss and verify exact Flux checkpoint replay",
+        summary: "Compare validation loss, replay a Flux checkpoint, and generate a continuation",
         featured_rank: None,
     },
     CatalogDescriptor {

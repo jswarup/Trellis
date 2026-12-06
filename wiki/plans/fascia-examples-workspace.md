@@ -64,7 +64,7 @@ The examples cover the public modules through representative workflows. Each row
 | Fresco | Inspect symbolic parsing and shared expression nodes, polynomial and transcendental functions, conditionals, tensors, derivatives and Jacobians, compiled evaluation and automatic differentiation, fitting, persistence, and plotting. [Fresco examples](../../src/nexome/fresco/_tests.rs) |
 | Heist | Schedule two dependent chores and observe their completion order. [Heist example](../../src/salvus/heist/_tests.rs) |
 | Karst | Drill into the system schematic. Route a memory request across dies and inspect the returned word. [Karst examples](../../src/nexome/karst/_tests.rs) |
-| Labyrinth | Follow an affine training step, inspect the Rube command waveform, and compare a resumed byte-decoder run with uninterrupted training. [Labyrinth examples](../../src/nexome/labyrinth/_tests.rs) |
+| Labyrinth | Follow an affine training step, inspect the Rube command waveform, compare a resumed byte-decoder run with uninterrupted training, and inspect a cached continuation from the saved revision. [Labyrinth examples](../../src/nexome/labyrinth/_tests.rs) |
 | Python | Open and inspect a workbench resource, submit a circuit job and inspect its result, and read or write a setting. This suite appears in builds with the `python` feature. [Python example](../../src/parvis/python/_tests.rs) |
 | Rube | Drill into a ripple adder, simulate a Dadda multiplier and record its waveform, and inspect clock constraints from SDC. [Rube examples](../../src/nexome/rube/_tests.rs) |
 | Shard | Parse nested JSON and decode a JSON record into typed fields. [Shard examples](../../src/pedestel/shard/_tests.rs) |

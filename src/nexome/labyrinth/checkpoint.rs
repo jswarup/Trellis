@@ -2,7 +2,7 @@
 use	crate::flux::{
     FluxFile, FluxFileError, FluxFileFormat, FluxFileMetadata, FluxReadLimits, FluxValue,
 };
-use	crate::labyrinth::decoder::{ DecoderConfig, DecoderRun, PreparedDecoderModel };
+use	crate::labyrinth::decoder::{ DecoderConfig, DecoderInference, DecoderRun, PreparedDecoderModel };
 use	crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use	crate::silo::{ Arr, Buff, Stash };
 use	std::path::Path;
@@ -84,13 +84,29 @@ pub fn	DecodeModelArtifact(
 ) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
-    return RestoreFromFluxFile( &file, false, None, limits._MaxAllocationBytes);
+    return RestoreFromFluxFile( &file, false, None, limits._MaxAllocationBytes)?.IntoTrainingRun();
 }
 
 pub fn	LoadModelArtifact( path: &Path) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::Read( path)?;
-    return RestoreFromFluxFile( &file, false, None, FluxReadLimits::default()._MaxAllocationBytes);
+    return RestoreFromFluxFile( &file, false, None, FluxReadLimits::default()._MaxAllocationBytes)?.IntoTrainingRun();
+}
+
+/// Decode either Flux artifact format directly into an inference session.
+pub fn  DecodeDecoderInference(
+    bytes: Arr< '_, u8>, capacity: u32, limits: FluxReadLimits,
+) -> Result< DecoderInference, LabyrinthError>
+{
+    let     file = FluxFile::DecodeWithLimits( bytes, limits)?;
+    return RestoreFromFluxFile( &file, false, None, limits._MaxAllocationBytes)?.IntoInference( capacity);
+}
+
+/// Load either a model artifact or accepted weights from a training checkpoint.
+pub fn  LoadDecoderInference( path: &Path, capacity: u32) -> Result< DecoderInference, LabyrinthError>
+{
+    let     file = FluxFile::Read( path)?;
+    return RestoreFromFluxFile( &file, false, None, FluxReadLimits::default()._MaxAllocationBytes)?.IntoInference( capacity);
 }
 
 pub fn	DecodeTrainingCheckpoint(
@@ -98,7 +114,7 @@ pub fn	DecodeTrainingCheckpoint(
 ) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
-    return RestoreFromFluxFile( &file, true, expectedDataId, limits._MaxAllocationBytes);
+    return RestoreFromFluxFile( &file, true, expectedDataId, limits._MaxAllocationBytes)?.IntoTrainingRun();
 }
 
 pub fn	LoadTrainingCheckpoint(
@@ -106,7 +122,7 @@ pub fn	LoadTrainingCheckpoint(
 ) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::Read( path)?;
-    return RestoreFromFluxFile( &file, true, expectedDataId, FluxReadLimits::default()._MaxAllocationBytes);
+    return RestoreFromFluxFile( &file, true, expectedDataId, FluxReadLimits::default()._MaxAllocationBytes)?.IntoTrainingRun();
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -178,9 +194,42 @@ fn	BuildPayload(
     return Ok( FluxValue::Record( fields.IntoBuff()));
 }
 
+struct RestoredDecoder
+{
+    _Model:             PreparedDecoderModel,
+    _Params:            Buff< f32>,
+    _Revision:          u64,
+    _Step:              u64,
+    _Cursor:            u32,
+    _RngState:          u64,
+    _LastLoss:          f32,
+    _CorpusFingerprint: Option< u64>,
+}
+
+impl RestoredDecoder
+{
+    fn  IntoTrainingRun( self) -> Result< DecoderRun, LabyrinthError>
+    {
+        let     mut run = self._Model.AllocWithParams(
+            self._Params.Arr(), self._Step, self._Revision, self._Cursor, self._RngState,
+        )?;
+        run.SetLastLoss( self._LastLoss);
+        if let Some( fingerprint) = self._CorpusFingerprint
+        {
+            run.BindCorpus( fingerprint);
+        }
+        return Ok( run);
+    }
+
+    fn  IntoInference( self, capacity: u32) -> Result< DecoderInference, LabyrinthError>
+    {
+        return DecoderInference::New( self._Model, self._Params, self._Revision, capacity);
+    }
+}
+
 fn	RestoreFromFluxFile(
     file: &FluxFile, requireCheckpoint: bool, expectedDataId: Option< &str>, maxBytes: usize,
-) -> Result< DecoderRun, LabyrinthError>
+) -> Result< RestoredDecoder, LabyrinthError>
 {
     let  	meta = FluxFileMetadata::Extract( file.Metadata())?;
     if meta.SchemaVersion() != K_ARTIFACT_SCHEMA_VERSION
@@ -391,13 +440,16 @@ fn	RestoreFromFluxFile(
         });
         index += 1;
     }
-    let     mut run = model.AllocWithParams( stagedParams.Arr(), step, weightRevision, cursor, rngState)?;
-    run.SetLastLoss( lastLoss);
-    if let Some( fingerprint) = corpusFingerprint
-    {
-        run.BindCorpus( fingerprint);
-    }
-    return Ok( run);
+    return Ok( RestoredDecoder {
+        _Model:             model,
+        _Params:            stagedParams,
+        _Revision:          weightRevision,
+        _Step:              step,
+        _Cursor:            cursor,
+        _RngState:          rngState,
+        _LastLoss:          lastLoss,
+        _CorpusFingerprint: corpusFingerprint,
+    });
 }
 
 fn	ToU32( value: u64, label: &str) -> Result< u32, LabyrinthError>

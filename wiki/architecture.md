@@ -337,7 +337,7 @@ Set `TRELLIS_GPU_TEST=1` for WGPU, `TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_
 | --- | --- |
 | Desktop geometry | GPU-backed viewer is implemented; large-asset streaming and advanced import/rendering features remain follow-up work. |
 | General compute | The default engine uses the CPU. Explicit wgpu compute supports the backend’s available kernels and requires a compatible adapter. |
-| Labyrinth | The affine fixture runs through CPU, WGPU, and CUDA, with Rube co-simulation coordinated by Heist. The small CPU decoder supports training and Flux checkpoint replay. Cached generation and decoder device execution are planned. [Labyrinth milestones](plans/labyrinth-implementation-plan.md#delivery-and-acceptance) |
+| Labyrinth | The affine fixture runs through CPU, WGPU, and CUDA, with Rube co-simulation coordinated by Heist. The small CPU decoder supports training, Flux checkpoint replay, and cached text generation from saved weights. Decoder device execution is planned. [Labyrinth milestones](plans/labyrinth-implementation-plan.md#delivery-and-acceptance) |
 | Rust graphics shaders | Host contracts exist; actual geometry/composite shaders remain WGSL. |
 | Guest execution | Library and Renode runtime implementations exist; Hypervisor selection is unimplemented. |
 | Guest firmware | Checked-in guest is bare-metal Rust; full Zephyr RTOS/vendor board integration is a separate undertaking. |
