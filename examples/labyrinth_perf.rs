@@ -305,7 +305,39 @@ fn BenchInference(config: DecoderConfig, promptLen: u32, genTokens: u32, runs: u
         let (ttftMed, _, _) = StatsMs(&ttft);
         let (dMed, dMin, dMax) = StatsMs(&decode);
         let tokS = ((genTokens.saturating_sub(1)) as f64) / (dMed / 1000.0);
-        println!("  WGPU: prefill={pMed:.3} ms, TTFT={ttftMed:.3} ms, decode={}tok={dMed:.3} ms ({dMin:.3}..{dMax:.3}), {tokS:.0} tok/s",
+        println!("  WGPU (logits): prefill={pMed:.3} ms, TTFT={ttftMed:.3} ms, decode={}tok={dMed:.3} ms ({dMin:.3}..{dMax:.3}), {tokS:.0} tok/s",
+            genTokens.saturating_sub(1));
+
+        let mut fastPrefill = Vec::with_capacity(runs);
+        let mut fastTtft = Vec::with_capacity(runs);
+        let mut fastDecode = Vec::with_capacity(runs);
+        let mut fastDtoH = 0u64;
+        for _ in 0..runs
+        {
+            let mut sess = WgpuDecoderInferenceSession::NewFromRun(&engine, &run).unwrap();
+            let t0 = Instant::now();
+            let mut next = sess.PrefillFastSync(Arr::from(&prompt[..])).unwrap();
+            let p = t0.elapsed();
+            fastPrefill.push(p);
+
+            let t1 = Instant::now();
+            next = sess.StepTokenFastSync(next).unwrap();
+            fastTtft.push(p + t1.elapsed());
+
+            let b0 = sess.DeviceToHostBytes();
+            let t2 = Instant::now();
+            for _ in 1..genTokens
+            {
+                next = sess.StepTokenFastSync(next).unwrap();
+            }
+            fastDecode.push(t2.elapsed());
+            fastDtoH = (sess.DeviceToHostBytes() - b0) / u64::from(genTokens.saturating_sub(1).max(1));
+        }
+        let (pMed, _, _) = StatsMs(&fastPrefill);
+        let (ttftMed, _, _) = StatsMs(&fastTtft);
+        let (dMed, dMin, dMax) = StatsMs(&fastDecode);
+        let tokS = ((genTokens.saturating_sub(1)) as f64) / (dMed / 1000.0);
+        println!("  WGPU (4B max): prefill={pMed:.3} ms, TTFT={ttftMed:.3} ms, decode={}tok={dMed:.3} ms ({dMin:.3}..{dMax:.3}), {tokS:.0} tok/s, DtoH={fastDtoH} B/tok",
             genTokens.saturating_sub(1));
     }
 
@@ -337,7 +369,39 @@ fn BenchInference(config: DecoderConfig, promptLen: u32, genTokens: u32, runs: u
         let (ttftMed, _, _) = StatsMs(&ttft);
         let (dMed, dMin, dMax) = StatsMs(&decode);
         let tokS = ((genTokens.saturating_sub(1)) as f64) / (dMed / 1000.0);
-        println!("  CUDA: prefill={pMed:.3} ms, TTFT={ttftMed:.3} ms, decode={}tok={dMed:.3} ms ({dMin:.3}..{dMax:.3}), {tokS:.0} tok/s",
+        println!("  CUDA (logits): prefill={pMed:.3} ms, TTFT={ttftMed:.3} ms, decode={}tok={dMed:.3} ms ({dMin:.3}..{dMax:.3}), {tokS:.0} tok/s",
+            genTokens.saturating_sub(1));
+
+        let mut fastPrefill = Vec::with_capacity(runs);
+        let mut fastTtft = Vec::with_capacity(runs);
+        let mut fastDecode = Vec::with_capacity(runs);
+        let mut fastDtoH = 0u64;
+        for _ in 0..runs
+        {
+            let mut sess = CudaDecoderInferenceSession::NewFromRun(&engine, &run).unwrap();
+            let t0 = Instant::now();
+            let mut next = sess.PrefillFastSync(Arr::from(&prompt[..])).unwrap();
+            let p = t0.elapsed();
+            fastPrefill.push(p);
+
+            let t1 = Instant::now();
+            next = sess.StepTokenFastSync(next).unwrap();
+            fastTtft.push(p + t1.elapsed());
+
+            let b0 = sess.DeviceToHostBytes();
+            let t2 = Instant::now();
+            for _ in 1..genTokens
+            {
+                next = sess.StepTokenFastSync(next).unwrap();
+            }
+            fastDecode.push(t2.elapsed());
+            fastDtoH = (sess.DeviceToHostBytes() - b0) / u64::from(genTokens.saturating_sub(1).max(1));
+        }
+        let (pMed, _, _) = StatsMs(&fastPrefill);
+        let (ttftMed, _, _) = StatsMs(&fastTtft);
+        let (dMed, dMin, dMax) = StatsMs(&fastDecode);
+        let tokS = ((genTokens.saturating_sub(1)) as f64) / (dMed / 1000.0);
+        println!("  CUDA (4B max): prefill={pMed:.3} ms, TTFT={ttftMed:.3} ms, decode={}tok={dMed:.3} ms ({dMin:.3}..{dMax:.3}), {tokS:.0} tok/s, DtoH={fastDtoH} B/tok",
             genTokens.saturating_sub(1));
     }
 }

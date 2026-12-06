@@ -95,7 +95,7 @@ Choose **File > New Math View** to explore the built-in formulas. Choose one, en
 - The desktop workbench includes GPU-backed 3D geometry viewing, digital waveform inspection, and interactive 2D/3D circuit schematic capture.
 - General compute uses the CPU by default. The explicit wgpu compute backend
   can run supported GPU kernels on a compatible adapter. [Swarm compute guide](wiki/modules/swarm.md)
-- Labyrinth runs affine operations on CPU, WGPU, and CUDA, including a Rube controller co-simulation through Heist. Its CPU decoder trains on a byte corpus and saves resumable Flux checkpoints. [Labyrinth implementation plan](wiki/plans/labyrinth-implementation-plan.md)
+- Labyrinth runs affine operations and a byte-level transformer decoder across CPU (`CpuOutputPartition` scoped workers), WGPU, and CUDA (`16 B/step` training DtoH, `4 B/tok` `KvArgmaxLogits` inference), with packed multi-document masking, `Sgd`/`Adam` Flux checkpoints, Karst 2-layer and Q16.16 `rube::mac::FixedPointMacTile` co-simulation, Fascia inspection, and Python parity bindings. [Labyrinth implementation plan](wiki/plans/labyrinth-implementation-plan.md)
 - Rube provides circuit and VCD model infrastructure; Karst provides a
   cycle-stepped interconnect and memory-fabric model.
 - Karst transport includes bounded backpressure handling, non-aliasing striped

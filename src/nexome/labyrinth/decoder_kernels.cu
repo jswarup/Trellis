@@ -854,3 +854,32 @@ extern "C" __global__ void kv_attn_out(
     }
     out[d] = acc;
 }
+
+extern "C" __global__ void kv_argmax_logits(
+    const float* logits,
+    unsigned int* outArgmax,
+    unsigned int vocabSize)
+{
+    if (blockIdx.x != 0u || threadIdx.x != 0u)
+    {
+        return;
+    }
+    unsigned int bestIdx = 0u;
+    float bestVal = -1.0e38f;
+    unsigned int bad = 0u;
+    for (unsigned int i = 0u; i < vocabSize; ++i)
+    {
+        float v = logits[i];
+        if ((__float_as_uint(v) & 0x7f800000u) == 0x7f800000u)
+        {
+            bad = 1u;
+            break;
+        }
+        if (v > bestVal)
+        {
+            bestVal = v;
+            bestIdx = i;
+        }
+    }
+    outArgmax[0] = bad ? 0xffffffffu : bestIdx;
+}

@@ -326,6 +326,90 @@ impl ByteCorpus
         }
         return Ok( nextCursor);
     }
+
+    /// Pack framed documents sequentially into fixed `[batchSize, contextLen]` buffers,
+    /// resetting position at every document start, setting `docIds` per token (`u32::MAX` padding),
+    /// and masking cross-document/padding targets with `K_IGNORE_TARGET`.
+    pub fn	FillPackedDocuments(
+        rawDocs: Arr< '_, Arr< '_, u8>>,
+        batchSize: u32,
+        contextLen: u32,
+        mut outInputs: MutArr< '_, u32>,
+        mut outTargets: MutArr< '_, u32>,
+        mut outPositions: MutArr< '_, u32>,
+        mut outDocIds: MutArr< '_, u32>,
+    ) -> Result< u32, LabyrinthError>
+    {
+        let  	total = batchSize.checked_mul( contextLen).ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Packed batch count overflows u32")
+        })?;
+        if total == 0
+            || outInputs.Len() != total
+            || outTargets.Len() != total
+            || outPositions.Len() != total
+            || outDocIds.Len() != total
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::ElementCountMismatch,
+                "Packed batch destination buffers do not match batchSize * contextLen",
+            ));
+        }
+
+        // Fill padding defaults first.
+        USeg::FromLen( total).Traverse( |i| {
+            outInputs[i] = K_BOS_TOKEN;
+            outTargets[i] = K_IGNORE_TARGET;
+            outPositions[i] = 0;
+            outDocIds[i] = u32::MAX;
+        });
+
+        let  	mut validTargets = 0u32;
+        let  	mut b = 0u32;
+        let  	mut dIdx = 0u32;
+        let  	mut curDoc = if dIdx < rawDocs.Len() { Some( EncodeFramedDocument( rawDocs[dIdx])) } else { None };
+        let  	mut dOff = 0u32;
+
+        while b < batchSize
+        {
+            let  	rowBase = b * contextLen;
+            let  	mut s = 0u32;
+            while s < contextLen
+            {
+                let  	Some( ref framed) = curDoc else { break };
+                if dOff >= contextLen || dOff >= framed.Len()
+                {
+                    dIdx += 1;
+                    dOff = 0;
+                    curDoc = if dIdx < rawDocs.Len() { Some( EncodeFramedDocument( rawDocs[dIdx])) } else { None };
+                    continue;
+                }
+                let  	slot = rowBase + s;
+                outInputs[slot] = framed[dOff];
+                outPositions[slot] = dOff;
+                outDocIds[slot] = dIdx;
+                if dOff + 1 < framed.Len() && dOff + 1 < contextLen
+                {
+                    outTargets[slot] = framed[dOff + 1];
+                    validTargets += 1;
+                }
+                else
+                {
+                    // Cross-document / EOS / truncated context boundary has no target inside this document.
+                    outTargets[slot] = K_IGNORE_TARGET;
+                }
+                dOff += 1;
+                s += 1;
+                if dOff >= framed.Len() || dOff >= contextLen
+                {
+                    dIdx += 1;
+                    dOff = 0;
+                    curDoc = if dIdx < rawDocs.Len() { Some( EncodeFramedDocument( rawDocs[dIdx])) } else { None };
+                }
+            }
+            b += 1;
+        }
+        return Ok( validTargets);
+    }
 }
 
 //-------------------------------------------------------------------------------------------------

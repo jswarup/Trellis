@@ -85,6 +85,7 @@ enum KernelKind
     KvEmbedTok,
     KvAttnScores,
     KvAttnOut,
+    KvArgmaxLogits,
 }
 
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,6 +131,7 @@ enum BufSlot
     KCache,
     VCache,
     InferScores,
+    InferArgmax,
 }
 
 #[derive( Clone, Copy, Debug)]
@@ -1012,6 +1014,14 @@ fn	BuildInferTokenPlan(
         0.0,
         &[BufSlot::LnfOut, BufSlot::Params, BufSlot::Logits],
     ));
+    plan.Push( DispatchSpec::New(
+        KernelKind::KvArgmaxLogits,
+        1,
+        1,
+        [v, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        0.0,
+        &[BufSlot::Logits, BufSlot::InferArgmax],
+    ));
 
     return plan.IntoBuff();
 }
@@ -1245,7 +1255,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
             BufSlot::LnStats => &self._LnStats,
             BufSlot::RowLoss => &self._RowLoss,
             BufSlot::Status => &self._Status,
-            BufSlot::KCache | BufSlot::VCache | BufSlot::InferScores => &self._Status,
+            BufSlot::KCache | BufSlot::VCache | BufSlot::InferScores | BufSlot::InferArgmax => &self._Status,
         };
     }
 
@@ -1446,7 +1456,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
-            KernelKind::KvEmbedTok | KernelKind::KvAttnScores | KernelKind::KvAttnOut => Ok( ()),
+            KernelKind::KvEmbedTok | KernelKind::KvAttnScores | KernelKind::KvAttnOut | KernelKind::KvArgmaxLogits => Ok( ()),
         };
         return res.map_err( MapSwarmErr);
     }
@@ -2268,6 +2278,7 @@ pub struct CudaDecoderInferenceSession< 'a>
     _FfnPre:               CudaBuffer,
     _FfnAct:               CudaBuffer,
     _Logits:               CudaBuffer,
+    _InferArgmax:          CudaBuffer,
     _CommittedLen:         u32,
     _Tokens:               Stash< u32>,
     _LastLogits:           Buff< f32>,
@@ -2332,6 +2343,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
             _FfnPre:              allocF32( "infer.ffn_pre", f)?,
             _FfnAct:              allocF32( "infer.ffn_act", f)?,
             _Logits:              allocF32( "infer.logits", cfg.vocab_size)?,
+            _InferArgmax:         allocF32( "infer.argmax", 1)?,
             _CommittedLen:        0,
             _Tokens:              Stash::WithCapacity( cfg.context_len),
             _LastLogits:          Buff::FromDispenser( cfg.vocab_size, |_| 0.0f32),
@@ -2370,6 +2382,12 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
         return self._ResidentDeviceBytes;
     }
 
+    #[inline]
+    pub fn	DeviceToHostBytes( &self) -> u64
+    {
+        return self._DeviceToHostBytes;
+    }
+
     fn	InferBufferRef( &self, slot: BufSlot) -> &CudaBuffer
     {
         return match slot
@@ -2389,6 +2407,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
             BufSlot::FfnPre => &self._FfnPre,
             BufSlot::FfnAct => &self._FfnAct,
             BufSlot::Logits => &self._Logits,
+            BufSlot::InferArgmax => &self._InferArgmax,
             _ => &self._Logits,
         };
     }
@@ -2421,6 +2440,12 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]),
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
+            },
+            KernelKind::KvArgmaxLogits => unsafe {
+                let  	args = [
+                    CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0]),
+                ];
+                self._Stream.Launch( &func, ( 1, 1, 1), ( 1, 1, 1), Arr::from( &args))
             },
             KernelKind::LayerNormFwd => unsafe {
                 let  	args = [
@@ -2520,6 +2545,45 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
         while idx < prompt.Len()
         {
             next = self.StepTokenSync( prompt[idx])?;
+            idx += 1;
+        }
+        return Ok( next);
+    }
+
+    /// Greedy single-token step reading back only the 4-byte device-side argmax token ID.
+    pub fn	StepTokenFastSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
+    {
+        self.SubmitToken( token)?;
+        self._Stream.Synchronize().map_err( MapSwarmErr)?;
+        let  	tok = self._Engine.ReadbackU32( &self._InferArgmax, 1).map_err( MapSwarmErr)?;
+        self._DeviceToHostBytes += 4;
+        let  	next = tok[0];
+        if next >= self._Model.Config().vocab_size
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::NonFiniteValue,
+                "CUDA device argmax detected non-finite logits",
+            ));
+        }
+        self._Tokens.Push( token);
+        self._CommittedLen += 1;
+        return Ok( next);
+    }
+
+    pub fn	PrefillFastSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
+    {
+        if prompt.Len() == 0
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                "Prefill prompt must be non-empty",
+            ));
+        }
+        let  	mut next = 0u32;
+        let  	mut idx = 0u32;
+        while idx < prompt.Len()
+        {
+            next = self.StepTokenFastSync( prompt[idx])?;
             idx += 1;
         }
         return Ok( next);
@@ -2741,6 +2805,7 @@ struct WgpuDecoderPipelines
     kv_embed_tok:         wgpu::ComputePipeline,
     kv_attn_scores:       wgpu::ComputePipeline,
     kv_attn_out:          wgpu::ComputePipeline,
+    kv_argmax_logits:     wgpu::ComputePipeline,
 }
 
 impl WgpuDecoderPipelines
@@ -2777,6 +2842,7 @@ impl WgpuDecoderPipelines
             kv_embed_tok:         mk( "kv_embed_tok"),
             kv_attn_scores:       mk( "kv_attn_scores"),
             kv_attn_out:          mk( "kv_attn_out"),
+            kv_argmax_logits:     mk( "kv_argmax_logits"),
         };
     }
 
@@ -2811,6 +2877,7 @@ impl WgpuDecoderPipelines
             KernelKind::KvEmbedTok => &self.kv_embed_tok,
             KernelKind::KvAttnScores => &self.kv_attn_scores,
             KernelKind::KvAttnOut => &self.kv_attn_out,
+            KernelKind::KvArgmaxLogits => &self.kv_argmax_logits,
         };
     }
 }
@@ -2846,6 +2913,7 @@ fn	WgpuBindingSlots( kind: KernelKind) -> &'static [u32]
         KernelKind::KvEmbedTok => &[1, 4],
         KernelKind::KvAttnScores => &[1, 2, 4],
         KernelKind::KvAttnOut => &[1, 2, 4],
+        KernelKind::KvArgmaxLogits => &[1, 8],
     };
 }
 
@@ -3110,7 +3178,7 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
             BufSlot::LnStats => &self._LnStats,
             BufSlot::RowLoss => &self._RowLoss,
             BufSlot::Status => &self._Status,
-            BufSlot::KCache | BufSlot::VCache | BufSlot::InferScores => &self._Status,
+            BufSlot::KCache | BufSlot::VCache | BufSlot::InferScores | BufSlot::InferArgmax => &self._Status,
         };
     }
 
@@ -3627,6 +3695,7 @@ pub struct WgpuDecoderInferenceSession< 'a>
     _FfnPre:               wgpu::Buffer,
     _FfnAct:               wgpu::Buffer,
     _Logits:               wgpu::Buffer,
+    _InferArgmax:          wgpu::Buffer,
     _CommittedLen:         u32,
     _Tokens:               Stash< u32>,
     _LastLogits:           Buff< f32>,
@@ -3694,6 +3763,7 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
             _FfnPre:              allocF32( "infer.wgpu.ffn_pre", f),
             _FfnAct:              allocF32( "infer.wgpu.ffn_act", f),
             _Logits:              allocF32( "infer.wgpu.logits", cfg.vocab_size),
+            _InferArgmax:         allocF32( "infer.wgpu.argmax", 1),
             _CommittedLen:        0,
             _Tokens:              Stash::WithCapacity( cfg.context_len),
             _LastLogits:          Buff::FromDispenser( cfg.vocab_size, |_| 0.0f32),
@@ -3726,6 +3796,12 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
         return self._LastLogits.Arr();
     }
 
+    #[inline]
+    pub fn	DeviceToHostBytes( &self) -> u64
+    {
+        return self._DeviceToHostBytes;
+    }
+
     fn	InferBufferRef( &self, slot: BufSlot) -> &wgpu::Buffer
     {
         return match slot
@@ -3745,11 +3821,17 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
             BufSlot::FfnPre => &self._FfnPre,
             BufSlot::FfnAct => &self._FfnAct,
             BufSlot::Logits => &self._Logits,
+            BufSlot::InferArgmax => &self._InferArgmax,
             _ => &self._Logits,
         };
     }
 
     pub fn	SubmitToken( &mut self, token: u32) -> Result< WgpuReadback, LabyrinthError>
+    {
+        return self.SubmitTokenWithReadback( token, false);
+    }
+
+    fn	SubmitTokenWithReadback( &mut self, token: u32, fastArgmax: bool) -> Result< WgpuReadback, LabyrinthError>
     {
         let  	cfg = self._Model.Config();
         if token >= cfg.vocab_size
@@ -3770,10 +3852,10 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
         let  	metaBytes = UploadPlanMeta( self._Engine, &self._Meta, plan.Arr());
         self._HostToDeviceBytes += metaBytes;
 
-        let  	logitsBytes = ( cfg.vocab_size as u64) * 4;
+        let  	readBytes = if fastArgmax { 4u64 } else { ( cfg.vocab_size as u64) * 4 };
         let  	staging = self._Engine.CreateBuffer(
-            "infer.wgpu.logits_staging",
-            logitsBytes,
+            "infer.wgpu.readback_staging",
+            readBytes,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
         let  	mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
@@ -3812,9 +3894,10 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
             pass.set_bind_group( 0, &bindGroup, &[]);
             pass.dispatch_workgroups( spec.grid_x.min( K_MAX_WGPU_WORKGROUPS), 1, 1);
         });
-        encoder.copy_buffer_to_buffer( &self._Logits, 0, &staging, 0, logitsBytes);
+        let  	srcBuf = if fastArgmax { &self._InferArgmax } else { &self._Logits };
+        encoder.copy_buffer_to_buffer( srcBuf, 0, &staging, 0, readBytes);
         self._Engine.Queue().submit( [encoder.finish()]);
-        return Ok( self._Engine.BeginMappedReadback( staging, logitsBytes));
+        return Ok( self._Engine.BeginMappedReadback( staging, readBytes));
     }
 
     pub fn	StepTokenSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
@@ -3845,6 +3928,45 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
         while idx < prompt.Len()
         {
             next = self.StepTokenSync( prompt[idx])?;
+            idx += 1;
+        }
+        return Ok( next);
+    }
+
+    /// Greedy single-token step reading back only the 4-byte device-side argmax token ID.
+    pub fn	StepTokenFastSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
+    {
+        let  	rb = self.SubmitTokenWithReadback( token, true)?;
+        let  	bytes = rb.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
+        let  	tok = BytesToU32( bytes.Arr());
+        self._DeviceToHostBytes += 4;
+        let  	next = tok[0];
+        if next >= self._Model.Config().vocab_size
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::NonFiniteValue,
+                "WGPU device argmax detected non-finite logits",
+            ));
+        }
+        self._Tokens.Push( token);
+        self._CommittedLen += 1;
+        return Ok( next);
+    }
+
+    pub fn	PrefillFastSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
+    {
+        if prompt.Len() == 0
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                "Prefill prompt must be non-empty",
+            ));
+        }
+        let  	mut next = 0u32;
+        let  	mut idx = 0u32;
+        while idx < prompt.Len()
+        {
+            next = self.StepTokenFastSync( prompt[idx])?;
             idx += 1;
         }
         return Ok( next);
@@ -4076,6 +4198,7 @@ fn	KernelEntryName( kind: KernelKind) -> &'static str
         KernelKind::KvEmbedTok => "kv_embed_tok",
         KernelKind::KvAttnScores => "kv_attn_scores",
         KernelKind::KvAttnOut => "kv_attn_out",
+        KernelKind::KvArgmaxLogits => "kv_argmax_logits",
     };
 }
 

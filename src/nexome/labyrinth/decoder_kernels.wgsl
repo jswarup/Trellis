@@ -744,3 +744,24 @@ fn kv_attn_out(@builtin(global_invocation_id) gid: vec3<u32>)
     }
     dstA[d] = acc;
 }
+
+@compute @workgroup_size(1)
+fn kv_argmax_logits(@builtin(global_invocation_id) gid: vec3<u32>)
+{
+    let vocabSize = m.u0;
+    var bestIdx: u32 = 0u;
+    var bestVal: f32 = -1.0e38;
+    var bad: bool = false;
+    for (var i: u32 = 0u; i < vocabSize; i = i + 1u) {
+        let v = srcA[i];
+        if ((bitcast<u32>(v) & 0x7f800000u) == 0x7f800000u) {
+            bad = true;
+            break;
+        }
+        if (v > bestVal) {
+            bestVal = v;
+            bestIdx = i;
+        }
+    }
+    atomicStore(&dstU32[0], select(bestIdx, 0xffffffffu, bad));
+}

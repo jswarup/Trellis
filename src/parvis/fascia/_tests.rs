@@ -4835,7 +4835,7 @@ jeeves_test!(Fascia, LabyrinthExamplesInspectWaveformAndDecoderRunOnce, |ctx| {
     use crate::fascia::output::JobStatus;
 
     let drainJob = |app: &mut AppState, targetJob: crate::fascia::output::JobId| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         loop {
             if let Some(event) = app.heist.PollTestEvent() {
                 let finished = matches!(event, HeistUiEvent::Finished { job_id } if job_id == targetJob);

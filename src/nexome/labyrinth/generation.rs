@@ -387,7 +387,7 @@ fn  ProjectVocabularyCpu(
 ) -> Result< (), LabyrinthError>
 {
     let     outWidth = output.Len();
-    LinearForward( input, weights, bias, output, 1, input.Len(), outWidth);
+    LinearForward( input, weights, bias, output, 1, input.Len(), outWidth, 1);
     return Ok(());
 }
 
@@ -399,7 +399,7 @@ fn  ProjectRow(
     let     outWidth = output.Len();
     return LinearForward(
         input, params.Slice( weightOffset, width * outWidth), params.Slice( biasOffset, outWidth),
-        output, 1, width, outWidth,
+        output, 1, width, outWidth, 1,
     );
 }
 

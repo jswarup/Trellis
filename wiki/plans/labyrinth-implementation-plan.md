@@ -85,16 +85,16 @@ On each edge (`CycleRunner::Step` / `PipelineRunner::Step`):
 
 ## Delivery and acceptance
 
-Milestones **1a through 5** are implemented and verified under the bundled build (`-t Labyrinth`, `-t Rube`, `-t Fleck`, `-t Zephyr`, `-t Karst`, `-t Crew`, `-t Fascia`, and `--features python -t Python` with GPU/CUDA env vars enabled). Future extensions beyond Milestone 5 follow the scaling measurement gates below.
+Milestones **1a through 5+** (including post-M5 scoped CPU, packed documents, Adam checkpoints, 4 B/tok device argmax, and the Q16.16 Rube MAC tile) are implemented and verified under the bundled build (`-t Labyrinth` 42/42, `-t Rube` 60/60, `-t Karst` 25/25, `-t Fleck` 58/58, `-t Crew` 17/17, `-t Zephyr` 14/14, and `--features python -t Python` 15/15 with GPU/CUDA/NVRTC env vars enabled). Future extensions beyond this plan (such as mixed precision) follow the scaling measurement gates below.
 
 | Milestone | Status & scope | Key evidence / verification |
 | --- | --- | --- |
 | **1a. Affine step** | **Completed.** Row-major `f32` affine + ReLU + squared loss + SGD across CPU (`CpuOutputPartition`), WGPU, and CUDA. | Exact hand/Fresco gradient parity (`0.5` loss -> `0.08` post-update), bounds/alias guards, cancel-before-publish, and GPU parity (`trellis::labyrinth`). |
-| **1b. Rube-controlled affine execution** | **Completed.** `AffineCommand::Run` via `rube::RunDispatchedCommand` (`Cpu`, `HeistCuda`, `RubeCpu`, `RubeCuda`). | Controller acceptance/submission/completion/publication counts, backpressure, reset/drain, stale completion filtering, and VCD waveform replay. |
-| **2. Small CPU decoder & checkpoints** | **Completed.** Byte decoder training with causal self-attention, pre-norm LayerNorm, ReLU FFN, and Flux `F64` checkpoints. | Beats uniform next-token loss (`5.5796 → 2.0000` val loss), document window boundaries, finite-diff gradient checks, exact checkpoint resume replay. |
-| **3. Cached CPU generation** | **Completed.** Prefill + step-by-step greedy generation with transactional KV cache & score buffer swap. | Matches full-context forward passes (`rtol=1e-5, atol=1e-6`), handles BOS/EOS, context limits, and cancel/retry cleanly. |
+| **1b. Rube-controlled affine execution** | **Completed.** `AffineCommand::Run` via `rube::RunDispatchedCommand` (`Cpu`, `HeistCuda`, `RubeCpu`, `RubeCuda`) and `rube::mac::FixedPointMacTile` (Q16.16 MAC + ReLU). | Controller acceptance/submission/completion/publication counts, backpressure, reset/drain, stale completion filtering, VCD waveform replay, and `RubeFixedPointMacMatchesLabyrinthAffine` Q16.16 parity against `AffineRun`. |
+| **2. Small CPU decoder & checkpoints** | **Completed.** Byte decoder training with causal self-attention, packed multi-document masking (`FillPackedDocuments` + `DocIds`), pre-norm LayerNorm, ReLU FFN, `CpuOutputPartition` scoped workers, `OptimizerKind` (`Sgd` / `Adam`), and Flux `F64` checkpoints. | Beats uniform next-token loss (`5.5796 → 2.0000` val loss), document/packed attention isolation (`DecoderPackedDocumentMaskingParity`), 4-worker `ScopedExecutor` parity (`DecoderScopedCpuParity`), Adam moment replay (`DecoderAdamCheckpointReplay`), finite-diff gradients, and exact checkpoint resume replay. |
+| **3. Cached CPU & 4 B/tok GPU generation** | **Completed.** Prefill + step-by-step greedy generation with transactional KV cache & score buffer swap plus device-side `KvArgmaxLogits` (`PrefillFastSync` / `StepTokenFastSync`). | Matches full-context forward passes (`rtol=1e-5, atol=1e-6`), handles BOS/EOS, context limits, cancel/retry, and `GpuDecoderArgmax4ByteParity` (`4 B/tok` DtoH with exact token parity across CUDA and WGPU). |
 | **4. Device-resident decoder execution** | **Completed.** CUDA and WGPU forward, KV-cache inference, backward, candidate SGD, and `PipelineRunner` batch prep adapters. | Full per-op, multi-step training, and KV-cache parity on RTX 3060 (CUDA driver `13030` + Vulkan WGPU); resident buffers drained safely on reset/cancel. |
-| **5. Workbench, Python, & scaling** | **Completed.** Interactive Fascia inspection without browse-triggered reruns, Python decoder/checkpoint/inference bindings (`parvis::python::labyrinth`), expanded 2-layer Karst co-simulation (`CudaDecoderTokenSlot`/`WgpuDecoderTokenSlot`), and matched `--release` benchmarks. | `Fascia::LabyrinthExamplesInspectWaveformAndDecoderRunOnce` verifies waveform + loss/tokens/stop-reason preview and zero rerun on Output links; `Python::LabyrinthDecoderCheckpointAndParity` + `truss/kaa/tests/test_smoke.py` verify Rust/Python bit parity and explicit copy/checkpoint boundaries; `Labyrinth::KarstMultiLayerDecoderCoSimulation` measures 25 Karst fabric cycles alongside CPU (`6.39 ms`), CUDA (`2.24 ms`, `logitDiff=7.15e-7`), and WGPU (`15.79 ms`, `logitDiff=9.16e-7`); matched `--release` [`labyrinth_perf.rs`](../../examples/labyrinth_perf.rs) benchmarks quantify training vs batch-1 inference trade-offs below. |
+| **5. Workbench, Python, & scaling** | **Completed.** Interactive Fascia inspection without browse-triggered reruns, Python decoder/checkpoint/inference bindings (`parvis::python::labyrinth`), expanded 2-layer Karst co-simulation (`CudaDecoderTokenSlot`/`WgpuDecoderTokenSlot`), and matched `--release` benchmarks. | `Fascia::LabyrinthExamplesInspectWaveformAndDecoderRunOnce` verifies waveform + loss/tokens/stop-reason preview and zero rerun on Output links; `Python::LabyrinthDecoderCheckpointAndParity` + `truss/kaa/tests/test_smoke.py` verify Rust/Python bit parity and explicit copy/checkpoint boundaries; `Labyrinth::KarstMultiLayerDecoderCoSimulation` measures 25 Karst fabric cycles alongside CPU (`7.47 ms`), CUDA (`2.74 ms`, `logitDiff=7.15e-7`), and WGPU (`18.82 ms`, `logitDiff=9.16e-7`); matched `--release` [`labyrinth_perf.rs`](../../examples/labyrinth_perf.rs) benchmarks quantify training vs batch-1 inference trade-offs below. |
 
 ---
 
@@ -104,20 +104,22 @@ Measured via `cargo run --release --example labyrinth_perf --offline` (`Decoder-
 
 | Workload | Backend | Median (min..max ms) | Prep ms | Throughput / latency | Resident / peak / DtoH |
 | --- | --- | --- | --- | --- | --- |
-| **Batched training** | CPU (`CpuSerial`) | `113.79` (`106.95..123.84`) | — | `8,999 tok/s` (`loss=4.2930`) | `481` allocs, `6,047 KB` peak |
-| **Batched training** | WGPU (Vulkan) | `50.57` (`48.77..61.97`) | `119.18` | `20,248 tok/s` (`loss=4.2930`) | `5,953 KB` resident, `16 B/step` DtoH |
-| **Batched training** | CUDA (Driver `13030`) | `9.21` (`9.14..9.75`) | `757.69` | `111,157 tok/s` (`loss=4.2930`) | `5,697 KB` resident, `16 B/step` DtoH |
-| **KV-cache infer** (`prompt=8, gen=16`) | CPU | `0.969` decode (`0.964..0.979`) | — | `0.499 ms` prefill, `0.563 ms` TTFT, `15,481 tok/s` | Direct host arrays |
-| **KV-cache infer** (`prompt=8, gen=16`) | CUDA | `4.579` decode (`4.457..5.349`) | — | `3.548 ms` prefill, `3.846 ms` TTFT, `3,276 tok/s` | `1,032 B/tok` logit DtoH + sync |
-| **KV-cache infer** (`prompt=8, gen=16`) | WGPU | `29.478` decode (`27.999..30.578`) | — | `17.220 ms` prefill, `18.976 ms` TTFT, `509 tok/s` | `1,032 B/tok` logit DtoH + readback |
+| **Batched training** | CPU (`CpuSerial`) | `139.93` (`125.39..144.58`) | — | `7,318 tok/s` (`loss=4.2930`) | `481` allocs, `6,047 KB` peak |
+| **Batched training** | WGPU (Vulkan) | `59.69` (`55.20..70.87`) | `186.92` | `17,156 tok/s` (`loss=4.2930`) | `5,953 KB` resident, `16 B/step` DtoH |
+| **Batched training** | CUDA (Driver `13030`) | `10.30` (`9.63..14.47`) | `1030.64` | `99,432 tok/s` (`loss=4.2930`) | `5,697 KB` resident, `16 B/step` DtoH |
+| **KV-cache infer** (`prompt=8, gen=16`) | CPU | `1.285` decode (`1.001..1.363`) | — | `0.517 ms` prefill, `0.601 ms` TTFT, `11,669 tok/s` | Direct host arrays |
+| **KV-cache infer** (`prompt=8, gen=16`) | CUDA (`logits`) | `6.610` decode (`6.138..14.364`) | — | `7.321 ms` prefill, `7.756 ms` TTFT, `2,269 tok/s` | `1,032 B/tok` logit DtoH + sync |
+| **KV-cache infer** (`prompt=8, gen=16`) | CUDA (`4B max`) | `11.197` decode (`5.581..14.537`) | — | `4.940 ms` prefill, `5.358 ms` TTFT, `1,340 tok/s` | `4 B/tok` `KvArgmaxLogits` DtoH |
+| **KV-cache infer** (`prompt=8, gen=16`) | WGPU (`logits`) | `42.033` decode (`38.303..49.547`) | — | `20.620 ms` prefill, `23.559 ms` TTFT, `357 tok/s` | `1,032 B/tok` logit DtoH + readback |
+| **KV-cache infer** (`prompt=8, gen=16`) | WGPU (`4B max`) | `41.676` decode (`37.517..48.111`) | — | `23.450 ms` prefill, `26.573 ms` TTFT, `360 tok/s` | `4 B/tok` `KvArgmaxLogits` DtoH |
 
-These matched measurements show CUDA delivers a **12.4×** training speedup (`111,157` vs `8,999 tok/s`) on batched multi-layer work, while host CPU leads tiny batch-1 greedy decoding (`0.563 ms` TTFT, `15,481 tok/s`) because per-token device synchronization and `1,032 B` readback dominate small widths. Future batch/beam inference or larger `D >= 256` contexts should target multi-token GPU step amortization or device-side argmax (`4 B/tok` DtoH).
+These matched measurements show CUDA delivers a **13.6×** training speedup (`99,432` vs `7,318 tok/s`) on batched multi-layer work, while host CPU leads tiny batch-1 greedy decoding (`0.601 ms` TTFT, `11,669 tok/s`). Device-side `KvArgmaxLogits` drops greedy token readback from `1,032 B/tok` to `4 B/tok` and reduces CUDA prefill/TTFT (`4.940 / 5.358 ms` vs `7.321 / 7.756 ms`), while single-block argmax latency (`11.197 ms`) reflects unparallelized vocab scan vs host CPU on `V=258`.
 
 ---
 
 ## Future scaling guidelines & verification commands
 
-Before adding mixed precision, non-SGD optimizers with running moments, packed-document attention masking, tiled/fused kernels, or fixed-point Rube accelerator circuits:
+Before adding mixed precision or multi-token GPU step batching:
 1. Measure preparation vs steady-state step time separately across matched `--release` runs (reporting tok/s, prefill latency, TTFT, decode tok/s, peak host/device memory, and transfer bytes with spread).
 2. Verify numeric agreement and exact failure/reset rollback on the existing affine and decoder invariants before generalizing numerical traits.
 

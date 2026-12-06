@@ -2870,3 +2870,244 @@ jeeves_test!( Labyrinth, KarstMultiLayerDecoderCoSimulation, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderScopedCpuParity, |ctx| {
+    let  	corpus = ByteCorpus::DefaultFixture( 32).unwrap();
+    let  	config = DecoderConfig::FixtureDefault( 4, 0.25);
+    let  	model = PreparedDecoderModel::Prepare( config).unwrap();
+    let  	totalToks = model.BatchTokenDesc().ElementCount();
+    let  	mut inputs = Buff::FromDispenser( totalToks, |_| 0u32);
+    let  	mut targets = Buff::FromDispenser( totalToks, |_| 0u32);
+    let  	nextCursor = corpus.FillOrderedBatch( false, 0, 4, inputs.MutArr(), targets.MutArr()).unwrap();
+
+    let  	mut serialRun = model.AllocInit( 17).unwrap();
+    let  	mut scopedRun = model.AllocInit( 17).unwrap();
+
+    let  	serialRep = serialRun.StepBatch( inputs.Arr(), targets.Arr(), nextCursor, None).unwrap();
+    let  	scopedRep = scopedRun.StepBatchWithWorkers( inputs.Arr(), targets.Arr(), nextCursor, 4, None).unwrap();
+    jeeves_assert!( ctx, ( serialRep.loss - scopedRep.loss).abs() < 1.0e-6);
+    jeeves_assert_eq!( ctx, serialRep.valid_tokens, scopedRep.valid_tokens);
+    let  	paramDiff = MaxAbsDiffArr( serialRun.Params(), scopedRun.Params());
+    jeeves_assert!( ctx, paramDiff < 1.0e-6, "Scoped CPU partition paramDiff={paramDiff}");
+    let  	gradDiff = MaxAbsDiffArr( serialRun.Grad(), scopedRun.Grad());
+    jeeves_assert!( ctx, gradDiff < 1.0e-6, "Scoped CPU partition gradDiff={gradDiff}");
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderPackedDocumentMaskingParity, |ctx| {
+    use crate::labyrinth::EncodeFramedDocument;
+
+    let  	docA = b"first short doc!";
+    let  	docB = b"second doc";
+    let  	framedA = EncodeFramedDocument( Arr::from( docA.as_slice()));
+    let  	framedB = EncodeFramedDocument( Arr::from( docB.as_slice()));
+    let  	ctxLen = framedA.Len() + framedB.Len() + 4;
+    let  	config = DecoderConfig {
+        vocab_size:     K_BYTE_VOCAB_SIZE,
+        context_len:    ctxLen,
+        model_width:    32,
+        num_heads:      2,
+        num_layers:     1,
+        ffn_width:      64,
+        batch_size:     1,
+        learning_rate:  0.1,
+        layer_norm_eps: crate::labyrinth::K_DEFAULT_LAYER_NORM_EPS,
+    };
+    let  	model = PreparedDecoderModel::Prepare( config).unwrap();
+    let  	mut run = model.AllocInit( 55).unwrap();
+
+    // Standalone forward logits for docA and docB.
+    let  	logitsA = Buff::FromArr( run.ForwardLogits( framedA.Arr(), 1, framedA.Len()).unwrap());
+    let  	logitsB = Buff::FromArr( run.ForwardLogits( framedB.Arr(), 1, framedB.Len()).unwrap());
+
+    // Pack [docA, docB, padding] into one window with position resets & doc boundary masks.
+    let  	mut packedIn = Buff::FromDispenser( ctxLen, |_| 0u32);
+    let  	mut packedTgt = Buff::FromDispenser( ctxLen, |_| 0u32);
+    let  	mut packedPos = Buff::FromDispenser( ctxLen, |_| 0u32);
+    let  	mut packedDoc = Buff::FromDispenser( ctxLen, |_| 0u32);
+    let  	validTargets = ByteCorpus::FillPackedDocuments(
+        Arr::from( &[Arr::from( docA.as_slice()), Arr::from( docB.as_slice())]),
+        1,
+        ctxLen,
+        packedIn.MutArr(),
+        packedTgt.MutArr(),
+        packedPos.MutArr(),
+        packedDoc.MutArr(),
+    ).unwrap();
+    jeeves_assert_eq!( ctx, validTargets, ( framedA.Len() - 1) + ( framedB.Len() - 1));
+    jeeves_assert_eq!( ctx, packedTgt[framedA.Len() - 1], K_IGNORE_TARGET);
+    jeeves_assert_eq!( ctx, packedPos[framedA.Len()], 0);
+
+    let  	v = config.vocab_size;
+    let  	packedLogits = Buff::FromArr( run.ForwardLogitsPacked(
+        packedIn.Arr(), packedPos.Arr(), packedDoc.Arr(), 1, ctxLen,
+    ).unwrap());
+    let  	diffA = MaxAbsDiffArr(
+        packedLogits.Arr().Slice( 0, framedA.Len() * v),
+        logitsA.Arr(),
+    );
+    let  	diffB = MaxAbsDiffArr(
+        packedLogits.Arr().Slice( framedA.Len() * v, framedB.Len() * v),
+        logitsB.Arr(),
+    );
+    jeeves_assert!( ctx, diffA < 1.0e-6, "Packed docA logit diff={diffA}");
+    jeeves_assert!( ctx, diffB < 1.0e-6, "Packed docB logit diff={diffB}");
+
+    // Packed step commits cleanly; all-ignored batch rejects cleanly without changing step/revision.
+    let  	rep = run.StepBatchPacked(
+        packedIn.Arr(), packedTgt.Arr(), packedPos.Arr(), packedDoc.Arr(), 0, None,
+    ).unwrap();
+    jeeves_assert_eq!( ctx, rep.valid_tokens, validTargets);
+    let  	allIgnored = Buff::FromDispenser( ctxLen, |_| K_IGNORE_TARGET);
+    let  	err = run.StepBatchPacked(
+        packedIn.Arr(), allIgnored.Arr(), packedPos.Arr(), packedDoc.Arr(), 0, None,
+    ).unwrap_err();
+    jeeves_assert_eq!( ctx, err.Kind(), LabyrinthErrorKind::InvalidDimension);
+    jeeves_assert_eq!( ctx, run.StepCount(), 1);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderAdamCheckpointReplay, |ctx| {
+    use crate::labyrinth::OptimizerKind;
+
+    let  	corpus = ByteCorpus::DefaultFixture( 32).unwrap();
+    let  	config = DecoderConfig::FixtureDefault( 4, 0.01);
+    let  	model = PreparedDecoderModel::Prepare( config).unwrap();
+    let  	adam = OptimizerKind::DefaultAdam();
+
+    let  	mut fullRun = model.AllocInitWithOptimizer( 77, adam).unwrap();
+    let  	initLoss = fullRun.EvaluateCorpus( &corpus, true).unwrap();
+    let  	mid = fullRun.TrainCorpus( &corpus, 6, None).unwrap();
+    jeeves_assert_eq!( ctx, mid.step, 6);
+
+    let  	raw = crate::labyrinth::checkpoint::EncodeTrainingCheckpoint( &fullRun, "adam_v1").unwrap();
+    let  	mut resumed = DecodeTrainingCheckpoint( raw.Arr(), Some( "adam_v1"), FluxReadLimits::default()).unwrap();
+    jeeves_assert_eq!( ctx, resumed.Optimizer(), adam);
+    jeeves_assert_eq!( ctx, <&[f32]>::from( resumed.Moment1()), <&[f32]>::from( fullRun.Moment1()));
+    jeeves_assert_eq!( ctx, <&[f32]>::from( resumed.Moment2()), <&[f32]>::from( fullRun.Moment2()));
+
+    let  	repFull = fullRun.TrainCorpus( &corpus, 6, None).unwrap();
+    let  	repResumed = resumed.TrainCorpus( &corpus, 6, None).unwrap();
+    let  	finalLoss = fullRun.EvaluateCorpus( &corpus, true).unwrap();
+    jeeves_assert!( ctx, finalLoss < initLoss);
+    jeeves_assert_eq!( ctx, repFull.step, repResumed.step);
+    jeeves_assert_eq!( ctx, repFull.loss, repResumed.loss);
+    jeeves_assert_eq!( ctx, <&[f32]>::from( fullRun.Params()), <&[f32]>::from( resumed.Params()));
+    jeeves_assert_eq!( ctx, <&[f32]>::from( fullRun.Moment1()), <&[f32]>::from( resumed.Moment1()));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, GpuDecoderArgmax4ByteParity, |ctx| {
+    use crate::labyrinth::{ CudaDecoderInferenceSession, WgpuDecoderInferenceSession };
+
+    let  	config = DecoderConfig {
+        vocab_size:     K_BYTE_VOCAB_SIZE,
+        context_len:    16,
+        model_width:    64,
+        num_heads:      4,
+        num_layers:     2,
+        ffn_width:      128,
+        batch_size:     1,
+        learning_rate:  0.1,
+        layer_norm_eps: crate::labyrinth::K_DEFAULT_LAYER_NORM_EPS,
+    };
+    let  	model = PreparedDecoderModel::Prepare( config).unwrap();
+    let  	run = model.AllocInit( 314).unwrap();
+    let  	prompt = [K_BOS_TOKEN, u32::from( b't'), u32::from( b'r'), u32::from( b'e')];
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1")
+    {
+        let  	engine = CudaOxideEngine::New().unwrap();
+        let  	mut refSess = CudaDecoderInferenceSession::NewFromRun( &engine, &run).unwrap();
+        let  	mut fastSess = CudaDecoderInferenceSession::NewFromRun( &engine, &run).unwrap();
+        let  	mut refNext = refSess.PrefillSync( Arr::from( &prompt)).unwrap();
+        let  	mut fastNext = fastSess.PrefillFastSync( Arr::from( &prompt)).unwrap();
+        jeeves_assert_eq!( ctx, fastNext, refNext);
+        let  	dtohBefore = fastSess.DeviceToHostBytes();
+        USeg::FromLen( 6).Traverse( |_| {
+            refNext = refSess.StepTokenSync( refNext).unwrap();
+            fastNext = fastSess.StepTokenFastSync( fastNext).unwrap();
+            assert_eq!( fastNext, refNext);
+        });
+        let  	bytesPerTok = ( fastSess.DeviceToHostBytes() - dtohBefore) / 6;
+        jeeves_assert_eq!( ctx, bytesPerTok, 4);
+        jeeves_assert_eq!( ctx, <&[u32]>::from( fastSess.Tokens()), <&[u32]>::from( refSess.Tokens()));
+    }
+
+    if std::env::var( "TRELLIS_GPU_TEST").as_deref() == Ok( "1")
+    {
+        let  	engine = WgpuComputeEngine::New().unwrap();
+        let  	mut refSess = WgpuDecoderInferenceSession::NewFromRun( &engine, &run).unwrap();
+        let  	mut fastSess = WgpuDecoderInferenceSession::NewFromRun( &engine, &run).unwrap();
+        let  	mut refNext = refSess.PrefillSync( Arr::from( &prompt)).unwrap();
+        let  	mut fastNext = fastSess.PrefillFastSync( Arr::from( &prompt)).unwrap();
+        jeeves_assert_eq!( ctx, fastNext, refNext);
+        let  	dtohBefore = fastSess.DeviceToHostBytes();
+        USeg::FromLen( 6).Traverse( |_| {
+            refNext = refSess.StepTokenSync( refNext).unwrap();
+            fastNext = fastSess.StepTokenFastSync( fastNext).unwrap();
+            assert_eq!( fastNext, refNext);
+        });
+        let  	bytesPerTok = ( fastSess.DeviceToHostBytes() - dtohBefore) / 6;
+        jeeves_assert_eq!( ctx, bytesPerTok, 4);
+        jeeves_assert_eq!( ctx, <&[u32]>::from( fastSess.Tokens()), <&[u32]>::from( refSess.Tokens()));
+    }
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, RubeFixedPointMacMatchesLabyrinthAffine, |ctx| {
+    use crate::labyrinth::{ AffineConfig, PreparedAffineModel };
+    use crate::rube::{ FixedPointMacTile, FloatToQ16, Layout, Q16ToFloat, SimEngine };
+
+    let  	model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size: 1, in_dim: 2, out_dim: 1, learning_rate: 0.1,
+    }).unwrap();
+    let  	mut affine = model
+        .AllocRun( Arr::from( &[1.0f32, -1.0]), Arr::from( &[0.0f32]))
+        .unwrap();
+    let  	inputs = [2.0f32, 1.0f32];
+    let  	targets = [0.0f32];
+    let  	step1 = affine.Step( Arr::from( &inputs), Arr::from( &targets), 1, None).unwrap();
+
+    let  	mut layout = Layout::New();
+    let  	mac = FixedPointMacTile::New( &mut layout, "AffineMacQ16");
+    layout.Freeze();
+    let  	mut engine = SimEngine::Create( &layout);
+
+    let  	evalMac = |eng: &mut SimEngine, w: [f32; 2], b: f32| -> ( f32, f32) {
+        mac.DriveBias( eng, FloatToQ16( b));
+        eng.StepCycle();
+        mac.DriveMac( eng, FloatToQ16( inputs[0]), FloatToQ16( w[0]), None);
+        eng.StepCycle();
+        mac.DriveMac( eng, FloatToQ16( inputs[1]), FloatToQ16( w[1]), None);
+        eng.StepCycle();
+        let  	acc = Q16ToFloat( mac.ReadAccQ16( eng));
+        let  	relu = Q16ToFloat( mac.ReadReluQ16( eng));
+        return ( acc, relu);
+    };
+
+    // 1. Walkthrough step 1: [2, 1] · [1, -1] + 0 = 1.0
+    let  	( acc1, relu1) = evalMac( &mut engine, [1.0, -1.0], 0.0);
+    jeeves_assert!( ctx, ( acc1 - 1.0).abs() < 1.0e-4);
+    jeeves_assert!( ctx, ( relu1 - 1.0).abs() < 1.0e-4);
+    jeeves_assert!( ctx, ( step1.loss - 0.5).abs() < 1.0e-5);
+
+    // 2. Post-update step 2: [2, 1] · [0.8, -1.1] - 0.1 = 0.4
+    let  	w2 = [affine.Weights()[0], affine.Weights()[1]];
+    let  	b2 = affine.Bias()[0];
+    let  	( _, relu2) = evalMac( &mut engine, w2, b2);
+    let  	step2 = affine.Step( Arr::from( &inputs), Arr::from( &targets), 1, None).unwrap();
+    jeeves_assert!( ctx, ( relu2 - 0.4).abs() < 1.0e-4, "Q16 MAC relu2={relu2}");
+    jeeves_assert!( ctx, ( step2.loss - 0.08).abs() < 1.0e-4);
+
+    // 3. Negative pre-activation clamps ReLU to 0.0 while preserving raw accumulator.
+    let  	( accNeg, reluNeg) = evalMac( &mut engine, [-1.0, -1.0], 0.0);
+    jeeves_assert!( ctx, ( accNeg + 3.0).abs() < 1.0e-4);
+    jeeves_assert_eq!( ctx, reluNeg, 0.0);
+});
+
+//-------------------------------------------------------------------------------------------------

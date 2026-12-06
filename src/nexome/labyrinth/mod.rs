@@ -34,7 +34,7 @@ pub use	decoder::{
     DecoderPreparedBatchSlot, DecoderProjectionMetrics, DecoderTokenSlot,
     DecoderBatchSlot, DecoderRun, DecoderStepReport, DecoderStopReason,
     GenerationReport, GenerationRequest, GenerationStopReason, K_DEFAULT_LAYER_NORM_EPS,
-    ParamRegionInfo, PreparedBatch, PreparedDecoderModel,
+    OptimizerKind, ParamRegionInfo, PreparedBatch, PreparedDecoderModel,
 };
 pub use	error::{ LabyrinthError, LabyrinthErrorKind };
 pub use	gpu::{
