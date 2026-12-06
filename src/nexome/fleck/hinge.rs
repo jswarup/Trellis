@@ -1,6 +1,9 @@
 // hinge.rs ---------------------------------------------------------------------------------------
 
 use crate::fleck::SketchPoint;
+use crate::flock::CpuOutputPartition;
+use crate::heist::ScopedExecutor;
+use crate::silo::{ Arr, Buff, USeg };
 use crate::simulation::{ IStagedWork, PollStatus };
 
 /// Rotation about a fixed pin at the origin, measured from the positive x axis.
@@ -125,6 +128,212 @@ impl IStagedWork for HingeLink
     }
 
     fn  Discard( &mut self) { self._Command = HingeCommand::Empty; }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Passive physical parameters for one link inside a coupled planar assembly.
+#[derive( Clone, Copy, Debug, PartialEq)]
+pub struct LinkSpec
+{
+    pub length:          f64,
+    pub inertia:         f64,
+    pub damping:         f64,
+    pub joint_stiffness: f64,
+}
+
+#[derive( Clone, Copy, PartialEq, Eq)]
+enum LinkageState
+{
+    Empty,
+    TorqueReady,
+    CandidateOk,
+    CandidateErr( HingeError),
+    Retired,
+}
+
+/// Multi-link coupled planar chain stepping across disjoint `CpuOutputPartition` slices.
+/// Reads come exclusively from the frozen accepted `Poses` snapshot; writes land in `Candidate`
+/// and become visible transactionally on `Publish`.
+pub struct CoupledLinkage
+{
+    _Specs:       Buff< LinkSpec>,
+    _StepSeconds: f64,
+    _Workers:     u32,
+    _Poses:       Buff< HingePose>,
+    _Candidate:   Buff< HingePose>,
+    _Torques:     Buff< f64>,
+    _State:       LinkageState,
+}
+
+impl CoupledLinkage
+{
+    pub fn	New(
+        specs: Arr< '_, LinkSpec>, initial: Arr< '_, HingePose>, stepSeconds: f64, workers: u32,
+    ) -> Result< Self, HingeError>
+    {
+        if specs.Len() == 0
+            || specs.Len() != initial.Len()
+            || !stepSeconds.is_finite()
+            || stepSeconds <= 0.0
+        {
+            return Err( HingeError::InvalidConfiguration);
+        }
+        let  	validSpecs = specs.USeg().Span( |i| {
+            let  	s = specs[i];
+            let  	p = initial[i];
+            return s.length.is_finite() && s.length > 0.0
+                && s.inertia.is_finite() && s.inertia > 0.0
+                && s.damping.is_finite() && s.damping >= 0.0
+                && s.joint_stiffness.is_finite() && s.joint_stiffness >= 0.0
+                && p.angle.is_finite() && p.angular_velocity.is_finite();
+        });
+        if !validSpecs
+        {
+            return Err( HingeError::InvalidConfiguration);
+        }
+        let  	n = specs.Len();
+        return Ok( Self {
+            _Specs:       Buff::FromArr( specs),
+            _StepSeconds: stepSeconds,
+            _Workers:     workers.max( 1),
+            _Poses:       Buff::FromArr( initial),
+            _Candidate:   Buff::FromArr( initial),
+            _Torques:     Buff::FromDispenser( n, |_| 0.0),
+            _State:       LinkageState::Empty,
+        });
+    }
+
+    #[inline]
+    pub fn	LinkCount( &self) -> u32 { return self._Specs.Size(); }
+
+    #[inline]
+    pub fn	Poses( &self) -> Arr< '_, HingePose> { return self._Poses.Arr(); }
+
+    /// Forward-kinematics world joint positions from the pin origin through the final link tip.
+    pub fn	TipPositions( &self) -> Buff< SketchPoint>
+    {
+        let  	n = self._Specs.Size();
+        let  	mut out = Buff::FromDispenser( n, |_| SketchPoint::New( 0.0, 0.0));
+        let  	mut mutOut = out.MutArr();
+        let  	mut x = 0.0f64;
+        let  	mut y = 0.0f64;
+        USeg::FromLen( n).Traverse( |i| {
+            let  	( sin, cos) = self._Poses[i].angle.sin_cos();
+            x += self._Specs[i].length * cos;
+            y += self._Specs[i].length * sin;
+            mutOut[i] = SketchPoint::New( x, y);
+        });
+        return out;
+    }
+
+    /// Latches one vector of per-link torques (N m) when the linkage is idle.
+    pub fn	TryCommand( &mut self, torques: Arr< '_, f64>) -> bool
+    {
+        if !matches!( self._State, LinkageState::Empty) || torques.Len() != self._Specs.Size()
+        {
+            return false;
+        }
+        let  	mut dst = self._Torques.MutArr();
+        USeg::FromLen( torques.Len()).Traverse( |i| dst[i] = torques[i]);
+        self._State = LinkageState::TorqueReady;
+        return true;
+    }
+}
+
+impl IStagedWork for CoupledLinkage
+{
+    type Error = HingeError;
+
+    fn	CanSubmit( &self) -> bool { return matches!( self._State, LinkageState::TorqueReady); }
+
+    fn	Submit( &mut self) -> Result< (), Self::Error>
+    {
+        if !self.CanSubmit()
+        {
+            return Err( HingeError::Unavailable);
+        }
+        let  	n = self._Specs.Size();
+        let  	dt = self._StepSeconds;
+        let  	specs = self._Specs.Arr();
+        let  	poses = self._Poses.Arr();
+        let  	torques = self._Torques.Arr();
+        let  	executor = ScopedExecutor::New( self._Workers);
+
+        CpuOutputPartition::New( 0, self._Candidate.MutArr()).ForEachScoped( &executor, |idx, outPose| {
+            let  	spec = specs[idx];
+            let  	cur = poses[idx];
+            let  	leftSpring = if idx > 0
+            {
+                spec.joint_stiffness * ( poses[idx - 1].angle - cur.angle)
+            }
+            else
+            {
+                0.0
+            };
+            let  	rightSpring = if idx + 1 < n
+            {
+                specs[idx + 1].joint_stiffness * ( poses[idx + 1].angle - cur.angle)
+            }
+            else
+            {
+                0.0
+            };
+            let  	netTorque = torques[idx] + leftSpring + rightSpring;
+            let  	effInertia = spec.inertia + dt * spec.damping;
+            let  	velocity = ( spec.inertia * cur.angular_velocity + dt * netTorque) / effInertia;
+            let  	angle = cur.angle + dt * ( 0.5 * cur.angular_velocity + 0.5 * velocity);
+            *outPose = HingePose { angle, angular_velocity: velocity };
+        });
+
+        let  	allFinite = self._Candidate.Arr().USeg().Span( |i| {
+            let  	p = self._Candidate[i];
+            return p.angle.is_finite() && p.angular_velocity.is_finite();
+        });
+        self._State = if allFinite
+        {
+            LinkageState::CandidateOk
+        }
+        else
+        {
+            LinkageState::CandidateErr( HingeError::NonFiniteStep)
+        };
+        return Ok( ());
+    }
+
+    fn	Poll( &mut self) -> PollStatus< Self::Error>
+    {
+        return match self._State
+        {
+            LinkageState::CandidateOk | LinkageState::Retired => PollStatus::CompletedOk,
+            LinkageState::CandidateErr( err) => PollStatus::CompletedErr( err),
+            _ => PollStatus::Pending,
+        };
+    }
+
+    fn	CancelPending( &mut self)
+    {
+        if !matches!( self._State, LinkageState::Empty)
+        {
+            self._State = LinkageState::Retired;
+        }
+    }
+
+    fn	Publish( &mut self) -> Result< (), Self::Error>
+    {
+        if !matches!( self._State, LinkageState::CandidateOk)
+        {
+            return Err( HingeError::Unavailable);
+        }
+        core::mem::swap( &mut self._Poses, &mut self._Candidate);
+        self._State = LinkageState::Empty;
+        return Ok( ());
+    }
+
+    fn	Discard( &mut self)
+    {
+        self._State = LinkageState::Empty;
+    }
 }
 
 //-------------------------------------------------------------------------------------------------

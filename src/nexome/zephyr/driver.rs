@@ -3,7 +3,7 @@
 
 use	crate::crew::hub::{ AsNodeId, CrewHub };
 use	crate::crew::protocol::{ CoSimAction, ProtocolMessage, REG_NODE_ID, REG_RX_COUNT, REG_RX_DATA, REG_STATUS, REG_TX_DATA, STATUS_RX_READY, STATUS_TX_READY };
-use	crate::silo::{ Arr, MutArr };
+use	crate::silo::{ Arr, Buff, MutArr };
 use crate::simulation::{ IStagedWork, PollStatus };
 use	std::sync::Arc;
 
@@ -82,6 +82,21 @@ impl ZephyrCrewDriver
     pub fn  ReceiveSlot( &self) -> CrewReceiveSlot< '_>
     {
         return CrewReceiveSlot { _Driver: self, _State: ReceiveState::Idle, _Byte: None };
+    }
+
+    /// Drive one bounded multi-byte DMA transfer from this guest's RX FIFO through Rube.
+    pub fn	DmaReceiveSlot( &self, byteLen: u32) -> Result< CrewDmaSlot< '_>, CrewReceiveError>
+    {
+        if byteLen == 0
+        {
+            return Err( CrewReceiveError::Unavailable);
+        }
+        return Ok( CrewDmaSlot {
+            _Driver:  self,
+            _ByteLen: byteLen,
+            _State:   ReceiveState::Idle,
+            _Block:   None,
+        });
     }
 
     pub fn	send( &self, data: Arr< '_, u8>) -> usize
@@ -198,6 +213,94 @@ impl IStagedWork for CrewReceiveSlot< '_>
     }
 
     fn  Discard( &mut self) { self._State = ReceiveState::Idle; }
+}
+
+/// Bounded multi-byte DMA transfer slot: waits without popping until `byteLen` RX bytes exist,
+/// then transfers the full frame atomically into host storage on `Publish`.
+pub struct CrewDmaSlot< 'a>
+{
+    _Driver:  &'a ZephyrCrewDriver,
+    _ByteLen: u32,
+    _State:   ReceiveState,
+    _Block:   Option< Buff< u8>>,
+}
+
+impl CrewDmaSlot< '_>
+{
+    #[inline]
+    pub fn	ByteLen( &self) -> u32 { return self._ByteLen; }
+
+    pub fn	TakeBlock( &mut self) -> Option< Buff< u8>> { return self._Block.take(); }
+}
+
+impl IStagedWork for CrewDmaSlot< '_>
+{
+    type Error = CrewReceiveError;
+
+    fn	CanSubmit( &self) -> bool
+    {
+        return self._State == ReceiveState::Idle && self._Block.is_none();
+    }
+
+    fn	Submit( &mut self) -> Result< (), Self::Error>
+    {
+        if !self.CanSubmit()
+        {
+            return Err( CrewReceiveError::Unavailable);
+        }
+        self._State = ReceiveState::Pending;
+        return Ok( ());
+    }
+
+    fn	Poll( &mut self) -> PollStatus< Self::Error>
+    {
+        if matches!( self._State, ReceiveState::Ready | ReceiveState::Retired)
+        {
+            return PollStatus::CompletedOk;
+        }
+        if self._State == ReceiveState::Idle
+        {
+            return PollStatus::Pending;
+        }
+        if !self._Driver._hub.IsNodeOnline( self._Driver._node_id)
+        {
+            return PollStatus::CompletedErr( CrewReceiveError::Offline);
+        }
+        if self._Driver._hub.NodeRxCount( self._Driver._node_id) < self._ByteLen
+        {
+            return PollStatus::Pending;
+        }
+        self._State = ReceiveState::Ready;
+        return PollStatus::CompletedOk;
+    }
+
+    fn	CancelPending( &mut self)
+    {
+        self._State = ReceiveState::Retired;
+    }
+
+    fn	Publish( &mut self) -> Result< (), Self::Error>
+    {
+        if self._State != ReceiveState::Ready
+        {
+            return Err( CrewReceiveError::Unavailable);
+        }
+        if !self._Driver._hub.IsNodeOnline( self._Driver._node_id)
+        {
+            return Err( CrewReceiveError::Offline);
+        }
+        let  	block = self._Driver._hub
+            .TryReadRxBlock( self._Driver._node_id, self._ByteLen)
+            .ok_or( CrewReceiveError::Unavailable)?;
+        self._Block = Some( block);
+        self._State = ReceiveState::Idle;
+        return Ok( ());
+    }
+
+    fn	Discard( &mut self)
+    {
+        self._State = ReceiveState::Idle;
+    }
 }
 
 //-------------------------------------------------------------------------------------------------

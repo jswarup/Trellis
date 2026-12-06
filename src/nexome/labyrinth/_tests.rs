@@ -1767,6 +1767,33 @@ jeeves_test!( Labyrinth, SharedCycleBudgetAndCancellationLeaveCompletionPending,
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Labyrinth, PipelineFailureWhileDownstreamStalled, |ctx| {
+    use crate::simulation::{ CycleEvent, PipelineInput, PipelineRunner };
+
+    let     work = |fail| RetryableMockWork {
+        _ShouldFailFirst: fail,
+        _Attempt:         0,
+        _Pending:         false,
+        _ReadyOk:         false,
+        _Published:       0,
+        _Discards:        0,
+    };
+    let     mut pipe = PipelineRunner::New( work( true), work( false), || {});
+    let     input = PipelineInput { offer_upstream: true, upstream_visible: true, ..PipelineInput::default() };
+    let     noHandoff = |_: &mut RetryableMockWork, _: &mut RetryableMockWork| Err( "unexpected handoff");
+    let     admitted = pipe.Step( input, noHandoff).unwrap();
+    let     failed = pipe.Step( input, noHandoff).unwrap();
+    let     diagnostic = pipe.TakeUpstreamError();
+    let     retired = pipe.Step( input, noHandoff).unwrap();
+    jeeves_assert_eq!( ctx, admitted.downstream, CycleEvent::Accepted);
+    jeeves_assert_eq!( ctx, failed.upstream, CycleEvent::Failed);
+    jeeves_assert_eq!( ctx, diagnostic, Some( "injected slot failure"));
+    jeeves_assert_eq!( ctx, retired.upstream, CycleEvent::Rejected);
+    jeeves_assert_eq!( ctx, retired.downstream, CycleEvent::Waiting);
+    jeeves_assert_eq!( ctx, pipe.UpstreamRejected(), 1);
+    jeeves_assert_eq!( ctx, pipe.Upstream()._Discards, 1);
+});
+
 jeeves_test!( Labyrinth, PipelineKarstDecoderOverlapAndBackpressure, |ctx| {
     use crate::karst::KarstFabric;
     use crate::labyrinth::{ DecoderTokenSlot, KarstReadSlot };
@@ -1888,13 +1915,6 @@ jeeves_test!( Labyrinth, PipelineKarstDecoderOverlapAndBackpressure, |ctx| {
     let     up = KarstReadSlot::New( &mut fabric, 1, 1, Arr::from( &addresses));
     let     down = DecoderTokenSlot::Cpu( &mut session).WithExternalInput();
     let     mut pipe = PipelineRunner::New( up, down, || {});
-    let     handoff = |upSlot: &mut KarstReadSlot< '_>, downSlot: &mut DecoderTokenSlot< '_>| {
-        if let Some( ( pos, tok)) = upSlot.TakePublished()
-        {
-            downSlot.TrySupplyToken( pos, tok)?;
-        }
-        return Ok(());
-    };
     let     flow = PipelineInput {
         offer_upstream:          true,
         upstream_visible:        true,
@@ -1902,6 +1922,20 @@ jeeves_test!( Labyrinth, PipelineKarstDecoderOverlapAndBackpressure, |ctx| {
         downstream_result_ready: true,
         reset:                   false,
     };
+    // Reset on the edge after handoff, before the decoder admits the supplied token.
+    let     handed = pipe.RunUntil( 128, Duration::from_secs( 5), None, |_| flow, handoff,
+                                   |_, ev| ev.upstream == CycleEvent::Published).unwrap();
+    jeeves_assert_eq!( ctx, handed.stop, RunStop::Condition);
+    jeeves_assert_eq!( ctx, pipe.DownstreamAccepted(), 0);
+    jeeves_assert!( ctx, pipe.Downstream().CanSubmit());
+    pipe.Reset().unwrap();
+    let     idle = pipe.Step( PipelineInput::default(), handoff).unwrap();
+    jeeves_assert_eq!( ctx, idle.downstream, CycleEvent::Idle);
+    jeeves_assert_eq!( ctx, pipe.DownstreamAccepted(), 0);
+    jeeves_assert_eq!( ctx, pipe.Downstream().Session().Position(), 1);
+    let     rewound = pipe.UpstreamMut().SeekCursor( 0);
+    jeeves_assert!( ctx, rewound);
+
     // Run until token 0 is downstream Pending and token 1 stalls Upstream in Ready (backpressure).
     let     holdDown = PipelineInput { downstream_visible: false, downstream_result_ready: false, ..flow };
     let     bp = pipe.RunUntil( 128, Duration::from_secs( 5), None, |_| holdDown, handoff, |s, _| {

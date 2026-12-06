@@ -686,6 +686,15 @@ impl CrewHub
         return Self::ReadRxData( self.FindNode( nodeId)?);
     }
 
+    /// Atomically drains `byteCount` queued RX bytes as one bounded DMA block, leaving short FIFOs untouched.
+    pub(crate) fn  TryReadRxBlock( &self, nodeId: u32, byteCount: u32) -> Option< Buff< u8>>
+    {
+        let  	node = self.FindNode( nodeId)?;
+        let  	block = node.Node().PopRxBlock( byteCount)?;
+        node.Node().RecordRead();
+        return Some( block);
+    }
+
     fn  ReadRxData( node: CrewNodeHandle) -> Option< u8>
     {
         node.Node().RecordRead();

@@ -107,8 +107,9 @@ pub struct CycleReport
 enum SlotState
 {
     Idle,
+    HandedOff,
     Pending,
-    Ready,
+    Ready( bool),
     Draining,
     Faulted,
 }
@@ -201,7 +202,7 @@ impl< W: IStagedWork> SlotChannel< W>
 
         let     drive = ControllerDrive {
             command:        if input.offer { self._NextTag } else { K_NO_TAG },
-            slot_available: prev == SlotState::Idle && self._Work.CanSubmit(),
+            slot_available: matches!( prev, SlotState::Idle | SlotState::HandedOff) && self._Work.CanSubmit(),
             completion:     if done && prev == SlotState::Pending { self._ActiveTag } else { K_NO_TAG },
             completion_ok:  pollOk,
             result_ready:   input.result_ready,
@@ -244,7 +245,7 @@ impl< W: IStagedWork> SlotChannel< W>
                     SlotState::Draining
                 }
                 SlotState::Draining => SlotState::Draining,
-                SlotState::Ready => {
+                SlotState::HandedOff | SlotState::Ready(_) => {
                     self._Work.Discard();
                     self._ActiveTag = K_NO_TAG;
                     SlotState::Idle
@@ -258,7 +259,7 @@ impl< W: IStagedWork> SlotChannel< W>
         }
         else if edge.accepted != K_NO_TAG
         {
-            if !edge.command_ready || edge.accepted != self._NextTag || prev != SlotState::Idle
+            if !edge.command_ready || edge.accepted != self._NextTag || !matches!( prev, SlotState::Idle | SlotState::HandedOff)
             {
                 return Err( ( true, None));
             }
@@ -275,7 +276,7 @@ impl< W: IStagedWork> SlotChannel< W>
         }
         else if edge.transferred
         {
-            if prev != SlotState::Ready || edge.result != self._ActiveTag
+            if prev != SlotState::Ready( edge.result_ok) || edge.result != self._ActiveTag
             {
                 return Err( ( true, None));
             }
@@ -301,7 +302,7 @@ impl< W: IStagedWork> SlotChannel< W>
         {
             self._CompletedCount += 1;
             let     ev = if pollOk { CycleEvent::Completed } else { CycleEvent::Failed };
-            ( SlotState::Ready, ev)
+            ( SlotState::Ready( pollOk), ev)
         }
         else
         {
@@ -518,7 +519,7 @@ pub type PipelineResult< T, A, B, M> = Result<
 
 /// Runs two Rube-controlled work slots and one companion model per logical edge.
 /// `Upstream` prepares into its own candidate and stalls in `Ready` until `Downstream` is `Idle`.
-/// Only a transferred `Published` upstream result invokes `handoff` to feed `Downstream`.
+/// A successful handoff leaves one input in the downstream slot until admission or reset.
 pub struct PipelineRunner< A: IStagedWork, B: IStagedWork, M>
 {
     _Upstream:   SlotChannel< A>,
@@ -594,7 +595,7 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
     pub fn  UpstreamRejected( &self) -> u32 { return self._Upstream._RejectedCount; }
 
     #[inline]
-    pub fn  UpstreamIsStalledReady( &self) -> bool { return self._Upstream._State == SlotState::Ready; }
+    pub fn  UpstreamIsStalledReady( &self) -> bool { return matches!( self._Upstream._State, SlotState::Ready(_)); }
 
     #[inline]
     pub fn  DownstreamAccepted( &self) -> u32 { return self._Downstream._AcceptedCount; }
@@ -629,10 +630,11 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
         MapReadyCheck( self._Downstream.EnsureReady())?;
         let     tick = self._Tick.checked_add( 1).ok_or( PipelineError::Controller)?;
 
-        // Upstream transfers immediately on failure, or on success once downstream is Idle.
+        // A rejection needs no downstream capacity. A successful transfer needs an empty slot.
+        let     downOffer = !input.reset && self._Downstream._Work.CanSubmit();
         let     canHandoff = !input.reset
-            && ( self._Upstream._LastError.is_some()
-                || self._Downstream._State == SlotState::Idle );
+            && ( self._Upstream._State == SlotState::Ready( false)
+                || ( self._Downstream._State == SlotState::Idle && !downOffer));
         let     upIn = CycleInput {
             offer:              input.offer_upstream,
             completion_visible: input.upstream_visible,
@@ -640,7 +642,7 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
             reset:              input.reset,
         };
         let     downIn = CycleInput {
-            offer:              !input.reset && self._Downstream._Work.CanSubmit(),
+            offer:              downOffer,
             completion_visible: input.downstream_visible,
             result_ready:       input.downstream_result_ready,
             reset:              input.reset,
@@ -683,12 +685,15 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
             })?;
 
         if upEv == CycleEvent::Published
-            && let Err( err) = handoff( &mut self._Upstream._Work, &mut self._Downstream._Work)
         {
-            self._Upstream._State = SlotState::Faulted;
-            self._Downstream._Work.Discard();
-            self._Downstream._State = SlotState::Faulted;
-            return Err( PipelineError::Downstream( err));
+            if let Err( err) = handoff( &mut self._Upstream._Work, &mut self._Downstream._Work)
+            {
+                self._Upstream._State = SlotState::Faulted;
+                self._Downstream._Work.Discard();
+                self._Downstream._State = SlotState::Faulted;
+                return Err( PipelineError::Downstream( err));
+            }
+            self._Downstream._State = SlotState::HandedOff;
         }
 
         return Ok( PipelineStep { upstream: upEv, downstream: downEv });

@@ -502,3 +502,83 @@ jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
     )));
 });
 
+jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {
+    use crate::rube::{ engine::SimEngine, gates::AndGate, layout::Layout, port::PortId };
+    use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner };
+    use crate::zephyr::{ CosimPortMap, IZephyrRuntime, LibRuntime, ZephyrCosimHarness };
+    use crate::zephyr::driver::CrewReceiveError;
+
+    let  	hub = Arc::new( CrewHub::new());
+    hub.AddNode( 0);
+    hub.AddNode( 1);
+    hub.AddLink( CrewLinkConfig { source_node_id: 0, destination_node_ids: crate::Buff![1] });
+    hub.SetNodeOnline( 0, true);
+    hub.SetNodeOnline( 1, true);
+    let  	sender = ZephyrCrewDriver::new( hub.clone(), 0);
+    let  	receiver = ZephyrCrewDriver::new( hub.clone(), 1);
+    jeeves_assert!( ctx, receiver.DmaReceiveSlot( 0).is_err());
+
+    let  	mut layout = Layout::New();
+    let  	irqGate = AndGate::New( &mut layout, "dma_irq");
+    layout.Freeze();
+    let  	engine = SimEngine::Create( &layout);
+    let  	mut runtime = LibRuntime::new( hub.clone(), 1, ZephyrCrewDriver::DEFAULT_BASE_ADDR);
+    runtime.start().unwrap();
+    let  	portMap = CosimPortMap::New(
+        PortId::Invalid(),
+        irqGate.In1(),
+        irqGate.Out(),
+        irqGate.In2(),
+        PortId::Invalid(),
+        irqGate.Out(),
+        PortId::Invalid(),
+    );
+    let  	guest = ZephyrCosimHarness::New( Box::new( runtime), engine, &hub, 1, portMap);
+    let  	dma = receiver.DmaReceiveSlot( 4).unwrap();
+    let  	mut runner = CycleRunner::WithBudget( dma, guest, 32, true);
+    let  	drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let  	hold = CycleInput { result_ready: false, ..drive };
+
+    // 3 bytes arriving keeps a 4-byte DMA transfer Pending without draining the FIFO.
+    jeeves_assert_eq!( ctx, sender.send( (&[0x10, 0x00, 0x20]).into()), 3);
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Accepted));
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Waiting));
+    runner.Reset().unwrap();
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Drained));
+    jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 3);
+
+    // Deliver the 4th byte + next 4-byte frame, and assert Rube hardware IRQ before publishing.
+    jeeves_assert_eq!( ctx, sender.send( (&[0x30, 0xaa, 0xbb, 0xcc, 0xdd]).into()), 5);
+    let  	in1 = runner.Model().PortMap().DataIn();
+    let  	in2 = runner.Model().PortMap().WriteEnable();
+    runner.ModelMut().EngineMut().SetBool( in1, true);
+    runner.ModelMut().EngineMut().SetBool( in2, true);
+
+    jeeves_assert_eq!( ctx, runner.Step( hold), Ok( CycleEvent::Accepted));
+    jeeves_assert_eq!( ctx, runner.Step( hold), Ok( CycleEvent::Completed));
+    jeeves_assert!( ctx, runner.Model().IsIrqActive());
+    jeeves_assert_eq!( ctx, runner.Model().IrqCount(), 1);
+    // Backpressure holds the 8 FIFO bytes unconsumed until transfer.
+    jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 8);
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Published));
+    jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 4);
+    let  	frame0 = runner.WorkMut().TakeBlock().unwrap();
+    jeeves_assert_eq!( ctx, <&[_]>::from( frame0.Arr()), &[0x10u8, 0x00, 0x20, 0x30]);
+
+    // Second DMA frame transfers cleanly, then short FIFO on transfer leaves remaining bytes intact.
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Accepted));
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Completed));
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Published));
+    let  	frame1 = runner.WorkMut().TakeBlock().unwrap();
+    jeeves_assert_eq!( ctx, <&[_]>::from( frame1.Arr()), &[0xaau8, 0xbb, 0xcc, 0xdd]);
+    jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 0);
+
+    // Offline disconnect rejects DMA admission.
+    hub.SetNodeOnline( 1, false);
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Accepted));
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Failed));
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Rejected));
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &CrewReceiveError::Offline));
+    let  	_ = CycleError::< CrewReceiveError>::Controller;
+});
+

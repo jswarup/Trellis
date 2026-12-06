@@ -1,6 +1,7 @@
 //-- mod.rs ------------------------------------------------------------------------------------------------------------------------
 pub mod geometry;
 pub mod hinge;
+pub use hinge::{ CoupledLinkage, HingeError, HingeLink, HingePose, LinkSpec };
 pub mod point;
 pub mod sketch;
 pub mod sketch_constraint;

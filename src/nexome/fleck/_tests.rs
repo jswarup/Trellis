@@ -984,6 +984,62 @@ jeeves_test!( Fleck, RtlDrivenHinge, XplrExample, |ctx| {
     )));
 });
 
+jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
+    use crate::fleck::hinge::{ CoupledLinkage, HingeError, HingePose, LinkSpec };
+    use crate::silo::{ Arr, Buff, USeg };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let  	specs = Buff::FromDispenser( 6, |i| LinkSpec {
+        length:          1.5 + 0.25 * ( i as f64),
+        inertia:         2.0,
+        damping:         1.0,
+        joint_stiffness: 0.75,
+    });
+    let  	initial = Buff::FromDispenser( 6, |_| HingePose::default());
+    let  	drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+
+    let  	mut runSteps = |workers: u32| -> ( Buff< HingePose>, Buff< crate::fleck::SketchPoint>) {
+        let  	assembly = CoupledLinkage::New( specs.Arr(), initial.Arr(), 0.25, workers).unwrap();
+        let  	mut runner = CycleRunner::New( assembly, || {});
+        USeg::FromLen( 8).Traverse( |step| {
+            let  	torques = Buff::FromDispenser( 6, |k| {
+                let  	phase = ( step as f64) * 0.4 + ( k as f64) * 0.3;
+                return if k % 2 == 0 { 3.0 * phase.cos() } else { -1.5 * phase.sin() };
+            });
+            jeeves_assert!( ctx, runner.WorkMut().TryCommand( torques.Arr()));
+            jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Accepted));
+            jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Completed));
+            jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Published));
+        });
+        let  	tips = runner.Work().TipPositions();
+        let  	poses = Buff::FromArr( runner.Work().Poses());
+        return ( poses, tips);
+    };
+
+    let  	( serialPoses, serialTips) = runSteps( 1);
+    let  	( parallelPoses, parallelTips) = runSteps( 4);
+    jeeves_assert_eq!( ctx, <&[_]>::from( parallelPoses.Arr()), <&[_]>::from( serialPoses.Arr()));
+    jeeves_assert_eq!( ctx, <&[_]>::from( parallelTips.Arr()), <&[_]>::from( serialTips.Arr()));
+
+    // Verify reset cancellation and non-finite torque rejection preserve all 6 accepted poses.
+    let  	assembly = CoupledLinkage::New( specs.Arr(), serialPoses.Arr(), 0.25, 4).unwrap();
+    let  	mut runner = CycleRunner::New( assembly, || {});
+    let  	badTorques = [1.0, 0.0, f64::INFINITY, 0.0, 0.0, 0.0];
+    jeeves_assert!( ctx, runner.WorkMut().TryCommand( Arr::from( &badTorques)));
+    runner.Step( drive).unwrap();
+    runner.Reset().unwrap();
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Drained));
+    jeeves_assert_eq!( ctx, runner.LastError(), None);
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Poses()), <&[_]>::from( serialPoses.Arr()));
+
+    jeeves_assert!( ctx, runner.WorkMut().TryCommand( Arr::from( &badTorques)));
+    runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Failed));
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Rejected));
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &HingeError::NonFiniteStep));
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Poses()), <&[_]>::from( serialPoses.Arr()));
+});
+
 jeeves_test!( Fleck, SharedCycleConstraintSolve, XplrExample, |ctx| {
     use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint };
     use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
