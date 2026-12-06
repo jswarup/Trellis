@@ -45,6 +45,30 @@ pub struct AffineCommandId
     pub attempt:  u32,
 }
 
+pub enum CommandOutcome< T>
+{
+    Completed( T),
+    Cancelled,
+    BudgetReached,
+    Failed( LabyrinthError),
+}
+
+pub struct CommandReport< T>
+{
+    pub command:            CommandId,
+    pub outcome:            CommandOutcome< T>,
+    pub accepted_commands:  u32,
+    pub device_submissions: u32,
+    pub matched_completions: u32,
+    pub published_results:  u32,
+    pub simulated_ticks:    u32,
+    pub elapsed:            Duration,
+    pub waveform:           String,
+}
+
+pub use AffineExecution as CommandExecution;
+pub use AffineCommandId as CommandId;
+
 pub enum AffineOutcome
 {
     Completed( Buff< f32>),
@@ -55,16 +79,41 @@ pub enum AffineOutcome
 
 pub struct AffineExecutionReport
 {
-    pub command:            AffineCommandId,
-    pub outcome:            AffineOutcome,
-    pub accepted_commands:  u32,
-    pub device_submissions: u32,
+    pub command:             AffineCommandId,
+    pub outcome:             AffineOutcome,
+    pub accepted_commands:   u32,
+    pub device_submissions:  u32,
     pub matched_completions: u32,
-    pub published_results:  u32,
-    pub simulated_ticks:    u32,
-    pub elapsed:            Duration,
-    pub waveform:           String,
+    pub published_results:   u32,
+    pub simulated_ticks:     u32,
+    pub elapsed:             Duration,
+    pub waveform:            String,
 }
+
+impl From< CommandReport< Buff< f32>>> for AffineExecutionReport
+{
+    fn  from( report: CommandReport< Buff< f32>>) -> Self
+    {
+        return Self {
+            command:             report.command,
+            outcome:             match report.outcome {
+                CommandOutcome::Completed( output) => AffineOutcome::Completed( output),
+                CommandOutcome::Cancelled => AffineOutcome::Cancelled,
+                CommandOutcome::BudgetReached => AffineOutcome::BudgetReached,
+                CommandOutcome::Failed( error) => AffineOutcome::Failed( error),
+            },
+            accepted_commands:   report.accepted_commands,
+            device_submissions:  report.device_submissions,
+            matched_completions: report.matched_completions,
+            published_results:   report.published_results,
+            simulated_ticks:     report.simulated_ticks,
+            elapsed:             report.elapsed,
+            waveform:            report.waveform,
+        };
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
 
 /// Owns the CPU inputs until the bounded command has been handed off to Heist.
 pub struct AffineCommand
@@ -83,10 +132,7 @@ impl AffineCommand
         inputs: Arr< '_, f32>, weights: Arr< '_, f32>, bias: Arr< '_, f32>,
     ) -> Result< Self, LabyrinthError>
     {
-        if id.attempt == K_NO_TAG
-        {
-            return Err( ProtocolError( "Affine attempt collides with the idle controller tag"));
-        }
+        ValidateCommandId( id)?;
         model.ValidateInputs( inputs)?;
         model.ValidateParameters( weights, bias)?;
         return Ok( Self {
@@ -104,7 +150,7 @@ impl AffineCommand
     ) -> AffineExecutionReport
     {
         return self.RunWith( execution, maxTicks, wallBudget, cancel, move |command, deadline, token| {
-            if execution == AffineExecution::RubeCpu
+            if matches!( execution, AffineExecution::Cpu | AffineExecution::RubeCpu)
             {
                 return command.RunCpu();
             }
@@ -114,50 +160,14 @@ impl AffineCommand
 
     pub(super) fn  RunWith(
         self, execution: AffineExecution, maxTicks: u32, wallBudget: Duration, cancel: &CancellationToken,
-        execute: impl FnOnce( Self, Instant, &CancellationToken) -> DeviceReply + Send + 'static,
+        execute: impl FnOnce( Self, Instant, &CancellationToken) -> DeviceReply< Buff< f32>> + Send + 'static,
     ) -> AffineExecutionReport
     {
-        let     start = Instant::now();
-        let     mut report = AffineExecutionReport {
-            command:             self._Id,
-            outcome:             AffineOutcome::BudgetReached,
-            accepted_commands:   0,
-            device_submissions:   0,
-            matched_completions:  0,
-            published_results:   0,
-            simulated_ticks:     0,
-            elapsed:             Duration::ZERO,
-            waveform:            String::new(),
-        };
-        if cancel.IsCancelled()
-        {
-            report.outcome = AffineOutcome::Cancelled;
-            return report;
-        }
-        let     Some( deadline) = start.checked_add( wallBudget) else
-        {
-            report.outcome = AffineOutcome::Failed( ProtocolError( "Affine wall budget is out of range"));
-            return report;
-        };
-        if Instant::now() >= deadline
-        {
-            report.elapsed = start.elapsed();
-            return report;
-        }
-        if execution == AffineExecution::Cpu
-        {
-            report.accepted_commands = 1;
-            AcceptReply( &mut report, self.RunCpu(), deadline, cancel);
-        }
-        else
-        {
-            self.RunHeist( execution, maxTicks, deadline, cancel, &mut report, execute);
-        }
-        report.elapsed = start.elapsed();
-        return report;
+        let     id = self._Id;
+        return RunCommand( self, id, execution, maxTicks, wallBudget, cancel, execute).into();
     }
 
-    fn  RunCpu( &self) -> DeviceReply
+    fn  RunCpu( &self) -> DeviceReply< Buff< f32>>
     {
         let     mut output = Buff::FromDispenser( self._Model.OutputDesc().ElementCount(), |_| 0.0);
         let     result = ForwardIntoPartition(
@@ -167,7 +177,7 @@ impl AffineCommand
         return DeviceReply { _Id: self._Id, _Submitted: false, _Result: result.map( |()| output) };
     }
 
-    fn  RunCuda( &self, deadline: Instant, cancel: &CancellationToken) -> DeviceReply
+    fn  RunCuda( &self, deadline: Instant, cancel: &CancellationToken) -> DeviceReply< Buff< f32>>
     {
         let     mut submitted = false;
         let     mut work = || -> Result< Buff< f32>, LabyrinthError> {
@@ -195,70 +205,134 @@ impl AffineCommand
         return DeviceReply { _Id: self._Id, _Submitted: submitted, _Result: result };
     }
 
-    fn  RunHeist(
-        self, execution: AffineExecution, maxTicks: u32, deadline: Instant,
-        cancel: &CancellationToken, report: &mut AffineExecutionReport,
-        execute: impl FnOnce( Self, Instant, &CancellationToken) -> DeviceReply + Send + 'static,
-    )
-    {
-        let     atelier = Atelier::New( 2);
-        let     (admit, work) = sync_channel::< Self>( 1);
-        let     (complete, reply) = sync_channel( 1);
-        let     jobCancel = cancel.clone();
-        atelier.MainMaestro().PostWithPlacement( ChorePlacement::Require( 1), move |_| {
-            if let Ok( command) = work.recv()
-            {
-                let     result = if jobCancel.IsCancelled() || Instant::now() >= deadline
-                {
-                    DeviceReply {
-                        _Id: command._Id, _Submitted: false,
-                        _Result: Err( ProtocolError( "Affine request stopped before execution")),
-                    }
-                }
-                else
-                {
-                    execute( command, deadline, &jobCancel)
-                };
-                let _ = complete.send( result);
-            }
-        });
+}
 
-        std::thread::scope( |scope| {
-            scope.spawn( || atelier.DoLaunch());
-            if execution == AffineExecution::HeistCuda
+//-------------------------------------------------------------------------------------------------
+
+pub(super) fn ValidateCommandId( id: CommandId) -> Result< (), LabyrinthError>
+{
+    if id.attempt == K_NO_TAG
+    {
+        return Err( ProtocolError( "Command attempt collides with the idle controller tag"));
+    }
+    return Ok(());
+}
+
+pub(super) fn RunCommand< C: Send + 'static, T: Send + 'static>(
+    command: C, id: CommandId, execution: CommandExecution, maxTicks: u32,
+    wallBudget: Duration, cancel: &CancellationToken,
+    execute: impl FnOnce( C, Instant, &CancellationToken) -> DeviceReply< T> + Send + 'static,
+) -> CommandReport< T>
+{
+    let     start = Instant::now();
+    let     mut report = CommandReport {
+        command:             id,
+        outcome:             CommandOutcome::BudgetReached,
+        accepted_commands:   0,
+        device_submissions:  0,
+        matched_completions: 0,
+        published_results:   0,
+        simulated_ticks:     0,
+        elapsed:             Duration::ZERO,
+        waveform:            String::new(),
+    };
+    if cancel.IsCancelled()
+    {
+        report.outcome = CommandOutcome::Cancelled;
+        return report;
+    }
+    let     Some( deadline) = start.checked_add( wallBudget) else
+    {
+        report.outcome = CommandOutcome::Failed( ProtocolError( "Command wall budget is out of range"));
+        return report;
+    };
+    if Instant::now() >= deadline
+    {
+        report.elapsed = start.elapsed();
+        return report;
+    }
+    if execution == CommandExecution::Cpu
+    {
+        report.accepted_commands = 1;
+        AcceptReply( &mut report, execute( command, deadline, cancel), deadline, cancel);
+    }
+    else
+    {
+        RunHeist( command, execution, maxTicks, deadline, cancel, &mut report, execute);
+    }
+    report.elapsed = start.elapsed();
+    return report;
+}
+
+fn  RunHeist< C: Send + 'static, T: Send + 'static>(
+    command: C, execution: CommandExecution, maxTicks: u32, deadline: Instant,
+    cancel: &CancellationToken, report: &mut CommandReport< T>,
+    execute: impl FnOnce( C, Instant, &CancellationToken) -> DeviceReply< T> + Send + 'static,
+)
+{
+    let     atelier = Atelier::New( 2);
+    let     (admit, work) = sync_channel::< C>( 1);
+    let     (complete, reply) = sync_channel( 1);
+    let     jobCancel = cancel.clone();
+    let     id = report.command;
+    atelier.MainMaestro().PostWithPlacement( ChorePlacement::Require( 1), move |_| {
+        if let Ok( command) = work.recv()
+        {
+            let     result = if jobCancel.IsCancelled() || Instant::now() >= deadline
             {
-                if !Stopped( report, deadline, cancel) && Admit( admit, self, report)
-                {
-                    report.accepted_commands = 1;
-                    if let Some( result) = Receive( &reply, report, deadline, cancel)
-                    {
-                        AcceptReply( report, result, deadline, cancel);
-                    }
-                }
+                DeviceReply::New( id, false, Err( ProtocolError( "Command stopped before execution")))
             }
             else
             {
-                RunController( self, admit, &reply, maxTicks, deadline, cancel, report);
-            }
-        });
-        if let Ok( completed) = reply.try_recv() && completed._Id == report.command
-        {
-            report.device_submissions = u32::from( completed._Submitted);
+                execute( command, deadline, &jobCancel)
+            };
+            let _ = complete.send( result);
         }
+    });
+
+    std::thread::scope( |scope| {
+        scope.spawn( || atelier.DoLaunch());
+        if execution == CommandExecution::HeistCuda
+        {
+            if !Stopped( report, deadline, cancel) && Admit( admit, command, report)
+            {
+                report.accepted_commands = 1;
+                if let Some( result) = Receive( &reply, report, deadline, cancel)
+                {
+                    AcceptReply( report, result, deadline, cancel);
+                }
+            }
+        }
+        else
+        {
+            RunController( command, admit, &reply, maxTicks, deadline, cancel, report);
+        }
+    });
+    if let Ok( completed) = reply.try_recv() && completed._Id == report.command
+    {
+        report.device_submissions = u32::from( completed._Submitted);
     }
 }
 
 //-------------------------------------------------------------------------------------------------
 
-pub(super) struct DeviceReply
+pub(super) struct DeviceReply< T>
 {
-    _Id:        AffineCommandId,
+    _Id:        CommandId,
     _Submitted: bool,
-    _Result:    Result< Buff< f32>, LabyrinthError>,
+    _Result:    Result< T, LabyrinthError>,
+}
+
+impl< T> DeviceReply< T>
+{
+    pub(super) fn New( id: CommandId, submitted: bool, result: Result< T, LabyrinthError>) -> Self
+    {
+        return Self { _Id: id, _Submitted: submitted, _Result: result };
+    }
 }
 
 #[cfg( feature = "tests")]
-impl DeviceReply
+impl DeviceReply< Buff< f32>>
 {
     pub(super) fn  Inject( command: AffineCommand, result: Result< Buff< f32>, LabyrinthError>) -> Self
     {
@@ -271,29 +345,29 @@ fn  ProtocolError( message: &str) -> LabyrinthError
     return LabyrinthError::New( LabyrinthErrorKind::BackendExecution, message);
 }
 
-fn  Admit( admit: SyncSender< AffineCommand>, command: AffineCommand, report: &mut AffineExecutionReport) -> bool
+fn  Admit< C, T>( admit: SyncSender< C>, command: C, report: &mut CommandReport< T>) -> bool
 {
     if admit.send( command).is_err()
     {
-        report.outcome = AffineOutcome::Failed( ProtocolError( "Heist affine worker disconnected"));
+        report.outcome = CommandOutcome::Failed( ProtocolError( "Heist command worker disconnected"));
         return false;
     }
     return true;
 }
 
-fn  Stopped( report: &mut AffineExecutionReport, deadline: Instant, cancel: &CancellationToken) -> bool
+fn  Stopped< T>( report: &mut CommandReport< T>, deadline: Instant, cancel: &CancellationToken) -> bool
 {
     if cancel.IsCancelled()
     {
-        report.outcome = AffineOutcome::Cancelled;
+        report.outcome = CommandOutcome::Cancelled;
         return true;
     }
     return Instant::now() >= deadline;
 }
 
-fn  Receive(
-    reply: &Receiver< DeviceReply>, report: &mut AffineExecutionReport, deadline: Instant, cancel: &CancellationToken,
-) -> Option< DeviceReply>
+fn  Receive< T>(
+    reply: &Receiver< DeviceReply< T>>, report: &mut CommandReport< T>, deadline: Instant, cancel: &CancellationToken,
+) -> Option< DeviceReply< T>>
 {
     while !Stopped( report, deadline, cancel)
     {
@@ -310,7 +384,7 @@ fn  Receive(
             }
             Err( RecvTimeoutError::Timeout) => {}
             Err( RecvTimeoutError::Disconnected) => {
-                report.outcome = AffineOutcome::Failed( ProtocolError( "Heist affine completion disconnected"));
+                report.outcome = CommandOutcome::Failed( ProtocolError( "Heist command completion disconnected"));
                 return None;
             }
         }
@@ -318,8 +392,8 @@ fn  Receive(
     return None;
 }
 
-fn  AcceptReply(
-    report: &mut AffineExecutionReport, result: DeviceReply, deadline: Instant, cancel: &CancellationToken,
+fn  AcceptReply< T>(
+    report: &mut CommandReport< T>, result: DeviceReply< T>, deadline: Instant, cancel: &CancellationToken,
 )
 {
     if result._Id != report.command || report.published_results != 0 || Stopped( report, deadline, cancel)
@@ -331,9 +405,9 @@ fn  AcceptReply(
     {
         Ok( output) => {
             report.published_results = 1;
-            AffineOutcome::Completed( output)
+            CommandOutcome::Completed( output)
         }
-        Err( err) => AffineOutcome::Failed( err),
+        Err( err) => CommandOutcome::Failed( err),
     };
 }
 
@@ -486,26 +560,26 @@ impl AffineController
     }
 }
 
-fn  RunController(
-    command: AffineCommand, admit: SyncSender< AffineCommand>, reply: &Receiver< DeviceReply>,
-    maxTicks: u32, deadline: Instant, cancel: &CancellationToken, report: &mut AffineExecutionReport,
+fn  RunController< C, T>(
+    command: C, admit: SyncSender< C>, reply: &Receiver< DeviceReply< T>>,
+    maxTicks: u32, deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
 )
 {
     let     mut controller = AffineController::New( maxTicks);
     if let Err( ControllerStop::InvalidSignals) = DriveController( &mut controller, command, admit, reply, deadline, cancel, report)
     {
-        report.outcome = AffineOutcome::Failed( ProtocolError( "Rube reported an invalid controller signal"));
+        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube reported an invalid controller signal"));
     }
     report.simulated_ticks = maxTicks - controller._Remaining;
     report.waveform = controller._Waveform;
 }
 
-fn  DriveController(
-    controller: &mut AffineController, command: AffineCommand, admit: SyncSender< AffineCommand>,
-    reply: &Receiver< DeviceReply>, deadline: Instant, cancel: &CancellationToken, report: &mut AffineExecutionReport,
+fn  DriveController< C, T>(
+    controller: &mut AffineController, command: C, admit: SyncSender< C>,
+    reply: &Receiver< DeviceReply< T>>, deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
 ) -> Result< (), ControllerStop>
 {
-    let     tag = command._Id.attempt;
+    let     tag = report.command.attempt;
     let     blocked = ControllerDrive { command: tag, ..ControllerDrive::default() };
     if Stopped( report, deadline, cancel)
     {
@@ -516,7 +590,7 @@ fn  DriveController(
     let     accepted = controller.Tick( offer)?;
     if !accepted.command_ready || accepted.accepted != tag
     {
-        report.outcome = AffineOutcome::Failed( ProtocolError( "Rube did not accept the affine command"));
+        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube did not accept the command"));
         return Ok(());
     }
     report.accepted_commands = 1;
@@ -550,7 +624,7 @@ fn  DriveController(
     }
     else
     {
-        report.outcome = AffineOutcome::Failed( ProtocolError( "Rube affine result identity or status mismatch"));
+        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube result identity or status mismatch"));
     }
     return Ok(());
 }

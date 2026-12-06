@@ -1175,3 +1175,126 @@ jeeves_test!( Labyrinth, CachedDecoderPublishesOnlyAcceptedTokens, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+fn  DecoderProjectionCommand( attempt: u32, budget: u32) -> crate::labyrinth::DecoderCommand
+{
+    use crate::labyrinth::{ CommandId, DecoderCommand };
+
+    let     config = DecoderConfig::FixtureDefault( 1, 0.1);
+    let     model = PreparedDecoderModel::Prepare( config).unwrap();
+    let     base = model.AllocInit( 1729).unwrap();
+    let     mut params = Buff::FromArr( base.Params());
+    model.ParamRegions().Traverse( |region| {
+        if region.name == "vocab.b"
+        {
+            // Keep the fixture going for the complete request budget.
+            params[region.offset + crate::labyrinth::K_EOS_TOKEN] = -10.0;
+        }
+    });
+    let     run = model.AllocWithParams( params.Arr(), 0, 3, 0, 0).unwrap();
+    let     id = CommandId { run: 18, revision: 3, step: 0, attempt };
+    let     request = GenerationRequest { request_id: 29, max_new_tokens: budget, context_limit: 12 };
+    return DecoderCommand::Prepare(
+        id, run.AllocInference( 12).unwrap(), Arr::from( &[K_BOS_TOKEN, u32::from( b't')]), request,
+    ).unwrap();
+}
+
+jeeves_test!( Labyrinth, DecoderProjectionRubeReplay, |ctx| {
+    use crate::labyrinth::{ CommandExecution, CommandOutcome };
+
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 10);
+    let     cpu = DecoderProjectionCommand( 1, 3).Run( CommandExecution::Cpu, 0, budget, &token);
+    let     replay = DecoderProjectionCommand( 1, 3).Run( CommandExecution::RubeCpu, 5, budget, &token);
+    let     (CommandOutcome::Completed( reference), CommandOutcome::Completed( simulated)) = (&cpu.outcome, &replay.outcome)
+    else
+    {
+        panic!( "CPU decoder and Rube replay must publish scores");
+    };
+    jeeves_assert_eq!( ctx, replay.command, cpu.command);
+    jeeves_assert_eq!( ctx, replay.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, replay.device_submissions, 0);
+    jeeves_assert_eq!( ctx, replay.matched_completions, 1);
+    jeeves_assert_eq!( ctx, replay.published_results, 1);
+    jeeves_assert_eq!( ctx, replay.simulated_ticks, 5);
+    jeeves_assert!( ctx, replay.waveform.contains( "result_transfer"));
+    jeeves_assert_eq!( ctx, simulated.generation.request_id, 29);
+    jeeves_assert_eq!( ctx, simulated.generation.revision, 3);
+    jeeves_assert_eq!( ctx, <&[u32]>::from( reference.generated_tokens.Arr()), <&[u32]>::from( simulated.generated_tokens.Arr()));
+    jeeves_assert_eq!( ctx, <&[f32]>::from( reference.scores.Arr()), <&[f32]>::from( simulated.scores.Arr()));
+
+    let     blocked = DecoderProjectionCommand( 2, 3).Run( CommandExecution::RubeCpu, 4, budget, &token);
+    jeeves_assert!( ctx, matches!( blocked.outcome, CommandOutcome::BudgetReached));
+    jeeves_assert_eq!( ctx, blocked.matched_completions, 1);
+    jeeves_assert_eq!( ctx, blocked.published_results, 0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderVocabularyProjectionCudaParity, |ctx| {
+    use crate::labyrinth::{ CommandExecution, CommandOutcome };
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        jeeves_println!( ctx, "Set TRELLIS_CUDA_TEST=1 to check the CUDA decoder projection.");
+        return;
+    }
+
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 10);
+    let     cpu = DecoderProjectionCommand( 10, 3).Run( CommandExecution::Cpu, 0, budget, &token);
+    let     CommandOutcome::Completed( reference) = cpu.outcome else { panic!( "CPU decoder command failed"); };
+    jeeves_assert_eq!( ctx, reference.generation.generated, 3);
+    jeeves_assert!( ctx, !reference.scores.Arr().USeg().Span( |index| reference.scores[index] >= 0.0));
+    [CommandExecution::HeistCuda, CommandExecution::RubeCuda].iter().copied().for_each( |execution| {
+        let     report = DecoderProjectionCommand( 10, 3).Run( execution, 5, budget, &token);
+        let     output = match report.outcome {
+            CommandOutcome::Completed( output) => output,
+            CommandOutcome::Failed( error) => panic!( "CUDA decoder command failed: {error}"),
+            _ => panic!( "CUDA decoder command stopped before publication"),
+        };
+        jeeves_assert_eq!( ctx, report.command, cpu.command);
+        jeeves_assert_eq!( ctx, report.accepted_commands, 1);
+        jeeves_assert_eq!( ctx, report.device_submissions, 1);
+        jeeves_assert_eq!( ctx, report.matched_completions, 1);
+        jeeves_assert_eq!( ctx, report.published_results, 1);
+        if execution == CommandExecution::RubeCuda
+        {
+            jeeves_assert_eq!( ctx, report.simulated_ticks, 5);
+            jeeves_assert!( ctx, report.waveform.contains( "result_transfer"));
+        }
+        jeeves_assert_eq!( ctx, output.generation.backend_label, "cuda-vocab-projection");
+        jeeves_assert_eq!( ctx, output.generation.stop_reason, reference.generation.stop_reason);
+        jeeves_assert_eq!( ctx, <&[u32]>::from( output.generated_tokens.Arr()), <&[u32]>::from( reference.generated_tokens.Arr()));
+        jeeves_assert_eq!( ctx, output.scores.Len(), reference.scores.Len());
+        output.scores.Arr().USeg().Traverse( |index| {
+            jeeves_assert!( ctx, ApproxEq( output.scores[index], reference.scores[index], 1e-6, 1e-5));
+        });
+        let     metrics = output.projection.unwrap();
+        let     rowBytes = 32 * 4;
+        let     scoreBytes = u64::from( K_BYTE_VOCAB_SIZE) * 4;
+        jeeves_assert_eq!( ctx, metrics.launches, 5);
+        jeeves_assert_eq!( ctx, metrics.weight_upload_bytes, scoreBytes * 33);
+        jeeves_assert_eq!( ctx, metrics.input_upload_bytes, rowBytes * 5);
+        jeeves_assert_eq!( ctx, metrics.score_readback_bytes, scoreBytes * 5);
+        jeeves_assert_eq!( ctx, metrics.device_buffer_bytes, metrics.weight_upload_bytes + rowBytes + scoreBytes);
+        jeeves_assert_eq!( ctx, metrics.pinned_host_bytes, rowBytes + scoreBytes);
+        jeeves_println!( ctx, "Decoder {execution:?}: CPU {:?}, CUDA command {:?}, preparation {:?}, {metrics:?}",
+            cpu.elapsed, report.elapsed, metrics.preparation_elapsed);
+    });
+
+    let     cancelled = CancellationToken::New();
+    let     stopped = DecoderProjectionCommand( 11, 3).RunAndCancelAfterSubmit( &cancelled);
+    jeeves_assert!( ctx, matches!( stopped.outcome, CommandOutcome::Cancelled));
+    jeeves_assert_eq!( ctx, stopped.device_submissions, 1);
+    jeeves_assert_eq!( ctx, stopped.published_results, 0);
+    let     retry = DecoderProjectionCommand( 12, 3).Run( CommandExecution::RubeCuda, 5, budget, &token);
+    jeeves_assert!( ctx, matches!( retry.outcome, CommandOutcome::Completed( _)));
+    let     blocked = DecoderProjectionCommand( 13, 3).Run( CommandExecution::RubeCuda, 4, budget, &token);
+    jeeves_assert!( ctx, matches!( blocked.outcome, CommandOutcome::BudgetReached));
+    jeeves_assert_eq!( ctx, blocked.device_submissions, 1);
+    jeeves_assert_eq!( ctx, blocked.matched_completions, 1);
+    jeeves_assert_eq!( ctx, blocked.published_results, 0);
+});
+
+//-------------------------------------------------------------------------------------------------

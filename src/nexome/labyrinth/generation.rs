@@ -12,6 +12,16 @@ use super::{
 
 //-------------------------------------------------------------------------------------------------
 
+#[path = "decoder_command.rs"]
+mod command;
+pub use command::{ DecoderCommand, DecoderCommandOutput, DecoderProjectionMetrics };
+
+//-------------------------------------------------------------------------------------------------
+
+type VocabularyProjection< 'a> = dyn FnMut(
+    Arr< '_, f32>, (Arr< '_, f32>, Arr< '_, f32>), MutArr< '_, f32>,
+) -> Result< (), LabyrinthError> + 'a;
+
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GenerationStopReason
 {
@@ -162,6 +172,14 @@ impl DecoderInference
         &mut self, prompt: Arr< '_, u32>, cancel: Option< &CancellationToken>,
     ) -> Result< (), LabyrinthError>
     {
+        return self.PrefillWith( prompt, cancel, &mut ProjectVocabularyCpu);
+    }
+
+    fn  PrefillWith(
+        &mut self, prompt: Arr< '_, u32>, cancel: Option< &CancellationToken>,
+        project: &mut VocabularyProjection< '_>,
+    ) -> Result< (), LabyrinthError>
+    {
         let     bos = [K_BOS_TOKEN];
         let     prompt = if prompt.IsEmpty() { Arr::from( &bos) } else { prompt };
         if self._Position != 0 || prompt.Len() > self.Capacity()
@@ -174,7 +192,7 @@ impl DecoderInference
         let     mut position = 0;
         while position < prompt.Len() && !cancel.is_some_and( CancellationToken::IsCancelled)
         {
-            self.StageToken( prompt[position], position)?;
+            self.StageToken( prompt[position], position, project)?;
             position += 1;
         }
         if cancel.is_some_and( CancellationToken::IsCancelled)
@@ -191,6 +209,14 @@ impl DecoderInference
     /// prefix accepted. Use a budget of one to step the simulation a token at a time.
     pub fn  Generate(
         &mut self, request: GenerationRequest, cancel: Option< &CancellationToken>,
+    ) -> Result< GenerationReport, LabyrinthError>
+    {
+        return self.GenerateWith( request, cancel, &mut ProjectVocabularyCpu);
+    }
+
+    fn  GenerateWith(
+        &mut self, request: GenerationRequest, cancel: Option< &CancellationToken>,
+        project: &mut VocabularyProjection< '_>,
     ) -> Result< GenerationReport, LabyrinthError>
     {
         if self._Position == 0 || request.context_limit < self._Position || request.context_limit > self.Capacity()
@@ -220,7 +246,7 @@ impl DecoderInference
                 break GenerationStopReason::Cancelled;
             }
             let     token = self.GreedyToken();
-            self.StageToken( token, self._Position)?;
+            self.StageToken( token, self._Position, project)?;
             if cancel.is_some_and( CancellationToken::IsCancelled)
             {
                 break GenerationStopReason::Cancelled;
@@ -259,7 +285,9 @@ impl DecoderInference
         self._Position = position;
     }
 
-    fn  StageToken( &mut self, token: u32, position: u32) -> Result< (), LabyrinthError>
+    fn  StageToken(
+        &mut self, token: u32, position: u32, project: &mut VocabularyProjection< '_>,
+    ) -> Result< (), LabyrinthError>
     {
         let     model = &self._Model;
         let     params = self._Params.Arr();
@@ -323,12 +351,36 @@ impl DecoderInference
             scratch._Hidden.Arr(), params.Slice( model._LnFGammaOffset, width), params.Slice( model._LnFBetaOffset, width),
             scratch._Normalized.MutArr(), scratch._NormScratch.MutArr(), cfg.layer_norm_eps,
         );
-        ProjectRow( scratch._Normalized.Arr(), params, model._WVocabOffset, model._BVocabOffset, scratch._Logits.MutArr());
+        project(
+            scratch._Normalized.Arr(),
+            VocabularyParameters( model, params),
+            scratch._Logits.MutArr(),
+        )?;
         return ValidateFiniteF32( scratch._Logits.Arr(), "decoder_logits");
     }
 }
 
 //-------------------------------------------------------------------------------------------------
+
+fn  VocabularyParameters< 'a>(
+    model: &PreparedDecoderModel, params: Arr< 'a, f32>,
+) -> (Arr< 'a, f32>, Arr< 'a, f32>)
+{
+    let     cfg = model.Config();
+    return (
+        params.Slice( model._WVocabOffset, cfg.vocab_size * cfg.model_width),
+        params.Slice( model._BVocabOffset, cfg.vocab_size),
+    );
+}
+
+fn  ProjectVocabularyCpu(
+    input: Arr< '_, f32>, (weights, bias): (Arr< '_, f32>, Arr< '_, f32>), output: MutArr< '_, f32>,
+) -> Result< (), LabyrinthError>
+{
+    let     outWidth = output.Len();
+    LinearForward( input, weights, bias, output, 1, input.Len(), outWidth);
+    return Ok(());
+}
 
 fn  ProjectRow(
     input: Arr< '_, f32>, params: Arr< '_, f32>, weightOffset: u32, biasOffset: u32, output: MutArr< '_, f32>,

@@ -24,9 +24,13 @@ pub use	corpus::{
     ByteCorpus, DecodeByteTokens, EncodeFramedDocument, K_BOS_TOKEN, K_BYTE_VOCAB_SIZE,
     K_EOS_TOKEN, K_IGNORE_TARGET, SplitMix64,
 };
-pub use	cosim::{ AffineCommand, AffineCommandId, AffineExecution, AffineExecutionReport, AffineOutcome };
+pub use	cosim::{
+    AffineCommand, AffineCommandId, AffineExecution, AffineExecutionReport, AffineOutcome,
+    CommandExecution, CommandId, CommandOutcome, CommandReport,
+};
 pub use	decoder::{
-    DecoderConfig, DecoderInference, DecoderRun, DecoderStepReport, DecoderStopReason,
+    DecoderCommand, DecoderCommandOutput, DecoderConfig, DecoderInference, DecoderProjectionMetrics,
+    DecoderRun, DecoderStepReport, DecoderStopReason,
     GenerationReport, GenerationRequest, GenerationStopReason, K_DEFAULT_LAYER_NORM_EPS,
     ParamRegionInfo, PreparedDecoderModel,
 };

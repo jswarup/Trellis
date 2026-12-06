@@ -1596,3 +1596,32 @@ jeeves_test!( Swarm, CudaNvrtcParity, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Swarm, CudaPreparedLinearKeepsSignedRows, |ctx| {
+    use crate::swarm::cuda_engine::{ CudaOxideEngine, CudaPreparedAffine };
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        return;
+    }
+    let     engine = CudaOxideEngine::New().expect( "CUDA adapter required when TRELLIS_CUDA_TEST=1");
+    let     weights = [1.0, -2.0, 3.0, 0.0, 1.0, 2.0, 2.0, 0.0, -1.0];
+    let     bias = [-1.0, 2.0, 0.5];
+    let     mut linear = CudaPreparedAffine::PrepareLinear(
+        &engine, [2, 3, 3], (&weights).into(), (&bias).into(),
+    ).unwrap();
+
+    let     input = [1.0, 2.0, 3.0, -1.0, 2.0, -3.0];
+    jeeves_assert!( ctx, linear.Submit( (&input[..3]).into()).is_err());
+    linear.Submit( (&input).into()).unwrap();
+    jeeves_assert!( ctx, linear.TakeOutput().is_err());
+    linear.Wait().unwrap();
+    jeeves_assert_eq!( ctx, <&[f32]>::from( linear.TakeOutput().unwrap()), &[5.0, 10.0, -0.5, -15.0, -2.0, 1.5]);
+
+    let     zero = [0.0; 6];
+    linear.Submit( (&zero).into()).unwrap();
+    linear.Wait().unwrap();
+    jeeves_assert_eq!( ctx, <&[f32]>::from( linear.TakeOutput().unwrap()), &[-1.0, 2.0, 0.5, -1.0, 2.0, 0.5]);
+});
+
+//-------------------------------------------------------------------------------------------------

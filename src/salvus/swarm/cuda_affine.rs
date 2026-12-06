@@ -9,6 +9,7 @@ use super::{ CheckCuda, CudaBuffer, CudaKernel, CudaOxideEngine, K_CUDA_SUCCESS 
 //-------------------------------------------------------------------------------------------------
 
 pub const K_AFFINE_RELU_PTX: &str = include_str!( "cuda_affine.ptx");
+const K_LINEAR_PTX: &str = include_str!( "cuda_linear.ptx");
 const K_WORKGROUP_WIDTH: u32 = 64;
 const K_CUDA_NOT_READY: i32 = 600;
 const K_STREAM_NONBLOCKING: u32 = 1;
@@ -123,6 +124,22 @@ impl< 'a> CudaPreparedAffine< 'a>
         engine: &'a CudaOxideEngine, dims: [u32; 3], weights: Arr< '_, f32>, bias: Arr< '_, f32>,
     ) -> Result< Self, SwarmError>
     {
+        return Self::PrepareKernel( engine, dims, weights, bias, "affine_relu_kernel", K_AFFINE_RELU_PTX);
+    }
+
+    /// Prepare the same affine binding contract with a signed, unactivated output.
+    pub fn  PrepareLinear(
+        engine: &'a CudaOxideEngine, dims: [u32; 3], weights: Arr< '_, f32>, bias: Arr< '_, f32>,
+    ) -> Result< Self, SwarmError>
+    {
+        return Self::PrepareKernel( engine, dims, weights, bias, "linear_kernel", K_LINEAR_PTX);
+    }
+
+    fn  PrepareKernel(
+        engine: &'a CudaOxideEngine, dims: [u32; 3], weights: Arr< '_, f32>, bias: Arr< '_, f32>,
+        entryPoint: &str, ptx: &'static str,
+    ) -> Result< Self, SwarmError>
+    {
         let     [batch, inputWidth, outputWidth] = dims;
         let     layout = |rows: u32, cols: u32| {
             rows.checked_mul( cols).filter( |&len| len != 0 && len.checked_mul( 4).is_some())
@@ -153,9 +170,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         let     cpuBytes = (inputLen as usize).checked_add( outputLen as usize)
             .and_then( |len| len.checked_mul( size_of::< f32>()))
             .ok_or_else( || SwarmError::BufferError( "CUDA affine host staging size overflow"))?;
-        let     kernel = engine.CompileKernel(
-            "labyrinth_affine_relu", "affine_relu_kernel", &KernelSource::Ptx( K_AFFINE_RELU_PTX),
-        )?;
+        let     kernel = engine.CompileKernel( entryPoint, entryPoint, &KernelSource::Ptx( ptx))?;
         let     storage = BufferUsage::Storage();
         let     weightBuffer = engine.CreateBufferInit( "affine weights", weights.CastArr(), storage)?;
         let     biasBuffer = engine.CreateBufferInit( "affine bias", bias.CastArr(), storage)?;

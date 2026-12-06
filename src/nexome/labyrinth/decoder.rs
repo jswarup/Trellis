@@ -11,7 +11,10 @@ use	crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
 
 #[path = "generation.rs"]
 mod generation;
-pub use generation::{ DecoderInference, GenerationReport, GenerationRequest, GenerationStopReason };
+pub use generation::{
+    DecoderCommand, DecoderCommandOutput, DecoderInference, DecoderProjectionMetrics,
+    GenerationReport, GenerationRequest, GenerationStopReason,
+};
 
 //-------------------------------------------------------------------------------------------------
 
