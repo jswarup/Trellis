@@ -12,13 +12,80 @@ use	crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
 #[path = "generation.rs"]
 mod generation;
 pub use generation::{
-    DecoderCommand, DecoderCommandOutput, DecoderInference, DecoderProjectionMetrics,
+    DecoderCommand, DecoderCommandOutput, DecoderInference, DecoderProjectionMetrics, DecoderTokenSlot,
     GenerationReport, GenerationRequest, GenerationStopReason,
 };
 
 //-------------------------------------------------------------------------------------------------
 
 pub const K_DEFAULT_LAYER_NORM_EPS: f32 = 1e-5;
+
+/// One training batch borrowed until its optimizer update transfers or its slot is dropped.
+pub struct DecoderBatchSlot< 'a>
+{
+    _Run:        &'a mut DecoderRun,
+    _Inputs:     Arr< 'a, u32>,
+    _Targets:    Arr< 'a, u32>,
+    _NextCursor: u32,
+    _Staged:     bool,
+    _Report:     Option< DecoderStepReport>,
+}
+
+impl< 'a> DecoderBatchSlot< 'a>
+{
+    pub fn  New( run: &'a mut DecoderRun, inputs: Arr< 'a, u32>, targets: Arr< 'a, u32>, nextCursor: u32) -> Self
+    {
+        return Self { _Run: run, _Inputs: inputs, _Targets: targets, _NextCursor: nextCursor,
+                      _Staged: false, _Report: None };
+    }
+
+    pub fn  Report( &self) -> Option< &DecoderStepReport> { return self._Report.as_ref(); }
+}
+
+impl crate::simulation::IStagedWork for DecoderBatchSlot< '_>
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool { return !self._Staged && self._Report.is_none() && !self._Run._HasStaged; }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self.CanSubmit()
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Training batch slot is busy"));
+        }
+        self._Run.StageStep( self._Inputs, self._Targets, self._NextCursor, None)?;
+        self._Staged = true;
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> Result< bool, LabyrinthError> { return Ok( self._Staged); }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self._Staged
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No batch staged by this slot"));
+        }
+        self._Report = Some( self._Run.CommitStaged( None)?);
+        self._Staged = false;
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        if self._Staged
+        {
+            self._Run._HasStaged = false;
+            self._Staged = false;
+        }
+    }
+}
+
+impl Drop for DecoderBatchSlot< '_>
+{
+    fn  drop( &mut self) { crate::simulation::IStagedWork::Discard( self); }
+}
 
 //-------------------------------------------------------------------------------------------------
 

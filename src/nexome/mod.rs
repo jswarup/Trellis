@@ -5,4 +5,5 @@ pub mod fresco;
 pub mod karst;
 pub mod labyrinth;
 pub mod rube;
+pub mod simulation;
 pub mod zephyr;

@@ -29,8 +29,8 @@ pub use	cosim::{
     CommandExecution, CommandId, CommandOutcome, CommandReport,
 };
 pub use	decoder::{
-    DecoderCommand, DecoderCommandOutput, DecoderConfig, DecoderInference, DecoderProjectionMetrics,
-    DecoderRun, DecoderStepReport, DecoderStopReason,
+    DecoderCommand, DecoderCommandOutput, DecoderConfig, DecoderInference, DecoderProjectionMetrics, DecoderTokenSlot,
+    DecoderBatchSlot, DecoderRun, DecoderStepReport, DecoderStopReason,
     GenerationReport, GenerationRequest, GenerationStopReason, K_DEFAULT_LAYER_NORM_EPS,
     ParamRegionInfo, PreparedDecoderModel,
 };

@@ -14,6 +14,9 @@ use super::{
 
 #[path = "decoder_command.rs"]
 mod command;
+#[path = "decoder_cycle.rs"]
+mod cycle;
+pub use cycle::DecoderTokenSlot;
 pub use command::{ DecoderCommand, DecoderCommandOutput, DecoderProjectionMetrics };
 
 //-------------------------------------------------------------------------------------------------
@@ -289,6 +292,17 @@ impl DecoderInference
         &mut self, token: u32, position: u32, project: &mut VocabularyProjection< '_>,
     ) -> Result< (), LabyrinthError>
     {
+        self.StageHidden( token, position)?;
+        project(
+            self._Scratch._Normalized.Arr(),
+            VocabularyParameters( &self._Model, self._Params.Arr()),
+            self._Scratch._Logits.MutArr(),
+        )?;
+        return ValidateFiniteF32( self._Scratch._Logits.Arr(), "decoder_logits");
+    }
+
+    fn  StageHidden( &mut self, token: u32, position: u32) -> Result< (), LabyrinthError>
+    {
         let     model = &self._Model;
         let     params = self._Params.Arr();
         let     cfg = model.Config();
@@ -351,12 +365,7 @@ impl DecoderInference
             scratch._Hidden.Arr(), params.Slice( model._LnFGammaOffset, width), params.Slice( model._LnFBetaOffset, width),
             scratch._Normalized.MutArr(), scratch._NormScratch.MutArr(), cfg.layer_norm_eps,
         );
-        project(
-            scratch._Normalized.Arr(),
-            VocabularyParameters( model, params),
-            scratch._Logits.MutArr(),
-        )?;
-        return ValidateFiniteF32( scratch._Logits.Arr(), "decoder_logits");
+        return Ok(());
     }
 }
 

@@ -4,6 +4,7 @@ pub mod _tests;
 pub mod adder;
 pub mod aiger;
 pub mod circuit_xplr;
+pub(crate) mod controller;
 pub mod coro_kernel;
 pub mod dadda;
 pub mod engine;

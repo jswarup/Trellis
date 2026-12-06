@@ -1,4 +1,5 @@
 // _tests.rs --------------------------------------------------------------------------------------
+use crate::rube::controller::{ CommandController, ControllerDrive };
 use crate::flock::CpuOutputPartition;
 use crate::fresco::{ CompileLimits, CompiledProgram, ExprRepos, TensorShape };
 use	crate::flux::FluxReadLimits;
@@ -15,7 +16,7 @@ use	crate::labyrinth::corpus::{
     K_EOS_TOKEN, K_IGNORE_TARGET,
 };
 use	crate::labyrinth::cosim::{
-    AffineCommand, AffineCommandId, AffineController, AffineExecution, AffineOutcome, ControllerDrive, DeviceReply,
+    AffineCommand, AffineCommandId, AffineExecution, AffineOutcome, DeviceReply,
 };
 use	crate::labyrinth::decoder::{
     DecoderConfig, DecoderStopReason, GenerationRequest, GenerationStopReason, PreparedDecoderModel,
@@ -78,7 +79,7 @@ jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, XplrExample, |ctx
 });
 
 jeeves_test!( Labyrinth, AffineRubeResetAndBackpressure, |ctx| {
-    let     mut controller = AffineController::New( 10);
+    let     mut controller = CommandController::New( 10);
     let     offer = |tag| ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
     let     complete = |tag| ControllerDrive { completion: tag, completion_ok: true, ..ControllerDrive::default() };
     let     blocked = controller.Tick( ControllerDrive { command: 4, ..ControllerDrive::default() }).unwrap();

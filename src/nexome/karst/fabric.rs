@@ -42,6 +42,7 @@ pub struct DieInputSignals
     pub ready:         [bool; K_KL_PORTS_PER_HIND],
     pub ingress_ready: [bool; K_KL_PORTS_PER_HIND],
     pub egress_valid:  [bool; K_KL_PORTS_PER_HIND],
+    pub egress_data:   [u64; K_KL_PORTS_PER_HIND],
 }
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct VpuDispatchDesc
@@ -118,6 +119,11 @@ pub struct KarstFabric
     _queue_stats:            KarstQueueStats,
     _parallel_dies:          bool,
 }
+impl crate::simulation::ICycleModel for KarstFabric
+{
+    fn  AdvanceCycle( &mut self) { self.step_cycle(); }
+}
+
 impl Default for KarstFabric
 {
     fn default() -> Self { Self::new() }
@@ -543,11 +549,13 @@ impl KarstFabric
                            data:          d0_in_data,
                            ready:         d0_in_ready,
                            ingress_ready: d0_kl_rx_ready,
+                           egress_data:   d0_kl_tx_data,
                            egress_valid:  d0_kl_tx_valid, },
          DieInputSignals { valid:         d1_in_valid,
                            data:          d1_in_data,
                            ready:         d1_in_ready,
                            ingress_ready: d1_kl_rx_ready,
+                           egress_data:   d1_kl_tx_data,
                            egress_valid:  d1_kl_tx_valid, })
     }
     fn record_link_stats(&mut self, d0: &DieInputSignals, d1: &DieInputSignals)
@@ -616,18 +624,6 @@ impl KarstFabric
             self._cycle_trace_overflowed = true;
             return;
         }
-        let d0_noc = self._fabrics[0].noc();
-        let d1_noc = self._fabrics[1].noc();
-        let mut d0_egress_valid = [false; K_KL_PORTS_PER_HIND];
-        let mut d0_egress_data = [0u64; K_KL_PORTS_PER_HIND];
-        let mut d1_egress_valid = [false; K_KL_PORTS_PER_HIND];
-        let mut d1_egress_data = [0u64; K_KL_PORTS_PER_HIND];
-        for port in 0..K_KL_PORTS_PER_HIND {
-            d0_egress_valid[port] = d0_noc.kl_tx_valid(port);
-            d0_egress_data[port] = d0_noc.kl_tx_data(port);
-            d1_egress_valid[port] = d1_noc.kl_tx_valid(port);
-            d1_egress_data[port] = d1_noc.kl_tx_data(port);
-        }
         let mut host_tx_count = 0u32;
         let mut host_rx_count = 0u32;
         for h in 0..K_HOSTS_PER_FABRIC {
@@ -641,10 +637,10 @@ impl KarstFabric
                               _IngressReady: [SignalMask(&d0.ingress_ready),
                                               SignalMask(&d1.ingress_ready)],
                               _IngressData:  [d0.data, d1.data],
-                              _EgressValid:  [SignalMask(&d0_egress_valid),
-                                              SignalMask(&d1_egress_valid)],
+                              _EgressValid:  [SignalMask(&d0.egress_valid),
+                                              SignalMask(&d1.egress_valid)],
                               _EgressReady:  [SignalMask(&d0.ready), SignalMask(&d1.ready)],
-                              _EgressData:   [d0_egress_data, d1_egress_data],
+                              _EgressData:   [d0.egress_data, d1.egress_data],
                               _HostTxCount:  host_tx_count,
                               _HostRxCount:  host_rx_count, };
         self._cycle_trace_len += 1;
