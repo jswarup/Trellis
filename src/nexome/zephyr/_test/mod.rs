@@ -13,7 +13,7 @@ use	std::sync::Arc;
 jeeves_test!( Zephyr, SharedCycleGuestReceive, XplrExample, |ctx| {
     use std::{ fmt::Write, time::Instant };
     use crate::rube::engine::SimEngine;
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
     use crate::zephyr::{ CosimPortMap, IZephyrRuntime, LibRuntime, ZephyrCosimHarness };
     use crate::zephyr::driver::{ CrewReceiveError, CrewReceiveSlot };
 
@@ -73,7 +73,7 @@ jeeves_test!( Zephyr, SharedCycleGuestReceive, XplrExample, |ctx| {
 });
 
 jeeves_test!( Zephyr, ReceiveRechecksRegisterOnTransfer, |ctx| {
-    use crate::simulation::{ CycleError, CycleInput, CycleRunner };
+    use crate::rube::{ CycleError, CycleInput, CycleRunner };
     use crate::zephyr::driver::CrewReceiveError;
 
     let     hub = Arc::new( CrewHub::new());
@@ -442,7 +442,7 @@ jeeves_test!( Zephyr, ShmRingCorruptPacketHandling, |ctx| {
 
 jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
     use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver };
-    use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleError, CycleEvent, CycleInput, CycleRunner };
     use	crate::rube::gates::AndGate;
     use	crate::rube::engine::SimEngine;
     use	crate::rube::layout::Layout;
@@ -504,7 +504,7 @@ jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
 
 jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {
     use crate::rube::{ engine::SimEngine, gates::AndGate, layout::Layout, port::PortId };
-    use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleError, CycleEvent, CycleInput, CycleRunner };
     use crate::zephyr::{ CosimPortMap, IZephyrRuntime, LibRuntime, ZephyrCosimHarness };
     use crate::zephyr::driver::CrewReceiveError;
 

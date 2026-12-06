@@ -914,7 +914,7 @@ jeeves_test!(Fleck, BBox3fBasicOps, |_ctx| {
 
 jeeves_test!( Fleck, HingeOverflowAndRetry, |ctx| {
     use crate::fleck::hinge::{ HingeError, HingeLink, HingePose };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let     initial = HingePose::default();
     let     link = HingeLink::New( 1.0, 1.0, 0.0, 2.0, initial).unwrap();
@@ -938,7 +938,7 @@ jeeves_test!( Fleck, HingeOverflowAndRetry, |ctx| {
 jeeves_test!( Fleck, RtlDrivenHinge, XplrExample, |ctx| {
     use crate::fleck::hinge::{ HingeError, HingeLink, HingePose };
     use crate::rube::{ engine::SimEngine, gates::AndGate, layout::Layout };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let     mut layout = Layout::New();
     let     enable = AndGate::New( &mut layout, "drive_enable");
@@ -987,7 +987,7 @@ jeeves_test!( Fleck, RtlDrivenHinge, XplrExample, |ctx| {
 jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
     use crate::fleck::hinge::{ CoupledLinkage, HingeError, HingePose, LinkSpec };
     use crate::silo::{ Arr, Buff, USeg };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let  	specs = Buff::FromDispenser( 6, |i| LinkSpec {
         length:          1.5 + 0.25 * ( i as f64),
@@ -1042,7 +1042,7 @@ jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
 
 jeeves_test!( Fleck, SharedCycleConstraintSolve, XplrExample, |ctx| {
     use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let     original = SketchPoint::New( 3.0, 4.0);
     let     mut solver = ConstraintSolver::New();
@@ -1078,7 +1078,7 @@ jeeves_test!( Fleck, SharedCycleConstraintRejectionPreservesPoints, |ctx| {
     use crate::fleck::{
         ConstraintSolveError, ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint,
     };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
     let     original = SketchPoint::New( 3.0, 4.0);

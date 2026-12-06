@@ -1,6 +1,6 @@
 // decoder_cycle.rs -------------------------------------------------------------------------------
 
-use crate::simulation::{ IStagedWork, PollStatus };
+use crate::rube::{ IStagedWork, PollStatus };
 use crate::swarm::{ CudaOxideEngine, cuda_engine::CudaPreparedAffine };
 
 use super::{

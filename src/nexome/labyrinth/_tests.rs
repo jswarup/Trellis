@@ -1331,7 +1331,7 @@ fn  SeedCrossDieRead( fabric: &mut crate::karst::KarstFabric, address: u32)
 jeeves_test!( Labyrinth, SharedCycleDecoderAndKarstReplay, |ctx| {
     use crate::karst::{ HostResponse, K_INTERDIE_PORT_BASE, K_KL_PORTS_PER_HIND };
     use crate::labyrinth::DecoderTokenSlot;
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, IStagedWork, RunStop };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner, IStagedWork, RunStop };
 
     let     model = ProjectionFixture();
     let     prompt = [K_BOS_TOKEN, u32::from( b't')];
@@ -1454,7 +1454,7 @@ jeeves_test!( Labyrinth, SharedCycleDecoderAndKarstReplay, |ctx| {
 
 jeeves_test!( Labyrinth, SharedCycleTrainingCommit, |ctx| {
     use crate::labyrinth::DecoderBatchSlot;
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, RunStop };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner, RunStop };
 
     let     mut direct = ProjectionFixture();
     let     mut stepped = ProjectionFixture();
@@ -1490,7 +1490,7 @@ jeeves_test!( Labyrinth, SharedCycleTrainingCommit, |ctx| {
 
 jeeves_test!( Labyrinth, SharedCycleKarstReadGatesDecoder, |ctx| {
     use crate::karst::HostResponse;
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let     model = ProjectionFixture();
     let     mut session = model.AllocInference( 6).unwrap();
@@ -1520,7 +1520,7 @@ jeeves_test!( Labyrinth, SharedCycleKarstReadGatesDecoder, |ctx| {
 jeeves_test!( Labyrinth, SharedCycleKarstTokenPrefetch, |ctx| {
     use crate::karst::{ HostResponse, KarstFabric };
     use crate::labyrinth::DecoderTokenSlot;
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let     model = ProjectionFixture();
     let     words = [u32::from( b't'), u32::from( b'r')];
@@ -1572,7 +1572,7 @@ jeeves_test!( Labyrinth, SharedCycleExternalTokenRetry, |ctx| {
     use crate::karst::{ HostResponse, KarstFlit, MemoryFault };
     use crate::labyrinth::DecoderTokenSlot;
     use crate::labyrinth::cosim::TrySupplyKarstToken;
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
     let     model = ProjectionFixture();
     let     mut session = model.AllocInference( 4).unwrap();
@@ -1602,12 +1602,12 @@ jeeves_test!( Labyrinth, SharedCycleExternalTokenRetry, |ctx| {
     jeeves_assert_eq!( ctx, runner.Reset().unwrap(), CycleEvent::Reset);
     let     budget = Duration::from_secs( 5);
     let     drained = runner.RunUntil( 100_000, budget, |_| drive, |_, e| e == CycleEvent::Drained).unwrap();
-    jeeves_assert_eq!( ctx, drained.stop, crate::simulation::RunStop::Condition);
+    jeeves_assert_eq!( ctx, drained.stop, crate::rube::RunStop::Condition);
     jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Idle);
     jeeves_assert_eq!( ctx, runner.Work().Session().Position(), 1);
     jeeves_assert!( ctx, runner.WorkMut().TrySupplyToken( 1, K_EOS_TOKEN).unwrap());
     let     published = runner.RunUntil( 100_000, budget, |_| drive, |_, e| e == CycleEvent::Published).unwrap();
-    jeeves_assert_eq!( ctx, published.stop, crate::simulation::RunStop::Condition);
+    jeeves_assert_eq!( ctx, published.stop, crate::rube::RunStop::Condition);
     jeeves_assert!( ctx, !runner.WorkMut().TrySupplyToken( 2, 13).unwrap());
     let     mut reference = model.AllocInference( 4).unwrap();
     reference.Prefill( Arr::from( &[K_BOS_TOKEN, K_EOS_TOKEN]), None).unwrap();
@@ -1629,7 +1629,7 @@ struct RetryableMockWork
     _Discards:        u32,
 }
 
-impl crate::simulation::IStagedWork for RetryableMockWork
+impl crate::rube::IStagedWork for RetryableMockWork
 {
     type Error = &'static str;
 
@@ -1642,19 +1642,19 @@ impl crate::simulation::IStagedWork for RetryableMockWork
         return Ok(());
     }
 
-    fn  Poll( &mut self) -> crate::simulation::PollStatus< &'static str>
+    fn  Poll( &mut self) -> crate::rube::PollStatus< &'static str>
     {
         if !self._Pending
         {
-            return crate::simulation::PollStatus::Pending;
+            return crate::rube::PollStatus::Pending;
         }
         self._Pending = false;
         if self._ShouldFailFirst && self._Attempt == 1
         {
-            return crate::simulation::PollStatus::CompletedErr( "injected slot failure");
+            return crate::rube::PollStatus::CompletedErr( "injected slot failure");
         }
         self._ReadyOk = true;
-        return crate::simulation::PollStatus::CompletedOk;
+        return crate::rube::PollStatus::CompletedOk;
     }
 
     fn  Publish( &mut self) -> Result< (), &'static str>
@@ -1674,7 +1674,7 @@ impl crate::simulation::IStagedWork for RetryableMockWork
 
 jeeves_test!( Labyrinth, SharedCycleFailureTagsAndTrace, |ctx| {
     use crate::labyrinth::{ DecoderBatchSlot, DecoderTokenSlot };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, IStagedWork, RunStop };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner, IStagedWork, RunStop };
 
     let     work = RetryableMockWork {
         _ShouldFailFirst: true,
@@ -1737,7 +1737,7 @@ jeeves_test!( Labyrinth, SharedCycleFailureTagsAndTrace, |ctx| {
 });
 
 jeeves_test!( Labyrinth, SharedCycleBudgetAndCancellationLeaveCompletionPending, |ctx| {
-    use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner, RunStop };
+    use crate::rube::{ CycleError, CycleEvent, CycleInput, CycleRunner, RunStop };
 
     let     work = RetryableMockWork {
         _ShouldFailFirst: true,
@@ -1768,7 +1768,7 @@ jeeves_test!( Labyrinth, SharedCycleBudgetAndCancellationLeaveCompletionPending,
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Labyrinth, PipelineFailureWhileDownstreamStalled, |ctx| {
-    use crate::simulation::{ CycleEvent, PipelineInput, PipelineRunner };
+    use crate::rube::{ CycleEvent, PipelineInput, PipelineRunner };
 
     let     work = |fail| RetryableMockWork {
         _ShouldFailFirst: fail,
@@ -1797,7 +1797,7 @@ jeeves_test!( Labyrinth, PipelineFailureWhileDownstreamStalled, |ctx| {
 jeeves_test!( Labyrinth, PipelineKarstDecoderOverlapAndBackpressure, |ctx| {
     use crate::karst::KarstFabric;
     use crate::labyrinth::{ DecoderTokenSlot, KarstReadSlot };
-    use crate::simulation::{ CycleEvent, IStagedWork, PipelineInput, PipelineRunner, RunStop };
+    use crate::rube::{ CycleEvent, IStagedWork, PipelineInput, PipelineRunner, RunStop };
 
     let     model = ProjectionFixture();
     let     words = [u32::from( b't'), u32::from( b'r'), u32::from( b'e')];
@@ -1966,7 +1966,7 @@ jeeves_test!( Labyrinth, PipelineHeistBatchPrepOverlap, |ctx| {
     use crate::labyrinth::{
         CorpusBatchPrepSlot, DecoderBatchSlot, DecoderPreparedBatchSlot,
     };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, PipelineInput, PipelineRunner, RunStop };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner, PipelineInput, PipelineRunner, RunStop };
 
     let     corpus = ByteCorpus::DefaultFixture( 32).expect( "fixture corpus");
     let     config = DecoderConfig::FixtureDefault( 4, 0.25);
@@ -2281,7 +2281,7 @@ jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
         CudaDecoderTrainingSession, WgpuDecoderBatchSlot, WgpuDecoderInferenceSession,
         WgpuDecoderTokenSlot, WgpuDecoderTrainingSession,
     };
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, RunStop };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner, RunStop };
 
     let  	corpus = ByteCorpus::DefaultFixture( 32).unwrap();
     let  	config = DecoderConfig::FixtureDefault( 2, 0.2);
@@ -2509,7 +2509,7 @@ jeeves_test!( Labyrinth, PipelineHeistGpuTrainingOverlap, |ctx| {
         CorpusBatchPrepSlot, CudaDecoderPreparedBatchSlot, CudaDecoderTrainingSession,
         WgpuDecoderPreparedBatchSlot, WgpuDecoderTrainingSession,
     };
-    use crate::simulation::{ CycleEvent, PipelineInput, PipelineRunner, RunStop };
+    use crate::rube::{ CycleEvent, PipelineInput, PipelineRunner, RunStop };
 
     let  	corpus = ByteCorpus::DefaultFixture( 32).unwrap();
     let  	config = DecoderConfig::FixtureDefault( 4, 0.2);

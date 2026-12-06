@@ -4,7 +4,7 @@
 use	crate::crew::hub::CrewHub;
 use	crate::rube::engine::SimEngine;
 use	crate::rube::port::PortId;
-use crate::simulation::ICycleModel;
+use crate::rube::ICycleModel;
 use crate::zephyr::runtime::{ IZephyrRuntime, StepBudget, ZephyrError };
 
 //--------------------------------------------------------------------------------------------------

@@ -4,7 +4,7 @@ use crate::fleck::SketchPoint;
 use crate::flock::CpuOutputPartition;
 use crate::heist::ScopedExecutor;
 use crate::silo::{ Arr, Buff, USeg };
-use crate::simulation::{ IStagedWork, PollStatus };
+use crate::rube::{ IStagedWork, PollStatus };
 
 /// Rotation about a fixed pin at the origin, measured from the positive x axis.
 #[derive( Clone, Copy, Debug, Default, PartialEq)]

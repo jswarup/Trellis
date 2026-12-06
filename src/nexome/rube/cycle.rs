@@ -1,9 +1,11 @@
-// simulation.rs ----------------------------------------------------------------------------------
+// cycle.rs ---------------------------------------------------------------------------------------
+//! Synchronous cycle-driven co-simulation kernels (`CycleRunner`, `PipelineRunner`), work/model
+//! contracts (`IStagedWork`, `ICycleModel`), and ordered ping-pong handoff storage owned by `rube`.
 
 use std::{ convert::Infallible, time::{ Duration, Instant } };
 
 use crate::heist::CancellationToken;
-use crate::rube::controller::{ CommandController, ControllerDrive, ControllerEdge, ControllerStop, K_NO_TAG };
+use super::controller::{ CommandController, ControllerDrive, ControllerEdge, ControllerStop, K_NO_TAG };
 
 //-------------------------------------------------------------------------------------------------
 
@@ -48,6 +50,81 @@ impl< F: FnMut()> ICycleModel for F
     {
         self();
         return Ok(());
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+#[derive( Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrderedHandoffError
+{
+    SlotBusy,
+    OutOfOrder { expected: u32, got: u32 },
+}
+
+/// Strictly ordered double-buffered ping-pong carrier shared by downstream pipeline consumers.
+pub struct OrderedHandoffQueue< B>
+{
+    _ExpectedSeq: u32,
+    _Active:      Option< B>,
+    _Recycle:     Option< B>,
+}
+
+impl< B> OrderedHandoffQueue< B>
+{
+    pub fn	New( recycleInit: B) -> Self
+    {
+        return Self {
+            _ExpectedSeq: 0,
+            _Active:      None,
+            _Recycle:     Some( recycleInit),
+        };
+    }
+
+    #[inline]
+    pub fn	ExpectedSeq( &self) -> u32 { return self._ExpectedSeq; }
+
+    #[inline]
+    pub fn	HasActive( &self) -> bool { return self._Active.is_some(); }
+
+    #[inline]
+    pub fn	Active( &self) -> Option< &B> { return self._Active.as_ref(); }
+
+    pub fn	Accept( &mut self, busy: bool, seqId: u32, item: B) -> Result< (), OrderedHandoffError>
+    {
+        if self._Active.is_some() || busy
+        {
+            return Err( OrderedHandoffError::SlotBusy);
+        }
+        if seqId != self._ExpectedSeq
+        {
+            return Err( OrderedHandoffError::OutOfOrder {
+                expected: self._ExpectedSeq,
+                got:      seqId,
+            });
+        }
+        self._Active = Some( item);
+        return Ok(());
+    }
+
+    pub fn	TakeRecycled( &mut self) -> Option< B> { return self._Recycle.take(); }
+
+    pub fn	CompletePublish( &mut self)
+    {
+        self._ExpectedSeq += 1;
+        self.RecycleActive();
+    }
+
+    pub fn	RecycleActive( &mut self)
+    {
+        if self._Recycle.is_none()
+        {
+            self._Recycle = self._Active.take();
+        }
+        else
+        {
+            self._Active = None;
+        }
     }
 }
 

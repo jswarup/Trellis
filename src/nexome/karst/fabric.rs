@@ -119,7 +119,7 @@ pub struct KarstFabric
     _queue_stats:            KarstQueueStats,
     _parallel_dies:          bool,
 }
-impl crate::simulation::ICycleModel for KarstFabric
+impl crate::rube::ICycleModel for KarstFabric
 {
     type Error = core::convert::Infallible;
 

@@ -8,13 +8,13 @@ use	std::time::Instant;
 use	crate::heist::CancellationToken;
 use	crate::labyrinth::corpus::K_IGNORE_TARGET;
 use	crate::labyrinth::decoder::{
-    DecoderRun, DecoderStepReport, DecoderStopReason, PreparedBatch, PreparedDecoderModel,
-    ValidateTokens,
+    DecoderRun, DecoderStepReport, DecoderStopReason, MapHandoffError, PreparedBatch,
+    PreparedDecoderModel, ValidateTokens,
 };
 use	crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use	crate::labyrinth::tensor::ValidateFiniteF32;
+use	crate::rube::{ IStagedWork, OrderedHandoffQueue, PollStatus };
 use	crate::silo::{ Arr, Buff, Stash, USeg };
-use	crate::simulation::{ IStagedWork, PollStatus };
 use	crate::swarm::{
     BufferUsage, CudaArg, CudaBuffer, CudaOxideEngine, CudaProgram, CudaStream,
     IComputeBackend, WgpuComputeEngine, WgpuReadback,
@@ -1841,75 +1841,14 @@ impl Drop for CudaDecoderBatchSlot< '_, '_>
 }
 
 //-------------------------------------------------------------------------------------------------
-// Shared GPU Pipeline PreparedBatch Queue & Adapters
-
-struct PreparedBatchQueue
-{
-    _ExpectedSeq: u32,
-    _Active:      Option< PreparedBatch>,
-    _Recycle:     Option< PreparedBatch>,
-    _LastReport:  Option< DecoderStepReport>,
-}
-
-impl PreparedBatchQueue
-{
-    fn	New( recycleInit: PreparedBatch) -> Self
-    {
-        return Self {
-            _ExpectedSeq: 0,
-            _Active:      None,
-            _Recycle:     Some( recycleInit),
-            _LastReport:  None,
-        };
-    }
-
-    fn	AcceptBatch( &mut self, busy: bool, batch: PreparedBatch) -> Result< (), LabyrinthError>
-    {
-        if self._Active.is_some() || busy
-        {
-            return Err( LabyrinthError::New(
-                LabyrinthErrorKind::BackendExecution,
-                "Downstream GPU decoder slot already holds an active batch",
-            ));
-        }
-        if batch.SeqId() != self._ExpectedSeq
-        {
-            return Err( LabyrinthError::New(
-                LabyrinthErrorKind::InvalidDimension,
-                format!(
-                    "Out-of-order batch sequence: expected {}, got {}",
-                    self._ExpectedSeq,
-                    batch.SeqId()
-                ),
-            ));
-        }
-        self._Active = Some( batch);
-        return Ok( ());
-    }
-
-    fn	TakeRecycled( &mut self) -> Option< PreparedBatch>
-    {
-        return self._Recycle.take();
-    }
-
-    fn	RecycleActive( &mut self)
-    {
-        if self._Recycle.is_none()
-        {
-            self._Recycle = self._Active.take();
-        }
-        else
-        {
-            self._Active = None;
-        }
-    }
-}
+// Shared GPU Pipeline PreparedBatch Adapters
 
 /// Downstream CUDA decoder training slot consuming `PreparedBatch` buffers in strict sequence order.
 pub struct CudaDecoderPreparedBatchSlot< 'a, 'b>
 {
     _Session:         &'b mut CudaDecoderTrainingSession< 'a>,
-    _Queue:           PreparedBatchQueue,
+    _Queue:           OrderedHandoffQueue< PreparedBatch>,
+    _LastReport:      Option< DecoderStepReport>,
     _LearningRate:    Option< f32>,
     _State:           SlotState,
     _CancelRequested: bool,
@@ -1924,7 +1863,8 @@ impl< 'a, 'b> CudaDecoderPreparedBatchSlot< 'a, 'b>
     {
         return Self {
             _Session:         session,
-            _Queue:           PreparedBatchQueue::New( recycleInit),
+            _Queue:           OrderedHandoffQueue::New( recycleInit),
+            _LastReport:      None,
             _LearningRate:    None,
             _State:           SlotState::Idle,
             _CancelRequested: false,
@@ -1942,7 +1882,9 @@ impl< 'a, 'b> CudaDecoderPreparedBatchSlot< 'a, 'b>
 
     pub fn	AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
     {
-        return self._Queue.AcceptBatch( self._State != SlotState::Idle, batch);
+        return self._Queue
+            .Accept( self._State != SlotState::Idle, batch.SeqId(), batch)
+            .map_err( MapHandoffError);
     }
 
     pub fn	TakeRecycled( &mut self) -> Option< PreparedBatch>
@@ -1952,11 +1894,11 @@ impl< 'a, 'b> CudaDecoderPreparedBatchSlot< 'a, 'b>
 
     pub fn	LastReport( &self) -> Option< &DecoderStepReport>
     {
-        return self._Queue._LastReport.as_ref();
+        return self._LastReport.as_ref();
     }
 
     #[inline]
-    pub fn	ExpectedSeq( &self) -> u32 { return self._Queue._ExpectedSeq; }
+    pub fn	ExpectedSeq( &self) -> u32 { return self._Queue.ExpectedSeq(); }
 
     #[inline]
     pub fn	CommittedCursor( &self) -> u32 { return self._Session._Cursor; }
@@ -1968,7 +1910,7 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
 
     fn	CanSubmit( &self) -> bool
     {
-        return self._State == SlotState::Idle && self._Queue._Active.is_some();
+        return self._State == SlotState::Idle && self._Queue.HasActive();
     }
 
     fn	Submit( &mut self) -> Result< (), LabyrinthError>
@@ -1981,7 +1923,7 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
             ));
         }
         let  	cfg = *self._Session.Model().Config();
-        let  	batch = self._Queue._Active.as_ref().ok_or_else( || {
+        let  	batch = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "No prepared batch handed off to CudaDecoderPreparedBatchSlot",
@@ -2043,7 +1985,7 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
                 "CudaDecoderPreparedBatchSlot cannot publish before Ready",
             ));
         }
-        let  	nextCursor = self._Queue._Active.as_ref().ok_or_else( || {
+        let  	nextCursor = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "Missing active PreparedBatch at publish",
@@ -2052,8 +1994,7 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
         let  	rng = self._Session._RngState;
         self._Session.CommitCandidate( self._StagedLoss, nextCursor, rng);
         self._Session._LastStepNanos = self._Start.elapsed().as_nanos() as u64;
-        self._Queue._ExpectedSeq += 1;
-        self._Queue._LastReport = Some( DecoderStepReport {
+        self._LastReport = Some( DecoderStepReport {
             revision:      self._Session._Revision,
             step:          self._Session._Step,
             loss:          self._StagedLoss,
@@ -2063,7 +2004,7 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
             stop_reason:   DecoderStopReason::Completed,
             backend_label: "CudaOxide",
         });
-        self._Queue.RecycleActive();
+        self._Queue.CompletePublish();
         self._State = SlotState::Idle;
         return Ok( ());
     }
@@ -2092,7 +2033,8 @@ impl Drop for CudaDecoderPreparedBatchSlot< '_, '_>
 pub struct WgpuDecoderPreparedBatchSlot< 'a, 'b>
 {
     _Session:         &'b mut WgpuDecoderTrainingSession< 'a>,
-    _Queue:           PreparedBatchQueue,
+    _Queue:           OrderedHandoffQueue< PreparedBatch>,
+    _LastReport:      Option< DecoderStepReport>,
     _LearningRate:    Option< f32>,
     _State:           SlotState,
     _CancelRequested: bool,
@@ -2108,7 +2050,8 @@ impl< 'a, 'b> WgpuDecoderPreparedBatchSlot< 'a, 'b>
     {
         return Self {
             _Session:         session,
-            _Queue:           PreparedBatchQueue::New( recycleInit),
+            _Queue:           OrderedHandoffQueue::New( recycleInit),
+            _LastReport:      None,
             _LearningRate:    None,
             _State:           SlotState::Idle,
             _CancelRequested: false,
@@ -2127,7 +2070,9 @@ impl< 'a, 'b> WgpuDecoderPreparedBatchSlot< 'a, 'b>
 
     pub fn	AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
     {
-        return self._Queue.AcceptBatch( self._State != SlotState::Idle, batch);
+        return self._Queue
+            .Accept( self._State != SlotState::Idle, batch.SeqId(), batch)
+            .map_err( MapHandoffError);
     }
 
     pub fn	TakeRecycled( &mut self) -> Option< PreparedBatch>
@@ -2137,11 +2082,11 @@ impl< 'a, 'b> WgpuDecoderPreparedBatchSlot< 'a, 'b>
 
     pub fn	LastReport( &self) -> Option< &DecoderStepReport>
     {
-        return self._Queue._LastReport.as_ref();
+        return self._LastReport.as_ref();
     }
 
     #[inline]
-    pub fn	ExpectedSeq( &self) -> u32 { return self._Queue._ExpectedSeq; }
+    pub fn	ExpectedSeq( &self) -> u32 { return self._Queue.ExpectedSeq(); }
 
     #[inline]
     pub fn	CommittedCursor( &self) -> u32 { return self._Session._Cursor; }
@@ -2153,7 +2098,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
 
     fn	CanSubmit( &self) -> bool
     {
-        return self._State == SlotState::Idle && self._Queue._Active.is_some();
+        return self._State == SlotState::Idle && self._Queue.HasActive();
     }
 
     fn	Submit( &mut self) -> Result< (), LabyrinthError>
@@ -2166,7 +2111,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
             ));
         }
         let  	cfg = *self._Session.Model().Config();
-        let  	batch = self._Queue._Active.as_ref().ok_or_else( || {
+        let  	batch = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "No prepared batch handed off to WgpuDecoderPreparedBatchSlot",
@@ -2251,7 +2196,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
                 "WgpuDecoderPreparedBatchSlot cannot publish before Ready",
             ));
         }
-        let  	nextCursor = self._Queue._Active.as_ref().ok_or_else( || {
+        let  	nextCursor = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "Missing active PreparedBatch at publish",
@@ -2260,8 +2205,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
         let  	rng = self._Session._RngState;
         self._Session.CommitCandidate( self._StagedLoss, nextCursor, rng);
         self._Session._LastStepNanos = self._Start.elapsed().as_nanos() as u64;
-        self._Queue._ExpectedSeq += 1;
-        self._Queue._LastReport = Some( DecoderStepReport {
+        self._LastReport = Some( DecoderStepReport {
             revision:      self._Session._Revision,
             step:          self._Session._Step,
             loss:          self._StagedLoss,
@@ -2271,7 +2215,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
             stop_reason:   DecoderStopReason::Completed,
             backend_label: "Wgpu",
         });
-        self._Queue.RecycleActive();
+        self._Queue.CompletePublish();
         self._State = SlotState::Idle;
         return Ok( ());
     }

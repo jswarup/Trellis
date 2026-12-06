@@ -4,7 +4,7 @@
 use	crate::crew::hub::{ AsNodeId, CrewHub };
 use	crate::crew::protocol::{ CoSimAction, ProtocolMessage, REG_NODE_ID, REG_RX_COUNT, REG_RX_DATA, REG_STATUS, REG_TX_DATA, STATUS_RX_READY, STATUS_TX_READY };
 use	crate::silo::{ Arr, Buff, MutArr };
-use crate::simulation::{ IStagedWork, PollStatus };
+use crate::rube::{ IStagedWork, PollStatus };
 use	std::sync::Arc;
 
 //-------------------------------------------------------------------------------------------------
