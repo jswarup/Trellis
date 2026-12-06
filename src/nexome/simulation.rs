@@ -1,6 +1,6 @@
 // simulation.rs ----------------------------------------------------------------------------------
 
-use std::time::{ Duration, Instant };
+use std::{ convert::Infallible, time::{ Duration, Instant } };
 
 use crate::heist::CancellationToken;
 use crate::rube::controller::{ CommandController, ControllerDrive, ControllerStop, K_NO_TAG };
@@ -16,7 +16,8 @@ pub enum PollStatus< E>
     CompletedErr( E),
 }
 
-/// One exclusively owned work slot. Poll observes completion without waiting.
+/// One exclusively owned work slot. Poll never waits on a worker or device. A cooperative CPU
+/// slot may do one bounded unit of work per poll.
 /// Discard releases a completed or failed candidate. Dropping a slot abandons unpublished state
 /// and drains outstanding work before releasing its storage.
 pub trait IStagedWork
@@ -26,18 +27,28 @@ pub trait IStagedWork
     fn  CanSubmit( &self) -> bool;
     fn  Submit( &mut self) -> Result< (), Self::Error>;
     fn  Poll( &mut self) -> PollStatus< Self::Error>;
+    /// Request early retirement. Poll still reports when the storage is safe to discard.
+    fn  CancelPending( &mut self) {}
     fn  Publish( &mut self) -> Result< (), Self::Error>;
     fn  Discard( &mut self);
 }
 
 pub trait ICycleModel
 {
-    fn  AdvanceCycle( &mut self);
+    type Error;
+
+    fn  AdvanceCycle( &mut self) -> Result< (), Self::Error>;
 }
 
 impl< F: FnMut()> ICycleModel for F
 {
-    fn  AdvanceCycle( &mut self) { self(); }
+    type Error = Infallible;
+
+    fn  AdvanceCycle( &mut self) -> Result< (), Infallible>
+    {
+        self();
+        return Ok(());
+    }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -66,11 +77,12 @@ pub enum CycleEvent
 }
 
 #[derive( Debug, PartialEq, Eq)]
-pub enum CycleError< E>
+pub enum CycleError< E, M = Infallible>
 {
     Controller,
     BudgetReached,
     Work( E),
+    Model( M),
     Faulted,
 }
 
@@ -112,7 +124,6 @@ pub struct CycleRunner< W: IStagedWork, M>
     _Tick:           u64,
     _NextTag:        u32,
     _ActiveTag:      u32,
-    _PendingOk:      bool,
     _LastError:      Option< W::Error>,
     _AcceptedCount:  u32,
     _CompletedCount: u32,
@@ -147,7 +158,6 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
             _Tick:           0,
             _NextTag:        1,
             _ActiveTag:      K_NO_TAG,
-            _PendingOk:      false,
             _LastError:      None,
             _AcceptedCount:  0,
             _CompletedCount: 0,
@@ -167,7 +177,7 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
 
     pub fn  SetNextTag( &mut self, tag: u32) -> bool
     {
-        if tag == K_NO_TAG
+        if self._Tick != 0 || tag == K_NO_TAG
         {
             return false;
         }
@@ -220,11 +230,13 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         return ( self._Work, self._Model, self._Controller.IntoWaveform());
     }
 
-    pub fn  Step( &mut self, input: CycleInput) -> Result< CycleEvent, CycleError< W::Error>>
+    pub fn  Step( &mut self, input: CycleInput) -> Result< CycleEvent, CycleError< W::Error, M::Error>>
     {
         let     state = self._State;
         if state == SlotState::Faulted { return Err( CycleError::Faulted); }
-        // A failed controller evaluation or submit/publish permanently retires this runner.
+        if !self._Controller.HasBudget() { return Err( CycleError::BudgetReached); }
+        let     tick = self._Tick.checked_add( 1).ok_or( CycleError::Controller)?;
+        // An error after a component starts advancing retires the runner.
         self._State = SlotState::Faulted;
 
         let     poll = state == SlotState::Draining
@@ -232,7 +244,7 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         let     status = if poll { self._Work.Poll() } else { PollStatus::Pending };
         let     ( done, pollOk) = match status
         {
-            PollStatus::Pending => ( false, true),
+            PollStatus::Pending => ( false, false),
             PollStatus::CompletedOk => ( true, true),
             PollStatus::CompletedErr( err) => {
                 if state == SlotState::Pending && !input.reset
@@ -243,16 +255,14 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
             }
         };
 
-        let     activeTag = if self._ActiveTag == K_NO_TAG { 0 } else { self._ActiveTag };
         let     drive = ControllerDrive {
             command:        if input.offer { self._NextTag } else { K_NO_TAG },
             slot_available: state == SlotState::Idle && self._Work.CanSubmit(),
-            completion:     if done && state == SlotState::Pending { activeTag } else { K_NO_TAG },
+            completion:     if done && state == SlotState::Pending { self._ActiveTag } else { K_NO_TAG },
             completion_ok:  pollOk,
             result_ready:   input.result_ready,
             reset:          input.reset,
         };
-        let     tick = self._Tick.checked_add( 1).ok_or( CycleError::Controller)?;
         let     edge = self._Controller.Tick( drive).map_err( |stop| match stop {
             ControllerStop::BudgetReached => {
                 self._State = state;
@@ -261,30 +271,32 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
             ControllerStop::InvalidSignals => CycleError::Controller,
         })?;
         self._Tick = tick;
-        self._Model.AdvanceCycle();
+        if let Err( err) = self._Model.AdvanceCycle()
+        {
+            if done || state == SlotState::Ready { self._Work.Discard(); }
+            return Err( CycleError::Model( err));
+        }
 
         let     ( next, event) = if state == SlotState::Draining && done
         {
             self._Work.Discard();
             self._ActiveTag = K_NO_TAG;
-            self._PendingOk = false;
             self._LastError = None;
             ( SlotState::Idle, CycleEvent::Drained)
         }
         else if input.reset
         {
+            self._LastError = None;
             let     next = match state
             {
-                SlotState::Pending | SlotState::Draining => {
-                    self._PendingOk = false;
-                    self._LastError = None;
+                SlotState::Pending => {
+                    self._Work.CancelPending();
                     SlotState::Draining
                 }
+                SlotState::Draining => SlotState::Draining,
                 SlotState::Ready => {
                     self._Work.Discard();
                     self._ActiveTag = K_NO_TAG;
-                    self._PendingOk = false;
-                    self._LastError = None;
                     SlotState::Idle
                 }
                 _ => {
@@ -296,6 +308,11 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         }
         else if edge.accepted != K_NO_TAG
         {
+            if !edge.command_ready || edge.accepted != self._NextTag || state != SlotState::Idle
+            {
+                return Err( CycleError::Controller);
+            }
+            self._LastError = None;
             self._ActiveTag = edge.accepted;
             self._NextTag = AdvanceTag( edge.accepted);
             self._AcceptedCount += 1;
@@ -308,6 +325,10 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         }
         else if edge.transferred
         {
+            if state != SlotState::Ready || edge.result != self._ActiveTag
+            {
+                return Err( CycleError::Controller);
+            }
             self._ActiveTag = K_NO_TAG;
             if edge.result_ok
             {
@@ -329,7 +350,6 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         else if done
         {
             self._CompletedCount += 1;
-            self._PendingOk = pollOk;
             let     ev = if pollOk { CycleEvent::Completed } else { CycleEvent::Failed };
             ( SlotState::Ready, ev)
         }
@@ -342,7 +362,7 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         return Ok( event);
     }
 
-    pub fn  Reset( &mut self) -> Result< CycleEvent, CycleError< W::Error>>
+    pub fn  Reset( &mut self) -> Result< CycleEvent, CycleError< W::Error, M::Error>>
     {
         return self.Step( CycleInput { reset: true, ..CycleInput::default() });
     }
@@ -352,15 +372,16 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
     pub fn  RunUntil(
         &mut self, maxEdges: u32, wallBudget: Duration, drive: impl FnMut( u64) -> CycleInput,
         stop: impl FnMut( &Self, CycleEvent) -> bool,
-    ) -> Result< CycleReport, CycleError< W::Error>>
+    ) -> Result< CycleReport, CycleError< W::Error, M::Error>>
     {
         return self.RunUntilWithCancel( maxEdges, wallBudget, None, drive, stop);
     }
 
+    /// Cancellation pauses the drive loop. Reset the command or drop the slot to abandon it.
     pub fn  RunUntilWithCancel(
         &mut self, maxEdges: u32, wallBudget: Duration, cancel: Option< &CancellationToken>,
         mut drive: impl FnMut( u64) -> CycleInput, mut stop: impl FnMut( &Self, CycleEvent) -> bool,
-    ) -> Result< CycleReport, CycleError< W::Error>>
+    ) -> Result< CycleReport, CycleError< W::Error, M::Error>>
     {
         let     start = Instant::now();
         let     mut edges = 0;
@@ -370,7 +391,10 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
             if edges == maxEdges { break RunStop::TickBudget; }
             if start.elapsed() >= wallBudget { break RunStop::WallDeadline; }
             let     next = self._Tick.checked_add( 1).ok_or( CycleError::Controller)?;
-            let     event = self.Step( drive( next))?;
+            let     input = drive( next);
+            if cancel.is_some_and( CancellationToken::IsCancelled) { break RunStop::Cancelled; }
+            if start.elapsed() >= wallBudget { break RunStop::WallDeadline; }
+            let     event = self.Step( input)?;
             edges += 1;
             if stop( self, event) { break RunStop::Condition; }
         };

@@ -4,8 +4,8 @@
 use	crate::crew::hub::CrewHub;
 use	crate::rube::engine::SimEngine;
 use	crate::rube::port::PortId;
-use	crate::zephyr::runtime::{ IZephyrRuntime, StepBudget, ZephyrError };
-use	std::sync::Arc;
+use crate::simulation::ICycleModel;
+use crate::zephyr::runtime::{ IZephyrRuntime, StepBudget, ZephyrError };
 
 //--------------------------------------------------------------------------------------------------
 /// Hardware port mapping bridging digital logic simulation with Zephyr VM co-simulation.
@@ -145,11 +145,11 @@ impl CosimStepSummary
 
 //--------------------------------------------------------------------------------------------------
 /// Cycle-accurate co-simulation harness synchronizing Zephyr VM execution with digital hardware simulation.
-pub struct ZephyrCosimHarness
+pub struct ZephyrCosimHarness< 'a>
 {
     _Runtime:   Box< dyn IZephyrRuntime>,
     _Engine:    SimEngine,
-    _Hub:       Arc< CrewHub>,
+    _Hub:       &'a CrewHub,
     _NodeId:    u32,
     _PortMap:   CosimPortMap,
     _CycleCount: u64,
@@ -158,12 +158,12 @@ pub struct ZephyrCosimHarness
     _IrqActive:  bool,
 }
 
-impl ZephyrCosimHarness
+impl< 'a> ZephyrCosimHarness< 'a>
 {
     pub fn	New(
         runtime: Box< dyn IZephyrRuntime>,
         engine: SimEngine,
-        hub: Arc< CrewHub>,
+        hub: &'a CrewHub,
         nodeId: u32,
         portMap: CosimPortMap,
     ) -> Self
@@ -206,9 +206,9 @@ impl ZephyrCosimHarness
     }
 
     #[inline]
-    pub fn	Hub( &self) -> &Arc< CrewHub>
+    pub fn  Hub( &self) -> &CrewHub
     {
-        &self._Hub
+        return self._Hub;
     }
 
     #[inline]
@@ -290,40 +290,7 @@ impl ZephyrCosimHarness
         let  	mut stepIdx = 0u32;
         while stepIdx < cycles
         {
-            // 1. Advance digital hardware simulation
-            self._Engine.StepCycle();
-            self._CycleCount += 1;
-
-            // 2. Sample hardware IRQ pin
-            if self._PortMap._Irq.IsValid()
-            {
-                let  	irqSample = self._Engine.GetBool( self._PortMap._Irq);
-                if irqSample && !self._IrqActive
-                {
-                    self._IrqCount += 1;
-                    self._IrqActive = true;
-                }
-                else if !irqSample
-                {
-                    self._IrqActive = false;
-                }
-            }
-
-            // 3. Step Zephyr VM execution
-            let  	budget = StepBudget {
-                instruction_limit: 1,
-                time_ns:           10,
-            };
-            let  	stepRes = self._Runtime.Step( budget)?;
-            instructionsExecuted += stepRes.instructions_executed;
-
-            // 4. Update status port if bound
-            if self._PortMap._Status.IsValid()
-            {
-                let  	statusVal = if self._IrqActive { 2 } else { 1 };
-                self._Engine.SetU32( self._PortMap._Status, statusVal);
-            }
-
+            instructionsExecuted += self.StepEdge()?;
             stepIdx += 1;
         }
 
@@ -334,4 +301,38 @@ impl ZephyrCosimHarness
             self._IrqCount,
         ))
     }
+
+    fn  StepEdge( &mut self) -> Result< u64, ZephyrError>
+    {
+        self._Engine.StepCycle();
+        self._CycleCount += 1;
+
+        if self._PortMap._Irq.IsValid()
+        {
+            let     irqSample = self._Engine.GetBool( self._PortMap._Irq);
+            if irqSample && !self._IrqActive { self._IrqCount += 1; }
+            self._IrqActive = irqSample;
+        }
+
+        let     step = self._Runtime.Step( StepBudget { instruction_limit: 1, time_ns: 10 })?;
+        if self._PortMap._Status.IsValid()
+        {
+            let     status = if self._IrqActive { 2 } else { 1 };
+            self._Engine.SetU32( self._PortMap._Status, status);
+        }
+        return Ok( step.instructions_executed);
+    }
 }
+
+impl ICycleModel for ZephyrCosimHarness< '_>
+{
+    type Error = ZephyrError;
+
+    fn  AdvanceCycle( &mut self) -> Result< (), ZephyrError>
+    {
+        self.StepEdge()?;
+        return Ok(());
+    }
+}
+
+//-------------------------------------------------------------------------------------------------

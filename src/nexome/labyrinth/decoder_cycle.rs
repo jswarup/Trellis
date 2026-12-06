@@ -1,38 +1,49 @@
 // decoder_cycle.rs -------------------------------------------------------------------------------
 
-use std::sync::mpsc::{ Receiver, SyncSender, TryRecvError, sync_channel };
-use std::thread::JoinHandle;
-
-use crate::heist::{ Atelier, ChorePlacement };
 use crate::simulation::{ IStagedWork, PollStatus };
 use crate::swarm::{ CudaOxideEngine, cuda_engine::CudaPreparedAffine };
 
 use super::{
-    Arr, Buff, DecoderInference, K_EOS_TOKEN, LabyrinthError, LabyrinthErrorKind,
+    DecoderInference, K_EOS_TOKEN, LabyrinthError, LabyrinthErrorKind,
     ProjectVocabularyCpu, ValidateFiniteF32, VocabularyParameters,
 };
+
+//-------------------------------------------------------------------------------------------------
+
+#[derive( Clone, Copy, PartialEq, Eq)]
+enum TokenState
+{
+    Idle,
+    Pending( u32),
+    Ready( u32),
+    DeviceFailed,
+}
 
 /// Borrows one prefilled session for a sequence of single-token transfers.
 /// Only Publish advances the accepted token and cache prefix.
 pub struct DecoderTokenSlot< 'a>
 {
     _Session: &'a mut DecoderInference,
-    _Cuda:    Option< ProjectionWorker>,
-    _Token:   u32,
-    _Ready:   bool,
+    _Cuda:    Option< CudaPreparedAffine< 'a>>,
+    _State:   TokenState,
 }
 
 impl< 'a> DecoderTokenSlot< 'a>
 {
     pub fn  Cpu( session: &'a mut DecoderInference) -> Self
     {
-        return Self { _Session: session, _Cuda: None, _Token: u32::MAX, _Ready: false };
+        return Self { _Session: session, _Cuda: None, _State: TokenState::Idle };
     }
 
-    pub fn  HeistCuda( session: &'a mut DecoderInference) -> Result< Self, LabyrinthError>
+    /// The caller owns the engine. The slot owns one prepared queue and its pinned staging.
+    pub fn  Cuda( session: &'a mut DecoderInference, engine: &'a CudaOxideEngine) -> Result< Self, LabyrinthError>
     {
-        let     worker = ProjectionWorker::New( session)?;
-        return Ok( Self { _Session: session, _Cuda: Some( worker), _Token: u32::MAX, _Ready: false });
+        let     cfg = session._Model.Config();
+        let     (weights, bias) = VocabularyParameters( &session._Model, session._Params.Arr());
+        let     prepared = CudaPreparedAffine::PrepareLinear(
+            engine, [1, cfg.model_width, cfg.vocab_size], weights, bias,
+        )?;
+        return Ok( Self { _Session: session, _Cuda: Some( prepared), _State: TokenState::Idle });
     }
 
     pub fn  Session( &self) -> &DecoderInference { return self._Session; }
@@ -45,7 +56,7 @@ impl IStagedWork for DecoderTokenSlot< '_>
     fn  CanSubmit( &self) -> bool
     {
         let     session = &self._Session;
-        return self._Token == u32::MAX && session.Position() > 0 && session.Position() < session.Capacity()
+        return self._State == TokenState::Idle && session.Position() > 0 && session.Position() < session.Capacity()
             && session.Tokens()[session.Position() - 1] != K_EOS_TOKEN;
     }
 
@@ -54,162 +65,84 @@ impl IStagedWork for DecoderTokenSlot< '_>
         if !self.CanSubmit() { return Err( SlotError( "Decoder token slot cannot accept a token")); }
         let     session = &mut self._Session;
         let     token = session.GreedyToken();
-        if let Some( worker) = &mut self._Cuda
+        if let Some( cuda) = &mut self._Cuda
         {
             session.StageHidden( token, session.Position())?;
-            worker.Submit( session._Scratch._Normalized.Arr())?;
+            if let Err( err) = cuda.Submit( session._Scratch._Normalized.Arr())
+            {
+                self._State = TokenState::DeviceFailed;
+                return Err( err.into());
+            }
         }
         else
         {
             session.StageToken( token, session.Position(), &mut ProjectVocabularyCpu)?;
         }
-        self._Token = token;
+        self._State = TokenState::Pending( token);
         return Ok(());
     }
 
     fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
-        if self._Token == u32::MAX
+        let     token = match self._State
         {
-            return PollStatus::CompletedErr( SlotError( "No token is pending"));
-        }
-        if !self._Ready && let Some( worker) = &mut self._Cuda
+            TokenState::Pending( token) => token,
+            TokenState::Ready(_) => return PollStatus::CompletedOk,
+            _ => return PollStatus::CompletedErr( SlotError( "No token is pending")),
+        };
+        if let Some( cuda) = &mut self._Cuda
         {
-            match worker._Reply.try_recv()
+            let     result = match cuda.Poll()
             {
-                Ok( result) => {
-                    let     row = match result
-                    {
-                        Ok( row) => row,
-                        Err( err) => return PollStatus::CompletedErr( err),
-                    };
-                    let     logits = &mut self._Session._Scratch._Logits;
-                    let     scores = row.Arr().Slice( 0, logits.Len());
-                    if let Err( err) = ValidateFiniteF32( scores, "decoder_logits")
-                    {
-                        worker._Row = Some( row);
-                        return PollStatus::CompletedErr( err);
-                    }
-                    logits.MutArr().CopyFrom( scores);
-                    worker._Row = Some( row);
+                Ok( false) => return PollStatus::Pending,
+                Ok( true) => cuda.TakeOutput(),
+                Err( err) => Err( err),
+            };
+            let     scores = match result
+            {
+                Ok( scores) => scores,
+                Err( err) => {
+                    self._State = TokenState::DeviceFailed;
+                    return PollStatus::CompletedErr( err.into());
                 }
-                Err( TryRecvError::Empty) => return PollStatus::Pending,
-                Err( TryRecvError::Disconnected) => {
-                    return PollStatus::CompletedErr( SlotError( "Projection worker disconnected"));
-                }
+            };
+            if let Err( err) = ValidateFiniteF32( scores, "decoder_logits")
+            {
+                self._State = TokenState::Idle;
+                return PollStatus::CompletedErr( err);
             }
+            self._Session._Scratch._Logits.MutArr().CopyFrom( scores);
         }
-        self._Ready = true;
+        self._State = TokenState::Ready( token);
         return PollStatus::CompletedOk;
     }
 
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
-        if !self._Ready { return Err( SlotError( "Token projection has no completed result")); }
+        let     TokenState::Ready( token) = self._State else
+        {
+            return Err( SlotError( "Token projection has no completed result"));
+        };
         let     position = self._Session.Position();
-        self._Session._Tokens[position] = self._Token;
+        self._Session._Tokens[position] = token;
         self._Session.Publish( position + 1);
-        self.Discard();
+        self._State = TokenState::Idle;
         return Ok(());
     }
 
+    /// Direct discard of a pending CUDA token waits before allowing its queue to be reused.
+    /// The cycle runner drains by polling before calling this method.
     fn  Discard( &mut self)
     {
-        if self._Token != u32::MAX
-            && !self._Ready
-            && let Some( worker) = &mut self._Cuda
-            && worker._Row.is_none()
-            && let Ok( Ok( row)) = worker._Reply.try_recv()
+        if self._State == TokenState::DeviceFailed { return; }
+        if matches!( self._State, TokenState::Pending(_))
+            && let Some( cuda) = &mut self._Cuda
+            && cuda.Wait().and_then( |()| cuda.TakeOutput().map( |_| ())).is_err()
         {
-            worker._Row = Some( row);
+            self._State = TokenState::DeviceFailed;
+            return;
         }
-        self._Token = u32::MAX;
-        self._Ready = false;
-    }
-}
-
-impl Drop for DecoderTokenSlot< '_>
-{
-    fn  drop( &mut self)
-    {
-        self.Discard();
-    }
-}
-
-//-------------------------------------------------------------------------------------------------
-
-type ProjectionReply = Result< Buff< f32>, LabyrinthError>;
-
-struct ProjectionWorker
-{
-    _Request: Option< SyncSender< Buff< f32>>>,
-    _Reply:   Receiver< ProjectionReply>,
-    _Thread:  Option< JoinHandle< ()>>,
-    _Row:     Option< Buff< f32>>,
-}
-
-impl ProjectionWorker
-{
-    fn  New( session: &DecoderInference) -> Result< Self, LabyrinthError>
-    {
-        let     cfg = session._Model.Config();
-        let     (width, vocab) = (cfg.model_width, cfg.vocab_size);
-        let     (weights, bias) = VocabularyParameters( &session._Model, session._Params.Arr());
-        let     (weights, bias) = (Buff::FromArr( weights), Buff::FromArr( bias));
-        let     (request, work) = sync_channel::< Buff< f32>>( 1);
-        let     (complete, reply) = sync_channel( 1);
-        let     (started, ready) = sync_channel( 1);
-        let     thread = std::thread::Builder::new().name( "decoder-projection".into()).spawn( move || {
-            let     atelier = Atelier::New( 1);
-            atelier.MainMaestro().PostWithPlacement( ChorePlacement::Require( 0), move |_| {
-                let     serve = || -> Result< (), LabyrinthError> {
-                    let     engine = CudaOxideEngine::New()?;
-                    let     mut slot = CudaPreparedAffine::PrepareLinear(
-                        &engine, [1, width, vocab], weights.Arr(), bias.Arr(),
-                    )?;
-                    drop( (weights, bias));
-                    let _ = started.send( Ok(()));
-                    while let Ok( mut row) = work.recv()
-                    {
-                        let result = (|| {
-                            slot.Submit( row.Arr().Slice( 0, width))?;
-                            slot.Wait()?;
-                            row.MutArr().Slice( 0, vocab).CopyFrom( slot.TakeOutput()?);
-                            return Ok( row);
-                        })();
-                        let failed = result.is_err();
-                        if complete.send( result).is_err() || failed { break; }
-                    }
-                    return Ok(());
-                };
-                if let Err( error) = serve() { let _ = started.send( Err( error)); }
-            });
-            atelier.DoLaunch();
-        }).map_err( |error| SlotError( &error.to_string()))?;
-        let     worker = Self { _Request: Some( request), _Reply: reply, _Thread: Some( thread),
-                                _Row: Some( Buff::FromDispenser( width.max( vocab), |_| 0.0)) };
-        ready.recv().map_err( |_| SlotError( "Projection worker failed during startup"))??;
-        return Ok( worker);
-    }
-
-    fn  Submit( &mut self, input: Arr< '_, f32>) -> Result< (), LabyrinthError>
-    {
-        let     mut row = self._Row.take().ok_or_else( || SlotError( "Projection slot is busy"))?;
-        row.MutArr().Slice( 0, input.Len()).CopyFrom( input);
-        self._Request.as_ref().expect( "worker is live").try_send( row)
-            .map_err( |_| SlotError( "Projection worker did not accept the row"))?;
-        return Ok(());
-    }
-}
-
-impl Drop for ProjectionWorker
-{
-    fn  drop( &mut self)
-    {
-        drop( self._Request.take());
-        while self._Reply.try_recv().is_ok() {}
-        if let Some( thread) = self._Thread.take() { let _ = thread.join(); }
-        while self._Reply.try_recv().is_ok() {}
+        self._State = TokenState::Idle;
     }
 }
 

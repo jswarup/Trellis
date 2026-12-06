@@ -8,7 +8,7 @@ use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use crate::labyrinth::gpu::CudaAffineSession;
 use crate::silo::{ Arr, Buff };
 use crate::swarm::CudaOxideEngine;
-use std::sync::mpsc::{ Receiver, RecvTimeoutError, SyncSender, sync_channel };
+use std::sync::mpsc::{ Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel };
 use std::time::{ Duration, Instant };
 
 //-------------------------------------------------------------------------------------------------
@@ -407,6 +407,7 @@ struct HeistCommandSlot< 'a, C, T>
     _Reply:       &'a Receiver< DeviceReply< T>>,
     _GateStalled: bool,
     _Received:    Option< DeviceReply< T>>,
+    _Candidate:   Option< T>,
     _Published:   Option< T>,
     _Submitted:   bool,
 }
@@ -422,6 +423,7 @@ impl< 'a, C, T> HeistCommandSlot< 'a, C, T>
             _Reply:       reply,
             _GateStalled: true,
             _Received:    None,
+            _Candidate:   None,
             _Published:   None,
             _Submitted:   false,
         };
@@ -467,29 +469,26 @@ impl< C, T> IStagedWork for HeistCommandSlot< '_, C, T>
 
     fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
-        if self._Received.is_none()
-            && let Ok( reply) = self._Reply.try_recv()
-            && reply._Id == self._Id
+        let     reply = if let Some( reply) = self._Received.take()
         {
-            self._Submitted = reply._Submitted;
-            self._Received = Some( reply);
+            reply
         }
-        let     Some( mut reply) = self._Received.take() else
+        else
         {
-            return PollStatus::Pending;
+            match self._Reply.try_recv()
+            {
+                Ok( reply) if reply._Id == self._Id => reply,
+                Ok(_) | Err( TryRecvError::Empty) => return PollStatus::Pending,
+                Err( TryRecvError::Disconnected) => {
+                    return PollStatus::CompletedErr( ProtocolError( "Heist command completion disconnected"));
+                }
+            }
         };
-        if reply._Id != self._Id
-        {
-            return PollStatus::Pending;
-        }
-        let     outcome = std::mem::replace(
-            &mut reply._Result,
-            Err( ProtocolError( "Command reply consumed")),
-        );
-        return match outcome
+        self._Submitted = reply._Submitted;
+        return match reply._Result
         {
             Ok( output) => {
-                self._Published = Some( output);
+                self._Candidate = Some( output);
                 PollStatus::CompletedOk
             }
             Err( err) => PollStatus::CompletedErr( err),
@@ -498,10 +497,8 @@ impl< C, T> IStagedWork for HeistCommandSlot< '_, C, T>
 
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
-        if self._Published.is_none()
-        {
-            return Err( ProtocolError( "No completed command output staged for publication"));
-        }
+        self._Published = Some( self._Candidate.take()
+            .ok_or_else( || ProtocolError( "No completed command output staged for publication"))?);
         return Ok(());
     }
 
@@ -509,7 +506,7 @@ impl< C, T> IStagedWork for HeistCommandSlot< '_, C, T>
     {
         self._Command = None;
         self._Received = None;
-        self._Published = None;
+        self._Candidate = None;
     }
 }
 
@@ -533,6 +530,7 @@ fn  RunController< C, T>(
             CycleError::Work( workErr) => {
                 report.outcome = CommandOutcome::Failed( workErr);
             }
+            CycleError::Model( never) => match never {},
         }
     }
 
@@ -548,7 +546,7 @@ fn  RunController< C, T>(
 }
 
 fn  DriveRunner< C, T>(
-    runner: &mut CycleRunner< HeistCommandSlot< '_, C, T>, impl crate::simulation::ICycleModel>,
+    runner: &mut CycleRunner< HeistCommandSlot< '_, C, T>, impl FnMut()>,
     deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
 ) -> Result< (), CycleError< LabyrinthError>>
 {
@@ -597,19 +595,13 @@ fn  DriveRunner< C, T>(
     match ( compEv, xferEv)
     {
         ( CycleEvent::Completed, CycleEvent::Published) => {
-            if !Stopped( report, deadline, cancel)
-            {
-                report.published_results = 1;
-            }
+            report.published_results = 1;
         }
         ( CycleEvent::Failed, CycleEvent::Rejected) => {
-            if !Stopped( report, deadline, cancel)
-            {
-                let     err = runner
-                    .TakeLastError()
-                    .unwrap_or_else( || ProtocolError( "Command worker reported failure"));
-                report.outcome = CommandOutcome::Failed( err);
-            }
+            let     err = runner
+                .TakeLastError()
+                .unwrap_or_else( || ProtocolError( "Command worker reported failure"));
+            report.outcome = CommandOutcome::Failed( err);
         }
         _ => {
             report.outcome = CommandOutcome::Failed( ProtocolError( "Rube result identity or status mismatch"));

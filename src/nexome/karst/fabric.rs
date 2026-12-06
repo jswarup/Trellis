@@ -121,7 +121,13 @@ pub struct KarstFabric
 }
 impl crate::simulation::ICycleModel for KarstFabric
 {
-    fn  AdvanceCycle( &mut self) { self.step_cycle(); }
+    type Error = core::convert::Infallible;
+
+    fn  AdvanceCycle( &mut self) -> Result< (), Self::Error>
+    {
+        self.step_cycle();
+        return Ok(());
+    }
 }
 
 impl Default for KarstFabric

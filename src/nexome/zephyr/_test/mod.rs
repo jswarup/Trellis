@@ -349,12 +349,14 @@ jeeves_test!( Zephyr, ShmRingCorruptPacketHandling, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
+    use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver };
+    use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner };
     use	crate::rube::gates::AndGate;
     use	crate::rube::engine::SimEngine;
     use	crate::rube::layout::Layout;
     use	crate::rube::port::PortId;
     use	crate::zephyr::cosim::{ CosimPortMap, ZephyrCosimHarness };
-    use	crate::zephyr::runtime::{ IZephyrRuntime, LibRuntime };
+    use	crate::zephyr::runtime::{ IZephyrRuntime, LibRuntime, ZephyrError };
 
     let  	hub = Arc::new( CrewHub::new());
     hub.add_node( 0);
@@ -376,7 +378,7 @@ jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
         PortId::Invalid(),
     );
 
-    let  	mut harness = ZephyrCosimHarness::New( runtime, engine, hub, 0, portMap);
+    let     mut harness = ZephyrCosimHarness::New( runtime, engine, &hub, 0, portMap);
     jeeves_assert_eq!( ctx, harness.NodeId(), 0);
     jeeves_assert_eq!( ctx, harness.CycleCount(), 0);
 
@@ -389,9 +391,22 @@ jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, summary.TotalCycles(), 10);
     jeeves_assert_eq!( ctx, summary.VmInstructions(), 10);
     jeeves_assert_eq!( ctx, harness.CycleCount(), 10);
+    let     mut solver = ConstraintSolver::New();
+    let     slot = ConstraintSolveSlot::New( &mut solver, 8, 1e-8);
+    let     mut runner = CycleRunner::New( slot, harness);
+    let     ready = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    jeeves_assert_eq!( ctx, runner.Step( ready), Ok( CycleEvent::Accepted));
+    jeeves_assert_eq!( ctx, runner.Step( ready), Ok( CycleEvent::Completed));
+    jeeves_assert_eq!( ctx, runner.Model().CycleCount(), 12);
+    runner.ModelMut().RuntimeMut().stop().unwrap();
+    jeeves_assert_eq!( ctx, runner.Step( ready), Err( CycleError::Model( ZephyrError::NotStarted)));
+    jeeves_assert_eq!( ctx, runner.Step( ready), Err( CycleError::Faulted));
+    jeeves_assert_eq!( ctx, runner.PublishedCount(), 0);
+    jeeves_assert_eq!( ctx, runner.Work().LastResult(), None);
+
     return Ok( Box::new( crate::fenst::example::ExampleText::New(
         "Step a guest and a circuit in lockstep", "example://Zephyr/CosimHarnessLockstepAndMmio", "txt",
-        format!( "MMIO writes: {}\nCircuit cycles: {}\nGuest instructions: {}", harness.MmioCount(), summary.TotalCycles(), summary.VmInstructions()),
+        format!( "MMIO writes: {}\nCircuit cycles: {}\nGuest instructions: {}", summary.MmioTransactions(), summary.TotalCycles(), summary.VmInstructions()),
     )));
 });
 

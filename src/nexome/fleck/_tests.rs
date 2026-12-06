@@ -14,7 +14,7 @@ use crate::{
         },
     },
     flux::instream::FixedStream,
-    jeeves_test,
+    jeeves_assert, jeeves_assert_eq, jeeves_test,
     shard::Parser,
     silo::Buff,
 };
@@ -908,6 +908,89 @@ jeeves_test!(Fleck, BBox3fBasicOps, |_ctx| {
     assert_eq!(corners[6], Pt3f::New(30.0, 25.0, 40.0));
     let edges = BBox3f::BoxEdges();
     assert_eq!(edges.len(), 12);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, SharedCycleConstraintSolve, XplrExample, |ctx| {
+    use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     original = SketchPoint::New( 3.0, 4.0);
+    let     mut solver = ConstraintSolver::New();
+    let     fixed = solver.AddPoint( SketchPoint::New( 0.0, 0.0), true);
+    let     moving = solver.AddPoint( original, false);
+    solver.AddConstraint( GeometricConstraintKind::Horizontal { _PtA: fixed, _PtB: moving });
+    let     mut reference = solver.clone();
+    let     expected = reference.Solve( 8, 1e-8);
+
+    let     slot = ConstraintSolveSlot::New( &mut solver, 8, 1e-8);
+    let     mut runner = CycleRunner::WithBudget( slot, || {}, 12, true);
+    let     ready = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     first = [runner.Step( ready).unwrap(), runner.Step( ready).unwrap(),
+                     runner.Reset().unwrap(), runner.Step( ready).unwrap()];
+    jeeves_assert_eq!( ctx, first, [CycleEvent::Accepted, CycleEvent::Waiting, CycleEvent::Reset, CycleEvent::Drained]);
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), Some( original));
+
+    let     retry = [runner.Step( ready).unwrap(), runner.Step( ready).unwrap(), runner.Step( ready).unwrap()];
+    jeeves_assert_eq!( ctx, retry, [CycleEvent::Accepted, CycleEvent::Waiting, CycleEvent::Completed]);
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), Some( original));
+    let     transfer = runner.Step( ready).unwrap();
+    jeeves_assert_eq!( ctx, transfer, CycleEvent::Published);
+    jeeves_assert_eq!( ctx, runner.Work().LastResult(), Some( expected));
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), reference.GetPoint( moving));
+    let     (_, _, waveform) = runner.IntoParts();
+    jeeves_assert!( ctx, crate::rube::vcdio::ParseVcd( &waveform).is_ok());
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Reset and retry a sketch solve", "example://Fleck/SharedCycleConstraintSolve", "vcd", waveform,
+    )));
+});
+
+jeeves_test!( Fleck, SharedCycleConstraintRejectionPreservesPoints, |ctx| {
+    use crate::fleck::{
+        ConstraintSolveError, ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint,
+    };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     original = SketchPoint::New( 3.0, 4.0);
+    let     mut solver = ConstraintSolver::New();
+    let     fixed = solver.AddPoint( SketchPoint::New( 0.0, 0.0), true);
+    let     moving = solver.AddPoint( original, false);
+    solver.AddConstraint( GeometricConstraintKind::Horizontal { _PtA: fixed, _PtB: moving });
+    {
+        let     slot = ConstraintSolveSlot::New( &mut solver, 1, 1e-8);
+        let     mut runner = CycleRunner::New( slot, || {});
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Failed);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Rejected);
+        jeeves_assert!( ctx, matches!( runner.LastError(), Some( ConstraintSolveError::DidNotConverge(_))));
+    }
+    jeeves_assert_eq!( ctx, solver.GetPoint( moving), Some( original));
+
+    let     cancel = crate::heist::CancellationToken::New();
+    {
+        let     slot = ConstraintSolveSlot::New( &mut solver, 8, 1e-8).WithCancel( &cancel);
+        let     mut runner = CycleRunner::New( slot, || {});
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Waiting);
+        cancel.Cancel();
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Failed);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Rejected);
+        jeeves_assert_eq!( ctx, runner.LastError(), Some( &ConstraintSolveError::Cancelled));
+    }
+    jeeves_assert_eq!( ctx, solver.GetPoint( moving), Some( original));
+
+    solver.AddConstraint( GeometricConstraintKind::Fixed {
+        _Pt: moving, _Position: SketchPoint::New( f64::NAN, 0.0),
+    });
+    let     slot = ConstraintSolveSlot::New( &mut solver, 8, 1e-8);
+    let     mut runner = CycleRunner::New( slot, || {});
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Failed);
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Rejected);
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &ConstraintSolveError::NonFinite));
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), Some( original));
 });
 
 //-------------------------------------------------------------------------------------------------

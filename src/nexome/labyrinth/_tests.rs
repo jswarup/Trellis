@@ -79,7 +79,7 @@ jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, XplrExample, |ctx
 });
 
 jeeves_test!( Labyrinth, AffineRubeResetAndBackpressure, |ctx| {
-    let     mut controller = CommandController::New( 10);
+    let     mut controller = CommandController::WithBudget( 10, true);
     let     offer = |tag| ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
     let     complete = |tag| ControllerDrive { completion: tag, completion_ok: true, ..ControllerDrive::default() };
     let     blocked = controller.Tick( ControllerDrive { command: 4, ..ControllerDrive::default() }).unwrap();
@@ -1327,7 +1327,7 @@ fn  RemoteReadFabric() -> crate::karst::KarstFabric
 jeeves_test!( Labyrinth, SharedCycleDecoderAndKarstReplay, |ctx| {
     use crate::karst::{ HostResponse, K_INTERDIE_PORT_BASE, K_KL_PORTS_PER_HIND };
     use crate::labyrinth::DecoderTokenSlot;
-    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, RunStop };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, IStagedWork, RunStop };
 
     let     model = ProjectionFixture();
     let     prompt = [K_BOS_TOKEN, u32::from( b't')];
@@ -1345,9 +1345,11 @@ jeeves_test!( Labyrinth, SharedCycleDecoderAndKarstReplay, |ctx| {
     reference.Generate( request, None).unwrap();
 
     let     mut active = session();
-    let     slot = if std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1")
+    let     engine = (std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1"))
+        .then( || crate::swarm::CudaOxideEngine::New().unwrap());
+    let     slot = if let Some( engine) = &engine
     {
-        DecoderTokenSlot::HeistCuda( &mut active).unwrap()
+        DecoderTokenSlot::Cuda( &mut active, engine).unwrap()
     }
     else
     {
@@ -1432,6 +1434,18 @@ jeeves_test!( Labyrinth, SharedCycleDecoderAndKarstReplay, |ctx| {
     reference.Scores().USeg().Traverse( |i| {
         jeeves_assert!( ctx, ApproxEq( runner.Work().Session().Scores()[i], reference.Scores()[i], 1e-6, 1e-5));
     });
+    if let Some( engine) = &engine
+    {
+        let     mut discarded = session();
+        {
+            let     mut slot = DecoderTokenSlot::Cuda( &mut discarded, engine).unwrap();
+            slot.Submit().unwrap();
+            slot.Discard();
+            jeeves_assert!( ctx, slot.CanSubmit());
+            slot.Submit().unwrap();
+        }
+        jeeves_assert_eq!( ctx, discarded.Position(), 2);
+    }
 });
 
 jeeves_test!( Labyrinth, SharedCycleTrainingCommit, |ctx| {
@@ -1468,6 +1482,35 @@ jeeves_test!( Labyrinth, SharedCycleTrainingCommit, |ctx| {
     jeeves_assert_eq!( ctx, <&[_]>::from( stepped.Params()), <&[_]>::from( direct.Params()));
     jeeves_assert_eq!( ctx, stepped.Cursor(), direct.Cursor());
     jeeves_assert_eq!( ctx, stepped.RngState(), direct.RngState());
+});
+
+jeeves_test!( Labyrinth, SharedCycleKarstReadGatesDecoder, |ctx| {
+    use crate::karst::HostResponse;
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     model = ProjectionFixture();
+    let     mut session = model.AllocInference( 6).unwrap();
+    session.Prefill( Arr::from( &[K_BOS_TOKEN]), None).unwrap();
+    let     slot = crate::labyrinth::DecoderTokenSlot::Cpu( &mut session);
+    let     mut runner = CycleRunner::WithBudget( slot, RemoteReadFabric(), 64, false);
+    let     mut response = HostResponse::default();
+    let     stillWaiting = USeg::FromLen( 60).Span( |_| {
+        let     event = runner.Step( CycleInput::default()).unwrap();
+        jeeves_assert_eq!( ctx, event, CycleEvent::Idle);
+        return !runner.ModelMut().PopHostResponse( 1, &mut response);
+    });
+    jeeves_assert!( ctx, !stillWaiting);
+    jeeves_assert_eq!( ctx, runner.AcceptedCount(), 0);
+    jeeves_assert_eq!( ctx, response._Addr, 0x1000);
+    jeeves_assert_eq!( ctx, response.Data(), Ok( 0xCAFE_1234));
+
+    let     usable = response._Addr == 0x1000 && response.Data() == Ok( 0xCAFE_1234);
+    let     drive = CycleInput { offer: usable, completion_visible: true, result_ready: true, reset: false };
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Completed);
+    jeeves_assert_eq!( ctx, runner.Work().Session().Position(), 1);
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Published);
+    jeeves_assert_eq!( ctx, runner.Work().Session().Position(), 2);
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -1587,6 +1630,35 @@ jeeves_test!( Labyrinth, SharedCycleFailureTagsAndTrace, |ctx| {
         jeeves_assert_eq!( ctx, batch.Submit().unwrap_err().Kind(), LabyrinthErrorKind::Cancelled);
     }
     jeeves_assert!( ctx, !run.HasStaged());
+});
+
+jeeves_test!( Labyrinth, SharedCycleBudgetAndCancellationLeaveCompletionPending, |ctx| {
+    use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner, RunStop };
+
+    let     work = RetryableMockWork {
+        _ShouldFailFirst: true,
+        _Attempt:         0,
+        _Pending:         false,
+        _ReadyOk:         false,
+        _Published:       0,
+        _Discards:        0,
+    };
+    let     mut runner = CycleRunner::WithBudget( work, || {}, 1, true);
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Accepted));
+    jeeves_assert!( ctx, !runner.SetNextTag( 9));
+
+    let     cancel = CancellationToken::New();
+    let     report = runner.RunUntilWithCancel( 1, Duration::from_secs( 5), Some( &cancel), |_| {
+        cancel.Cancel();
+        return drive;
+    }, |_, _| false).unwrap();
+    jeeves_assert_eq!( ctx, report.stop, RunStop::Cancelled);
+    jeeves_assert_eq!( ctx, report.edges, 0);
+    jeeves_assert_eq!( ctx, runner.Step( drive), Err( CycleError::BudgetReached));
+    jeeves_assert!( ctx, runner.Work()._Pending);
+    jeeves_assert_eq!( ctx, runner.LastError(), None);
+    jeeves_assert_eq!( ctx, runner.Tick(), 1);
 });
 
 //-------------------------------------------------------------------------------------------------

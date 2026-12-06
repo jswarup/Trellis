@@ -123,11 +123,6 @@ pub(crate) struct CommandController
 
 impl CommandController
 {
-    pub(crate) fn  New( maxTicks: u32) -> Self
-    {
-        return Self::Build( maxTicks, true, true);
-    }
-
     pub(crate) fn  Untraced() -> Self
     {
         return Self::Build( 0, false, false);
@@ -144,6 +139,8 @@ impl CommandController
     }
 
     pub(crate) fn  ElapsedTicks( &self) -> u32 { return self._ElapsedTicks; }
+
+    pub(crate) fn  HasBudget( &self) -> bool { return !self._Bounded || self._Remaining != 0; }
 
     pub(crate) fn  Waveform( &self) -> &str { return &self._Waveform; }
 
@@ -174,7 +171,7 @@ impl CommandController
     /// Advances one modeled sampling edge of the controller.
     pub(crate) fn  Tick( &mut self, drive: ControllerDrive) -> Result< ControllerEdge, ControllerStop>
     {
-        if self._Bounded && self._Remaining == 0
+        if !self.HasBudget()
         {
             return Err( ControllerStop::BudgetReached);
         }

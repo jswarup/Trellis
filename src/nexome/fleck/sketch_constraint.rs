@@ -4,7 +4,9 @@
 //! perpendicular, distance, length, concentric, tangent, and symmetric constraints.
 
 use crate::fleck::sketch::{SketchDocument, SketchPoint, SketchPrimitive};
-use crate::silo::{Buff, Stash, USeg};
+use crate::heist::CancellationToken;
+use crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
+use crate::simulation::{ IStagedWork, PollStatus };
 
 //-------------------------------------------------------------------------------------------------
 
@@ -149,48 +151,53 @@ impl ConstraintSolver
 
     pub fn Solve(&mut self, max_iterations: u32, tolerance: f64) -> SolverResult
     {
-        let pCount = self._Points.Size() as usize;
-        if pCount == 0 || self._Constraints.Size() == 0 {
+        if self._Points.Size() == 0 || self._Constraints.Size() == 0 {
             return SolverResult { _Converged: true, _Iterations: 0, _MaxResidual: 0.0 };
         }
 
-        let mut pts = Vec::with_capacity(pCount);
-        let mut fixed = Vec::with_capacity(pCount);
-        let pArr = self._Points.Arr();
-        USeg::FromLen(pArr.Len()).Traverse(|i| {
-            let pt = pArr.Get(i).unwrap();
-            pts.push(pt._Pos);
-            fixed.push(pt._Fixed);
-        });
-
+        let     (mut positions, fixed) = self.Scratch();
         let mut iter = 0u32;
         let mut maxRes = f64::INFINITY;
 
         while iter < max_iterations && maxRes > tolerance {
-            maxRes = 0.0;
-            let cArr = self._Constraints.Arr();
-            USeg::FromLen(cArr.Len()).Traverse(|cIdx| {
-                let c = cArr.Get(cIdx).unwrap();
-                let res = Self::RelaxConstraint(c, &mut pts, &fixed);
-                if res > maxRes {
-                    maxRes = res;
-                }
-            });
+            (maxRes, _) = self.RelaxSweep( positions.MutArr(), fixed.Arr());
             iter += 1;
         }
 
-        // Write back relaxed points
-        let mut stash = Stash::WithCapacity(self._Points.Size());
-        for (i, p) in pts.iter().enumerate() {
-            stash.Push(SolverPoint { _Pos: *p, _Fixed: fixed[i] });
-        }
-        self._Points = stash.IntoBuff();
+        self.WritePositions( positions.Arr());
 
         SolverResult {
             _Converged:   maxRes <= tolerance,
             _Iterations:  iter,
             _MaxResidual: maxRes,
         }
+    }
+
+    fn  Scratch( &self) -> ( Buff< SketchPoint>, Buff< bool>)
+    {
+        return (
+            Buff::FromDispenser( self.PointCount(), |i| self._Points[i]._Pos),
+            Buff::FromDispenser( self.PointCount(), |i| self._Points[i]._Fixed),
+        );
+    }
+
+    fn  WritePositions( &mut self, positions: Arr< '_, SketchPoint>)
+    {
+        positions.USeg().Traverse( |i| self._Points[i]._Pos = positions[i]);
+    }
+
+    fn  RelaxSweep( &self, positions: MutArr< '_, SketchPoint>, fixed: Arr< '_, bool>) -> ( f64, bool)
+    {
+        let     positions: &mut [SketchPoint] = positions.into();
+        let     fixed: &[bool] = fixed.into();
+        let     mut maxResidual = 0.0_f64;
+        let     mut finite = true;
+        self._Constraints.Traverse( |constraint| {
+            let     residual = Self::RelaxConstraint( constraint, positions, fixed);
+            finite &= residual.is_finite();
+            maxResidual = maxResidual.max( residual);
+        });
+        return ( maxResidual, finite);
     }
 
     fn RelaxConstraint(c: &GeometricConstraintKind, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
@@ -528,3 +535,176 @@ impl ConstraintSolver
         doc.Touch();
     }
 }
+
+//-------------------------------------------------------------------------------------------------
+
+#[derive( Clone, Copy, Debug, PartialEq)]
+pub enum ConstraintSolveError
+{
+    InvalidTolerance,
+    NonFinite,
+    DidNotConverge( SolverResult),
+    Cancelled,
+    SlotUnavailable,
+}
+
+#[derive( Clone, Copy)]
+enum SolveState
+{
+    Idle,
+    Solving( SolverResult),
+    Ready( SolverResult),
+    Failed( ConstraintSolveError),
+}
+
+/// Owns writable candidate positions for one planar solve. The borrowed solver exposes only its
+/// accepted positions until a converged candidate transfers.
+pub struct ConstraintSolveSlot< 'a>
+{
+    _Solver:        &'a mut ConstraintSolver,
+    _Candidate:     Buff< SketchPoint>,
+    _Fixed:         Buff< bool>,
+    _MaxIterations: u32,
+    _Tolerance:     f64,
+    _Cancel:        Option< &'a CancellationToken>,
+    _State:         SolveState,
+    _LastResult:    Option< SolverResult>,
+}
+
+impl< 'a> ConstraintSolveSlot< 'a>
+{
+    pub fn  New( solver: &'a mut ConstraintSolver, maxIterations: u32, tolerance: f64) -> Self
+    {
+        let     (candidate, fixed) = solver.Scratch();
+        return Self {
+            _Solver:        solver,
+            _Candidate:     candidate,
+            _Fixed:         fixed,
+            _MaxIterations: maxIterations,
+            _Tolerance:     tolerance,
+            _Cancel:        None,
+            _State:         SolveState::Idle,
+            _LastResult:    None,
+        };
+    }
+
+    pub fn  WithCancel( mut self, cancel: &'a CancellationToken) -> Self
+    {
+        self._Cancel = Some( cancel);
+        return self;
+    }
+
+    pub fn  Solver( &self) -> &ConstraintSolver { return self._Solver; }
+
+    pub fn  LastResult( &self) -> Option< SolverResult> { return self._LastResult; }
+
+    fn  IsCancelled( &self) -> bool { return self._Cancel.is_some_and( CancellationToken::IsCancelled); }
+
+    fn  CandidateIsFinite( &self) -> bool
+    {
+        return self._Candidate.Arr().USeg().Span( |i| {
+            let     point = self._Candidate[i];
+            return point._X.is_finite() && point._Y.is_finite();
+        });
+    }
+}
+
+impl IStagedWork for ConstraintSolveSlot< '_>
+{
+    type Error = ConstraintSolveError;
+
+    fn  CanSubmit( &self) -> bool { return matches!( self._State, SolveState::Idle); }
+
+    fn  Submit( &mut self) -> Result< (), Self::Error>
+    {
+        if !self.CanSubmit() { return Err( ConstraintSolveError::SlotUnavailable); }
+        self._Candidate.Arr().USeg().Traverse( |i| self._Candidate[i] = self._Solver._Points[i]._Pos);
+        self._State = if self.IsCancelled()
+        {
+            SolveState::Failed( ConstraintSolveError::Cancelled)
+        }
+        else if !self._Tolerance.is_finite() || self._Tolerance < 0.0
+        {
+            SolveState::Failed( ConstraintSolveError::InvalidTolerance)
+        }
+        else if !self.CandidateIsFinite()
+        {
+            SolveState::Failed( ConstraintSolveError::NonFinite)
+        }
+        else if self._Candidate.Len() == 0 || self._Solver.ConstraintCount() == 0
+        {
+            SolveState::Ready( SolverResult { _Converged: true, _Iterations: 0, _MaxResidual: 0.0 })
+        }
+        else
+        {
+            SolveState::Solving( SolverResult { _Converged: false, _Iterations: 0, _MaxResidual: f64::INFINITY })
+        };
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> PollStatus< Self::Error>
+    {
+        if let SolveState::Solving( mut result) = self._State
+        {
+            self._State = if self.IsCancelled()
+            {
+                SolveState::Failed( ConstraintSolveError::Cancelled)
+            }
+            else if result._Iterations == self._MaxIterations
+            {
+                SolveState::Failed( ConstraintSolveError::DidNotConverge( result))
+            }
+            else
+            {
+                let     (residual, finite) = self._Solver.RelaxSweep( self._Candidate.MutArr(), self._Fixed.Arr());
+                result._Iterations += 1;
+                result._MaxResidual = residual;
+                result._Converged = residual <= self._Tolerance;
+                if !finite || !self.CandidateIsFinite()
+                {
+                    SolveState::Failed( ConstraintSolveError::NonFinite)
+                }
+                else if result._Converged
+                {
+                    SolveState::Ready( result)
+                }
+                else if result._Iterations == self._MaxIterations
+                {
+                    SolveState::Failed( ConstraintSolveError::DidNotConverge( result))
+                }
+                else
+                {
+                    SolveState::Solving( result)
+                }
+            };
+        }
+        return match self._State
+        {
+            SolveState::Ready(_) => PollStatus::CompletedOk,
+            SolveState::Failed( err) => PollStatus::CompletedErr( err),
+            _ => PollStatus::Pending,
+        };
+    }
+
+    fn  CancelPending( &mut self)
+    {
+        self._State = SolveState::Failed( ConstraintSolveError::Cancelled);
+    }
+
+    fn  Publish( &mut self) -> Result< (), Self::Error>
+    {
+        let     SolveState::Ready( result) = self._State else
+        {
+            return Err( ConstraintSolveError::SlotUnavailable);
+        };
+        if self.IsCancelled() { return Err( ConstraintSolveError::Cancelled); }
+        self._Solver.WritePositions( self._Candidate.Arr());
+        self._LastResult = Some( result);
+        self._State = SolveState::Idle;
+        return Ok(());
+    }
+
+    fn  Discard( &mut self) { self._State = SolveState::Idle; }
+}
+
+//-------------------------------------------------------------------------------------------------

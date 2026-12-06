@@ -27,7 +27,7 @@ pub use sketch::{
     Circle, CircularArc, Ellipse, LineSegment, PolylineHeader, SketchBounds, SketchDocument,
     SketchEntity, SketchGroup, SketchLayer, SketchPlane, SketchPoint, SketchPrimitive, SketchStyle,
 };
-pub use sketch_constraint::{ConstraintSolver, GeometricConstraintKind};
+pub use sketch_constraint::{ ConstraintSolveError, ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind };
 pub use sketch_dimension::{DimensionKind, SketchDimension};
 pub use sketch_edit::{SketchHistory, SketchPatch, SketchPatchBuilder};
 pub use sketch_fillet::SketchFillet;

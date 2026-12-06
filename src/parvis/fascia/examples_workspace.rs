@@ -186,6 +186,13 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
     },
     CatalogDescriptor {
         suite: "Fleck",
+        name: "SharedCycleConstraintSolve",
+        title: "Reset and retry a sketch solve",
+        summary: "Inspect the reset, retry, and result transfer in the controller waveform",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
         name: "Sketch3dSolidRevolveWatertightAsset",
         title: "Revolve a profile",
         summary: "Inspect a half-turn solid and its planar caps",
