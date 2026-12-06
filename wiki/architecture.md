@@ -290,7 +290,7 @@ Renode is an external installation. Do not assume `tools/renode/bin/` exists sim
 | Folder | Role |
 | --- | --- |
 | `wiki/` | This architecture guide plus viewer documentation and VM design. |
-| `wiki/plans/` | The integrated evolution roadmap and supporting design records. |
+| `wiki/plans/` | The single active integration & evolution roadmap ([`remaining-implementation-roadmap.md`](plans/remaining-implementation-roadmap.md)). |
 | `agents/` | Engineering and formatting directives. These specify intended ownership/API conventions, testing practices, and change discipline. |
 | `truss/` | Python binding extension package (`truss/kaa/`) and interactive Jupyter notebooks (`truss/notebooks/`). |
 | `.vscode/` | Editor settings, extension suggestions, build tasks, and debugger launch profiles. `tools/trellis.natvis` supplies MSVC debugger visualizations. |
@@ -337,7 +337,7 @@ Set `TRELLIS_GPU_TEST=1` for WGPU, `TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_
 | --- | --- |
 | Desktop geometry | GPU-backed viewer is implemented; large-asset streaming and advanced import/rendering features remain follow-up work. |
 | General compute | The default engine uses the CPU. Explicit wgpu compute supports the backend’s available kernels and requires a compatible adapter. |
-| Labyrinth | The affine fixture and byte decoder (scoped CPU workers, packed multi-document masking, `Sgd`/`Adam` + Flux checkpoints, cached & `4 B/tok` `KvArgmaxLogits` inference, device-resident CUDA/WGPU training) execute across CPU, WGPU, and CUDA with Heist two-slot pipelines, Karst 2-layer co-simulation, `rube::mac::FixedPointMacTile`, Rube waveforms in Fascia, Python parity bindings, and matched release benchmarks (`labyrinth_perf.rs`). [Labyrinth milestones](plans/labyrinth-implementation-plan.md#delivery-and-acceptance) |
+| Labyrinth | The affine fixture and byte decoder (scoped CPU workers, packed multi-document masking, `Sgd`/`Adam` + Flux checkpoints, cached & `4 B/tok` `KvArgmaxLogits` inference, device-resident CUDA/WGPU training) execute across CPU, WGPU, and CUDA with Heist two-slot pipelines, Karst 2-layer co-simulation, `rube::mac::FixedPointMacTile`, Rube waveforms in Fascia, Python parity bindings, and matched release benchmarks (`labyrinth_perf.rs`). [Labyrinth module guide](modules/labyrinth.md) |
 | Rust graphics shaders | Host contracts exist; actual geometry/composite shaders remain WGSL. |
 | Guest execution | Library and Renode runtime implementations exist; Hypervisor selection is unimplemented. |
 | Guest firmware | Checked-in guest is bare-metal Rust; full Zephyr RTOS/vendor board integration is a separate undertaking. |
@@ -346,7 +346,7 @@ Set `TRELLIS_GPU_TEST=1` for WGPU, `TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_
 
 ### Detailed Subsystem Architecture Specifications
 
-Comprehensive, feature-by-feature architecture specifications are provided for each of the 18 Trellis modules:
+Comprehensive, feature-by-feature architecture specifications are provided across Trellis's subsystems:
 
 | Subsystem | Layer | Specification Document | Primary Mission |
 |---|---|---|---|
@@ -363,7 +363,8 @@ Comprehensive, feature-by-feature architecture specifications are provided for e
 | `symph` | Execution & Acceleration | [`wiki/modules/symph.md`](modules/symph.md) | Shared math algorithms, WGSL shaders (`viewport.wgsl`, `composite.wgsl`), and camera uniforms. |
 | `drove` | Execution & Acceleration | [`wiki/modules/drove.md`](modules/drove.md) | Rust-GPU SPIR-V shader crate and host entry-point contracts. |
 | `swarm` | Execution & Acceleration | [`wiki/modules/swarm.md`](modules/swarm.md) | Hardware-neutral compute engine (`SwarmEngine`) and host WGPU viewport canvas. |
-| `rube` | Simulation | [`wiki/modules/rube.md`](modules/rube.md) | 4-state logic simulator, SoA `FastWarp`, `CoroWarp`, VCD pipeline, and synchronous cycle/command orchestration (`CycleRunner`, `PipelineRunner`, `RunDispatchedCommand`). |
+| `rube` | Simulation | [`wiki/modules/rube.md`](modules/rube.md) | 4-state logic simulator, SoA `FastWarp`, `CoroWarp`, Q16.16 `FixedPointMacTile`, VCD pipeline, and synchronous cycle/command orchestration. |
+| `labyrinth` | Simulation & ML | [`wiki/modules/labyrinth.md`](modules/labyrinth.md) | Affine & byte-level causal transformer decoder across CPU, WGPU, and CUDA with Flux checkpoints and Karst/Rube co-simulation. |
 | `karst` | Simulation | [`wiki/modules/karst.md`](modules/karst.md) | Multi-die SoC fabric, NoC routing, DDR5 channels, VPUs, and parallel die stepping. |
 | `crew` | Simulation | [`wiki/modules/crew.md`](modules/crew.md) | Guest MMIO window (`0x50000000`), packet routing hub (`CrewHub`), and socket bridge. |
 | `zephyr` | Simulation | [`wiki/modules/zephyr.md`](modules/zephyr.md) | Guest VM lifecycle, `LibRuntime` emulation, and external `RenodeRuntime` controller. |

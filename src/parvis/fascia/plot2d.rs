@@ -30,6 +30,8 @@ pub enum Plot2dAction
     ResetView,
     ToggleGrid,
     Hover(Option<Point>),
+    Zoom { factor: f64, focus_nx: f64, focus_ny: f64 },
+    Pan { dx_frac: f64, dy_frac: f64 },
     Resize(f32, f32),
 }
 
@@ -112,6 +114,36 @@ impl Plot2dState
             }
             Plot2dAction::Hover(pt) => {
                 self.hover_point = pt.and_then(|p| screen_to_world(p, self.canvas_size, self.x_min, self.x_max, self.y_min, self.y_max));
+            }
+            Plot2dAction::Zoom { factor, focus_nx, focus_ny } => {
+                if factor.is_finite() && factor > 0.0 {
+                    let nx = focus_nx.clamp(0.0, 1.0);
+                    let ny = focus_ny.clamp(0.0, 1.0);
+                    let x_span = (self.x_max - self.x_min).max(1e-6);
+                    let y_span = (self.y_max - self.y_min).max(1e-6);
+                    let new_x_span = (x_span / factor).clamp(1e-6, 1e9);
+                    let new_y_span = (y_span / factor).clamp(1e-6, 1e9);
+                    let anchor_x = self.x_min + nx * x_span;
+                    let anchor_y = self.y_min + ny * y_span;
+                    self.x_min = anchor_x - nx * new_x_span;
+                    self.x_max = self.x_min + new_x_span;
+                    self.y_min = anchor_y - ny * new_y_span;
+                    self.y_max = self.y_min + new_y_span;
+                    self.x_min_input = format!("{:.2}", self.x_min);
+                    self.x_max_input = format!("{:.2}", self.x_max);
+                }
+            }
+            Plot2dAction::Pan { dx_frac, dy_frac } => {
+                if dx_frac.is_finite() && dy_frac.is_finite() {
+                    let x_shift = dx_frac * (self.x_max - self.x_min);
+                    let y_shift = dy_frac * (self.y_max - self.y_min);
+                    self.x_min -= x_shift;
+                    self.x_max -= x_shift;
+                    self.y_min += y_shift;
+                    self.y_max += y_shift;
+                    self.x_min_input = format!("{:.2}", self.x_min);
+                    self.x_max_input = format!("{:.2}", self.x_max);
+                }
             }
             Plot2dAction::Resize(w, h) => {
                 if w > 1.0 && h > 1.0 {
@@ -285,18 +317,57 @@ struct Plot2dProgram<'a>
 
 impl<'a> Program<Plot2dAction> for Plot2dProgram<'a>
 {
-    type State = ();
+    type State = Option<Point>;
 
     fn update(
         &self,
-        _state: &mut Self::State,
+        drag_last: &mut Self::State,
         event: &iced::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Plot2dAction>>
     {
-        if let iced::Event::Mouse(mouse::Event::CursorMoved { .. }) = event {
-            return Some(canvas::Action::publish(Plot2dAction::Hover(cursor.position_in(bounds))));
+        let pad = 36.0f32;
+        let plot_w = (bounds.width - pad * 2.0).max(1.0);
+        let plot_h = (bounds.height - pad * 2.0).max(1.0);
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(bounds) => {
+                *drag_last = cursor.position_in(bounds);
+                return Some(canvas::Action::request_redraw());
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                if drag_last.take().is_some() {
+                    return Some(canvas::Action::request_redraw());
+                }
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                let pos = cursor.position_in(bounds);
+                if let (Some(prev), Some(curr)) = (*drag_last, pos) {
+                    *drag_last = Some(curr);
+                    let dx_frac = f64::from(curr.x - prev.x) / f64::from(plot_w);
+                    let dy_frac = f64::from(curr.y - prev.y) / f64::from(plot_h);
+                    return Some(canvas::Action::publish(Plot2dAction::Pan { dx_frac, dy_frac }));
+                }
+                return Some(canvas::Action::publish(Plot2dAction::Hover(pos)));
+            }
+            iced::Event::Mouse(mouse::Event::WheelScrolled { delta }) if cursor.is_over(bounds) => {
+                let scroll_y = match delta {
+                    mouse::ScrollDelta::Lines { y, .. } => *y,
+                    mouse::ScrollDelta::Pixels { y, .. } => *y / 25.0,
+                };
+                if scroll_y.is_finite() && scroll_y.abs() > 1e-6 {
+                    let factor = 1.15f64.powf(f64::from(scroll_y)).clamp(0.5, 2.0);
+                    let pos = cursor.position_in(bounds).unwrap_or(Point::new(bounds.width * 0.5, bounds.height * 0.5));
+                    let focus_nx = f64::from(pos.x - pad) / f64::from(plot_w);
+                    let focus_ny = 1.0 - f64::from(pos.y - pad) / f64::from(plot_h);
+                    return Some(canvas::Action::publish(Plot2dAction::Zoom {
+                        factor,
+                        focus_nx,
+                        focus_ny,
+                    }));
+                }
+            }
+            _ => {}
         }
         return None;
     }

@@ -421,6 +421,7 @@ pub enum ExplorerAction {
     SelectTab( ExplorerTab),
     ToggleFilesystem,
     ToggleSettings,
+    SetFilter( String),
 }
 /// State for the filesystem explorer.
 #[derive( Debug, Clone)]
@@ -435,6 +436,7 @@ pub struct ExplorerState
     pub show_settings: bool,
     pub examples_root: Option< FileTreeNode>,
     pub settings_root: Option< FileTreeNode>,
+    pub filter_query: String,
 }
 impl ExplorerState
 {
@@ -466,6 +468,7 @@ impl ExplorerState
             show_settings: true,
             examples_root: None,
             settings_root: None,
+            filter_query: String::new(),
         }
     }
     pub fn	has_visible_roots( &self) -> bool
@@ -631,19 +634,44 @@ impl ExplorerState
         }
     }
 }
+fn node_matches_filter(node: &FileTreeNode, filter_lower: &str) -> bool
+{
+    if filter_lower.is_empty() {
+        return true;
+    }
+    if node.name.to_lowercase().contains(filter_lower)
+        || node.path.to_string_lossy().to_lowercase().contains(filter_lower)
+    {
+        return true;
+    }
+    if let Some(children) = &node.children {
+        for child in children {
+            if node_matches_filter(child, filter_lower) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /// Renders a single row in the explorer tree.
 fn	render_tree_node< 'a, Message: 'static + Clone>(
     node: &'a FileTreeNode, selected_path: Option<&'a PathBuf>,
+    filter_lower: &str,
     palette: ThemePalette,
     map_action: impl Fn( ExplorerAction) -> Message + Copy + 'static,
     items: &mut Vec< Element< 'a, Message>>,
 )
 {
+    if !node_matches_filter(node, filter_lower) {
+        return;
+    }
     let is_selected = selected_path == Some(&node.path);
     let indent = node.depth as f32 * 12.0;
+    let expanded = node.is_expanded || !filter_lower.is_empty();
     let chevron: Element<'a, Message> = if node.is_dir {
         ViewIcon(
-            if node.is_expanded { IconId::ChevronDown } else { IconId::ChevronRight },
+            if expanded { IconId::ChevronDown } else { IconId::ChevronRight },
             10.0,
             palette.text_muted,
         )
@@ -675,18 +703,50 @@ fn	render_tree_node< 'a, Message: 'static + Clone>(
         .on_press( action_msg);
     items.push( btn.into());
 
-    if node.is_dir && node.is_expanded
+    if node.is_dir && expanded
         && let  	Some( children) = &node.children {
         USeg::FromLen( children.len() as u32).Traverse( |i| {
             render_tree_node(
                 &children[i as usize],
                 selected_path,
+                filter_lower,
                 palette,
                 map_action,
                 items,
             );
         });
     }
+}
+
+fn view_filter_bar<'a, Message: 'static + Clone>(
+    filter_query: &'a str,
+    palette: ThemePalette,
+    map_action: impl Fn(ExplorerAction) -> Message + Copy + 'static,
+) -> Element<'a, Message>
+{
+    let input = iced::widget::text_input("Filter tree...", filter_query)
+        .on_input(move |q| map_action(ExplorerAction::SetFilter(q)))
+        .padding([3, 6])
+        .size(11)
+        .width(Length::Fill);
+
+    let mut bar = row![
+        ViewIcon(IconId::Filter, 12.0, palette.text_muted),
+        input,
+    ]
+    .spacing(6)
+    .align_y(Alignment::Center);
+
+    if !filter_query.is_empty() {
+        bar = bar.push(
+            button(ViewIcon(IconId::Close, 10.0, palette.text_muted))
+                .padding([2, 4])
+                .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+                .on_press(map_action(ExplorerAction::SetFilter(String::new()))),
+        );
+    }
+
+    return container(bar).padding([2, 6]).width(Length::Fill).into();
 }
 /// Constructs the Explorer sidebar panel view.
 pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
@@ -697,19 +757,17 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
                                                    -> Element<'a, Message>
 {
     let  	mut tab_buttons = Vec::new();
+    let     filter_lower = state.filter_query.trim().to_lowercase();
 
     if state.show_filesystem {
         let  	is_active = state.active_tab == ExplorerTab::Filesystem;
+        let     fs_color = if is_active { palette.accent } else { palette.text_secondary };
         let  	btn = button(
             row![
-                text( "📁").size( 12),
+                ViewIcon(IconId::FolderClosed, 12.0, fs_color),
                 Space::new().width( Length::Fixed( 4.0)),
                 text( "Filesystem").size( 11).style( move |_| text::Style {
-                    color: if is_active {
-                        Some( palette.accent)
-                    } else {
-                        Some( palette.text_secondary)
-                    },
+                    color: Some(fs_color),
                 }),
             ]
             .align_y( Alignment::Center),
@@ -722,16 +780,13 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
 
     if state.show_settings {
         let  	is_active = state.active_tab == ExplorerTab::Settings;
+        let     st_color = if is_active { palette.accent } else { palette.text_secondary };
         let  	btn = button(
             row![
-                text( "⚙").size( 12),
+                ViewIcon(IconId::Sliders, 12.0, st_color),
                 Space::new().width( Length::Fixed( 4.0)),
                 text( "Settings").size( 11).style( move |_| text::Style {
-                    color: if is_active {
-                        Some( palette.accent)
-                    } else {
-                        Some( palette.text_secondary)
-                    },
+                    color: Some(st_color),
                 }),
             ]
             .align_y( Alignment::Center),
@@ -747,12 +802,10 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
         .style( move |_, status| FasciaStyle::tree_row_button( palette, false, status))
         .on_press( map_action( ExplorerAction::OpenWorkspace));
 
-    let  	refresh_btn = button( text( "🔄").size( 12).style( move |_| text::Style {
-        color: Some( palette.text_secondary),
-    }))
-    .padding( [2, 5])
-    .style( move |_, status| FasciaStyle::toolbar_button( palette, status))
-    .on_press( map_action( ExplorerAction::Refresh));
+    let  	refresh_btn = button( ViewIcon( IconId::Refresh, 12.0, palette.text_secondary))
+        .padding( [3, 6])
+        .style( move |_, status| FasciaStyle::toolbar_button( palette, status))
+        .on_press( map_action( ExplorerAction::Refresh));
 
     let  	header_row = row![
         row( tab_buttons).spacing( 2).align_y( Alignment::Center),
@@ -763,6 +816,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
     .align_y( Alignment::Center)
     .padding( [4, 6]);
 
+    let     filter_bar = view_filter_bar( &state.filter_query, palette, map_action);
     let  	mut tree_elements = Vec::new();
     match state.active_tab {
         ExplorerTab::Filesystem => {
@@ -770,6 +824,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
                 render_tree_node(
                     &state.root_node,
                     state.selected_path.as_ref(),
+                    &filter_lower,
                     palette,
                     map_action,
                     &mut tree_elements,
@@ -781,6 +836,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
                 render_tree_node(
                     examples_root,
                     state.selected_path.as_ref(),
+                    &filter_lower,
                     palette,
                     map_action,
                     &mut tree_elements,
@@ -792,6 +848,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
                 render_tree_node(
                     settings_root,
                     state.selected_path.as_ref(),
+                    &filter_lower,
                     palette,
                     map_action,
                     &mut tree_elements,
@@ -802,7 +859,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
 
     let  	tree_column = column( tree_elements).spacing( 1).width( Length::Fill);
     let  	scroll = scrollable( tree_column).height( Length::Fill);
-    let explorer_layout = column![workspace, header_row, scroll]
+    let explorer_layout = column![workspace, header_row, filter_bar, scroll]
         .spacing( 2)
         .width( Length::Fill)
         .height( Length::Fill);
@@ -839,25 +896,27 @@ pub fn view_explorer_tab<'a, Message: 'static + Clone>(
     .align_y(Alignment::Center)
     .padding([8, 12]);
 
+    let filter_bar = view_filter_bar(&state.filter_query, palette, map_action);
+    let filter_lower = state.filter_query.trim().to_lowercase();
     let mut tree_elements = Vec::new();
     match tab {
         ExplorerTab::Filesystem => {
-            render_tree_node(&state.root_node, state.selected_path.as_ref(), palette, map_action, &mut tree_elements);
+            render_tree_node(&state.root_node, state.selected_path.as_ref(), &filter_lower, palette, map_action, &mut tree_elements);
         }
         ExplorerTab::Examples => {
             if let Some(examples_root) = &state.examples_root {
-                render_tree_node(examples_root, state.selected_path.as_ref(), palette, map_action, &mut tree_elements);
+                render_tree_node(examples_root, state.selected_path.as_ref(), &filter_lower, palette, map_action, &mut tree_elements);
             }
         }
         ExplorerTab::Settings => {
             if let Some(settings_root) = &state.settings_root {
-                render_tree_node(settings_root, state.selected_path.as_ref(), palette, map_action, &mut tree_elements);
+                render_tree_node(settings_root, state.selected_path.as_ref(), &filter_lower, palette, map_action, &mut tree_elements);
             }
         }
     }
 
     let scroll = scrollable(column(tree_elements).spacing(1).width(Length::Fill)).height(Length::Fill);
-    return container(column![header, scroll].spacing(2).width(Length::Fill).height(Length::Fill))
+    return container(column![header, filter_bar, scroll].spacing(2).width(Length::Fill).height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| FasciaStyle::sidebar_container(palette))

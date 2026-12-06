@@ -70,4 +70,4 @@ A name such as `trellis::silo` is how Rust code refers to a group of related cod
 
 If you’re contributing, start with the roadmap for Trellis’s purpose, delivery order, and acceptance checks. The format guide explains what Trellis saves, and the engineering directives describe how to make changes reviewers can follow. [Integrated evolution roadmap](plans/remaining-implementation-roadmap.md) · [Flux file format](formats/flux-file-format.md) · [Engineering and documentation guidance](../agents/AGENTS.md#writing-documentation)
 
-The Labyrinth plan follows one hand-worked training step and shows how it grows into a language model that Trellis can train and run. [Labyrinth implementation plan](plans/labyrinth-implementation-plan.md)
+The Labyrinth guide follows one hand-worked training step and shows how it grows into a language model that Trellis trains across CPU, WGPU, CUDA, and Rube co-simulation. [Labyrinth module guide](modules/labyrinth.md)

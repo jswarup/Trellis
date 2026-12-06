@@ -272,6 +272,15 @@ selection. It shows root kind/shape/document identity, selected node identity/ki
 literal or variable details, NonZero and tensor cell coordinates where available.
 It does not currently report root node/depth statistics.
 
+## Evaluation and storage packages (0–5)
+
+Fresco separates three lifetimes so shared subexpressions (`t = x * x + 1`) cut redundant DAG visits without corrupting numerical values, rollback, or editor selection:
+- **`ExprRepos` (`exprrepos.rs`)** owns the formula graph and `ExprTransaction` rollback (including hash + exact-compare interning during symbolic differentiation).
+- **Evaluation passes (`eval.rs`, `compiled.rs`)** own per-call memoized values valid only for one binding assignment under `EvalLimits` (cycles, depth, deadline, cancellation) and optional `EvalCounters`.
+- **Workbench documents (`fresco_document.rs`, `math_view.rs`)** own selectable occurrences and freeze validated reachable roots into `CompactExprStore` / owned snapshots before Heist evaluation or 2D/3D plotting, filtering completions by document ID, revision, and request generation.
+
+Packages 0–5 (`fresco_perf.rs` baselines, per-pass DAG memoization, opt-in derivative interning, compact `Inspect` read views, owned snapshots, and separated diagnostics) are implemented first-pass; Stage 3 of [the evolution roadmap](../plans/remaining-implementation-roadmap.md#stage-3-reuse-proven-model-contracts) governs `--release` compaction promotion and Python boundary parity.
+
 ## Verification
 
 From the repository root, run `cargo test -p trellis --lib fresco --offline` after dependencies are available locally. Look for a passing test summary. Start with `ExactRepositoryTransactionsAndRollback` if you’re studying edits and name lookup, `MemoizedEvaluatorAcceptance` if you’re studying shared work, or `MathViewTensorIntentScalarReplacementAndExport` if you’re following document edits through to their display. Try the workbench example above to check that the result appears where a user can find it. [Fresco tests](../../src/nexome/fresco/_tests.rs) · [Fenst tests](../../src/parvis/fenst/_tests.rs) · [Roadmap verification](../plans/remaining-implementation-roadmap.md#verification-for-every-completed-work-package)

@@ -1,6 +1,7 @@
 //-- cask_view.rs ------------------------------------------------------------------------------------------------------
 //! 2D visual canvas renderer for Cask UI hierarchies using Iced canvas.
 
+use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::tabs::TabId;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::cask::{Cask, CaskRenderCommand, Color as CaskColor, LayoutAndRenderCask, Point as CaskPoint};
@@ -1344,7 +1345,7 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
             format!("Net: {}", pin.NetName())
         };
         row![
-            text("📍").size(14),
+            ViewIcon(IconId::Pin, 13.0, palette.accent),
             Space::new().width(Length::Fixed(4.0)),
             text(format!("{}.{}", pin.ModuleName(), pin.PortName())).size(13).style(move |_| text::Style {
                 color: Some(palette.accent),
@@ -1362,8 +1363,8 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
                 color: Some(palette.text_muted),
             }),
             Space::new().width(Length::Fill),
-            button(text("✕").size(11))
-                .padding([2, 6])
+            button(ViewIcon(IconId::Close, 11.0, palette.text_muted))
+                .padding([3, 6])
                 .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
                 .on_press(map_action(Cask2dAction::SelectPin(None))),
         ]
@@ -1372,14 +1373,14 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
         .into()
     } else if let Some(net) = state.SelectedNet() {
         row![
-            text("⚡").size(14),
+            ViewIcon(IconId::ExampleBolt, 13.0, palette.accent),
             Space::new().width(Length::Fixed(4.0)),
             text(format!("Net: {}", net)).size(13).style(move |_| text::Style {
                 color: Some(palette.accent),
             }),
             Space::new().width(Length::Fill),
-            button(text("✕").size(11))
-                .padding([2, 6])
+            button(ViewIcon(IconId::Close, 11.0, palette.text_muted))
+                .padding([3, 6])
                 .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
                 .on_press(map_action(Cask2dAction::SelectNet(None))),
         ]
@@ -1390,9 +1391,9 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
         let is_leaf = node.IsLeaf();
         let path = PathBuf::from(node.Path());
 
-        let icon = if is_leaf { "📄" } else { "📁" };
+        let icon_id = if is_leaf { IconId::FileText } else { IconId::FolderClosed };
         let mut row_elems = row![
-            text(icon).size(14),
+            ViewIcon(icon_id, 13.0, palette.accent),
             Space::new().width(Length::Fixed(4.0)),
             text(node.Name()).size(13).style(move |_| text::Style {
                 color: Some(palette.accent),
@@ -1414,16 +1415,19 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
 
         if is_leaf {
             row_elems = row_elems.push(
-                button(text("📄 Open File").size(11))
-                    .padding([2, 8])
+                button(
+                    row![ViewIcon(IconId::FileText, 11.0, palette.text_secondary), Space::new().width(4), text("Open File").size(11)]
+                        .align_y(Alignment::Center),
+                )
+                    .padding([3, 8])
                     .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
                     .on_press(map_action(Cask2dAction::OpenFile(path))),
             );
         }
 
         row_elems = row_elems.push(
-            button(text("✕").size(11))
-                .padding([2, 6])
+            button(ViewIcon(IconId::Close, 11.0, palette.text_muted))
+                .padding([3, 6])
                 .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
                 .on_press(map_action(Cask2dAction::SelectNode(None))),
         );

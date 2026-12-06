@@ -1252,6 +1252,9 @@ impl AppState
                         self.popups.selected_index = 0;
                     }
                     PopupAction::MoveSelection(delta) => {
+                        if !self.popups.IsModalOpen() {
+                            return Task::none();
+                        }
                         let count = crate::fascia::popups::CollectPaletteEntries(
                             self.popups.mode,
                             &self.popups.query,
@@ -1768,6 +1771,9 @@ impl AppState
                             };
                         }
                     }
+                    ExplorerAction::SetFilter(query) => {
+                        self.explorer.filter_query = query;
+                    }
                     ExplorerAction::OpenCask2d(path) => {
                         self.explorer.selected_path = Some(path.clone());
                         let (_idx, is_new, id) = self.tab_manager.open_cask2d(path.clone());
@@ -1901,10 +1907,13 @@ impl AppState
                                     ],
                                 );
                             } else if let Some(node) = viewer.SelectedNode() {
+                                let port_count = viewer.layout.as_ref().map_or(0, |layout| {
+                                    layout.Pins().iter().filter(|p| p.ModuleName() == node.Name()).count() as u32
+                                });
                                 self.properties.InspectCircuit(
                                     node.Name(),
                                     node.Path(),
-                                    0,
+                                    port_count,
                                     node.ChildrenIndices().len() as u32,
                                 );
                             }
@@ -3028,19 +3037,56 @@ impl AppState
 
 fn view_welcome<'a>(palette: ThemePalette) -> Element<'a, AppMessage>
 {
-    let title = text("Fascia").size(36)
-                              .style(move |_| text::Style { color: Some(palette.accent), });
-    let open = |label, command| {
-        button(text(label).size(14))
-            .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
-            .on_press(AppMessage::Command(command))
+    let header = row![
+        crate::fascia::icons::ViewIcon(crate::fascia::icons::IconId::Welcome, 32.0, palette.accent),
+        text("Trellis Workbench").size(28).style(move |_| text::Style { color: Some(palette.accent) }),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+    let subtitle = text("Open a CAD sketch, formula view, circuit simulation, or repository file.")
+        .size(13)
+        .style(move |_| text::Style { color: Some(palette.text_secondary) });
+
+    let card = |icon_id, label: &'static str, detail: &'static str, command| {
+        button(
+            row![
+                crate::fascia::icons::ViewIcon(icon_id, 18.0, palette.accent),
+                column![
+                    text(label).size(13).style(move |_| text::Style { color: Some(palette.text_primary) }),
+                    text(detail).size(11).style(move |_| text::Style { color: Some(palette.text_muted) }),
+                ]
+                .spacing(2),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fixed(240.0))
+        .padding([10, 14])
+        .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+        .on_press(AppMessage::Command(command))
     };
-    let content = column![
-        title,
-        open("Explore examples", CommandId::VIEW_OPEN_EXAMPLES),
-        open("Browse files", CommandId::VIEW_OPEN_EXPLORER),
-    ].spacing(12).padding(32);
-    container(content).width(Length::Fill).center_x(Length::Fill).into()
+
+    let row1 = row![
+        card(crate::fascia::icons::IconId::Sketch, "New Sketch", "2D parametric CAD & 3D solid", CommandId::FILE_NEW_SKETCH),
+        card(crate::fascia::icons::IconId::MathFx, "New Math View", "Symbolic formulas, 2D & 3D plots", CommandId::FILE_NEW_MATH),
+    ]
+    .spacing(12);
+    let row2 = row![
+        card(crate::fascia::icons::IconId::ExampleBolt, "Browse Examples", "Run Rube, Karst, Labyrinth & Fleck", CommandId::VIEW_OPEN_EXAMPLES),
+        card(crate::fascia::icons::IconId::Files, "Open Explorer", "Browse workspace files & settings", CommandId::VIEW_OPEN_EXPLORER),
+    ]
+    .spacing(12);
+
+    let content = column![header, subtitle, row1, row2]
+        .spacing(14)
+        .padding(32)
+        .align_x(Alignment::Center);
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill)
+        .into()
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------

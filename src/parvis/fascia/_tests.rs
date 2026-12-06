@@ -4903,3 +4903,65 @@ jeeves_test!(Fascia, LabyrinthExamplesInspectWaveformAndDecoderRunOnce, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fascia, ExplorerFilterPlot2dZoomPanAndCaskPortInspection, |ctx| {
+    use crate::fascia::plot2d::{Plot2dAction, Plot2dSeries, Plot2dState};
+    use crate::fascia::properties::InspectedTarget;
+    use crate::fascia::{Cask2dAction, PopupAction};
+
+    let mut app = AppState::new();
+    app.explorer.ensure_examples();
+    app.explorer.ensure_settings();
+
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::SetFilter("rube".to_string())));
+    jeeves_assert_eq!(ctx, app.explorer.filter_query, "rube");
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::SetFilter(String::new())));
+    jeeves_assert_eq!(ctx, app.explorer.filter_query, "");
+
+    // Popup MoveSelection must be ignored when modal is closed.
+    let beforeIdx = app.popups.selected_index;
+    let _ = app.update(AppMessage::Popup(PopupAction::MoveSelection(1)));
+    jeeves_assert_eq!(ctx, app.popups.selected_index, beforeIdx);
+
+    // Plot2d zoom and pan preserve anchor math and reset restores original domain.
+    let mut plot = Plot2dState::New(
+        "y = x",
+        vec![Plot2dSeries {
+            name:   "linear".to_string(),
+            points: vec![[0.0, 0.0], [10.0, 10.0]],
+            color:  iced::Color::WHITE,
+        }],
+        0.0,
+        10.0,
+    );
+    let origSpan = plot.x_max - plot.x_min;
+    plot.ProcessAction(Plot2dAction::Zoom { factor: 2.0, focus_nx: 0.5, focus_ny: 0.5 });
+    jeeves_assert!(ctx, (plot.x_max - plot.x_min - origSpan * 0.5).abs() < 1e-6);
+    jeeves_assert!(ctx, ((plot.x_min + plot.x_max) * 0.5 - 5.0).abs() < 1e-6);
+    plot.ProcessAction(Plot2dAction::Pan { dx_frac: 0.2, dy_frac: 0.0 });
+    jeeves_assert!(ctx, (plot.x_max - plot.x_min - origSpan * 0.5).abs() < 1e-6);
+    jeeves_assert!(ctx, plot.x_min < 2.5);
+    plot.ProcessAction(Plot2dAction::ResetView);
+    jeeves_assert!(ctx, (plot.x_min - 0.0).abs() < 1e-6);
+    jeeves_assert!(ctx, (plot.x_max - 10.0).abs() < 1e-6);
+
+    // Opening Cask2d schematic and selecting a node reports actual Pin count into Properties.
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenCask2d(PathBuf::from("example://Rube/DaddaMultiplier4x4"))));
+    let tabId = app.tab_manager.active_tab().unwrap().id;
+    let nodeIdxWithPins = {
+        let viewer = app.Cask2d(tabId).unwrap();
+        let layout = viewer.layout.as_ref().unwrap();
+        layout.Nodes().iter().position(|node| {
+            layout.Pins().iter().any(|pin| pin.ModuleName() == node.Name())
+        }).unwrap()
+    };
+    let _ = app.update(AppMessage::Cask2d(tabId, Cask2dAction::SelectNode(Some(nodeIdxWithPins))));
+    match app.properties.Target() {
+        InspectedTarget::Circuit { ports, .. } => {
+            jeeves_assert!(ctx, *ports > 0);
+        }
+        other => panic!("Expected InspectedTarget::Circuit, got {:?}", other),
+    }
+});
+
+//-------------------------------------------------------------------------------------------------
