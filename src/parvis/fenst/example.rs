@@ -1,8 +1,67 @@
 // example.rs -----------------------------------------------------------------------------------------------------
 
 use crate::cove::{TestContext, TestKind};
-use crate::fenst::{BranchXplr, LeafXplr, Xplr, XplrProvider};
+use crate::fenst::{BranchXplr, LeafXplr, StreamChunk, Xplr, XplrProvider};
 use crate::silo::{Buff, Stash, USeg};
+
+//-------------------------------------------------------------------------------------------------
+
+/// Inspectable text/JSON leaf node for an example result.
+#[derive( Clone)]
+pub struct ExampleText
+{
+    _Name:      String,
+    _Path:      String,
+    _Extension: String,
+    _Content:   String,
+}
+
+impl ExampleText
+{
+    pub fn New(
+        name: impl Into<String>,
+        path: impl Into<String>,
+        extension: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self
+    {
+        return Self {
+            _Name:      name.into(),
+            _Path:      path.into(),
+            _Extension: extension.into(),
+            _Content:   content.into(),
+        };
+    }
+}
+
+impl Xplr for ExampleText
+{
+    fn Name(&self) -> &str { &self._Name }
+    fn Path(&self) -> &str { &self._Path }
+    fn IsLeaf(&self) -> bool { true }
+    fn Leaf(&self) -> Option<&dyn LeafXplr> { Some(self) }
+}
+
+impl LeafXplr for ExampleText
+{
+    fn Size(&self) -> u64 { self._Content.len() as u64 }
+    fn Extension(&self) -> &str { &self._Extension }
+
+    fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>
+    {
+        let total = self._Content.len() as u64;
+        let start = offset.min(total) as usize;
+        let end = self._Content.floor_char_boundary( start.saturating_add( length as usize).min( self._Content.len()));
+        let content = self._Content.get( start..end)
+            .ok_or_else( || "Read offset must be at a UTF-8 character boundary".to_string())?;
+        return Ok(StreamChunk::New(
+            self._Path.clone(),
+            offset,
+            total,
+            content.to_string(),
+        ));
+    }
+}
 
 //-------------------------------------------------------------------------------------------------
 

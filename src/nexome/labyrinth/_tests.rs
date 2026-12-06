@@ -42,7 +42,7 @@ fn  ControllerCommand( attempt: u32) -> AffineCommand
     ).unwrap();
 }
 
-jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, |ctx| {
+jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, XplrExample, |ctx| {
     let     token = CancellationToken::New();
     let     budget = Duration::from_secs( 5);
     let     cpu = ControllerCommand( 11).Run( AffineExecution::Cpu, 0, budget, &token);
@@ -71,6 +71,10 @@ jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, |ctx| {
     let     cancelled = ControllerCommand( 13).Run( AffineExecution::RubeCpu, 5, budget, &token);
     jeeves_assert!( ctx, matches!( cancelled.outcome, AffineOutcome::Cancelled));
     jeeves_assert_eq!( ctx, cancelled.accepted_commands, 0);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Replay an affine command through Rube",
+        "example://Labyrinth/AffineRubeReplayAndPublicationBudget", "vcd", replay.waveform,
+    )));
 });
 
 jeeves_test!( Labyrinth, AffineRubeResetAndBackpressure, |ctx| {
@@ -205,7 +209,7 @@ fn  ApproxEq( a: f32, b: f32, absTol: f32, relTol: f32) -> bool
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Labyrinth, AffineStepWalkthrough, Example, |ctx| {
+jeeves_test!( Labyrinth, AffineStepWalkthrough, XplrExample, |ctx| {
     let     config = AffineConfig {
         batch_size:    1,
         in_dim:        2,
@@ -249,6 +253,11 @@ jeeves_test!( Labyrinth, AffineStepWalkthrough, Example, |ctx| {
         nextOutVal,
         report2.loss
     );
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Train a one-output affine model", "example://Labyrinth/AffineStepWalkthrough", "txt",
+        format!( "Step 1 loss: {:.4}\nPrediction after the update: {:.4}\nStep 2 loss: {:.4}",
+            report1.loss, nextOutVal, report2.loss),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -885,7 +894,7 @@ jeeves_test!( Labyrinth, DecoderNumericAndAllocationBoundaries, |ctx| {
     jeeves_assert_eq!( ctx, <&[f32]>::from( restored.Params()), <&[f32]>::from( initial.Params()));
 });
 
-jeeves_test!( Labyrinth, DecoderTrainsBelowUniformAndCheckpointsReplay, |ctx| {
+jeeves_test!( Labyrinth, DecoderTrainsBelowUniformAndCheckpointsReplay, XplrExample, |ctx| {
     let  	corpus = ByteCorpus::DefaultFixture( 32).expect( "fixture corpus");
     let  	config = DecoderConfig::FixtureDefault( 4, 0.25);
     let  	model = PreparedDecoderModel::Prepare( config).expect( "prepare fixture decoder");
@@ -985,6 +994,11 @@ jeeves_test!( Labyrinth, DecoderTrainsBelowUniformAndCheckpointsReplay, |ctx| {
         finalValLoss,
         uniformLoss
     );
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Train and resume a byte decoder", "example://Labyrinth/DecoderTrainsBelowUniformAndCheckpointsReplay", "txt",
+        format!( "Initial validation loss: {initialValLoss:.4}\nFinal validation loss: {finalValLoss:.4}\nUniform baseline: {uniformLoss:.4}\nRestored at step 60 and replayed to step {} with identical parameters.",
+            resumedRun.StepCount()),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------

@@ -44,7 +44,7 @@ jeeves_test!( Zephyr, DriverApi, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Zephyr, DualVmExchange, |ctx| {
+jeeves_test!( Zephyr, DualVmExchange, XplrExample, |ctx| {
     let  	hub = Arc::new( CrewHub::new());
     hub.add_node( 0);
     hub.add_node( 1);
@@ -94,6 +94,10 @@ jeeves_test!( Zephyr, DualVmExchange, |ctx| {
     jeeves_assert_eq!( ctx, s0._BytesReceived, msg1.len() as u32);
     jeeves_assert_eq!( ctx, s1._BytesSent, msg1.len() as u32);
     jeeves_assert_eq!( ctx, s1._BytesReceived, msg0.len() as u32);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Exchange messages between library guests", "example://Zephyr/DualVmExchange", "txt",
+        format!( "Guest 0 received: {rx0}Guest 1 received: {rx1}Guest 0 reported {} bytes sent.", s0._BytesSent),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -103,20 +107,6 @@ jeeves_test!( Zephyr, Console, Console, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
-//-------------------------------------------------------------------------------------------------
-// Example test
-jeeves_test!( Zephyr, Example, Example, |ctx| {
-    let  	hub = Arc::new( CrewHub::new());
-    hub.add_node( 0);
-    let  	node0 = hub.find_node( 0).unwrap();
-    let  	config0 = ZephyrVmConfig {
-        node_id: 0,
-        ..Default::default()
-    };
-    let  	vm = ZephyrVm::new( config0, hub, node0);
-    jeeves_assert_eq!( ctx, vm.node_id(), 0);
-});
-
 //-------------------------------------------------------------------------------------------------
 // Renode VM Integration Test
 jeeves_test!( Zephyr, RenodeVmExecution, |ctx| {
@@ -358,7 +348,7 @@ jeeves_test!( Zephyr, ShmRingCorruptPacketHandling, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, |ctx| {
+jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
     use	crate::rube::gates::AndGate;
     use	crate::rube::engine::SimEngine;
     use	crate::rube::layout::Layout;
@@ -399,5 +389,9 @@ jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, |ctx| {
     jeeves_assert_eq!( ctx, summary.TotalCycles(), 10);
     jeeves_assert_eq!( ctx, summary.VmInstructions(), 10);
     jeeves_assert_eq!( ctx, harness.CycleCount(), 10);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Step a guest and a circuit in lockstep", "example://Zephyr/CosimHarnessLockstepAndMmio", "txt",
+        format!( "MMIO writes: {}\nCircuit cycles: {}\nGuest instructions: {}", harness.MmioCount(), summary.TotalCycles(), summary.VmInstructions()),
+    )));
 });
 

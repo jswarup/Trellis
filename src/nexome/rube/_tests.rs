@@ -1490,18 +1490,20 @@ jeeves_test!( Rube, RubeCircuitClassicalSchematicWithWiresAndModules, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 // XplrExample registrations for Rube circuits
-jeeves_test!( Rube, FullAdderExample, XplrExample, |_ctx| {
-    use crate::fenst::Xplr;
-    let mut layout = Layout::New();
-    let adder = FullAdder::New(&mut layout, "FullAdder");
-    Ok(Box::new(layout.IntoCircuitWithPath(adder.Id(), "example://Rube/FullAdderExample")) as Box<dyn Xplr + Send>)
-});
-
-jeeves_test!( Rube, Adder8Example, XplrExample, |_ctx| {
+jeeves_test!( Rube, Adder8Example, XplrExample, |ctx| {
     use crate::fenst::Xplr;
     let mut layout = Layout::New();
     let adder = Adder::<8>::New(&mut layout, "Adder8");
-    Ok(Box::new(layout.IntoCircuitWithPath(adder.Id(), "example://Rube/Adder8Example")) as Box<dyn Xplr + Send>)
+    layout.Freeze();
+    let     mut engine = SimEngine::Create( &layout);
+    adder.SetA( &mut engine, 255);
+    adder.SetB( &mut engine, 1);
+    adder.SetCarryIn( &mut engine, false);
+    engine.Settle( 32);
+    jeeves_assert_eq!( ctx, adder.GetSum( &engine), 0);
+    jeeves_assert!( ctx, engine.GetBool( adder.Carry()));
+    let     id = layout.FindModule( "Adder8").ok_or_else( || "Frozen adder is missing".to_string())?;
+    return Ok( Box::new( layout.IntoCircuitWithPath( id, "example://Rube/Adder8Example")) as Box<dyn Xplr + Send>);
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -1878,7 +1880,7 @@ jeeves_test!( Rube, AigMiterAndCecEquivalence, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Rube, SdcParserCreateClockAndWaveform, |ctx| {
+jeeves_test!( Rube, SdcParserCreateClockAndWaveform, XplrExample, |ctx| {
     use crate::rube::ParseSdc;
 
     let sdc_text = r#"
@@ -1900,6 +1902,11 @@ create_clock -name clk_virt -period 5.0
     jeeves_assert_eq!(ctx, clk2.Period(), 5.0);
     jeeves_assert_eq!(ctx, clk2.WaveformFall(), 2.5);
     jeeves_assert_eq!(ctx, clk2.PortName(), "");
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Inspect SDC clock constraints", "example://Rube/SdcParserCreateClockAndWaveform", "txt",
+        format!( "{sdc_text}\nPort {} has a {} ns clock period and a falling edge at {} ns.",
+            clk1.PortName(), clk1.Period(), clk1.WaveformFall()),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------

@@ -126,7 +126,7 @@ jeeves_test!( Fascia, XplrExampleBrowserLifecycle, |ctx| {
     let mut browser = ExampleBrowser::default();
     let mut exampleIndex = u32::MAX;
     browser.Examples().USeg().Traverse( |index| {
-        if browser.Examples()[index].name == "TraverseDepthFullOrder"
+        if browser.Examples()[index].name == "XplrExampleProtocolDemo"
         {
             exampleIndex = index;
         }
@@ -149,18 +149,18 @@ jeeves_test!( Fascia, XplrExampleBrowserLifecycle, |ctx| {
     let second = browser.ResultNode( 1);
     jeeves_assert!( ctx, first != second);
     let _ = browser.Update( ExampleAction::Toggle( first));
-    jeeves_assert_eq!( ctx, browser.Children( first).Len(), 3);
+    jeeves_assert_eq!( ctx, browser.Children( first).Len(), 2);
     jeeves_assert_eq!( ctx, browser.Children( second).Len(), 0);
-    let directory = browser.Children( first)[0];
+    let directory = browser.Children( first)[1];
     let _ = browser.Update( ExampleAction::Toggle( directory));
     jeeves_assert_eq!( ctx, browser.Children( directory).Len(), 2);
     let leaf = browser.Children( directory)[0];
     let _ = browser.Update( ExampleAction::Toggle( leaf));
-    jeeves_assert!( ctx, browser.Preview().contains( "FileA1"));
-    jeeves_assert!( ctx, browser.Preview().contains( "6 bytes"));
+    jeeves_assert!( ctx, browser.Preview().contains( "Config"));
+    jeeves_assert!( ctx, browser.Preview().contains( "bytes"));
     let _ = browser.Update( ExampleAction::Toggle( first));
     let _ = browser.Update( ExampleAction::Toggle( first));
-    jeeves_assert_eq!( ctx, browser.Children( first)[0], directory);
+    jeeves_assert_eq!( ctx, browser.Children( first)[1], directory);
     let _ = browser.Update( ExampleAction::Run( exampleIndex));
     let _ = browser.Update( ExampleAction::Completed( exampleIndex,
         ExampleCompletion::New( Err( "Deliberate failure".into()))));
@@ -358,7 +358,7 @@ jeeves_test!(Fascia, ExplorerTreeOps, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!(Fascia, VcdWaveformViewer, |ctx| {
+jeeves_test!(Fascia, VcdWaveformViewer, XplrExample, |ctx| {
     use crate::fenst::waveform::ParseWaveform;
     use std::sync::Arc;
 
@@ -388,6 +388,10 @@ $end
     let tab = TabItem::new_file(TabId(99), PathBuf::from("trace.vcd"));
     jeeves_assert_eq!(ctx, tab.kind, TabKind::VcdViewer);
     jeeves_assert_eq!(ctx, tab.icon, "VCD");
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Follow transitions in a waveform", "example://Fascia/VcdWaveformViewer", "vcd",
+        vcd,
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -4500,7 +4504,18 @@ jeeves_test!(Fascia, ExamplesWorkspaceCatalogAndRunStateMachine, |ctx| {
 
     // 2. Catalog matches XplrExample::Registered() 1:1 and excludes synthetic FRESCO_EXAMPLE_URI
     let reg = XplrExample::Registered();
-    jeeves_assert_eq!(ctx, app.examples_ws.Catalog().len(), reg.Len() as usize);
+    let catalog = app.examples_ws.Catalog();
+    jeeves_assert_eq!(ctx, catalog.len(), reg.Len() as usize);
+    let suites = [
+        "Cove", "Crew", "Drove", "Fascia", "Fenst", "Fleck", "Flock", "Flux", "Fresco",
+        "Heist", "Karst", "Labyrinth", "Rube", "Shard", "Silo", "Stalks", "Swarm", "Symph", "Zephyr",
+        #[cfg( feature = "python")]
+        "Python",
+    ];
+    suites.iter().for_each( |suite| {
+        assert!(catalog.iter().any( |item| item.suite == *suite), "Empty example suite: {suite}");
+    });
+    jeeves_assert!(ctx, catalog.iter().all( |item| item.summary != item.uri));
     jeeves_assert!(
         ctx,
         !app.examples_ws.Catalog().iter().any(|c| c.uri == FRESCO_EXAMPLE_URI)
@@ -4526,6 +4541,14 @@ jeeves_test!(Fascia, ExamplesWorkspaceCatalogAndRunStateMachine, |ctx| {
         ws.CompleteRun(run_id, completion, &palette);
     }
 
+    let waveformUri = "example://Fascia/VcdWaveformViewer";
+    let waveformIndex = catalog.iter().position( |item| item.uri == waveformUri).unwrap();
+    let (runId, example) = ws.AllocateRun(waveformIndex, JobId(2)).unwrap();
+    ws.CompleteRun(runId, ExampleCompletion::New(example.Run()), &palette);
+    let run = &ws.runs[&runId];
+    jeeves_assert_eq!(ctx, run.view_mode, DetailViewMode::Waveform);
+    jeeves_assert_eq!(ctx, run.waveform.as_ref().unwrap().CursorTime(), 0);
+
     // 4. Navigation between Gallery and Detail preserves search & filter state
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SearchChanged("dadda".into())));
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SelectSuite(Some("Rube".into()))));
@@ -4548,7 +4571,7 @@ jeeves_test!(Fascia, ExampleOutputReopensTheOriginalRun, |ctx| {
     use crate::fascia::HeistUiEvent;
 
     let mut app = AppState::new();
-    let uri = "example://Fresco/Plot2dCurves";
+    let uri = crate::fenst::fresco_resource::FRESCO_PLOTTING_URI;
     let index = app.examples_ws.Catalog().iter().position(|item| item.uri == uri).unwrap();
     let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(PathBuf::from(uri))));
     jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Detail(index));
@@ -4559,11 +4582,17 @@ jeeves_test!(Fascia, ExampleOutputReopensTheOriginalRun, |ctx| {
     let firstRun = app.examples_ws.active_run_id.unwrap();
     let firstJob = app.examples_ws.runs[&firstRun].job_id;
     DrainMathJob(&mut app, firstJob);
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SwitchView(firstRun, DetailViewMode::Plot2d)));
     let plotJob = app.output.StoppableJob().unwrap();
     DrainMathJob(&mut app, plotJob);
     let original = &app.examples_ws.runs[&firstRun];
     jeeves_assert_eq!(ctx, original.view_mode, DetailViewMode::Plot2d);
     jeeves_assert!(ctx, original.plot_2d.is_some());
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SwitchView(firstRun, DetailViewMode::Plot3d)));
+    let surfaceJob = app.output.StoppableJob().unwrap();
+    DrainMathJob(&mut app, surfaceJob);
+    let original = &app.examples_ws.runs[&firstRun];
+    jeeves_assert!(ctx, original.plot_3d.as_ref().and_then(|view| view.Asset()).is_some());
     jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabCount);
     let JobStatus::Completed { result_uri: Some(link), .. } = &app.output.GetJob(firstJob).unwrap().status else {
         panic!("The successful example must have a result link");
@@ -4604,7 +4633,7 @@ jeeves_test!(Fascia, ExampleOutputReopensTheOriginalRun, |ctx| {
     jeeves_assert_eq!(ctx, app.output.Jobs().Len(), jobCount);
     jeeves_assert_eq!(ctx, app.examples_ws.runs[&firstRun].status, ExampleRunStatus::Passed);
 
-    let circuit = PathBuf::from("example://Rube/FullAdderExample");
+    let circuit = PathBuf::from("example://Rube/Adder8Example");
     let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(circuit)));
     jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::Cask2dViewer);
 });

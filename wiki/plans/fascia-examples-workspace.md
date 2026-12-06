@@ -47,30 +47,36 @@ The November proposal covered 18 examples across five suites. The live catalog d
 
 ## Catalog coverage
 
-The names below identify registrations exactly. The first view is the proposed presentation of a successful result. The runtime result determines which views can open.
+Open the **Examples workspace** from Explorer and filter by suite. Choose **Run** to execute the example and inspect its result. A schematic lets you drill into submodules. Math results let you choose a formula and plot it. Geometry results open in the 3D viewer, and small VCD traces open in the waveform viewer. Text results show the inputs and observations from a completed run.
 
-| Suite | Registered example | First view and inspection target |
-| --- | --- | --- |
-| Rube | `FullAdderExample` | Schematic of the full adder, with selectable modules and ports. |
-| Rube | `Adder8Example` | Eight-bit adder schematic with hierarchy drill-down. |
-| Rube | `DaddaMultiplier4x4` | Multiplier schematic. Offer trace recording as a separate action. |
-| Fresco | `ExpressionExplorerExample` | Tree of scalar calculus, matrix algebra, and evaluated values. |
-| Fresco | `SymbolicParsingAndDag` | Math document for parsed expressions and their shared structure. |
-| Fresco | `PolynomialsAndFunctions` | Math document for polynomial and function examples. |
-| Fresco | `LogicAndConditionals` | Math document for predicates and conditional expressions. |
-| Fresco | `TensorsAndShapes` | Math document for tensors and their dimensions. |
-| Fresco | `SymbolicDiffAndJacobian` | Math document for derivatives and the Jacobian. |
-| Fresco | `CompiledProgramAndAd` | Math document for compiled evaluation and automatic differentiation. |
-| Fresco | `LeastSquaresOptimization` | Math document for the least-squares example and its results. |
-| Fresco | `FunctionPlotting2dAnd3d` | Math document with integrated 2D curve and 3D surface plot views. |
-| Fenst | `FilesystemExplorer` | Lazy tree rooted at the returned directory, with bounded file previews. |
-| Fenst | `SketchExample` | Layers, groups, and entities. Add a canvas once geometry can pass from result to viewer. |
-| Fenst | `TraverseDepthFullOrder` | The mock tree used to verify traversal order. |
-| Fenst | `XplrExampleProtocolDemo` | Subsystem hierarchy and inspectable leaves. |
-| Crew | `HubTopology` | Nodes, routing entries, and the traffic report. |
-| Karst | `System` | System schematic with drill-down through the returned circuit hierarchy. |
+The examples cover the public modules through representative workflows. Each row links to the executable fixtures. To run the catalog from a terminal, open the Trellis repository and run `cargo run -- -t -e`. Cove enables assertions in this mode and prints a failure count.
 
-Registration sources are the [Rube](../../src/nexome/rube/_tests.rs), [Fresco](../../src/nexome/fresco/_tests.rs), [Fenst](../../src/parvis/fenst/_tests.rs), [Crew](../../src/nexome/crew/_tests.rs), and [Karst](../../src/nexome/karst/_tests.rs) suites.
+| Suite | Workflows you can inspect |
+| --- | --- |
+| Cove | Run an assertion and inspect its result. [Cove examples](../../src/pedestel/cove/_tests.rs) |
+| Crew | Follow multicast and unicast replies. Fill a receive queue and observe backpressure. [Crew examples](../../src/nexome/crew/_tests.rs) |
+| Drove | Inspect the compiled SPIR-V doubling shader and its entry point. [Drove fixture](../../src/salvus/swarm/_tests.rs) |
+| Fascia | Follow rising and falling clock transitions in the waveform viewer. [Fascia example](../../src/parvis/fascia/_tests.rs) |
+| Fenst | Open a filesystem tree, inspect sketch primitives and a solved constraint, and navigate a protocol result with nested text artifacts. [Fenst examples](../../src/parvis/fenst/_tests.rs) |
+| Fleck | Import an OBJ cube and a colored PTS point cloud. Extrude and combine solids, revolve a section, sweep along a path, and loft between profiles. [Fleck examples](../../src/nexome/fleck/_tests.rs) |
+| Flock | Hand disjoint output ranges to scoped workers and inspect the joined output. [Flock example](../../src/salvus/flock/_tests.rs) |
+| Flux | Round-trip typed values through binary and text files. Compress and restore a chunked stream. [Flux examples](../../src/pedestel/flux/_tests.rs) |
+| Fresco | Inspect symbolic parsing and shared expression nodes, polynomial and transcendental functions, conditionals, tensors, derivatives and Jacobians, compiled evaluation and automatic differentiation, fitting, persistence, and plotting. [Fresco examples](../../src/nexome/fresco/_tests.rs) |
+| Heist | Schedule two dependent chores and observe their completion order. [Heist example](../../src/salvus/heist/_tests.rs) |
+| Karst | Drill into the system schematic. Route a memory request across dies and inspect the returned word. [Karst examples](../../src/nexome/karst/_tests.rs) |
+| Labyrinth | Follow an affine training step, inspect the Rube command waveform, and compare a resumed byte-decoder run with uninterrupted training. [Labyrinth examples](../../src/nexome/labyrinth/_tests.rs) |
+| Python | Open and inspect a workbench resource, submit a circuit job and inspect its result, and read or write a setting. This suite appears in builds with the `python` feature. [Python example](../../src/parvis/python/_tests.rs) |
+| Rube | Drill into a ripple adder, simulate a Dadda multiplier and record its waveform, and inspect clock constraints from SDC. [Rube examples](../../src/nexome/rube/_tests.rs) |
+| Shard | Parse nested JSON and decode a JSON record into typed fields. [Shard examples](../../src/pedestel/shard/_tests.rs) |
+| Silo | Transfer a stash into an owned buffer, reinterpret a borrowed byte view, and exercise an atomic stack, a FIFO queue, and disjoint sets. [Silo examples](../../src/pedestel/silo/_tests.rs) |
+| Stalks | Post a worker function through the worker interface. [Stalks example](../../src/pedestel/stalks/_tests.rs) |
+| Swarm | Validate bindings, dispatch vector addition on the CPU, and read the completed output. [Swarm example](../../src/salvus/swarm/_tests.rs) |
+| Symph | Project a point using shared shader math and inspect deterministic compute functions. [Symph example](../../src/salvus/symph/_tests.rs) |
+| Zephyr | Exchange messages between library guests and drive a Rube circuit in lockstep with a guest. [Zephyr examples](../../src/nexome/zephyr/_test/mod.rs) |
+
+For plotting, run **Function plotting in 2D and 3D**. Choose **2D Plot** to compare the curves, including a slice of the ripple at `y = 1`. Select `ripple_surface` and choose **3D Surface** to inspect the full surface. The direct links for the two plot modes also use this document. For a one-bit adder, open **8-bit ripple adder** and drill into **Bit0**. [Plot fixture](../../src/nexome/fresco/_tests.rs) ? [Adder fixture](../../src/nexome/rube/_tests.rs)
+
+Adapter, emulator, concurrency, and error-path checks also run in their owning test suites. The Gallery fixtures work with the bundled build, and the optional Python example uses an embedded Python runtime. [Hardware and emulator checks](../architecture.md#5-build-and-verification-entry-points)
 
 ## Integration and ownership
 

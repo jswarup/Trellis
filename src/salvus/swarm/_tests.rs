@@ -850,7 +850,7 @@ jeeves_test!(Swarm, SwarmExplicitBackendContract, |ctx| {
     jeeves_assert_eq!(ctx, result[3], 8.0);
 });
 
-jeeves_test!(Swarm, DroveDoubleArtifact, |ctx| {
+jeeves_test!(Drove, DroveDoubleArtifact, XplrExample, |ctx| {
     let   source = StandardOpKernelSource( StandardOp::Double, BackendKind::RustGpu)
         .expect( "Drove Double SPIR-V source missing");
     jeeves_assert_eq!(ctx, source.Kind(), KernelSourceKind::SpirV);
@@ -862,6 +862,11 @@ jeeves_test!(Swarm, DroveDoubleArtifact, |ctx| {
         Err(error) => jeeves_assert_eq!(ctx, error.Kind(), SwarmErrorKind::CompilationError),
         Ok(_) => jeeves_assert!(ctx, false),
     }
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Inspect the bundled doubling shader", "example://Drove/DroveDoubleArtifact", "txt",
+        format!( "SPIR-V export: {}\nSize: {} bytes\nVectorAdd has no bundled SPIR-V artifact.",
+            StandardOpEntryPoint( StandardOp::Double, BackendKind::RustGpu), source.ByteCode().Size()),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -874,7 +879,7 @@ jeeves_test!(Swarm, SwarmConsoleReport, Console, |ctx| {
                     engine.Device().WorkerCount());
     jeeves_assert_eq!(ctx, engine.Backend(), BackendKind::Cpu);
 });
-jeeves_test!(Swarm, SwarmVectorAddExample, Example, |ctx| {
+jeeves_test!(Swarm, SwarmVectorAddExample, XplrExample, |ctx| {
     use crate::silo::{Arr, IArr};
     use crate::swarm::StandardOpDescriptor;
 
@@ -916,6 +921,11 @@ jeeves_test!(Swarm, SwarmVectorAddExample, Example, |ctx| {
     let     values = <&[f32]>::from( bytes.CastArrFrom::<f32>());
     jeeves_println!(ctx, "  Observed after the scoped CPU dispatch joined: {values:?}");
     jeeves_assert_eq!(ctx, values, &[11.0, 22.0, -1.0, -1.0]);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Dispatch a bounded vector addition", "example://Swarm/SwarmVectorAddExample", "txt",
+        format!( "Inputs: {aData:?} + {bData:?}\nActive items: {}\nCompletion: {:?}\nOutput after join: {values:?}",
+            review.ActiveItems(), review.Completion()),
+    )));
 });
 jeeves_test!(Swarm, ViewportGpuTransparency, |ctx| {
     if std::env::var("TRELLIS_GPU_TEST").as_deref() != Ok("1") {

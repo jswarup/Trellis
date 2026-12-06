@@ -226,7 +226,7 @@ jeeves_test!( Shard, RealShardTest, |ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!( Shard, JsonShardTest, |ctx| {
+jeeves_test!( Shard, JsonShardTest, XplrExample, |ctx| {
     let  	mut json = Json::New( FieldImp::Null);
     // JSON String
     let  	mut stream1 = FixedStream::from( r#"  "hello world"  "#);
@@ -248,11 +248,15 @@ jeeves_test!( Shard, JsonShardTest, |ctx| {
     let  	res2 = parser2.ParseGrammar( &JsonGrammar, &mut json, 0);
     jeeves_assert!( ctx, res2.is_some());
     jeeves_assert_eq!( ctx, res2.unwrap_or( 0) as usize, jsonText.len());
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Parse a nested JSON record", "example://Shard/JsonShardTest", "txt",
+        format!( "Input consumed by the JSON grammar: {} bytes\n{}", res2.unwrap(), jsonText),
+    )));
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!( Shard, JsonParsingStruct, |ctx| {
+jeeves_test!( Shard, JsonParsingStruct, XplrExample, |ctx| {
     #[derive( Default, Debug, PartialEq)]
     struct Person
     {
@@ -286,6 +290,14 @@ jeeves_test!( Shard, JsonParsingStruct, |ctx| {
     let  	mut json = Json::New( fImp);
     let  	matched = parser.ParseGrammar( &JsonGrammar, &mut json, 0);
     jeeves_assert!( ctx, matched.is_some());
+    drop( json);
+    jeeves_assert_eq!( ctx, person._Name.as_str(), "Alice");
+    jeeves_assert_eq!( ctx, person._Age, 30);
+    jeeves_assert!( ctx, person._IsActive);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Read JSON into typed fields", "example://Shard/JsonParsingStruct", "txt",
+        format!( "Input: {str}\nDecoded: {person:?}"),
+    )));
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------

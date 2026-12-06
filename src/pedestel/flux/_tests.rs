@@ -6,7 +6,7 @@ use	std::io::{ Cursor, Write };
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!(Flux, NativeFileGoldenAndTypedParity, |ctx| {
+jeeves_test!(Flux, NativeFileGoldenAndTypedParity, XplrExample, |ctx| {
     use crate::flux::{FluxFile, FluxFileFormat, FluxValue as V};
     use crate::silo::Arr;
     let binary: &[u8] = include_bytes!("../../../wiki/formats/examples/minimal.flx");
@@ -39,6 +39,10 @@ jeeves_test!(Flux, NativeFileGoldenAndTypedParity, |ctx| {
     let third = source.Encode(FluxFileFormat::Binary).unwrap();
     let c: &[u8] = third.Arr().into();
     jeeves_assert_eq!(ctx, a, c);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Inspect a typed Flux file round trip", "example://Flux/NativeFileGoldenAndTypedParity", "tflx",
+        String::from_utf8( <&[u8]>::from( text.Arr()).to_vec()).map_err( |error| error.to_string())?,
+    )));
 });
 
 jeeves_test!(Flux, NativeFileCorruptionAndBounds, |ctx| {
@@ -402,7 +406,7 @@ jeeves_test!( Flux, FluxImportNarrowOverflow, |ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, |ctx| {
+jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, XplrExample, |ctx| {
     use	crate::flux::compress::{
         ChunkedStreamReader, ChunkedStreamWriter, CompressBlock, DecompressBlock, FlxCompressKind,
     };
@@ -466,6 +470,10 @@ jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, |ctx| {
 
     jeeves_assert_eq!( ctx, totalRead, 4096);
     jeeves_assert_eq!( ctx, restoredData, sampleData);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Compress and restore a stream", "example://Flux/StreamCompressionAndChunkedStreaming", "txt",
+        format!( "{} repetitive bytes compress to {compressedSize} bytes in one block.\nThe chunked stream restored {totalRead} bytes using 256-byte chunks and 128-byte reads.", sampleData.len()),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------

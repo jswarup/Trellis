@@ -18,7 +18,7 @@ use crate::{
     shard::Parser,
     silo::Buff,
 };
-jeeves_test!(Fleck, GeometryGpuPreparation, |_ctx| {
+jeeves_test!(Fleck, GeometryGpuPreparation, XplrExample, |_ctx| {
     use crate::fleck::geometry::{FleckGeometryAssetExt, GeometryAsset};
     let  	cloud = GeometryAsset::FromPts( ParsePts( "2\n0.001 0 0 255 0 0\n0.002 0 0 0 255 0\n").unwrap()).unwrap();
     assert_eq!(cloud.VertexCount(), 2);
@@ -41,6 +41,11 @@ jeeves_test!(Fleck, GeometryGpuPreparation, |_ctx| {
     assert_eq!(extreme.Vertices()[1].Position(), [1.0, 0.0, 0.0]);
     assert!(GeometryAsset::FromPts(ParsePts("NaN 0 0\n").unwrap()).is_err());
     assert!(GeometryAsset::FromObj(ParseWaveObj("v inf 0 0\n").unwrap()).is_err());
+    return Ok( Box::new( FleckGeometryXplr {
+        _Name:  "Import a colored PTS point cloud".into(),
+        _Path:  "example://Fleck/GeometryGpuPreparation".into(),
+        _Asset: cloud,
+    }));
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -334,7 +339,7 @@ jeeves_test!(Fleck, PtsShardGrammarDirect, |_ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!(Fleck, WaveObjBasicCube, |_ctx| {
+jeeves_test!(Fleck, WaveObjBasicCube, XplrExample, |_ctx| {
     let objData = r#"
 # Wavefront OBJ Cube
 o Cube
@@ -366,6 +371,12 @@ f 4 1 5 8
     assert_eq!(bMax, [1.0, 1.0, 1.0]);
     let triangles = model.Triangulate();
     assert_eq!(triangles.Size() as usize, 12); // 6 quads = 12 triangles
+    use crate::fleck::geometry::FleckGeometryAssetExt;
+    return Ok( Box::new( FleckGeometryXplr {
+        _Name:  "Import a cube from an OBJ file".into(),
+        _Path:  "example://Fleck/WaveObjBasicCube".into(),
+        _Asset: GeometryAsset::FromObj( model)?,
+    }));
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -1213,7 +1224,7 @@ jeeves_test!(Fleck, Sketch3dSolidExtrudeWatertightAsset, |_ctx| {
 
 //-------------------------------------------------------------------------------------------------
 // 3D Solid Revolve / Lathe Engine with Rotational Meshing and End-Caps
-jeeves_test!(Fleck, Sketch3dSolidRevolveWatertightAsset, |_ctx| {
+jeeves_test!(Fleck, Sketch3dSolidRevolveWatertightAsset, XplrExample, |_ctx| {
     use crate::fleck::sketch::{SketchDocument, SketchPoint};
 
     let mut doc = SketchDocument::New();
@@ -1267,6 +1278,11 @@ jeeves_test!(Fleck, Sketch3dSolidRevolveWatertightAsset, |_ctx| {
     doc_crossing.AddLine(SketchPoint::New(10.0, 20.0), SketchPoint::New(-10.0, 20.0)).unwrap();
     doc_crossing.AddLine(SketchPoint::New(-10.0, 20.0), SketchPoint::New(-10.0, 0.0)).unwrap();
     assert!(SketchRevolve::RevolveDocument(&doc_crossing, options_full).is_err());
+    return Ok( Box::new( FleckGeometryXplr {
+        _Name:  "Revolve a profile around an axis".into(),
+        _Path:  "example://Fleck/Sketch3dSolidRevolveWatertightAsset".into(),
+        _Asset: asset_partial,
+    }));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -1640,8 +1656,8 @@ jeeves_test!(Fleck, SketchPolygonTriangulationZeroAllocCircularList, |_ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fleck, SketchSweepLoftAndCsgSolidModeling, |_ctx| {
-    use crate::fleck::sketch::{SketchDocument, SketchPlane, SketchPoint};
+jeeves_test!( Fleck, SweepAlongPath, XplrExample, |_ctx| {
+    use crate::fleck::sketch::{ SketchDocument, SketchPoint };
     use crate::silo::Stash;
 
     // 1. Test 3D Sweep along Guide Path
@@ -1662,6 +1678,16 @@ jeeves_test!( Fleck, SketchSweepLoftAndCsgSolidModeling, |_ctx| {
     let sweepAsset = sweepResult.unwrap();
     assert!( sweepAsset.VertexCount() >= 12, "Sweep must generate vertices for 3 slices");
     assert!( sweepAsset.FaceCount() >= 18, "Sweep must generate side and cap triangles");
+
+    return Ok( Box::new( FleckGeometryXplr {
+        _Name:  "Sweep a sketch along a guide".into(),
+        _Path:  "example://Fleck/SweepAlongPath".into(),
+        _Asset: sweepAsset,
+    }));
+});
+
+jeeves_test!( Fleck, LoftBetweenProfiles, XplrExample, |_ctx| {
+    use crate::silo::Stash;
 
     // 2. Test 3D Loft Skinning across Sections
     let mut sec0Stash = Stash::New();
@@ -1684,6 +1710,17 @@ jeeves_test!( Fleck, SketchSweepLoftAndCsgSolidModeling, |_ctx| {
     let loftAsset = loftResult.unwrap();
     assert!( loftAsset.VertexCount() == 8, "Loft must skin 8 vertices across 2 sections");
     assert!( loftAsset.FaceCount() >= 10, "Loft must generate 8 side triangles + 2 end caps");
+
+    return Ok( Box::new( FleckGeometryXplr {
+        _Name:  "Loft between two profiles".into(),
+        _Path:  "example://Fleck/LoftBetweenProfiles".into(),
+        _Asset: loftAsset,
+    }));
+});
+
+jeeves_test!( Fleck, SketchCsgBooleanOperations, |_ctx| {
+    use crate::fleck::sketch::{ SketchPlane, SketchPoint };
+    use crate::silo::Stash;
 
     // 3. Test CSG Boolean Operations (Union, Difference, Intersection)
     let mut boxPts = Stash::New();

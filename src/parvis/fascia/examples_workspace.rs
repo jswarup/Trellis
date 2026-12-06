@@ -52,20 +52,6 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
         featured_rank: Some(2),
     },
     CatalogDescriptor {
-        suite: "Fresco",
-        name: "Plot2dCurves",
-        title: "2D curves",
-        summary: "Compare sampled curves on the same horizontal axis",
-        featured_rank: None,
-    },
-    CatalogDescriptor {
-        suite: "Fresco",
-        name: "Plot3dSurface",
-        title: "3D surface",
-        summary: "Inspect a sampled surface in three dimensions",
-        featured_rank: None,
-    },
-    CatalogDescriptor {
         suite: "Fleck",
         name: "ExtrudeAndCsg3d",
         title: "Sketch extrusion and solid operations",
@@ -95,23 +81,9 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
     },
     CatalogDescriptor {
         suite: "Rube",
-        name: "FullAdderExample",
-        title: "Full adder",
-        summary: "One-bit adder schematic with selectable gates and ports",
-        featured_rank: None,
-    },
-    CatalogDescriptor {
-        suite: "Rube",
         name: "Adder8Example",
         title: "8-bit ripple adder",
         summary: "Multi-bit adder schematic with hierarchy drill-down",
-        featured_rank: None,
-    },
-    CatalogDescriptor {
-        suite: "Fresco",
-        name: "ExpressionExplorerExample",
-        title: "Expression explorer",
-        summary: "Scalar calculus, matrix algebra, and evaluated values",
         featured_rank: None,
     },
     CatalogDescriptor {
@@ -172,16 +144,240 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
     },
     CatalogDescriptor {
         suite: "Fenst",
-        name: "TraverseDepthFullOrder",
-        title: "Depth traversal order",
-        summary: "Mock hierarchy verifying depth-first tree traversal",
+        name: "XplrExampleProtocolDemo",
+        title: "Protocol demo",
+        summary: "Subsystem hierarchy and inspectable result leaves",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Cove",
+        name: "BasicUsageExample",
+        title: "Run a Cove assertion",
+        summary: "Check a simple result with Cove",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Drove",
+        name: "DroveDoubleArtifact",
+        title: "Built-in doubling shader",
+        summary: "Inspect a compiled SPIR-V artifact and its exported entry point",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fascia",
+        name: "VcdWaveformViewer",
+        title: "Navigate a waveform",
+        summary: "Step between clock transitions and inspect their times",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "GeometryGpuPreparation",
+        title: "Import a PTS point cloud",
+        summary: "Inspect points with position, intensity, and color",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "LoftBetweenProfiles",
+        title: "Loft between profiles",
+        summary: "Join two sections to form a capped solid",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "Sketch3dSolidRevolveWatertightAsset",
+        title: "Revolve a profile",
+        summary: "Inspect a half-turn solid and its planar caps",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "SweepAlongPath",
+        title: "Sweep along a guide",
+        summary: "Carry a closed sketch around a bend to make a solid",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "WaveObjBasicCube",
+        title: "Import an OBJ cube",
+        summary: "Turn six quadrilaterals into twelve rendered triangles",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Flock",
+        name: "CpuOutputPartitionExecutesInScopedHeistWorkers",
+        title: "Partition writable output",
+        summary: "Give three Heist workers disjoint ranges and join their writes",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Flux",
+        name: "NativeFileGoldenAndTypedParity",
+        title: "Round-trip a typed Flux file",
+        summary: "Compare the same values in binary and text",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Flux",
+        name: "StreamCompressionAndChunkedStreaming",
+        title: "Compress a chunked stream",
+        summary: "Restore a compressed stream in smaller reads",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Heist",
+        name: "HeistDAGExecutionExample",
+        title: "Run dependent chores",
+        summary: "Wait for two scheduled steps to complete in order",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Karst",
+        name: "FabricAddressInterleavingAndRouting",
+        title: "Route a memory read across dies",
+        summary: "Follow a striped address and confirm the returned word",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Labyrinth",
+        name: "AffineRubeReplayAndPublicationBudget",
+        title: "Replay affine inference through Rube",
+        summary: "Inspect the waveform for command acceptance, execution, and publication",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Labyrinth",
+        name: "AffineStepWalkthrough",
+        title: "Train an affine model",
+        summary: "Follow predictions, gradients, and loss across two steps",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Labyrinth",
+        name: "DecoderTrainsBelowUniformAndCheckpointsReplay",
+        title: "Train and resume a byte decoder",
+        summary: "Compare validation loss and verify exact Flux checkpoint replay",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Python",
+        name: "SessionGoldenWorkflowsParity",
+        title: "Run a workbench session from Python",
+        summary: "Open and inspect a document, submit a circuit job, and read its result",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Rube",
+        name: "SdcParserCreateClockAndWaveform",
+        title: "Inspect clock constraints",
+        summary: "Parse physical and virtual clocks from SDC",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Shard",
+        name: "JsonParsingStruct",
+        title: "Decode JSON into typed fields",
+        summary: "Populate a Rust record through Flux field descriptors",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Shard",
+        name: "JsonShardTest",
+        title: "Parse nested JSON",
+        summary: "Read arrays and records through the JSON grammar",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "CastUsageExample",
+        title: "Cast a borrowed byte view",
+        summary: "Reinterpret contiguous values while retaining the same storage",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "DsetUsageExample",
+        title: "Join disjoint sets",
+        summary: "Join several items and query which share a group",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "FifoUsageExample",
+        title: "Drain a FIFO queue",
+        summary: "Inspect enqueue and dequeue order",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "StashBuildBuffExample",
+        title: "Build an owned buffer",
+        summary: "Move values from a growable stash into a buffer and borrow its contents",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "StkUsageExample",
+        title: "Push and pop an atomic stack",
+        summary: "Inspect last-in-first-out order",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Stalks",
+        name: "WorkerSeedExample",
+        title: "Post a worker function",
+        summary: "Send a function to the worker interface and inspect the execution count",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Swarm",
+        name: "SwarmVectorAddExample",
+        title: "Dispatch a vector addition",
+        summary: "Validate bindings, check the active range, and read completed CPU output",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Symph",
+        name: "SymphPipelineExample",
+        title: "Evaluate shared shader math",
+        summary: "Project a point and inspect deterministic compute functions",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Zephyr",
+        name: "DualVmExchange",
+        title: "Exchange messages between library guests",
+        summary: "Send a message and reply through the in-process guest runtime",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fresco",
+        name: "ExprReposFluxRoundTripHeterogeneousAst",
+        title: "Restore a symbolic repository",
+        summary: "Compare evaluations before and after serialization",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Zephyr",
+        name: "CosimHarnessLockstepAndMmio",
+        title: "Step a guest and a circuit in lockstep",
+        summary: "Send an MMIO write and match simulated cycles to guest instructions",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Crew",
+        name: "FullRxQueueRejectsDelivery",
+        title: "Observe receiver backpressure",
+        summary: "Fill a receive queue and verify that a rejected send changes no counters",
         featured_rank: None,
     },
     CatalogDescriptor {
         suite: "Fenst",
-        name: "XplrExampleProtocolDemo",
-        title: "Protocol demo",
-        summary: "Subsystem hierarchy and inspectable result leaves",
+        name: "SketchConstraintSolverIterativeRelaxationAndDocumentIntegration",
+        title: "Solve sketch constraints",
+        summary: "Inspect the line after applying a horizontal constraint",
         featured_rank: None,
     },
 ];
@@ -431,6 +627,15 @@ impl ExamplesWorkspaceState
                     geometry.Complete(Ok(Arc::new(asset)));
                     rec.plot_3d = Some(geometry);
                     rec.view_mode = DetailViewMode::Plot3d;
+                } else if let Some( leaf) = root_dyn.Leaf()
+                    && leaf.Extension() == "vcd"
+                    && leaf.Size() <= 1024 * 1024
+                {
+                    let     waveform = leaf.ReadChunk( 0, leaf.Size() as u32).and_then( |chunk| {
+                        return ParseWaveform( "vcd", chunk.Content());
+                    }).map( |model| WaveformState::New( model.into()));
+                    rec.waveform = Some( waveform.unwrap_or_else( WaveformState::FromError));
+                    rec.view_mode = DetailViewMode::Waveform;
                 } else {
                     rec.view_mode = DetailViewMode::ResultTree;
                 }

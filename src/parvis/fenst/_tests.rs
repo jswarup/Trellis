@@ -218,7 +218,7 @@ fn BuildMockTree() -> MockBranch
                  children_fn: make_root, }
 }
 
-jeeves_test!(Fenst, TraverseDepthFullOrder, XplrExample, |ctx| {
+jeeves_test!(Fenst, TraverseDepthFullOrder, |ctx| {
     let root = BuildMockTree();
     let mut events: Vec<(String, bool)> = Vec::new();
     let mut ancestor_paths: Vec<String> = Vec::new();
@@ -267,7 +267,6 @@ jeeves_test!(Fenst, TraverseDepthFullOrder, XplrExample, |ctx| {
     for (i, expected) in expected_paths.iter().enumerate() {
         jeeves_assert_eq!(ctx, &ancestor_paths[i], expected);
     }
-    return Ok(Box::new(root));
 });
 
 jeeves_test!(Fenst, XplrExampleRegistrationAndFailure, |ctx| {
@@ -277,11 +276,11 @@ jeeves_test!(Fenst, XplrExampleRegistrationAndFailure, |ctx| {
     let examples = XplrExample::Registered();
     let mut found = false;
     examples.Traverse(|example| {
-                if example.suite == "Fenst" && example.name == "TraverseDepthFullOrder" {
+                if example.suite == "Fenst" && example.name == "XplrExampleProtocolDemo" {
                     found = true;
                     let root = example.Run().unwrap();
-                    jeeves_assert_eq!(ctx, root.Name(), "Root");
-                    jeeves_assert_eq!(ctx, root.Branch().unwrap().ChildCount().unwrap(), 3);
+                    jeeves_assert_eq!(ctx, root.Name(), "XplrExampleProtocolDemo");
+                    jeeves_assert_eq!(ctx, root.Branch().unwrap().ChildCount().unwrap(), 2);
                 }
             });
     jeeves_assert!(ctx, found);
@@ -289,7 +288,7 @@ jeeves_test!(Fenst, XplrExampleRegistrationAndFailure, |ctx| {
     inventory::iter::<crate::cove::TestCase>.into_iter()
                                             .for_each(|case| {
                                                 if case.suite == "Fenst"
-                                                   && case.name == "TraverseDepthFullOrder"
+                                                   && case.name == "XplrExampleProtocolDemo"
                                                 {
                                                     standard = case.kind == TestKind::Example;
                                                 }
@@ -1124,11 +1123,11 @@ jeeves_test!(Fenst, Cask2dCircuitSchematicFromExampleUri, |ctx| {
 
     let opts = Cask2dOptions::New().WithMode(Cask2dLayoutMode::CircuitSchematic);
     let layout =
-        Cask2dLayout::FromUri("example://Rube/FullAdderExample", &opts).expect("layout example");
+        Cask2dLayout::FromUri("example://Rube/Adder8Example/Bit0", &opts).expect("layout example");
 
     // FullAdder root + 3 submodules = 4 nodes
     jeeves_assert_eq!(ctx, layout.NodeCount(), 4);
-    jeeves_assert_eq!(ctx, layout.Nodes()[0].Name(), "FullAdder");
+    jeeves_assert_eq!(ctx, layout.Nodes()[0].Name(), "Bit0");
 
     // Classical topological column staging: HA1 (left) < HA2 (mid) < Or (right)
     let ha1 = layout.Nodes()
@@ -1263,13 +1262,12 @@ jeeves_test!(Fenst, Cask2dCircuitSchematicFromExampleUri, |ctx| {
 
     let rube_suite = Cask2dLayout::FromUri("example://Rube", &opts).expect("layout rube suite");
     jeeves_assert_eq!(ctx, rube_suite.Nodes()[0].Name(), "Rube");
-    jeeves_assert!(ctx, rube_suite.FindNodeByName("FullAdderExample").is_some());
     jeeves_assert!(ctx, rube_suite.FindNodeByName("Adder8Example").is_some());
     jeeves_assert!(ctx,
                    rube_suite.FindNodeByName("DaddaMultiplier4x4").is_some());
 
     // Rube Submodule Navigation: HalfAdder HA1 (FullAdder submodule)
-    let ha1_circuit = Cask2dLayout::FromUri("example://Rube/FullAdderExample/HA1", &opts).expect("layout ha1 submodule");
+    let ha1_circuit = Cask2dLayout::FromUri("example://Rube/Adder8Example/Bit0/HA1", &opts).expect("layout ha1 submodule");
     jeeves_assert_eq!(ctx, ha1_circuit.Nodes()[0].Name(), "HA1");
     // HA1 root + 2 submodules (Xor, And) = 3 nodes
     jeeves_assert_eq!(ctx, ha1_circuit.NodeCount(), 3);
@@ -1279,7 +1277,7 @@ jeeves_test!(Fenst, Cask2dCircuitSchematicFromExampleUri, |ctx| {
     jeeves_assert!(ctx, and_mod.is_some(), "HA1 must contain And submodule");
 
     // Rube Leaf Gate Navigation: XOR gate (HA1 submodule)
-    let xor_circuit = Cask2dLayout::FromUri("example://Rube/FullAdderExample/HA1/Xor", &opts).expect("layout xor gate");
+    let xor_circuit = Cask2dLayout::FromUri("example://Rube/Adder8Example/Bit0/HA1/Xor", &opts).expect("layout xor gate");
     jeeves_assert_eq!(ctx, xor_circuit.Nodes()[0].Name(), "Xor");
     jeeves_assert_eq!(ctx,
                       xor_circuit.NodeCount(),
@@ -1320,8 +1318,8 @@ jeeves_test!(Fenst, CircuitSchematicPinAndWireHitTesting, |ctx| {
     use crate::silo::USeg;
 
     let opts = Cask2dOptions::New().WithMode(Cask2dLayoutMode::CircuitSchematic);
-    let full_adder = Cask2dLayout::FromUri("example://Rube/FullAdderExample", &opts)
-        .expect("layout FullAdderExample schematic");
+    let full_adder = Cask2dLayout::FromUri("example://Rube/Adder8Example/Bit0", &opts)
+        .expect("layout full-adder bit schematic");
 
     // Must have interactive pins and wire nets
     jeeves_assert!(ctx,
@@ -2213,7 +2211,7 @@ jeeves_test!(Fenst, SketchDocumentMonotonicAppendAndLinearRemoval, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fenst, SketchConstraintSolverIterativeRelaxationAndDocumentIntegration, |ctx| {
+jeeves_test!( Fenst, SketchConstraintSolverIterativeRelaxationAndDocumentIntegration, XplrExample, |ctx| {
     use crate::fenst::sketch::{SketchDocument, SketchPoint, SketchPrimitive};
     use crate::fenst::sketch_constraint::{ConstraintSolver, GeometricConstraintKind};
 
@@ -2276,6 +2274,10 @@ jeeves_test!( Fenst, SketchConstraintSolverIterativeRelaxationAndDocumentIntegra
         _ => panic!( "Expected line primitive"),
     };
     jeeves_assert!( ctx, (modifiedLine._Start._Y - modifiedLine._End._Y).abs() < 1e-5, "Line endpoints must have equal Y");
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Solve sketch constraints", "example://Fenst/SketchConstraintSolverIterativeRelaxationAndDocumentIntegration", "txt",
+        format!( "Original start (5, 10), end (35, 25).\nSolved endpoints: ({:.3}, {:.3}) and ({:.3}, {:.3}).", modifiedLine._Start._X, modifiedLine._Start._Y, modifiedLine._End._X, modifiedLine._End._Y),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------

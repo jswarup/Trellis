@@ -2,71 +2,17 @@
 //! Opening and inspecting Fresco examples across workbench hosts.
 
 use crate::fenst::example::XplrExample;
+pub use crate::fenst::example::ExampleText as FrescoTextLeaf;
 use crate::fenst::fresco_document::FrescoDocument;
-use crate::fenst::xplr::{BranchXplr, LeafXplr, StreamChunk, Xplr};
+use crate::fenst::xplr::{BranchXplr, Xplr};
 use crate::silo::{Buff, Stash};
 
 //-------------------------------------------------------------------------------------------------
 
 pub const FRESCO_EXAMPLE_URI: &str = "example://Fresco/MathView";
+pub const FRESCO_PLOTTING_URI: &str = "example://Fresco/FunctionPlotting2dAnd3d";
 pub const FRESCO_EXAMPLE_TITLE: &str = "Math View";
 pub const FRESCO_EXAMPLE_DESCRIPTION: &str = "Inspect symbolic scalar, vector, and matrix expressions.";
-
-//-------------------------------------------------------------------------------------------------
-
-/// Inspectable text/JSON leaf node attached to a Fresco `XplrExample` result tree.
-pub struct FrescoTextLeaf
-{
-    _Name:      String,
-    _Path:      String,
-    _Extension: String,
-    _Content:   String,
-}
-
-impl FrescoTextLeaf
-{
-    pub fn New(
-        name: impl Into<String>,
-        path: impl Into<String>,
-        extension: impl Into<String>,
-        content: impl Into<String>,
-    ) -> Self
-    {
-        return Self {
-            _Name:      name.into(),
-            _Path:      path.into(),
-            _Extension: extension.into(),
-            _Content:   content.into(),
-        };
-    }
-}
-
-impl Xplr for FrescoTextLeaf
-{
-    fn Name(&self) -> &str { &self._Name }
-    fn Path(&self) -> &str { &self._Path }
-    fn IsLeaf(&self) -> bool { true }
-    fn Leaf(&self) -> Option<&dyn LeafXplr> { Some(self) }
-}
-
-impl LeafXplr for FrescoTextLeaf
-{
-    fn Size(&self) -> u64 { self._Content.len() as u64 }
-    fn Extension(&self) -> &str { &self._Extension }
-
-    fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>
-    {
-        let total = self._Content.len() as u64;
-        let start = offset.min(total) as usize;
-        let end = start.saturating_add(length as usize).min(self._Content.len());
-        return Ok(StreamChunk::New(
-            self._Path.clone(),
-            offset,
-            total,
-            self._Content[start..end].to_string(),
-        ));
-    }
-}
 
 //-------------------------------------------------------------------------------------------------
 
@@ -133,12 +79,7 @@ impl BranchXplr for FrescoExampleXplr
     {
         let mut out = Stash::<Box<dyn Xplr>>::WithCapacity(self._Artifacts.len() as u32);
         for leaf in &self._Artifacts {
-            out.Push(Box::new(FrescoTextLeaf::New(
-                leaf._Name.clone(),
-                leaf._Path.clone(),
-                leaf._Extension.clone(),
-                leaf._Content.clone(),
-            )));
+            out.Push(Box::new(leaf.clone()));
         }
         return Ok(out.IntoBuff());
     }
@@ -153,6 +94,10 @@ pub fn OpenFrescoExample(uri: &str) -> Option<FrescoDocument>
     if uri == FRESCO_EXAMPLE_URI {
         return Some(FrescoDocument::CreateExample());
     }
+    let uri = match uri {
+        "example://Fresco/Plot2dCurves" | "example://Fresco/Plot3dSurface" => FRESCO_PLOTTING_URI,
+        _ => uri,
+    };
     if uri.starts_with("example://Fresco/")
         && let Some(example) = XplrExample::FindByUri(uri)
         && let Ok(root) = example.Run()

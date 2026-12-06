@@ -229,8 +229,8 @@ jeeves_test!( Python, CircuitAndSketchIntegration, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Python, SessionGoldenWorkflowsParity, |ctx| {
-    with_python( |py| {
+jeeves_test!( Python, SessionGoldenWorkflowsParity, XplrExample, |ctx| {
+    let report = with_python( |py| {
         use pyo3::types::PyDict;
         let trellis = py.import( "trellis").expect( "Failed to import trellis");
         let session = trellis.getattr( "Session").unwrap().call0().unwrap();
@@ -286,7 +286,12 @@ jeeves_test!( Python, SessionGoldenWorkflowsParity, |ctx| {
         let submods: Option<u32> = top_info.getattr( "submodules").unwrap().extract().unwrap();
         jeeves_assert_eq!( ctx, ports, Some(16));
         jeeves_assert_eq!( ctx, submods, Some(28));
+        return format!( "Opened a {kind} document and inspected {name}: {formula}\nDadda job: {status}\nResult: {}", link.unwrap());
     });
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Open, inspect, and run from Python", "example://Python/SessionGoldenWorkflowsParity", "txt",
+        report,
+    )));
 });
 
 jeeves_test!( Python, FrescoTensorNumpyAndLeastSquaresApi, |ctx| {

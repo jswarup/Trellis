@@ -1105,14 +1105,6 @@ impl AppState
                                     let link = format!("{EXAMPLE_RUN_LINK_PREFIX}{run_id}");
                                     self.output.CompleteJob(job_id, format!("Passed {}", rec.uri), Some(link));
                                     self.popups.PushToast(ToastLevel::Success, format!("Passed: {}", rec.title), None);
-                                    let view = match rec.uri.as_str() {
-                                        PLOT_2D_EXAMPLE_URI => Some(DetailViewMode::Plot2d),
-                                        PLOT_3D_EXAMPLE_URI => Some(DetailViewMode::Plot3d),
-                                        _ => None,
-                                    };
-                                    if let Some(view) = view {
-                                        self.SwitchExampleView(run_id, view);
-                                    }
                                 }
                                 crate::fascia::examples_workspace::ExampleRunStatus::Failed(err) => {
                                     self.output.FailJob(job_id, err.clone());

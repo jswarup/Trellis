@@ -49,29 +49,13 @@ use	crate::swarm::traits::{ SwarmErrorKind, WorkgroupDim };
 
 
 //-------------------------------------------------------------------------------------------------
-// UI Example: Karst Fabric Explorer
-//
-// Topology:
-//   Full Karst(8, 8) memory fabric: 8 KarstFore IO hosts (Fore_0..Fore_7), 2 KarstHind dies
-//   (Hind_0, Hind_1), 8 DDR5 memory channels (MemChan 0..7), and 8 near-memory VPUs (VPU 0..7).
-// Purpose:
-//   Registers an interactive inspectable example into the Fascia UI Examples browser (ExampleBrowser),
-//   allowing users to visually navigate and inspect the Karst fabric hierarchy, per-host metrics,
-//   memory channel contents, and diagnostic counters.
-// Implementation:
-//   Instantiates KarstFabric, issues transactions across multiple hosts, advances the simulation,
-//   and constructs an interactive KarstNodeXplr tree (Hosts, Memory Channels, Aggregate Diagnostics)
-//   conforming to the XplrExample protocol.
-//-------------------------------------------------------------------------------------------------
-
-jeeves_test!( Karst, System, XplrExample, |_ctx| {
-    let mut fabric = KarstFabric::new();
-    fabric.post_host_write( 0, 0x000, 0xCAFE_BABE);
-    fabric.post_host_write( 4, 0x1000, 0xDEAD_BEEF);
-    fabric.step_cycle();
-
-    let system_circuit = crate::karst::circuit_xplr::KarstSystemCircuit::New();
-    Ok(Box::new(system_circuit) as Box<dyn Xplr + Send>)
+// Inspect the static layout. FabricAddressInterleavingAndRouting exercises live traffic.
+jeeves_test!( Karst, System, XplrExample, |ctx| {
+    use crate::fenst::BranchXplr;
+    let     circuit = crate::karst::circuit_xplr::KarstSystemCircuit::New();
+    let     children = circuit.Children()?;
+    jeeves_assert!( ctx, !children.IsEmpty());
+    return Ok( Box::new( circuit));
 });
 
 jeeves_test!( Karst, Die1Circuit, Example, |ctx| {
@@ -223,7 +207,7 @@ jeeves_test!( Karst, FabricTopologyAndEndToEndAccess, |ctx| {
 //   3. Host 0 writes and reads remote address 0x1000 on Die 1 via KL8, verifying response match.
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Karst, FabricAddressInterleavingAndRouting, |ctx| {
+jeeves_test!( Karst, FabricAddressInterleavingAndRouting, XplrExample, |ctx| {
     let  	mut fabric = KarstFabric::new();
 
     // 1. All-hosts concurrent 1 kB address striping (Channels 0..7)
@@ -273,6 +257,11 @@ jeeves_test!( Karst, FabricAddressInterleavingAndRouting, |ctx| {
     jeeves_assert!( ctx, remote_fabric.PopHostResponse( 0, &mut resp));
     jeeves_assert_eq!( ctx, resp._Addr, remote_addr);
     jeeves_assert_eq!( ctx, resp._Data, remote_data);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Route a memory request across dies",
+        "example://Karst/FabricAddressInterleavingAndRouting", "txt",
+        format!( "Validated writes across 4 banks and 8 channels.\nHost 0 wrote {remote_data:#010x} to {remote_addr:#06x}.\nMemory channel 4 received the write.\nHost 0 read back {:#010x}.", resp._Data),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------
