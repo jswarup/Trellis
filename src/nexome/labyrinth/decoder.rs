@@ -1,5 +1,8 @@
 // decoder.rs -------------------------------------------------------------------------------------
-use	crate::heist::token::CancellationToken;
+use crate::heist::{ Atelier, ChorePlacement };
+use crate::heist::token::CancellationToken;
+use std::sync::mpsc::{ Receiver, SyncSender, TryRecvError, sync_channel };
+use std::thread::JoinHandle;
 use	crate::labyrinth::corpus::{
     ByteCorpus, K_IGNORE_TARGET, SplitMix64,
 };
@@ -114,6 +117,411 @@ impl crate::simulation::IStagedWork for DecoderBatchSlot< '_>
 }
 
 impl Drop for DecoderBatchSlot< '_>
+{
+    fn  drop( &mut self) { crate::simulation::IStagedWork::Discard( self); }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Exclusively owned double-buffer batch carrier moving between prep and execution slots.
+pub struct PreparedBatch
+{
+    _SeqId:      u32,
+    _NextCursor: u32,
+    _Inputs:     Buff< u32>,
+    _Targets:    Buff< u32>,
+}
+
+impl PreparedBatch
+{
+    fn  New( tokens: u32) -> Self
+    {
+        return Self {
+            _SeqId:      0,
+            _NextCursor: 0,
+            _Inputs:     Buff::FromDispenser( tokens, |_| 0),
+            _Targets:    Buff::FromDispenser( tokens, |_| 0),
+        };
+    }
+
+    #[inline]
+    pub fn  SeqId( &self) -> u32 { return self._SeqId; }
+
+    #[cfg( feature = "tests")]
+    pub(super) fn  WithSeqForTest( mut self, seqId: u32) -> Self
+    {
+        self._SeqId = seqId;
+        return self;
+    }
+}
+
+struct PrepJobRequest
+{
+    _SeqId:      u32,
+    _Cursor:     u32,
+    _BatchSize:  u32,
+    _Batch:      PreparedBatch,
+}
+
+#[derive( Clone, Copy, PartialEq, Eq)]
+enum PrepSlotState
+{
+    Idle,
+    Pending( u32, bool),
+    Drained,
+    Ready,
+}
+
+/// Asynchronous Heist batch preparation slot owning one ping-pong buffer while execution owns the other.
+pub struct CorpusBatchPrepSlot
+{
+    _BatchSize:   u32,
+    _MaxBatches:  u32,
+    _NextSeq:     u32,
+    _Cursor:      u32,
+    _State:       PrepSlotState,
+    _Spare:       Option< PreparedBatch>,
+    _Candidate:   Option< PreparedBatch>,
+    _Published:   Option< PreparedBatch>,
+    _Request:     Option< SyncSender< PrepJobRequest>>,
+    _Reply:       Receiver< Result< PreparedBatch, LabyrinthError>>,
+    _Thread:      Option< JoinHandle< ()>>,
+}
+
+impl CorpusBatchPrepSlot
+{
+    pub fn  New( corpus: ByteCorpus, batchSize: u32, startCursor: u32, maxBatches: u32) -> Result< Self, LabyrinthError>
+    {
+        let     tokens = batchSize.checked_mul( corpus.ContextLen()).ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Batch token count overflows u32")
+        })?;
+        let     (reqTx, reqRx) = sync_channel::< PrepJobRequest>( 1);
+        let     (repTx, repRx) = sync_channel( 1);
+        let     (startTx, startRx) = sync_channel( 1);
+        let     thread = std::thread::Builder::new().name( "labyrinth-batch-prep".into()).spawn( move || {
+            let     atelier = Atelier::New( 1);
+            atelier.MainMaestro().PostWithPlacement( ChorePlacement::Any, move |_| {
+                let _ = startTx.send( ());
+                while let Ok( mut req) = reqRx.recv()
+                {
+                    let     res = corpus.FillOrderedBatch(
+                        false,
+                        req._Cursor,
+                        req._BatchSize,
+                        req._Batch._Inputs.MutArr(),
+                        req._Batch._Targets.MutArr(),
+                    ).map( |nextCursor| {
+                        req._Batch._SeqId = req._SeqId;
+                        req._Batch._NextCursor = nextCursor;
+                        return req._Batch;
+                    });
+                    if repTx.send( res).is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            atelier.DoLaunch();
+        }).map_err( |e| LabyrinthError::New( LabyrinthErrorKind::BackendExecution, e.to_string()))?;
+        startRx.recv().map_err( |_| {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Batch prep worker failed to start")
+        })?;
+
+        return Ok( Self {
+            _BatchSize:  batchSize,
+            _MaxBatches: maxBatches,
+            _NextSeq:    0,
+            _Cursor:     startCursor,
+            _State:      PrepSlotState::Idle,
+            _Spare:      Some( PreparedBatch::New( tokens)),
+            _Candidate:  None,
+            _Published:  None,
+            _Request:    Some( reqTx),
+            _Reply:      repRx,
+            _Thread:     Some( thread),
+        });
+    }
+
+    pub fn  MakeExecuteBuffer( corpus: &ByteCorpus, batchSize: u32) -> Result< PreparedBatch, LabyrinthError>
+    {
+        let     tokens = batchSize.checked_mul( corpus.ContextLen()).ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Batch token count overflows u32")
+        })?;
+        return Ok( PreparedBatch::New( tokens));
+    }
+
+    pub fn  TakePublished( &mut self) -> Option< PreparedBatch> { return self._Published.take(); }
+
+    pub fn  RecycleSpare( &mut self, spare: PreparedBatch)
+    {
+        if self._Spare.is_none()
+        {
+            self._Spare = Some( spare);
+        }
+    }
+
+    #[inline]
+    pub fn  PreparedCursor( &self) -> u32 { return self._Cursor; }
+
+    /// Realigns an idle/drained prep slot to the last downstream-committed sequence and cursor.
+    pub fn  RewindTo( &mut self, seqId: u32, cursor: u32) -> bool
+    {
+        if !matches!( self._State, PrepSlotState::Idle | PrepSlotState::Drained)
+        {
+            return false;
+        }
+        if let Some( batch) = self._Published.take().or_else( || self._Candidate.take())
+        {
+            self._Spare = Some( batch);
+        }
+        self._NextSeq = seqId;
+        self._Cursor = cursor;
+        self._State = PrepSlotState::Idle;
+        return true;
+    }
+}
+
+impl crate::simulation::IStagedWork for CorpusBatchPrepSlot
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool
+    {
+        return matches!( self._State, PrepSlotState::Idle)
+            && self._NextSeq < self._MaxBatches
+            && self._Spare.is_some()
+            && self._Published.is_none();
+    }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self.CanSubmit()
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Batch prep slot is busy"));
+        }
+        let     batch = self._Spare.take().expect( "CanSubmit verified spare buffer");
+        let     tx = self._Request.as_ref().ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Batch prep worker stopped")
+        })?;
+        tx.try_send( PrepJobRequest {
+            _SeqId:     self._NextSeq,
+            _Cursor:    self._Cursor,
+            _BatchSize: self._BatchSize,
+            _Batch:     batch,
+        }).map_err( |e| LabyrinthError::New( LabyrinthErrorKind::BackendExecution, format!( "Prep send failed: {e}")))?;
+        self._State = PrepSlotState::Pending( self._NextSeq, false);
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> crate::simulation::PollStatus< LabyrinthError>
+    {
+        match self._State
+        {
+            PrepSlotState::Ready => return crate::simulation::PollStatus::CompletedOk,
+            PrepSlotState::Pending( seq, retired) => {
+                match self._Reply.try_recv()
+                {
+                    Ok( Ok( batch)) => {
+                        if retired || batch._SeqId != seq
+                        {
+                            self._Spare = Some( batch);
+                            self._State = PrepSlotState::Drained;
+                            return crate::simulation::PollStatus::CompletedErr( LabyrinthError::New(
+                                LabyrinthErrorKind::Cancelled,
+                                "Prepared batch retired before transfer",
+                            ));
+                        }
+                        self._Candidate = Some( batch);
+                        self._State = PrepSlotState::Ready;
+                        return crate::simulation::PollStatus::CompletedOk;
+                    }
+                    Ok( Err( err)) => {
+                        self._State = PrepSlotState::Drained;
+                        return crate::simulation::PollStatus::CompletedErr( err);
+                    }
+                    Err( TryRecvError::Empty) => return crate::simulation::PollStatus::Pending,
+                    Err( TryRecvError::Disconnected) => {
+                        self._State = PrepSlotState::Drained;
+                        return crate::simulation::PollStatus::CompletedErr( LabyrinthError::New(
+                            LabyrinthErrorKind::BackendExecution,
+                            "Batch prep worker disconnected",
+                        ));
+                    }
+                }
+            }
+            PrepSlotState::Idle | PrepSlotState::Drained => {
+                return crate::simulation::PollStatus::CompletedErr( LabyrinthError::New(
+                    LabyrinthErrorKind::BackendExecution,
+                    "No prepared batch is pending",
+                ));
+            }
+        }
+    }
+
+    fn  CancelPending( &mut self)
+    {
+        match self._State
+        {
+            PrepSlotState::Pending( seq, _) => self._State = PrepSlotState::Pending( seq, true),
+            PrepSlotState::Ready => self._State = PrepSlotState::Drained,
+            _ => {}
+        }
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     batch = self._Candidate.take().ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No completed prep batch to publish")
+        })?;
+        self._Cursor = batch._NextCursor;
+        self._NextSeq += 1;
+        self._Published = Some( batch);
+        self._State = PrepSlotState::Idle;
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        if let Some( batch) = self._Candidate.take()
+        {
+            self._Spare = Some( batch);
+        }
+        self._Published = None;
+        self._State = PrepSlotState::Idle;
+    }
+}
+
+impl Drop for CorpusBatchPrepSlot
+{
+    fn  drop( &mut self)
+    {
+        drop( self._Request.take());
+        while self._Reply.try_recv().is_ok() {}
+        if let Some( thread) = self._Thread.take() { let _ = thread.join(); }
+        while self._Reply.try_recv().is_ok() {}
+    }
+}
+
+/// Downstream decoder training slot accepting exclusively owned `PreparedBatch` buffers in strict order.
+pub struct DecoderPreparedBatchSlot< 'a>
+{
+    _Run:         &'a mut DecoderRun,
+    _ExpectedSeq: u32,
+    _Active:      Option< PreparedBatch>,
+    _Recycle:     Option< PreparedBatch>,
+    _Staged:      bool,
+    _LastReport:  Option< DecoderStepReport>,
+}
+
+impl< 'a> DecoderPreparedBatchSlot< 'a>
+{
+    pub fn  New( run: &'a mut DecoderRun, recycleInit: PreparedBatch) -> Self
+    {
+        return Self {
+            _Run:         run,
+            _ExpectedSeq: 0,
+            _Active:      None,
+            _Recycle:     Some( recycleInit),
+            _Staged:      false,
+            _LastReport:  None,
+        };
+    }
+
+    pub fn  AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
+    {
+        if self._Active.is_some() || self._Staged
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::BackendExecution,
+                "Downstream decoder slot already holds an active batch",
+            ));
+        }
+        if batch._SeqId != self._ExpectedSeq
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Out-of-order batch sequence: expected {}, got {}", self._ExpectedSeq, batch._SeqId),
+            ));
+        }
+        self._Active = Some( batch);
+        return Ok(());
+    }
+
+    pub fn  TakeRecycled( &mut self) -> Option< PreparedBatch> { return self._Recycle.take(); }
+
+    pub fn  LastReport( &self) -> Option< &DecoderStepReport> { return self._LastReport.as_ref(); }
+
+    #[inline]
+    pub fn  ExpectedSeq( &self) -> u32 { return self._ExpectedSeq; }
+
+    #[inline]
+    pub fn  CommittedCursor( &self) -> u32 { return self._Run.Cursor(); }
+}
+
+impl crate::simulation::IStagedWork for DecoderPreparedBatchSlot< '_>
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool
+    {
+        return !self._Staged && self._Active.is_some() && !self._Run.HasStaged();
+    }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     batch = self._Active.as_ref().ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No prepared batch handed off")
+        })?;
+        self._Run.StageStep( batch._Inputs.Arr(), batch._Targets.Arr(), batch._NextCursor, None)?;
+        self._Staged = true;
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> crate::simulation::PollStatus< LabyrinthError>
+    {
+        if self._Staged
+        {
+            return crate::simulation::PollStatus::CompletedOk;
+        }
+        return crate::simulation::PollStatus::Pending;
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self._Staged
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No staged decoder batch to commit"));
+        }
+        let     report = self._Run.CommitStaged( None)?;
+        self._Staged = false;
+        self._ExpectedSeq += 1;
+        self._LastReport = Some( report);
+        if let Some( used) = self._Active.take()
+        {
+            self._Recycle = Some( used);
+        }
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        if self._Staged
+        {
+            self._Run.DiscardStaged();
+            self._Staged = false;
+        }
+        if self._Recycle.is_none()
+        {
+            self._Recycle = self._Active.take();
+        }
+        else
+        {
+            self._Active = None;
+        }
+    }
+}
+
+impl Drop for DecoderPreparedBatchSlot< '_>
 {
     fn  drop( &mut self) { crate::simulation::IStagedWork::Discard( self); }
 }

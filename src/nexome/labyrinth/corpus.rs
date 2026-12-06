@@ -108,6 +108,7 @@ pub fn	DecodeByteTokens( tokens: Arr< '_, u32>) -> Result< Buff< u8>, LabyrinthE
 //-------------------------------------------------------------------------------------------------
 
 /// Document-split local byte corpus producing single-document shifted `[context]` windows.
+#[derive( Clone)]
 pub struct ByteCorpus
 {
     _TrainDocs:    Buff< Buff< u32>>,

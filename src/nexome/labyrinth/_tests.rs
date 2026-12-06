@@ -1307,21 +1307,25 @@ jeeves_test!( Labyrinth, DecoderVocabularyProjectionCudaParity, |ctx| {
 
 fn  RemoteReadFabric() -> crate::karst::KarstFabric
 {
-    use crate::karst::{ KarstFlit, K_KL_PORTS_PER_HIND };
-
     let     mut fabric = crate::karst::KarstFabric::new();
     fabric.PostHostWrite( 0, 0x1000, 0xCAFE_1234);
     fabric.Advance( 30);
-    // Host 0 uses its direct remote link. Also seed a host 1 read at die 0 so it must
-    // traverse the inter-die link to reach the same word on die 1.
-    let     mut valid = [false; K_KL_PORTS_PER_HIND];
-    let     mut data = [0; K_KL_PORTS_PER_HIND];
-    valid[1] = true;
-    data[1] = KarstFlit::Pack( 0x1000, 0, 1, false);
-    fabric.FabricNodeMut( 0).step( &valid, &data, &[true; K_KL_PORTS_PER_HIND]);
+    SeedCrossDieRead( &mut fabric, 0x1000);
     fabric.EnableCycleTrace( true);
     fabric.PostHostRead( 0, 0x1000);
     return fabric;
+}
+
+// Inject the host 1 read at die 0 so it must cross the inter-die link to die 1.
+fn  SeedCrossDieRead( fabric: &mut crate::karst::KarstFabric, address: u32)
+{
+    use crate::karst::{ KarstFlit, K_KL_PORTS_PER_HIND };
+
+    let     mut valid = [false; K_KL_PORTS_PER_HIND];
+    let     mut data = [0; K_KL_PORTS_PER_HIND];
+    valid[1] = true;
+    data[1] = KarstFlit::Pack( address, 0, 1, false);
+    fabric.FabricNodeMut( 0).step( &valid, &data, &[true; K_KL_PORTS_PER_HIND]);
 }
 
 jeeves_test!( Labyrinth, SharedCycleDecoderAndKarstReplay, |ctx| {
@@ -1513,6 +1517,106 @@ jeeves_test!( Labyrinth, SharedCycleKarstReadGatesDecoder, |ctx| {
     jeeves_assert_eq!( ctx, runner.Work().Session().Position(), 2);
 });
 
+jeeves_test!( Labyrinth, SharedCycleKarstTokenPrefetch, |ctx| {
+    use crate::karst::{ HostResponse, KarstFabric };
+    use crate::labyrinth::DecoderTokenSlot;
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     model = ProjectionFixture();
+    let     words = [u32::from( b't'), u32::from( b'r')];
+    let     addresses = [0x1000, 0x1004];
+    let     mut reference = model.AllocInference( 3).unwrap();
+    reference.Prefill( Arr::from( &[K_BOS_TOKEN, words[0], words[1]]), None).unwrap();
+    let     mut run = |prefetch: bool| {
+        let     mut fabric = KarstFabric::new();
+        Arr::from( &words).USeg().Traverse( |i| fabric.PostHostWrite( 0, addresses[i as usize], words[i as usize]));
+        fabric.Advance( 30);
+        SeedCrossDieRead( &mut fabric, addresses[0]);
+        let     mut session = model.AllocInference( 3).unwrap();
+        session.Prefill( Arr::from( &[K_BOS_TOKEN]), None).unwrap();
+        let     slot = DecoderTokenSlot::Cpu( &mut session).WithExternalInput();
+        let     mut runner = CycleRunner::WithBudget( slot, fabric, 100, false);
+        let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+        Arr::from( &words).USeg().Traverse( |i| {
+            let     mut response = HostResponse::default();
+            while !runner.ModelMut().PopHostResponse( 1, &mut response)
+            {
+                let     event = runner.Step( drive).unwrap();
+                jeeves_assert_eq!( ctx, event, CycleEvent::Idle);
+            }
+            let     supplied = crate::labyrinth::cosim::TrySupplyKarstToken(
+                runner.WorkMut(), i + 1, addresses[i as usize], &response,
+            ).unwrap();
+            jeeves_assert!( ctx, supplied);
+            let     admitted = runner.Step( drive).unwrap();
+            jeeves_assert_eq!( ctx, admitted, CycleEvent::Accepted);
+            if i == 0 && prefetch { runner.ModelMut().PostHostRead( 1, addresses[1]); }
+            let     completed = runner.Step( drive).unwrap();
+            jeeves_assert_eq!( ctx, completed, CycleEvent::Completed);
+            jeeves_assert_eq!( ctx, runner.Work().Session().Position(), i + 1);
+            let     transferred = runner.Step( drive).unwrap();
+            jeeves_assert_eq!( ctx, transferred, CycleEvent::Published);
+            if i == 0 && !prefetch { runner.ModelMut().PostHostRead( 1, addresses[1]); }
+        });
+        jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Session().Tokens()), <&[_]>::from( reference.Tokens()));
+        jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Session().Scores()), <&[_]>::from( reference.Scores()));
+        return runner.Tick();
+    };
+    let     serialEdges = run( false);
+    let     prefetchedEdges = run( true);
+    jeeves_assert!( ctx, prefetchedEdges < serialEdges);
+    jeeves_println!( ctx, "Two token transfers took {serialEdges} serial edges and {prefetchedEdges} with prefetch.");
+});
+
+jeeves_test!( Labyrinth, SharedCycleExternalTokenRetry, |ctx| {
+    use crate::karst::{ HostResponse, KarstFlit, MemoryFault };
+    use crate::labyrinth::DecoderTokenSlot;
+    use crate::labyrinth::cosim::TrySupplyKarstToken;
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     model = ProjectionFixture();
+    let     mut session = model.AllocInference( 4).unwrap();
+    session.Prefill( Arr::from( &[K_BOS_TOKEN]), None).unwrap();
+    let     engine = (std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1"))
+        .then( || CudaOxideEngine::New().unwrap());
+    let     slot = match &engine
+    {
+        Some( engine) => DecoderTokenSlot::Cuda( &mut session, engine).unwrap(),
+        None => DecoderTokenSlot::Cpu( &mut session),
+    };
+    let     mut runner = CycleRunner::New( slot.WithExternalInput(), || {});
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     fault = KarstFlit::PackFaultResponse( 0x1004, 1, MemoryFault::ReadFailed);
+    let     response = HostResponse::FromFlit( KarstFlit::Unpack( fault));
+    let     matched = TrySupplyKarstToken( runner.WorkMut(), 1, 0x1000, &response).unwrap();
+    jeeves_assert!( ctx, !matched);
+    let     error = TrySupplyKarstToken( runner.WorkMut(), 1, 0x1004, &response).unwrap_err();
+    jeeves_assert_eq!( ctx, error.Message(), MemoryFault::ReadFailed.Message());
+    let     invalid = runner.WorkMut().TrySupplyToken( 1, u32::MAX).unwrap_err();
+    jeeves_assert_eq!( ctx, invalid.Kind(), LabyrinthErrorKind::InvalidDimension);
+    jeeves_assert!( ctx, !runner.WorkMut().TrySupplyToken( 0, 12).unwrap());
+    jeeves_assert!( ctx, runner.WorkMut().TrySupplyToken( 1, 12).unwrap());
+    jeeves_assert!( ctx, !runner.WorkMut().TrySupplyToken( 1, 13).unwrap());
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+    jeeves_assert!( ctx, !runner.WorkMut().TrySupplyToken( 2, 13).unwrap());
+    jeeves_assert_eq!( ctx, runner.Reset().unwrap(), CycleEvent::Reset);
+    let     budget = Duration::from_secs( 5);
+    let     drained = runner.RunUntil( 100_000, budget, |_| drive, |_, e| e == CycleEvent::Drained).unwrap();
+    jeeves_assert_eq!( ctx, drained.stop, crate::simulation::RunStop::Condition);
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Idle);
+    jeeves_assert_eq!( ctx, runner.Work().Session().Position(), 1);
+    jeeves_assert!( ctx, runner.WorkMut().TrySupplyToken( 1, K_EOS_TOKEN).unwrap());
+    let     published = runner.RunUntil( 100_000, budget, |_| drive, |_, e| e == CycleEvent::Published).unwrap();
+    jeeves_assert_eq!( ctx, published.stop, crate::simulation::RunStop::Condition);
+    jeeves_assert!( ctx, !runner.WorkMut().TrySupplyToken( 2, 13).unwrap());
+    let     mut reference = model.AllocInference( 4).unwrap();
+    reference.Prefill( Arr::from( &[K_BOS_TOKEN, K_EOS_TOKEN]), None).unwrap();
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Session().Tokens()), <&[_]>::from( reference.Tokens()));
+    reference.Scores().USeg().Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( runner.Work().Session().Scores()[i], reference.Scores()[i], 1e-6, 1e-5));
+    });
+});
+
 //-------------------------------------------------------------------------------------------------
 
 struct RetryableMockWork
@@ -1659,6 +1763,276 @@ jeeves_test!( Labyrinth, SharedCycleBudgetAndCancellationLeaveCompletionPending,
     jeeves_assert!( ctx, runner.Work()._Pending);
     jeeves_assert_eq!( ctx, runner.LastError(), None);
     jeeves_assert_eq!( ctx, runner.Tick(), 1);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, PipelineKarstDecoderOverlapAndBackpressure, |ctx| {
+    use crate::karst::KarstFabric;
+    use crate::labyrinth::{ DecoderTokenSlot, KarstReadSlot };
+    use crate::simulation::{ CycleEvent, IStagedWork, PipelineInput, PipelineRunner, RunStop };
+
+    let     model = ProjectionFixture();
+    let     words = [u32::from( b't'), u32::from( b'r'), u32::from( b'e')];
+    let     addresses = [0x1000u32, 0x1004, 0x1008];
+    let     mut reference = model.AllocInference( 6).unwrap();
+    reference.Prefill( Arr::from( &[K_BOS_TOKEN, words[0], words[1], words[2]]), None).unwrap();
+
+    let     handoff = |upSlot: &mut KarstReadSlot< '_>, downSlot: &mut DecoderTokenSlot< '_>| {
+        if let Some( ( pos, token)) = upSlot.TakePublished()
+        {
+            let     accepted = downSlot.TrySupplyToken( pos, token)?;
+            if !accepted
+            {
+                return Err( crate::labyrinth::error::LabyrinthError::New(
+                    LabyrinthErrorKind::BackendExecution,
+                    "Downstream token slot rejected published Karst token",
+                ));
+            }
+        }
+        return Ok(());
+    };
+
+    let     runPipeline = |overlapped: bool, engine: Option< &CudaOxideEngine>| -> ( u64, Buff< u32>, Buff< f32>, String, String) {
+        let     mut fabric = KarstFabric::new();
+        Arr::from( &words).USeg().Traverse( |i| {
+            fabric.PostHostWrite( 0, addresses[i as usize], words[i as usize]);
+        });
+        fabric.Advance( 30);
+
+        let     mut session = model.AllocInference( 6).unwrap();
+        session.Prefill( Arr::from( &[K_BOS_TOKEN]), None).unwrap();
+        let     up = KarstReadSlot::New( &mut fabric, 1, 1, Arr::from( &addresses));
+        let     down = match engine
+        {
+            Some( dev) => DecoderTokenSlot::Cuda( &mut session, dev).unwrap().WithExternalInput(),
+            None => DecoderTokenSlot::Cpu( &mut session).WithExternalInput(),
+        };
+        let     mut pipe = PipelineRunner::WithBudget( up, down, || {}, 512, true);
+        let     budget = Duration::from_secs( 10);
+        if overlapped
+        {
+            let     report = pipe.RunUntil(
+                512,
+                budget,
+                None,
+                |_| PipelineInput {
+                    offer_upstream:          true,
+                    upstream_visible:        true,
+                    downstream_visible:      true,
+                    downstream_result_ready: true,
+                    reset:                   false,
+                },
+                handoff,
+                |state, _| state.DownstreamPublished() == words.len() as u32,
+            ).unwrap();
+            assert_eq!( report.stop, RunStop::Condition);
+        }
+        else
+        {
+            while pipe.DownstreamPublished() < words.len() as u32
+            {
+                let     allowUp = pipe.UpstreamPublished() == pipe.DownstreamPublished()
+                    && !pipe.Downstream().CanSubmit();
+                pipe.Step(
+                    PipelineInput {
+                        offer_upstream:          allowUp,
+                        upstream_visible:        true,
+                        downstream_visible:      true,
+                        downstream_result_ready: true,
+                        reset:                   false,
+                    },
+                    handoff,
+                ).unwrap();
+            }
+        }
+        let     ticks = pipe.Tick();
+        let     upVcd = pipe.UpstreamWaveform().to_string();
+        let     downVcd = pipe.DownstreamWaveform().to_string();
+        let     tokens = Buff::FromArr( pipe.Downstream().Session().Tokens());
+        let     scores = Buff::FromArr( pipe.Downstream().Session().Scores());
+        return ( ticks, tokens, scores, upVcd, downVcd);
+    };
+
+    let     ( serialTicks, serialToks, serialScores, _, _) = runPipeline( false, None);
+    let     ( overlapTicks, overlapToks, overlapScores, upVcd, downVcd) = runPipeline( true, None);
+    jeeves_assert!( ctx, overlapTicks < serialTicks);
+    jeeves_assert_eq!( ctx, <&[_]>::from( overlapToks.Arr()), <&[_]>::from( reference.Tokens()));
+    jeeves_assert_eq!( ctx, <&[_]>::from( serialToks.Arr()), <&[_]>::from( reference.Tokens()));
+    jeeves_assert_eq!( ctx, <&[_]>::from( overlapScores.Arr()), <&[_]>::from( serialScores.Arr()));
+    reference.Scores().USeg().Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( overlapScores[i], reference.Scores()[i], 1e-6, 1e-5));
+    });
+    jeeves_assert!( ctx, crate::rube::vcdio::ParseVcd( &upVcd).is_ok());
+    jeeves_assert!( ctx, crate::rube::vcdio::ParseVcd( &downVcd).is_ok());
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1")
+    {
+        let     engine = CudaOxideEngine::New().unwrap();
+        let     ( cudaTicks, cudaToks, cudaScores, _, _) = runPipeline( true, Some( &engine));
+        jeeves_assert!( ctx, cudaTicks > 0);
+        jeeves_assert_eq!( ctx, <&[_]>::from( cudaToks.Arr()), <&[_]>::from( reference.Tokens()));
+        reference.Scores().USeg().Traverse( |i| {
+            jeeves_assert!( ctx, ApproxEq( cudaScores[i], reference.Scores()[i], 1e-6, 1e-5));
+        });
+    }
+
+    // Exercise backpressure + dual-slot Reset/Drain without corrupting the last accepted prefix.
+    let     mut fabric = KarstFabric::new();
+    Arr::from( &words).USeg().Traverse( |i| {
+        fabric.PostHostWrite( 0, addresses[i as usize], words[i as usize]);
+    });
+    fabric.Advance( 30);
+    let     mut session = model.AllocInference( 6).unwrap();
+    session.Prefill( Arr::from( &[K_BOS_TOKEN]), None).unwrap();
+    let     up = KarstReadSlot::New( &mut fabric, 1, 1, Arr::from( &addresses));
+    let     down = DecoderTokenSlot::Cpu( &mut session).WithExternalInput();
+    let     mut pipe = PipelineRunner::New( up, down, || {});
+    let     handoff = |upSlot: &mut KarstReadSlot< '_>, downSlot: &mut DecoderTokenSlot< '_>| {
+        if let Some( ( pos, tok)) = upSlot.TakePublished()
+        {
+            downSlot.TrySupplyToken( pos, tok)?;
+        }
+        return Ok(());
+    };
+    let     flow = PipelineInput {
+        offer_upstream:          true,
+        upstream_visible:        true,
+        downstream_visible:      true,
+        downstream_result_ready: true,
+        reset:                   false,
+    };
+    // Run until token 0 is downstream Pending and token 1 stalls Upstream in Ready (backpressure).
+    let     holdDown = PipelineInput { downstream_visible: false, downstream_result_ready: false, ..flow };
+    let     bp = pipe.RunUntil( 128, Duration::from_secs( 5), None, |_| holdDown, handoff, |s, _| {
+        s.UpstreamIsStalledReady() && s.DownstreamAccepted() == 1 && s.DownstreamPublished() == 0
+    }).unwrap();
+    jeeves_assert_eq!( ctx, bp.stop, RunStop::Condition);
+    jeeves_assert_eq!( ctx, pipe.Downstream().Session().Position(), 1);
+
+    // Reset while downstream is Pending and upstream holds stalled token 1 -> drains both cleanly.
+    let     resetStep = pipe.Reset().unwrap();
+    jeeves_assert_eq!( ctx, resetStep.downstream, CycleEvent::Reset);
+    let     _ = pipe.RunUntil( 128, Duration::from_secs( 5), None, |_| {
+        PipelineInput { offer_upstream: false, ..flow }
+    }, |_, _| Ok(()), |s, ev| ev.downstream == CycleEvent::Drained || s.Downstream().Session().Position() == 1).unwrap();
+    // Rewind upstream read cursor to the downstream session's last accepted token before retrying.
+    let     acceptedPos = pipe.Downstream().Session().Position();
+    jeeves_assert_eq!( ctx, acceptedPos, 1);
+    jeeves_assert!( ctx, pipe.UpstreamMut().SeekCursor( acceptedPos - 1));
+    let     finish = pipe.RunUntil( 256, Duration::from_secs( 5), None, |_| flow, handoff, |s, _| {
+        s.Downstream().Session().Position() == 4
+    }).unwrap();
+    jeeves_assert_eq!( ctx, finish.stop, RunStop::Condition);
+    jeeves_assert_eq!( ctx, <&[_]>::from( pipe.Downstream().Session().Tokens()), <&[_]>::from( reference.Tokens()));
+    jeeves_println!( ctx, "Karst+Decoder pipeline edges: serial={serialTicks}, overlapped={overlapTicks}");
+});
+
+jeeves_test!( Labyrinth, PipelineHeistBatchPrepOverlap, |ctx| {
+    use crate::labyrinth::{
+        CorpusBatchPrepSlot, DecoderBatchSlot, DecoderPreparedBatchSlot,
+    };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, PipelineInput, PipelineRunner, RunStop };
+
+    let     corpus = ByteCorpus::DefaultFixture( 32).expect( "fixture corpus");
+    let     config = DecoderConfig::FixtureDefault( 4, 0.25);
+    let     model = PreparedDecoderModel::Prepare( config).expect( "prepare decoder");
+    let     batches = 8u32;
+    let     budget = Duration::from_secs( 10);
+
+    // Baseline single-slot serial run via CycleRunner<DecoderBatchSlot>.
+    let     mut serialRun = model.AllocInit( 1337).unwrap();
+    let     serialStart = std::time::Instant::now();
+    let     mut serialCursor = 0u32;
+    let     mut batchIn = Buff::FromDispenser( config.batch_size * config.context_len, |_| 0u32);
+    let     mut batchTgt = Buff::FromDispenser( config.batch_size * config.context_len, |_| 0u32);
+    let     mut serialTicks = 0u64;
+    let     readySingle = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    USeg::FromLen( batches).Traverse( |_| {
+        serialCursor = corpus.FillOrderedBatch( false, serialCursor, config.batch_size, batchIn.MutArr(), batchTgt.MutArr()).unwrap();
+        let     slot = DecoderBatchSlot::New( &mut serialRun, batchIn.Arr(), batchTgt.Arr(), serialCursor);
+        let     mut runner = CycleRunner::New( slot, || {});
+        runner.RunUntil( 8, budget, |_| readySingle, |_, ev| ev == CycleEvent::Published).unwrap();
+        serialTicks += runner.Tick();
+    });
+    let     serialElapsed = serialStart.elapsed();
+
+    // Overlapped two-slot run: Upstream Heist worker prepares batch N+1 while Downstream executes batch N.
+    let     mut pipeRun = model.AllocInit( 1337).unwrap();
+    let     prepSlot = CorpusBatchPrepSlot::New( corpus.clone(), config.batch_size, 0, batches).unwrap();
+    let     execBuf = CorpusBatchPrepSlot::MakeExecuteBuffer( &corpus, config.batch_size).unwrap();
+    let     mut execSlot = DecoderPreparedBatchSlot::New( &mut pipeRun, execBuf);
+
+    // Verify out-of-order batch rejection on Downstream without corrupting state.
+    let     outOfOrder = CorpusBatchPrepSlot::MakeExecuteBuffer( &corpus, config.batch_size)
+        .unwrap()
+        .WithSeqForTest( 3);
+    jeeves_assert_eq!( ctx, execSlot.AcceptBatch( outOfOrder).unwrap_err().Kind(), LabyrinthErrorKind::InvalidDimension);
+    jeeves_assert_eq!( ctx, execSlot.ExpectedSeq(), 0);
+    let     mut pipe = PipelineRunner::New( prepSlot, execSlot, || {});
+
+    let     pipeStart = std::time::Instant::now();
+    let     handoff = |up: &mut CorpusBatchPrepSlot, down: &mut DecoderPreparedBatchSlot< '_>| {
+        if let Some( spare) = down.TakeRecycled()
+        {
+            up.RecycleSpare( spare);
+        }
+        if let Some( batch) = up.TakePublished()
+        {
+            down.AcceptBatch( batch)?;
+        }
+        return Ok(());
+    };
+    let     flow = PipelineInput {
+        offer_upstream:          true,
+        upstream_visible:        true,
+        downstream_visible:      true,
+        downstream_result_ready: true,
+        reset:                   false,
+    };
+
+    // First run 4 batches cleanly, explicitly exercising backpressure stall before completing batch 4.
+    let     holdExec = PipelineInput { downstream_result_ready: false, ..flow };
+    let     stalled = pipe.RunUntil( 256, budget, None, |_| holdExec, handoff, |s, _| {
+        s.UpstreamIsStalledReady() && s.DownstreamPublished() == 0 && s.Downstream().LastReport().is_none()
+    }).unwrap();
+    jeeves_assert_eq!( ctx, stalled.stop, RunStop::Condition);
+
+    // Release backpressure, then exercise a mid-run Reset while upstream prepares batch 4 and retry.
+    let     half = pipe.RunUntil( 256, budget, None, |_| flow, handoff, |s, _| s.DownstreamPublished() == 4).unwrap();
+    jeeves_assert_eq!( ctx, half.stop, RunStop::Condition);
+    let     resEv = pipe.Reset().unwrap();
+    jeeves_assert_eq!( ctx, resEv.upstream, CycleEvent::Reset);
+    let     _ = pipe.RunUntil( 128, budget, None, |_| PipelineInput {
+        offer_upstream:          false,
+        upstream_visible:        true,
+        downstream_visible:      true,
+        downstream_result_ready: false,
+        reset:                   false,
+    }, |_, _| Ok(()), |_, ev| ev.upstream == CycleEvent::Drained || ev.upstream == CycleEvent::Idle).unwrap();
+    let     seq = pipe.Downstream().ExpectedSeq();
+    let     cur = pipe.Downstream().CommittedCursor();
+    jeeves_assert!( ctx, pipe.UpstreamMut().RewindTo( seq, cur));
+    let     done = pipe.RunUntil( 512, budget, None, |_| flow, handoff, |s, _| s.DownstreamPublished() == batches).unwrap();
+    jeeves_assert_eq!( ctx, done.stop, RunStop::Condition);
+    let     pipeElapsed = pipeStart.elapsed();
+    let     pipeTicks = pipe.Tick();
+    drop( pipe);
+
+    jeeves_assert_eq!( ctx, pipeRun.StepCount(), serialRun.StepCount());
+    jeeves_assert_eq!( ctx, pipeRun.Revision(), serialRun.Revision());
+    jeeves_assert_eq!( ctx, pipeRun.Cursor(), serialRun.Cursor());
+    jeeves_assert_eq!( ctx, pipeRun.RngState(), serialRun.RngState());
+    jeeves_assert_eq!( ctx, pipeRun.LastLoss(), serialRun.LastLoss());
+    jeeves_assert_eq!( ctx, <&[_]>::from( pipeRun.Params()), <&[_]>::from( serialRun.Params()));
+    jeeves_println!(
+        ctx,
+        "Training overlap (8 batches): single-slot {} ticks ({:?}), two-slot Heist pipeline {} ticks ({:?}), exact parity=true",
+        serialTicks,
+        serialElapsed,
+        pipeTicks,
+        pipeElapsed
+    );
 });
 
 //-------------------------------------------------------------------------------------------------

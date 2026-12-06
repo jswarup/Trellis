@@ -3,7 +3,7 @@
 use std::{ convert::Infallible, time::{ Duration, Instant } };
 
 use crate::heist::CancellationToken;
-use crate::rube::controller::{ CommandController, ControllerDrive, ControllerStop, K_NO_TAG };
+use crate::rube::controller::{ CommandController, ControllerDrive, ControllerEdge, ControllerStop, K_NO_TAG };
 
 //-------------------------------------------------------------------------------------------------
 
@@ -113,15 +113,13 @@ enum SlotState
     Faulted,
 }
 
-/// Runs one Rube handshake and one companion model on the same logical edge.
-/// A reset retires the current candidate and holds admission closed until the slot drains.
-pub struct CycleRunner< W: IStagedWork, M>
+//-------------------------------------------------------------------------------------------------
+
+struct SlotChannel< W: IStagedWork>
 {
     _Controller:     CommandController,
     _Work:           W,
-    _Model:          M,
     _State:          SlotState,
-    _Tick:           u64,
     _NextTag:        u32,
     _ActiveTag:      u32,
     _LastError:      Option< W::Error>,
@@ -129,6 +127,201 @@ pub struct CycleRunner< W: IStagedWork, M>
     _CompletedCount: u32,
     _PublishedCount: u32,
     _RejectedCount:  u32,
+}
+
+struct PreparedSlotTick
+{
+    _PrevState: SlotState,
+    _Drive:     ControllerDrive,
+    _Done:      bool,
+    _PollOk:    bool,
+}
+
+impl< W: IStagedWork> SlotChannel< W>
+{
+    fn  New( work: W, controller: CommandController) -> Self
+    {
+        return Self {
+            _Controller:     controller,
+            _Work:           work,
+            _State:          SlotState::Idle,
+            _NextTag:        1,
+            _ActiveTag:      K_NO_TAG,
+            _LastError:      None,
+            _AcceptedCount:  0,
+            _CompletedCount: 0,
+            _PublishedCount: 0,
+            _RejectedCount:  0,
+        };
+    }
+
+    fn  SetNextTag( &mut self, tick: u64, tag: u32) -> bool
+    {
+        if tick != 0 || tag == K_NO_TAG
+        {
+            return false;
+        }
+        self._NextTag = tag;
+        return true;
+    }
+
+    fn  EnsureReady( &self) -> Result< SlotState, ControllerStop>
+    {
+        if self._State == SlotState::Faulted
+        {
+            return Err( ControllerStop::InvalidSignals);
+        }
+        if !self._Controller.HasBudget()
+        {
+            return Err( ControllerStop::BudgetReached);
+        }
+        return Ok( self._State);
+    }
+
+    fn  PrepareDrive( &mut self, input: CycleInput) -> PreparedSlotTick
+    {
+        let     prev = self._State;
+        self._State = SlotState::Faulted;
+
+        let     poll = prev == SlotState::Draining
+            || ( prev == SlotState::Pending && input.completion_visible && !input.reset);
+        let     status = if poll { self._Work.Poll() } else { PollStatus::Pending };
+        let     ( done, pollOk) = match status
+        {
+            PollStatus::Pending => ( false, false),
+            PollStatus::CompletedOk => ( true, true),
+            PollStatus::CompletedErr( err) => {
+                if prev == SlotState::Pending && !input.reset
+                {
+                    self._LastError = Some( err);
+                }
+                ( true, false)
+            }
+        };
+
+        let     drive = ControllerDrive {
+            command:        if input.offer { self._NextTag } else { K_NO_TAG },
+            slot_available: prev == SlotState::Idle && self._Work.CanSubmit(),
+            completion:     if done && prev == SlotState::Pending { self._ActiveTag } else { K_NO_TAG },
+            completion_ok:  pollOk,
+            result_ready:   input.result_ready,
+            reset:          input.reset,
+        };
+        return PreparedSlotTick { _PrevState: prev, _Drive: drive, _Done: done, _PollOk: pollOk };
+    }
+
+    fn  AbortActive( &mut self, prev: SlotState, done: bool)
+    {
+        if prev == SlotState::Pending && !done
+        {
+            self._Work.CancelPending();
+        }
+        if prev != SlotState::Idle
+        {
+            self._Work.Discard();
+        }
+        self._ActiveTag = K_NO_TAG;
+    }
+
+    fn  CommitEdge(
+        &mut self, prev: SlotState, input: CycleInput, done: bool, pollOk: bool, edge: ControllerEdge,
+    ) -> Result< CycleEvent, ( bool, Option< W::Error>)>
+    {
+        let     ( next, event) = if prev == SlotState::Draining && done
+        {
+            self._Work.Discard();
+            self._ActiveTag = K_NO_TAG;
+            self._LastError = None;
+            ( SlotState::Idle, CycleEvent::Drained)
+        }
+        else if input.reset
+        {
+            self._LastError = None;
+            let     next = match prev
+            {
+                SlotState::Pending => {
+                    self._Work.CancelPending();
+                    SlotState::Draining
+                }
+                SlotState::Draining => SlotState::Draining,
+                SlotState::Ready => {
+                    self._Work.Discard();
+                    self._ActiveTag = K_NO_TAG;
+                    SlotState::Idle
+                }
+                _ => {
+                    self._ActiveTag = K_NO_TAG;
+                    SlotState::Idle
+                }
+            };
+            ( next, CycleEvent::Reset)
+        }
+        else if edge.accepted != K_NO_TAG
+        {
+            if !edge.command_ready || edge.accepted != self._NextTag || prev != SlotState::Idle
+            {
+                return Err( ( true, None));
+            }
+            self._LastError = None;
+            self._ActiveTag = edge.accepted;
+            self._NextTag = AdvanceTag( edge.accepted);
+            self._AcceptedCount += 1;
+            if let Err( err) = self._Work.Submit()
+            {
+                self._Work.Discard();
+                return Err( ( false, Some( err)));
+            }
+            ( SlotState::Pending, CycleEvent::Accepted)
+        }
+        else if edge.transferred
+        {
+            if prev != SlotState::Ready || edge.result != self._ActiveTag
+            {
+                return Err( ( true, None));
+            }
+            self._ActiveTag = K_NO_TAG;
+            if edge.result_ok
+            {
+                if let Err( err) = self._Work.Publish()
+                {
+                    self._Work.Discard();
+                    return Err( ( false, Some( err)));
+                }
+                self._PublishedCount += 1;
+                ( SlotState::Idle, CycleEvent::Published)
+            }
+            else
+            {
+                self._Work.Discard();
+                self._RejectedCount += 1;
+                ( SlotState::Idle, CycleEvent::Rejected)
+            }
+        }
+        else if done
+        {
+            self._CompletedCount += 1;
+            let     ev = if pollOk { CycleEvent::Completed } else { CycleEvent::Failed };
+            ( SlotState::Ready, ev)
+        }
+        else
+        {
+            let     ev = if prev == SlotState::Idle { CycleEvent::Idle } else { CycleEvent::Waiting };
+            ( prev, ev)
+        };
+        self._State = next;
+        return Ok( event);
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Runs one Rube handshake and one companion model on the same logical edge.
+/// A reset retires the current candidate and holds admission closed until the slot drains.
+pub struct CycleRunner< W: IStagedWork, M>
+{
+    _Channel: SlotChannel< W>,
+    _Model:   M,
+    _Tick:    u64,
 }
 
 impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
@@ -151,18 +344,9 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
     fn  Build( work: W, model: M, controller: CommandController) -> Self
     {
         return Self {
-            _Controller:     controller,
-            _Work:           work,
-            _Model:          model,
-            _State:          SlotState::Idle,
-            _Tick:           0,
-            _NextTag:        1,
-            _ActiveTag:      K_NO_TAG,
-            _LastError:      None,
-            _AcceptedCount:  0,
-            _CompletedCount: 0,
-            _PublishedCount: 0,
-            _RejectedCount:  0,
+            _Channel: SlotChannel::New( work, controller),
+            _Model:   model,
+            _Tick:    0,
         };
     }
 
@@ -170,50 +354,45 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
     pub fn  Tick( &self) -> u64 { return self._Tick; }
 
     #[inline]
-    pub fn  ActiveTag( &self) -> u32 { return self._ActiveTag; }
+    pub fn  ActiveTag( &self) -> u32 { return self._Channel._ActiveTag; }
 
     #[inline]
-    pub fn  NextTag( &self) -> u32 { return self._NextTag; }
+    pub fn  NextTag( &self) -> u32 { return self._Channel._NextTag; }
 
     pub fn  SetNextTag( &mut self, tag: u32) -> bool
     {
-        if self._Tick != 0 || tag == K_NO_TAG
-        {
-            return false;
-        }
-        self._NextTag = tag;
-        return true;
+        return self._Channel.SetNextTag( self._Tick, tag);
     }
 
     #[inline]
-    pub fn  AcceptedCount( &self) -> u32 { return self._AcceptedCount; }
+    pub fn  AcceptedCount( &self) -> u32 { return self._Channel._AcceptedCount; }
 
     #[inline]
-    pub fn  CompletedCount( &self) -> u32 { return self._CompletedCount; }
+    pub fn  CompletedCount( &self) -> u32 { return self._Channel._CompletedCount; }
 
     #[inline]
-    pub fn  PublishedCount( &self) -> u32 { return self._PublishedCount; }
+    pub fn  PublishedCount( &self) -> u32 { return self._Channel._PublishedCount; }
 
     #[inline]
-    pub fn  RejectedCount( &self) -> u32 { return self._RejectedCount; }
+    pub fn  RejectedCount( &self) -> u32 { return self._Channel._RejectedCount; }
 
     #[inline]
-    pub fn  ControllerTicks( &self) -> u32 { return self._Controller.ElapsedTicks(); }
+    pub fn  ControllerTicks( &self) -> u32 { return self._Channel._Controller.ElapsedTicks(); }
 
     #[inline]
-    pub fn  Waveform( &self) -> &str { return self._Controller.Waveform(); }
+    pub fn  Waveform( &self) -> &str { return self._Channel._Controller.Waveform(); }
 
     #[inline]
-    pub fn  LastError( &self) -> Option< &W::Error> { return self._LastError.as_ref(); }
+    pub fn  LastError( &self) -> Option< &W::Error> { return self._Channel._LastError.as_ref(); }
 
     #[inline]
-    pub fn  TakeLastError( &mut self) -> Option< W::Error> { return self._LastError.take(); }
+    pub fn  TakeLastError( &mut self) -> Option< W::Error> { return self._Channel._LastError.take(); }
 
     #[inline]
-    pub fn  Work( &self) -> &W { return &self._Work; }
+    pub fn  Work( &self) -> &W { return &self._Channel._Work; }
 
     #[inline]
-    pub fn  WorkMut( &mut self) -> &mut W { return &mut self._Work; }
+    pub fn  WorkMut( &mut self) -> &mut W { return &mut self._Channel._Work; }
 
     #[inline]
     pub fn  Model( &self) -> &M { return &self._Model; }
@@ -227,45 +406,22 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
 
     pub fn  IntoParts( self) -> ( W, M, String)
     {
-        return ( self._Work, self._Model, self._Controller.IntoWaveform());
+        return ( self._Channel._Work, self._Model, self._Channel._Controller.IntoWaveform());
     }
 
     pub fn  Step( &mut self, input: CycleInput) -> Result< CycleEvent, CycleError< W::Error, M::Error>>
     {
-        let     state = self._State;
-        if state == SlotState::Faulted { return Err( CycleError::Faulted); }
-        if !self._Controller.HasBudget() { return Err( CycleError::BudgetReached); }
-        let     tick = self._Tick.checked_add( 1).ok_or( CycleError::Controller)?;
-        // An error after a component starts advancing retires the runner.
-        self._State = SlotState::Faulted;
-
-        let     poll = state == SlotState::Draining
-            || ( state == SlotState::Pending && input.completion_visible && !input.reset);
-        let     status = if poll { self._Work.Poll() } else { PollStatus::Pending };
-        let     ( done, pollOk) = match status
+        match self._Channel.EnsureReady()
         {
-            PollStatus::Pending => ( false, false),
-            PollStatus::CompletedOk => ( true, true),
-            PollStatus::CompletedErr( err) => {
-                if state == SlotState::Pending && !input.reset
-                {
-                    self._LastError = Some( err);
-                }
-                ( true, false)
-            }
-        };
-
-        let     drive = ControllerDrive {
-            command:        if input.offer { self._NextTag } else { K_NO_TAG },
-            slot_available: state == SlotState::Idle && self._Work.CanSubmit(),
-            completion:     if done && state == SlotState::Pending { self._ActiveTag } else { K_NO_TAG },
-            completion_ok:  pollOk,
-            result_ready:   input.result_ready,
-            reset:          input.reset,
-        };
-        let     edge = self._Controller.Tick( drive).map_err( |stop| match stop {
+            Ok(_) => {}
+            Err( ControllerStop::BudgetReached) => return Err( CycleError::BudgetReached),
+            Err( ControllerStop::InvalidSignals) => return Err( CycleError::Faulted),
+        }
+        let     tick = self._Tick.checked_add( 1).ok_or( CycleError::Controller)?;
+        let     prep = self._Channel.PrepareDrive( input);
+        let     edge = self._Channel._Controller.Tick( prep._Drive).map_err( |stop| match stop {
             ControllerStop::BudgetReached => {
-                self._State = state;
+                self._Channel._State = prep._PrevState;
                 CycleError::BudgetReached
             }
             ControllerStop::InvalidSignals => CycleError::Controller,
@@ -273,93 +429,15 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         self._Tick = tick;
         if let Err( err) = self._Model.AdvanceCycle()
         {
-            if done || state == SlotState::Ready { self._Work.Discard(); }
+            self._Channel.AbortActive( prep._PrevState, prep._Done);
             return Err( CycleError::Model( err));
         }
 
-        let     ( next, event) = if state == SlotState::Draining && done
-        {
-            self._Work.Discard();
-            self._ActiveTag = K_NO_TAG;
-            self._LastError = None;
-            ( SlotState::Idle, CycleEvent::Drained)
-        }
-        else if input.reset
-        {
-            self._LastError = None;
-            let     next = match state
-            {
-                SlotState::Pending => {
-                    self._Work.CancelPending();
-                    SlotState::Draining
-                }
-                SlotState::Draining => SlotState::Draining,
-                SlotState::Ready => {
-                    self._Work.Discard();
-                    self._ActiveTag = K_NO_TAG;
-                    SlotState::Idle
-                }
-                _ => {
-                    self._ActiveTag = K_NO_TAG;
-                    SlotState::Idle
-                }
-            };
-            ( next, CycleEvent::Reset)
-        }
-        else if edge.accepted != K_NO_TAG
-        {
-            if !edge.command_ready || edge.accepted != self._NextTag || state != SlotState::Idle
-            {
-                return Err( CycleError::Controller);
-            }
-            self._LastError = None;
-            self._ActiveTag = edge.accepted;
-            self._NextTag = AdvanceTag( edge.accepted);
-            self._AcceptedCount += 1;
-            if let Err( err) = self._Work.Submit()
-            {
-                self._Work.Discard();
-                return Err( CycleError::Work( err));
-            }
-            ( SlotState::Pending, CycleEvent::Accepted)
-        }
-        else if edge.transferred
-        {
-            if state != SlotState::Ready || edge.result != self._ActiveTag
-            {
-                return Err( CycleError::Controller);
-            }
-            self._ActiveTag = K_NO_TAG;
-            if edge.result_ok
-            {
-                if let Err( err) = self._Work.Publish()
-                {
-                    self._Work.Discard();
-                    return Err( CycleError::Work( err));
-                }
-                self._PublishedCount += 1;
-                ( SlotState::Idle, CycleEvent::Published)
-            }
-            else
-            {
-                self._Work.Discard();
-                self._RejectedCount += 1;
-                ( SlotState::Idle, CycleEvent::Rejected)
-            }
-        }
-        else if done
-        {
-            self._CompletedCount += 1;
-            let     ev = if pollOk { CycleEvent::Completed } else { CycleEvent::Failed };
-            ( SlotState::Ready, ev)
-        }
-        else
-        {
-            let     ev = if state == SlotState::Idle { CycleEvent::Idle } else { CycleEvent::Waiting };
-            ( state, ev)
-        };
-        self._State = next;
-        return Ok( event);
+        return self._Channel
+            .CommitEdge( prep._PrevState, input, prep._Done, prep._PollOk, edge)
+            .map_err( |( isCtrl, workErr)| {
+                if isCtrl { CycleError::Controller } else { CycleError::Work( workErr.expect( "work error")) }
+            });
     }
 
     pub fn  Reset( &mut self) -> Result< CycleEvent, CycleError< W::Error, M::Error>>
@@ -400,6 +478,263 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
         };
         return Ok( CycleReport { edges, elapsed: start.elapsed(), stop: reason });
     }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Per-edge inputs for an overlapped two-slot Rube pipeline (`Upstream` -> `Downstream`).
+#[derive( Clone, Copy, Debug, Default)]
+pub struct PipelineInput
+{
+    pub offer_upstream:          bool,
+    pub upstream_visible:        bool,
+    pub downstream_visible:      bool,
+    pub downstream_result_ready: bool,
+    pub reset:                   bool,
+}
+
+#[derive( Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PipelineStep
+{
+    pub upstream:   CycleEvent,
+    pub downstream: CycleEvent,
+}
+
+#[derive( Debug, PartialEq, Eq)]
+pub enum PipelineError< A, B, M = Infallible>
+{
+    Controller,
+    BudgetReached,
+    Upstream( A),
+    Downstream( B),
+    Model( M),
+    Faulted,
+}
+
+pub type PipelineResult< T, A, B, M> = Result<
+    T,
+    PipelineError< <A as IStagedWork>::Error, <B as IStagedWork>::Error, <M as ICycleModel>::Error>,
+>;
+
+/// Runs two Rube-controlled work slots and one companion model per logical edge.
+/// `Upstream` prepares into its own candidate and stalls in `Ready` until `Downstream` is `Idle`.
+/// Only a transferred `Published` upstream result invokes `handoff` to feed `Downstream`.
+pub struct PipelineRunner< A: IStagedWork, B: IStagedWork, M>
+{
+    _Upstream:   SlotChannel< A>,
+    _Downstream: SlotChannel< B>,
+    _Model:      M,
+    _Tick:       u64,
+}
+
+impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
+{
+    pub fn  New( upstream: A, downstream: B, model: M) -> Self
+    {
+        return Self::Build(
+            upstream,
+            downstream,
+            model,
+            CommandController::Untraced(),
+            CommandController::Untraced(),
+        );
+    }
+
+    pub fn  WithBudget( upstream: A, downstream: B, model: M, maxTicks: u32, trace: bool) -> Self
+    {
+        return Self::Build(
+            upstream,
+            downstream,
+            model,
+            CommandController::WithBudget( maxTicks, trace),
+            CommandController::WithBudget( maxTicks, trace),
+        );
+    }
+
+    fn  Build(
+        upstream: A, downstream: B, model: M, upCtrl: CommandController, downCtrl: CommandController,
+    ) -> Self
+    {
+        return Self {
+            _Upstream:   SlotChannel::New( upstream, upCtrl),
+            _Downstream: SlotChannel::New( downstream, downCtrl),
+            _Model:      model,
+            _Tick:       0,
+        };
+    }
+
+    #[inline]
+    pub fn  Tick( &self) -> u64 { return self._Tick; }
+
+    #[inline]
+    pub fn  Upstream( &self) -> &A { return &self._Upstream._Work; }
+
+    #[inline]
+    pub fn  UpstreamMut( &mut self) -> &mut A { return &mut self._Upstream._Work; }
+
+    #[inline]
+    pub fn  Downstream( &self) -> &B { return &self._Downstream._Work; }
+
+    #[inline]
+    pub fn  DownstreamMut( &mut self) -> &mut B { return &mut self._Downstream._Work; }
+
+    #[inline]
+    pub fn  Model( &self) -> &M { return &self._Model; }
+
+    #[inline]
+    pub fn  ModelMut( &mut self) -> &mut M { return &mut self._Model; }
+
+    #[inline]
+    pub fn  UpstreamAccepted( &self) -> u32 { return self._Upstream._AcceptedCount; }
+
+    #[inline]
+    pub fn  UpstreamPublished( &self) -> u32 { return self._Upstream._PublishedCount; }
+
+    #[inline]
+    pub fn  UpstreamRejected( &self) -> u32 { return self._Upstream._RejectedCount; }
+
+    #[inline]
+    pub fn  UpstreamIsStalledReady( &self) -> bool { return self._Upstream._State == SlotState::Ready; }
+
+    #[inline]
+    pub fn  DownstreamAccepted( &self) -> u32 { return self._Downstream._AcceptedCount; }
+
+    #[inline]
+    pub fn  DownstreamPublished( &self) -> u32 { return self._Downstream._PublishedCount; }
+
+    #[inline]
+    pub fn  DownstreamRejected( &self) -> u32 { return self._Downstream._RejectedCount; }
+
+    #[inline]
+    pub fn  TakeUpstreamError( &mut self) -> Option< A::Error> { return self._Upstream._LastError.take(); }
+
+    #[inline]
+    pub fn  TakeDownstreamError( &mut self) -> Option< B::Error> { return self._Downstream._LastError.take(); }
+
+    #[inline]
+    pub fn  UpstreamWaveform( &self) -> &str { return self._Upstream._Controller.Waveform(); }
+
+    #[inline]
+    pub fn  DownstreamWaveform( &self) -> &str { return self._Downstream._Controller.Waveform(); }
+
+    pub fn  IntoModel( self) -> M { return self._Model; }
+
+    pub fn  Step(
+        &mut self,
+        input: PipelineInput,
+        mut handoff: impl FnMut( &mut A, &mut B) -> Result< (), B::Error>,
+    ) -> PipelineResult< PipelineStep, A, B, M>
+    {
+        MapReadyCheck( self._Upstream.EnsureReady())?;
+        MapReadyCheck( self._Downstream.EnsureReady())?;
+        let     tick = self._Tick.checked_add( 1).ok_or( PipelineError::Controller)?;
+
+        // Upstream transfers immediately on failure, or on success once downstream is Idle.
+        let     canHandoff = !input.reset
+            && ( self._Upstream._LastError.is_some()
+                || self._Downstream._State == SlotState::Idle );
+        let     upIn = CycleInput {
+            offer:              input.offer_upstream,
+            completion_visible: input.upstream_visible,
+            result_ready:       canHandoff,
+            reset:              input.reset,
+        };
+        let     downIn = CycleInput {
+            offer:              !input.reset && self._Downstream._Work.CanSubmit(),
+            completion_visible: input.downstream_visible,
+            result_ready:       input.downstream_result_ready,
+            reset:              input.reset,
+        };
+
+        let     upPrep = self._Upstream.PrepareDrive( upIn);
+        let     downPrep = self._Downstream.PrepareDrive( downIn);
+        let     upEdge = self._Upstream._Controller.Tick( upPrep._Drive).map_err( |stop| match stop {
+            ControllerStop::BudgetReached => {
+                self._Upstream._State = upPrep._PrevState;
+                self._Downstream._State = downPrep._PrevState;
+                PipelineError::BudgetReached
+            }
+            ControllerStop::InvalidSignals => PipelineError::Controller,
+        })?;
+        let     downEdge = self._Downstream._Controller.Tick( downPrep._Drive).map_err( |stop| match stop {
+            ControllerStop::BudgetReached => PipelineError::Controller,
+            ControllerStop::InvalidSignals => PipelineError::Controller,
+        })?;
+
+        self._Tick = tick;
+        if let Err( err) = self._Model.AdvanceCycle()
+        {
+            self._Upstream.AbortActive( upPrep._PrevState, upPrep._Done);
+            self._Downstream.AbortActive( downPrep._PrevState, downPrep._Done);
+            return Err( PipelineError::Model( err));
+        }
+
+        let     upEv = self._Upstream
+            .CommitEdge( upPrep._PrevState, upIn, upPrep._Done, upPrep._PollOk, upEdge)
+            .map_err( |( isCtrl, err)| {
+                self._Downstream.AbortActive( downPrep._PrevState, downPrep._Done);
+                if isCtrl { PipelineError::Controller } else { PipelineError::Upstream( err.expect( "up error")) }
+            })?;
+        let     downEv = self._Downstream
+            .CommitEdge( downPrep._PrevState, downIn, downPrep._Done, downPrep._PollOk, downEdge)
+            .map_err( |( isCtrl, err)| {
+                self._Upstream.AbortActive( self._Upstream._State, false);
+                if isCtrl { PipelineError::Controller } else { PipelineError::Downstream( err.expect( "down error")) }
+            })?;
+
+        if upEv == CycleEvent::Published
+            && let Err( err) = handoff( &mut self._Upstream._Work, &mut self._Downstream._Work)
+        {
+            self._Upstream._State = SlotState::Faulted;
+            self._Downstream._Work.Discard();
+            self._Downstream._State = SlotState::Faulted;
+            return Err( PipelineError::Downstream( err));
+        }
+
+        return Ok( PipelineStep { upstream: upEv, downstream: downEv });
+    }
+
+    pub fn  Reset( &mut self) -> PipelineResult< PipelineStep, A, B, M>
+    {
+        return self.Step( PipelineInput { reset: true, ..PipelineInput::default() }, |_, _| Ok(()));
+    }
+
+    pub fn  RunUntil(
+        &mut self, maxEdges: u32, wallBudget: Duration, cancel: Option< &CancellationToken>,
+        mut drive: impl FnMut( u64) -> PipelineInput,
+        mut handoff: impl FnMut( &mut A, &mut B) -> Result< (), B::Error>,
+        mut stop: impl FnMut( &Self, PipelineStep) -> bool,
+    ) -> PipelineResult< CycleReport, A, B, M>
+    {
+        let     start = Instant::now();
+        let     mut edges = 0;
+        let     reason = loop
+        {
+            if cancel.is_some_and( CancellationToken::IsCancelled) { break RunStop::Cancelled; }
+            if edges == maxEdges { break RunStop::TickBudget; }
+            if start.elapsed() >= wallBudget { break RunStop::WallDeadline; }
+            let     next = self._Tick.checked_add( 1).ok_or( PipelineError::Controller)?;
+            let     input = drive( next);
+            if cancel.is_some_and( CancellationToken::IsCancelled) { break RunStop::Cancelled; }
+            if start.elapsed() >= wallBudget { break RunStop::WallDeadline; }
+            let     step = self.Step( input, &mut handoff)?;
+            edges += 1;
+            if stop( self, step) { break RunStop::Condition; }
+        };
+        return Ok( CycleReport { edges, elapsed: start.elapsed(), stop: reason });
+    }
+}
+
+fn  MapReadyCheck< A, B, M>(
+    res: Result< SlotState, ControllerStop>,
+) -> Result< (), PipelineError< A, B, M>>
+{
+    return match res
+    {
+        Ok(_) => Ok(()),
+        Err( ControllerStop::BudgetReached) => Err( PipelineError::BudgetReached),
+        Err( ControllerStop::InvalidSignals) => Err( PipelineError::Faulted),
+    };
 }
 
 fn  AdvanceTag( tag: u32) -> u32

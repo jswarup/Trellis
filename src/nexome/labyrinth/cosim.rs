@@ -1,4 +1,5 @@
 // cosim.rs ---------------------------------------------------------------------------------------
+use crate::karst::{ HostResponse, KarstFabric };
 use crate::rube::controller::K_NO_TAG;
 use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner, IStagedWork, PollStatus };
 use crate::flock::CpuOutputPartition;
@@ -12,6 +13,19 @@ use std::sync::mpsc::{ Receiver, RecvTimeoutError, SyncSender, TryRecvError, syn
 use std::time::{ Duration, Instant };
 
 //-------------------------------------------------------------------------------------------------
+
+/// Offer the word from a host read for one decoder position. The caller owns the outstanding
+/// request and routes replies from that host. Drain retired reads before reusing the same address
+/// on that host. A mismatched address or busy slot leaves a data reply unconsumed.
+pub fn  TrySupplyKarstToken(
+    slot: &mut crate::labyrinth::DecoderTokenSlot< '_>, position: u32,
+    expectedAddress: u32, response: &HostResponse,
+) -> Result< bool, LabyrinthError>
+{
+    if response._Addr != expectedAddress || position != slot.Session().Position() { return Ok( false); }
+    let     token = response.Data().map_err( |fault| ProtocolError( fault.Message()))?;
+    return slot.TrySupplyToken( position, token);
+}
 
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AffineExecution
@@ -608,6 +622,170 @@ fn  DriveRunner< C, T>(
         }
     }
     return Ok(());
+}
+
+//-------------------------------------------------------------------------------------------------
+
+#[derive( Clone, Copy, PartialEq, Eq)]
+enum KarstReadState
+{
+    Idle( u32),
+    Pending( u32, u32, bool),
+    Drained( u32),
+    Ready( u32, u32),
+}
+
+/// Issues ordered host reads against a `KarstFabric` and advances one fabric cycle per poll.
+/// Only `Publish` advances the read cursor and exposes `(position, token)` to a downstream slot.
+pub struct KarstReadSlot< 'a>
+{
+    _Fabric:    &'a mut KarstFabric,
+    _HostId:    u32,
+    _BasePos:   u32,
+    _Addresses: Buff< u32>,
+    _State:     KarstReadState,
+    _Published: Option< ( u32, u32)>,
+}
+
+impl< 'a> KarstReadSlot< 'a>
+{
+    pub fn  New( fabric: &'a mut KarstFabric, hostId: u32, basePos: u32, addresses: Arr< '_, u32>) -> Self
+    {
+        return Self {
+            _Fabric:    fabric,
+            _HostId:    hostId,
+            _BasePos:   basePos,
+            _Addresses: Buff::FromArr( addresses),
+            _State:     KarstReadState::Idle( 0),
+            _Published: None,
+        };
+    }
+
+    pub fn  Fabric( &self) -> &KarstFabric { return self._Fabric; }
+
+    pub fn  FabricMut( &mut self) -> &mut KarstFabric { return self._Fabric; }
+
+    pub fn  Cursor( &self) -> u32
+    {
+        return match self._State
+        {
+            KarstReadState::Idle( c)
+            | KarstReadState::Pending( c, _, _)
+            | KarstReadState::Drained( c)
+            | KarstReadState::Ready( c, _) => c,
+        };
+    }
+
+    pub fn  TakePublished( &mut self) -> Option< ( u32, u32)> { return self._Published.take(); }
+
+    /// Realigns an idle read slot cursor to match the downstream session's accepted position.
+    pub fn  SeekCursor( &mut self, cursor: u32) -> bool
+    {
+        if !matches!( self._State, KarstReadState::Idle(_) | KarstReadState::Drained(_))
+        {
+            return false;
+        }
+        self._Published = None;
+        self._State = KarstReadState::Idle( cursor);
+        return true;
+    }
+}
+
+impl IStagedWork for KarstReadSlot< '_>
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool
+    {
+        return self._Published.is_none()
+            && matches!( self._State, KarstReadState::Idle( c) if c < self._Addresses.Len());
+    }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     KarstReadState::Idle( cursor) = self._State else
+        {
+            return Err( ProtocolError( "Karst read slot is not idle"));
+        };
+        if cursor >= self._Addresses.Len() || self._Published.is_some()
+        {
+            return Err( ProtocolError( "Karst read slot has no address available"));
+        }
+        let     addr = self._Addresses[cursor];
+        self._Fabric.try_post_host_read( self._HostId, addr).map_err( ProtocolError)?;
+        self._State = KarstReadState::Pending( cursor, addr, false);
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
+    {
+        let     ( cursor, addr, retired) = match self._State
+        {
+            KarstReadState::Ready(_, _) => return PollStatus::CompletedOk,
+            KarstReadState::Pending( c, a, r) => ( c, a, r),
+            KarstReadState::Drained(_) | KarstReadState::Idle(_) => {
+                return PollStatus::CompletedErr( ProtocolError( "No Karst read is pending"));
+            }
+        };
+
+        self._Fabric.Advance( 1);
+        let     mut response = HostResponse::default();
+        while self._Fabric.PopHostResponse( self._HostId, &mut response)
+        {
+            if response._Addr != addr
+            {
+                continue;
+            }
+            if retired
+            {
+                self._State = KarstReadState::Drained( cursor);
+                return PollStatus::CompletedErr( ProtocolError( "Karst read retired by reset"));
+            }
+            return match response.Data()
+            {
+                Ok( token) => {
+                    self._State = KarstReadState::Ready( cursor, token);
+                    PollStatus::CompletedOk
+                }
+                Err( fault) => {
+                    self._State = KarstReadState::Drained( cursor);
+                    PollStatus::CompletedErr( ProtocolError( fault.Message()))
+                }
+            };
+        }
+        return PollStatus::Pending;
+    }
+
+    fn  CancelPending( &mut self)
+    {
+        match self._State
+        {
+            KarstReadState::Pending( c, a, _) => self._State = KarstReadState::Pending( c, a, true),
+            KarstReadState::Ready( c, _) => self._State = KarstReadState::Drained( c),
+            _ => {}
+        }
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     KarstReadState::Ready( cursor, token) = self._State else
+        {
+            return Err( ProtocolError( "No completed Karst read staged for publication"));
+        };
+        let     pos = self._BasePos.checked_add( cursor).ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Karst read position overflow")
+        })?;
+        self._Published = Some( ( pos, token));
+        self._State = KarstReadState::Idle( cursor + 1);
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        self._Published = None;
+        let     cursor = self.Cursor();
+        self._State = KarstReadState::Idle( cursor);
+    }
 }
 
 //-------------------------------------------------------------------------------------------------

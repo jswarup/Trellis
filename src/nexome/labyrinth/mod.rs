@@ -26,13 +26,14 @@ pub use	corpus::{
 };
 pub use	cosim::{
     AffineCommand, AffineCommandId, AffineExecution, AffineExecutionReport, AffineOutcome,
-    CommandExecution, CommandId, CommandOutcome, CommandReport,
+    CommandExecution, CommandId, CommandOutcome, CommandReport, KarstReadSlot,
 };
 pub use	decoder::{
-    DecoderCommand, DecoderCommandOutput, DecoderConfig, DecoderInference, DecoderProjectionMetrics, DecoderTokenSlot,
+    CorpusBatchPrepSlot, DecoderCommand, DecoderCommandOutput, DecoderConfig, DecoderInference,
+    DecoderPreparedBatchSlot, DecoderProjectionMetrics, DecoderTokenSlot,
     DecoderBatchSlot, DecoderRun, DecoderStepReport, DecoderStopReason,
     GenerationReport, GenerationRequest, GenerationStopReason, K_DEFAULT_LAYER_NORM_EPS,
-    ParamRegionInfo, PreparedDecoderModel,
+    ParamRegionInfo, PreparedBatch, PreparedDecoderModel,
 };
 pub use	error::{ LabyrinthError, LabyrinthErrorKind };
 pub use	gpu::{
