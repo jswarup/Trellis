@@ -186,6 +186,13 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
     },
     CatalogDescriptor {
         suite: "Fleck",
+        name: "RtlDrivenHinge",
+        title: "Drive a hinged link",
+        summary: "Trace torque commands, reset, and rejection in a fixed-step linkage",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
         name: "SharedCycleConstraintSolve",
         title: "Reset and retry a sketch solve",
         summary: "Inspect the reset, retry, and result transfer in the controller waveform",
@@ -350,6 +357,13 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
         name: "SymphPipelineExample",
         title: "Evaluate shared shader math",
         summary: "Project a point and inspect deterministic compute functions",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Zephyr",
+        name: "SharedCycleGuestReceive",
+        title: "Read the guest receive register",
+        summary: "Inspect FIFO order, reset, and disconnect alongside the controller waveform",
         featured_rank: None,
     },
     CatalogDescriptor {

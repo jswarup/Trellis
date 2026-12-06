@@ -10,6 +10,98 @@ use	std::sync::Arc;
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Zephyr, SharedCycleGuestReceive, XplrExample, |ctx| {
+    use std::{ fmt::Write, time::Instant };
+    use crate::rube::engine::SimEngine;
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+    use crate::zephyr::{ CosimPortMap, IZephyrRuntime, LibRuntime, ZephyrCosimHarness };
+    use crate::zephyr::driver::{ CrewReceiveError, CrewReceiveSlot };
+
+    let     hub = Arc::new( CrewHub::new());
+    hub.AddNode( 0);
+    hub.AddNode( 1);
+    hub.AddLink( CrewLinkConfig { source_node_id: 0, destination_node_ids: crate::Buff![1] });
+    let     sender = ZephyrCrewDriver::new( hub.clone(), 0);
+    let     receiver = ZephyrCrewDriver::new( hub.clone(), 1);
+    hub.SetNodeOnline( 0, true);
+    let     mut runtime = LibRuntime::new( hub.clone(), 1, ZephyrCrewDriver::DEFAULT_BASE_ADDR);
+    runtime.start().unwrap();
+    let     guest = ZephyrCosimHarness::New( Box::new( runtime), SimEngine::default(), &hub, 1, CosimPortMap::Empty());
+    let     mut runner = CycleRunner::WithBudget( receiver.ReceiveSlot(), guest, 24, true);
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     hold = CycleInput { result_ready: false, ..drive };
+    let     reset = CycleInput { reset: true, ..drive };
+    let     mut trace = String::from( "Edge  Controller event  Guest 1 RX depth\n");
+    let     start = Instant::now();
+    let     mut edge = |r: &mut CycleRunner< CrewReceiveSlot< '_>, ZephyrCosimHarness< '_>>, input| {
+        let     event = r.Step( input).unwrap();
+        writeln!( trace, "{:4}  {:16?}  {}", r.Tick(), event, hub.NodeRxCount( 1)).unwrap();
+        return event;
+    };
+    let     empty = [edge( &mut runner, drive), edge( &mut runner, drive), edge( &mut runner, reset), edge( &mut runner, drive)];
+    jeeves_assert_eq!( ctx, empty, [CycleEvent::Accepted, CycleEvent::Waiting, CycleEvent::Reset, CycleEvent::Drained]);
+    let     sent = sender.send( (&[0, 0x7e]).into());
+    jeeves_assert_eq!( ctx, sent, 2);
+    edge( &mut runner, hold);
+    edge( &mut runner, hold);
+    edge( &mut runner, reset);
+    jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 2);
+    let     mut received = [None; 2];
+    crate::silo::USeg::FromLen( 2).Traverse( |i| {
+        edge( &mut runner, hold);
+        edge( &mut runner, hold);
+        let     wait = edge( &mut runner, hold);
+        let     transfer = edge( &mut runner, drive);
+        let     occupied = edge( &mut runner, drive);
+        jeeves_assert_eq!( ctx, (wait, transfer, occupied), (CycleEvent::Waiting, CycleEvent::Published, CycleEvent::Idle));
+        received[i as usize] = runner.WorkMut().TakeByte();
+    });
+    jeeves_assert_eq!( ctx, received, [Some( 0), Some( 0x7e)]);
+    edge( &mut runner, drive);
+    hub.SetNodeOnline( 1, false);
+    let     failure = [edge( &mut runner, drive), edge( &mut runner, drive)];
+    jeeves_assert_eq!( ctx, failure, [CycleEvent::Failed, CycleEvent::Rejected]);
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &CrewReceiveError::Offline));
+    jeeves_assert_eq!( ctx, hub.GetNodeStats( 1)._ReadsServiced, 2);
+    jeeves_assert_eq!( ctx, runner.Model().CycleCount(), runner.Tick());
+    let     elapsed = start.elapsed();
+    let     report = format!( "LibRuntime, CPU\n{} guest edges in {elapsed:?}\n\n{trace}\nController waveform\n{}",
+                              runner.Tick(), runner.Waveform());
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Read the guest receive register", "example://Zephyr/SharedCycleGuestReceive", "txt", report,
+    )));
+});
+
+jeeves_test!( Zephyr, ReceiveRechecksRegisterOnTransfer, |ctx| {
+    use crate::simulation::{ CycleError, CycleInput, CycleRunner };
+    use crate::zephyr::driver::CrewReceiveError;
+
+    let     hub = Arc::new( CrewHub::new());
+    hub.AddNode( 1);
+    let     driver = ZephyrCrewDriver::new( hub.clone(), 1);
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    hub.SetNodeOnline( 1, true);
+    hub.PushNodeRx( 1, 0);
+    {
+        let     mut runner = CycleRunner::New( driver.ReceiveSlot(), || {});
+        runner.Step( drive).unwrap();
+        runner.Step( drive).unwrap();
+        hub.SetNodeOnline( 1, false);
+        let     transfer = runner.Step( drive);
+        jeeves_assert_eq!( ctx, transfer, Err( CycleError::Work( CrewReceiveError::Offline)));
+        jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 1);
+    }
+    hub.SetNodeOnline( 1, true);
+    let     mut runner = CycleRunner::New( driver.ReceiveSlot(), || {});
+    runner.Step( drive).unwrap();
+    runner.Step( drive).unwrap();
+    let     byte = driver.reg_read( REG_RX_DATA);
+    jeeves_assert_eq!( ctx, byte, 0);
+    let     transfer = runner.Step( drive);
+    jeeves_assert_eq!( ctx, transfer, Err( CycleError::Work( CrewReceiveError::Unavailable)));
+    jeeves_assert_eq!( ctx, runner.WorkMut().TakeByte(), None);
+});
+
 jeeves_test!( Zephyr, DriverApi, |ctx| {
     let  	hub = Arc::new( CrewHub::new());
     hub.add_node( 0);

@@ -46,6 +46,17 @@ pub struct SimEngine
     _FastLaneCount: u32,
     _ParallelOutputs: u8,
 }
+impl crate::simulation::ICycleModel for SimEngine
+{
+    type Error = core::convert::Infallible;
+
+    fn  AdvanceCycle( &mut self) -> Result< (), Self::Error>
+    {
+        self.StepCycle();
+        return Ok(());
+    }
+}
+
 impl Default for SimEngine {
     #[inline]
     fn	default() -> Self

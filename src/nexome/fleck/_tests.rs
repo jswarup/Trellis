@@ -912,6 +912,78 @@ jeeves_test!(Fleck, BBox3fBasicOps, |_ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fleck, HingeOverflowAndRetry, |ctx| {
+    use crate::fleck::hinge::{ HingeError, HingeLink, HingePose };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     initial = HingePose::default();
+    let     link = HingeLink::New( 1.0, 1.0, 0.0, 2.0, initial).unwrap();
+    let     mut runner = CycleRunner::New( link, || {});
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    runner.WorkMut().TryCommand( f64::MAX);
+    runner.Step( drive).unwrap();
+    runner.Step( drive).unwrap();
+    let     event = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Rejected);
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &HingeError::NonFiniteStep));
+    jeeves_assert_eq!( ctx, runner.Work().Pose(), initial);
+    runner.WorkMut().TryCommand( 1.0);
+    runner.Step( drive).unwrap();
+    runner.Step( drive).unwrap();
+    let     retry = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, retry, CycleEvent::Published);
+    jeeves_assert_eq!( ctx, runner.Work().Pose(), HingePose { angle: 2.0, angular_velocity: 2.0 });
+});
+
+jeeves_test!( Fleck, RtlDrivenHinge, XplrExample, |ctx| {
+    use crate::fleck::hinge::{ HingeError, HingeLink, HingePose };
+    use crate::rube::{ engine::SimEngine, gates::AndGate, layout::Layout };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     mut layout = Layout::New();
+    let     enable = AndGate::New( &mut layout, "drive_enable");
+    layout.Freeze();
+    let     engine = SimEngine::Create( &layout);
+    let     link = HingeLink::New( 2.0, 2.0, 2.0, 1.0, HingePose::default()).unwrap();
+    let     mut runner = CycleRunner::WithBudget( link, engine, 48, true);
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    runner.ModelMut().SetBool( enable.In1(), true);
+    crate::silo::USeg::FromLen( 9).Traverse( |i| {
+        let     before = runner.Work().Pose();
+        runner.ModelMut().SetBool( enable.In2(), before.angle < 0.5);
+        runner.Step( CycleInput::default()).unwrap();
+        let     torque = if runner.Model().GetBool( enable.Out()) { 4.0 } else { 0.0 };
+        let     latched = runner.WorkMut().TryCommand( torque);
+        jeeves_assert!( ctx, latched);
+        runner.Step( drive).unwrap();
+        runner.Step( drive).unwrap();
+        jeeves_assert_eq!( ctx, runner.Work().Pose(), before);
+        let     event = runner.Step( drive).unwrap();
+        jeeves_assert_eq!( ctx, event, CycleEvent::Published);
+        let     velocity = 0.5_f64.powi( i as i32);
+        jeeves_assert_eq!( ctx, runner.Work().Pose(), HingePose { angle: 2.0 - 1.5 * velocity, angular_velocity: velocity });
+        let     tip = runner.Work().Tip();
+        jeeves_assert!( ctx, (tip._X.hypot( tip._Y) - 2.0).abs() < 1e-12);
+    });
+    let     accepted = runner.Work().Pose();
+    runner.WorkMut().TryCommand( 4.0);
+    runner.Step( drive).unwrap();
+    runner.Reset().unwrap();
+    let     drained = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, drained, CycleEvent::Drained);
+    runner.WorkMut().TryCommand( f64::INFINITY);
+    runner.Step( drive).unwrap();
+    let     failed = runner.Step( drive).unwrap();
+    let     rejected = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, (failed, rejected), (CycleEvent::Failed, CycleEvent::Rejected));
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &HingeError::NonFiniteStep));
+    jeeves_assert_eq!( ctx, runner.Work().Pose(), accepted);
+    let     (_, _, waveform) = runner.IntoParts();
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Drive a hinged link with an RTL enable", "example://Fleck/RtlDrivenHinge", "vcd", waveform,
+    )));
+});
+
 jeeves_test!( Fleck, SharedCycleConstraintSolve, XplrExample, |ctx| {
     use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint };
     use crate::simulation::{ CycleEvent, CycleInput, CycleRunner };

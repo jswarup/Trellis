@@ -1,5 +1,6 @@
 //-- mod.rs ------------------------------------------------------------------------------------------------------------------------
 pub mod geometry;
+pub mod hinge;
 pub mod point;
 pub mod sketch;
 pub mod sketch_constraint;

@@ -572,6 +572,11 @@ impl CrewHub
             | CoSimAction::ReadBusWord
             | CoSimAction::ReadBusDword
             | CoSimAction::ReadBusQword => {
+                if reg == REG_RX_DATA
+                {
+                    resp._Value = u64::from( Self::ReadRxData( nodeHandle).unwrap_or( 0));
+                    return resp;
+                }
                 nodeHandle.Node().RecordRead();
                 match reg
                 {
@@ -613,17 +618,6 @@ impl CrewHub
                     }
                     REG_TX_DATA => {
                         resp._Value = 0;
-                    }
-                    REG_RX_DATA => {
-                        let  	mut byte = 0u8;
-                        if nodeHandle.PopRx( &mut byte)
-                        {
-                            resp._Value = byte as u64;
-                        }
-                        else
-                        {
-                            resp._Value = 0;
-                        }
                     }
                     REG_RX_COUNT => {
                         resp._Value = nodeHandle.RxCount() as u64;
@@ -684,6 +678,19 @@ impl CrewHub
             _ => {}
         }
         resp
+    }
+
+    /// A single RX_DATA register access. Preserve the distinction between an empty FIFO and byte zero.
+    pub(crate) fn  TryReadRxData( &self, nodeId: u32) -> Option< u8>
+    {
+        return Self::ReadRxData( self.FindNode( nodeId)?);
+    }
+
+    fn  ReadRxData( node: CrewNodeHandle) -> Option< u8>
+    {
+        node.Node().RecordRead();
+        let     mut byte = 0;
+        return node.PopRx( &mut byte).then_some( byte);
     }
 
     #[inline]

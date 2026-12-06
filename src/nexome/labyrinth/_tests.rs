@@ -2027,12 +2027,34 @@ jeeves_test!( Labyrinth, PipelineHeistBatchPrepOverlap, |ctx| {
     jeeves_assert_eq!( ctx, <&[_]>::from( pipeRun.Params()), <&[_]>::from( serialRun.Params()));
     jeeves_println!(
         ctx,
-        "Training overlap (8 batches): single-slot {} ticks ({:?}), two-slot Heist pipeline {} ticks ({:?}), exact parity=true",
+        "Eight batches: serial {} ticks ({:?}), pipeline with stall and reset {} ticks ({:?})",
         serialTicks,
         serialElapsed,
         pipeTicks,
         pipeElapsed
     );
+
+    // Compare uninterrupted schedules with the same initial model and ordered corpus windows.
+    // Both timers include their batch buffers. The pipeline timer includes worker startup and join.
+    let     mut cleanRun = model.AllocInit( 1337).unwrap();
+    let     cleanStart = std::time::Instant::now();
+    let     spare = CorpusBatchPrepSlot::MakeExecuteBuffer( &corpus, config.batch_size).unwrap();
+    let     prep = CorpusBatchPrepSlot::New( corpus, config.batch_size, 0, batches).unwrap();
+    let     exec = DecoderPreparedBatchSlot::New( &mut cleanRun, spare);
+    let     mut clean = PipelineRunner::New( prep, exec, || {});
+    let     finished = clean.RunUntil( 100_000, budget, None, |_| flow, handoff,
+                                      |r, _| r.DownstreamPublished() == batches).unwrap();
+    let     cleanTicks = clean.Tick();
+    drop( clean);
+    let     cleanElapsed = cleanStart.elapsed();
+    jeeves_assert_eq!( ctx, finished.stop, RunStop::Condition);
+    jeeves_assert_eq!( ctx, cleanRun.StepCount(), serialRun.StepCount());
+    jeeves_assert_eq!( ctx, cleanRun.Cursor(), serialRun.Cursor());
+    jeeves_assert_eq!( ctx, cleanRun.RngState(), serialRun.RngState());
+    jeeves_assert_eq!( ctx, cleanRun.LastLoss(), serialRun.LastLoss());
+    jeeves_assert_eq!( ctx, <&[_]>::from( cleanRun.Params()), <&[_]>::from( serialRun.Params()));
+    jeeves_println!( ctx, "Uninterrupted eight-batch schedules: serial {:?}, pipeline {:?} ({} ticks)",
+                     serialElapsed, cleanElapsed, cleanTicks);
 });
 
 fn	MaxAbsDiffArr( a: Arr< '_, f32>, b: Arr< '_, f32>) -> f32
