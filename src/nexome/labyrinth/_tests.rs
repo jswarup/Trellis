@@ -1,5 +1,4 @@
 // _tests.rs --------------------------------------------------------------------------------------
-use crate::rube::controller::{ CommandController, ControllerDrive };
 use crate::flock::CpuOutputPartition;
 use crate::fresco::{ CompileLimits, CompiledProgram, ExprRepos, TensorShape };
 use	crate::flux::FluxReadLimits;
@@ -79,25 +78,69 @@ jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, XplrExample, |ctx
 });
 
 jeeves_test!( Labyrinth, AffineRubeResetAndBackpressure, |ctx| {
-    let     mut controller = CommandController::WithBudget( 10, true);
-    let     offer = |tag| ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
-    let     complete = |tag| ControllerDrive { completion: tag, completion_ok: true, ..ControllerDrive::default() };
-    let     blocked = controller.Tick( ControllerDrive { command: 4, ..ControllerDrive::default() }).unwrap();
-    jeeves_assert!( ctx, !blocked.command_ready);
-    jeeves_assert_eq!( ctx, blocked.accepted, u32::MAX);
-    jeeves_assert_eq!( ctx, controller.Tick( offer( 4)).unwrap().accepted, 4);
-    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, u32::MAX);
-    controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() }).unwrap();
-    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, 5);
-    controller.Tick( complete( 4)).unwrap();
-    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, u32::MAX);
-    let     held = controller.Tick( complete( 5)).unwrap();
-    jeeves_assert_eq!( ctx, held.result, 5);
-    jeeves_assert!( ctx, !held.transferred);
-    let     transferred = controller.Tick( ControllerDrive { result_ready: true, ..ControllerDrive::default() }).unwrap();
-    jeeves_assert_eq!( ctx, transferred.result, 5);
-    jeeves_assert!( ctx, transferred.transferred);
-    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, u32::MAX);
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner, IStagedWork, PollStatus };
+
+    #[derive( Default)]
+    struct MockAffineSlot
+    {
+        _Available: bool,
+        _Pending:   bool,
+        _Ready:     bool,
+        _Retired:   u32,
+        _Published: u32,
+    }
+    impl IStagedWork for MockAffineSlot
+    {
+        type Error = &'static str;
+
+        fn  CanSubmit( &self) -> bool { return self._Available && !self._Pending; }
+        fn  Submit( &mut self) -> Result< (), Self::Error>
+        {
+            self._Pending = true;
+            return Ok(());
+        }
+        fn  Poll( &mut self) -> PollStatus< Self::Error>
+        {
+            return if self._Ready { PollStatus::CompletedOk } else { PollStatus::Pending };
+        }
+        fn  CancelPending( &mut self) { self._Retired += 1; }
+        fn  Publish( &mut self) -> Result< (), Self::Error>
+        {
+            self._Published += 1;
+            self._Pending = false;
+            self._Ready = false;
+            return Ok(());
+        }
+        fn  Discard( &mut self)
+        {
+            self._Pending = false;
+            self._Ready = false;
+        }
+    }
+
+    let     mut runner = CycleRunner::WithBudget( MockAffineSlot::default(), || {}, 16, true);
+    jeeves_assert!( ctx, runner.SetNextTag( 4));
+    // Blocked by slot backpressure while CanSubmit is false.
+    jeeves_assert_eq!( ctx, runner.Step( CycleInput { offer: true, ..CycleInput::default() }).unwrap(), CycleEvent::Idle);
+    runner.WorkMut()._Available = true;
+    jeeves_assert_eq!( ctx, runner.Step( CycleInput { offer: true, ..CycleInput::default() }).unwrap(), CycleEvent::Accepted);
+    jeeves_assert_eq!( ctx, runner.ActiveTag(), 4);
+    // Reset abandons active command 4 and allows new tag 5 after drain.
+    jeeves_assert_eq!( ctx, runner.Reset().unwrap(), CycleEvent::Reset);
+    runner.WorkMut()._Ready = true;
+    jeeves_assert_eq!( ctx, runner.Step( CycleInput { completion_visible: true, ..CycleInput::default() }).unwrap(), CycleEvent::Drained);
+    jeeves_assert_eq!( ctx, runner.Work()._Retired, 1);
+
+    jeeves_assert_eq!( ctx, runner.Step( CycleInput { offer: true, ..CycleInput::default() }).unwrap(), CycleEvent::Accepted);
+    jeeves_assert_eq!( ctx, runner.ActiveTag(), 5);
+    runner.WorkMut()._Ready = true;
+    // Completed work stays held on controller until result_ready triggers Publish.
+    jeeves_assert_eq!( ctx, runner.Step( CycleInput { completion_visible: true, ..CycleInput::default() }).unwrap(), CycleEvent::Completed);
+    jeeves_assert_eq!( ctx, runner.Work()._Published, 0);
+    jeeves_assert_eq!( ctx, runner.Step( CycleInput::default()).unwrap(), CycleEvent::Waiting);
+    jeeves_assert_eq!( ctx, runner.Work()._Published, 0);
+    jeeves_assert_eq!( ctx, runner.Step( CycleInput { result_ready: true, ..CycleInput::default() }).unwrap(), CycleEvent::Published);
+    jeeves_assert_eq!( ctx, runner.Work()._Published, 1);
 });
 
 jeeves_test!( Labyrinth, AffineHeistDrainsRejectedCompletion, |ctx| {

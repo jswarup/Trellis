@@ -66,6 +66,13 @@ pub trait ICommandProtocolError
     fn	FromProtocol( message: &str) -> Self;
 }
 
+/// Returns true when a command tag is valid for `rube` controller dispatch (not reserved idle).
+#[inline]
+pub const fn IsValidCommandTag( tag: u32) -> bool
+{
+    return tag != K_NO_TAG;
+}
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Clone, Copy)]
@@ -102,7 +109,7 @@ where
         elapsed:             Duration::ZERO,
         waveform:            String::new(),
     };
-    if tag == K_NO_TAG
+    if !IsValidCommandTag( tag)
     {
         report.outcome = CommandOutcome::Failed( E::FromProtocol(
             "Command attempt collides with the idle controller tag",

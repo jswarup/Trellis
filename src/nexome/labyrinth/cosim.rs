@@ -7,8 +7,8 @@ use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use crate::labyrinth::gpu::CudaAffineSession;
 use crate::rube::{
     CommandBudget, CommandDispatch, CommandOutcome as RubeCommandOutcome, CommandReply,
-    CommandReport as RubeCommandReport, ICommandProtocolError, IStagedWork, PollStatus,
-    RunDispatchedCommand,
+    CommandReport as RubeCommandReport, ICommandProtocolError, IStagedWork, IsValidCommandTag,
+    PollStatus, RunDispatchedCommand,
 };
 use crate::silo::{ Arr, Buff };
 use crate::swarm::CudaOxideEngine;
@@ -203,7 +203,7 @@ impl AffineCommand
 
 pub(super) fn ValidateCommandId( id: CommandId) -> Result< (), LabyrinthError>
 {
-    if id.attempt == u32::MAX
+    if !IsValidCommandTag( id.attempt)
     {
         return Err( ProtocolError( "Command attempt collides with the idle controller tag"));
     }

@@ -2272,3 +2272,79 @@ jeeves_test!( Rube, VcdStreamingWriterExportAndParse, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Rube, CommandControllerResetAndBackpressure, |ctx| {
+    use super::controller::{ CommandController, ControllerDrive, K_NO_TAG };
+
+    let     mut controller = CommandController::WithBudget( 10, true);
+    let     offer = |tag| ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
+    let     complete = |tag| ControllerDrive { completion: tag, completion_ok: true, ..ControllerDrive::default() };
+    let     blocked = controller.Tick( ControllerDrive { command: 4, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert!( ctx, !blocked.command_ready);
+    jeeves_assert_eq!( ctx, blocked.accepted, K_NO_TAG);
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 4)).unwrap().accepted, 4);
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, K_NO_TAG);
+    controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, 5);
+    controller.Tick( complete( 4)).unwrap();
+    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, K_NO_TAG);
+    let     held = controller.Tick( complete( 5)).unwrap();
+    jeeves_assert_eq!( ctx, held.result, 5);
+    jeeves_assert!( ctx, !held.transferred);
+    let     transferred = controller.Tick( ControllerDrive { result_ready: true, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert_eq!( ctx, transferred.result, 5);
+    jeeves_assert!( ctx, transferred.transferred);
+    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, K_NO_TAG);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Rube, OrderedHandoffAndCommandDispatch, |ctx| {
+    use crate::heist::CancellationToken;
+
+    let     mut queue = OrderedHandoffQueue::New( 10u32);
+    jeeves_assert!( ctx, queue.Active().is_none());
+    jeeves_assert!( ctx, queue.Accept( false, 0, 100).is_ok());
+    jeeves_assert_eq!( ctx, queue.Accept( false, 1, 200), Err( OrderedHandoffError::SlotBusy));
+    jeeves_assert_eq!( ctx, queue.Active(), Some( &100));
+
+    let     spare = queue.TakeRecycled().unwrap();
+    jeeves_assert_eq!( ctx, spare, 10);
+    queue.CompletePublish();
+    jeeves_assert!( ctx, queue.Active().is_none());
+    jeeves_assert_eq!( ctx, queue.TakeRecycled(), Some( 100));
+
+    jeeves_assert_eq!( ctx, queue.Accept( true, 1, 250), Err( OrderedHandoffError::SlotBusy));
+    jeeves_assert_eq!( ctx, queue.Accept( false, 2, 300), Err( OrderedHandoffError::OutOfOrder { expected: 1, got: 2 }));
+    jeeves_assert!( ctx, queue.Accept( false, 1, 10).is_ok());
+    jeeves_assert_eq!( ctx, queue.Active(), Some( &10));
+    queue.RecycleActive();
+    jeeves_assert_eq!( ctx, queue.TakeRecycled(), Some( 10));
+
+    struct TestProtoErr;
+    impl ICommandProtocolError for TestProtoErr
+    {
+        fn  FromProtocol( _message: &str) -> Self { return Self; }
+    }
+
+    jeeves_assert!( ctx, !IsValidCommandTag( u32::MAX));
+    jeeves_assert!( ctx, IsValidCommandTag( 7));
+
+    let     cancel = CancellationToken::New();
+    let     budget = CommandBudget { max_ticks: 16, wall_budget: std::time::Duration::from_secs( 2) };
+    let     report = RunDispatchedCommand::< u32, u32, u32, TestProtoErr>(
+        21,
+        1,
+        7,
+        CommandDispatch::RubeCycle,
+        budget,
+        &cancel,
+        |val, _, _| CommandReply::New( 7, true, Ok( val * 2)),
+    );
+    jeeves_assert!( ctx, matches!( report.outcome, CommandOutcome::Completed( 42)));
+    jeeves_assert_eq!( ctx, report.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, report.device_submissions, 1);
+    jeeves_assert_eq!( ctx, report.published_results, 1);
+});
+
+//-------------------------------------------------------------------------------------------------

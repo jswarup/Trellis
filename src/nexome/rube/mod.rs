@@ -5,9 +5,6 @@ pub mod adder;
 pub mod aiger;
 pub mod circuit_xplr;
 pub mod command;
-#[cfg( feature = "tests")]
-pub(crate) mod controller;
-#[cfg( not( feature = "tests"))]
 mod controller;
 pub mod coro_kernel;
 pub mod cycle;
@@ -35,7 +32,7 @@ pub mod verilog_shard;
 // Re-exports matching Trellis rube.h
 pub use	adder::{ Adder, FullAdder, HalfAdder };
 pub use	aiger::{ Aig, AigBuilder, AigGate, AigLatch, AigSymbol, CecResult, CheckEquivalence, CreateMiter, EvaluateAig, ParseAiger, ParseAigerBinary };
-pub use	command::{ CommandBudget, CommandDispatch, CommandOutcome, CommandReply, CommandReport, ICommandProtocolError, RunDispatchedCommand };
+pub use	command::{ CommandBudget, CommandDispatch, CommandOutcome, CommandReply, CommandReport, ICommandProtocolError, IsValidCommandTag, RunDispatchedCommand };
 pub use	circuit_xplr::{ RubeCircuit, RubeModuleXplr };
 pub use	coro_kernel::{ CORO_MAX_PORTS, CoroCell, CoroInstance, CoroKernelFactory, CoroPorts, CoroWarp };
 pub use	cycle::{ CycleError, CycleEvent, CycleInput, CycleReport, CycleRunner, ICycleModel, IStagedWork, OrderedHandoffError, OrderedHandoffQueue, PipelineError, PipelineInput, PipelineResult, PipelineRunner, PipelineStep, PollStatus, RunStop };
