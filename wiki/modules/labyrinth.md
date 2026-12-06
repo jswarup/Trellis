@@ -8,7 +8,7 @@ Imagine an affine layer with inputs `[2, 1]`, weights `[1, -1]`, bias `0`, and R
 - **Backward & candidate update**: Gradients are `[2, 1]` (weights) and `1` (bias). With SGD learning rate `0.1`, the candidate parameters become `[0.8, -1.1]` and `-0.1`, which lower loss to `0.08` (output `0.4`) on replay.
 - **Publication boundary**: Only finite, validated updates publish a new revision. Cancellation, non-finiteness, or controller reset releases the candidate while leaving the prior revision intact. [Affine Cove walkthrough](../../src/nexome/labyrinth/_tests.rs)
 
-Like a Rube circuit, a Karst fabric, a Fleck solver, or a Zephyr guest step, every Labyrinth run owns its accepted state separately from its staged candidate and exposes progress only at an explicit publication boundary.
+Karst can read ahead of the decoder. After a reset, the caller rewinds the read cursor to the decoder’s last published position. [Trace the handoff and replay](../unified-simulation.md#reset-retry-and-failure)
 
 **Path:** [`src/nexome/labyrinth/`](../../src/nexome/labyrinth/) · [`src/nexome/rube/mac.rs`](../../src/nexome/rube/mac.rs)
 
@@ -54,7 +54,7 @@ flowchart TD
 | [checkpoint.rs](../../src/nexome/labyrinth/checkpoint.rs) | `EncodeTrainingCheckpoint`, `DecodeTrainingCheckpoint` | Versioned Flux `F64` weight + cursor + RNG + optional Adam moment replay |
 | [generation.rs](../../src/nexome/labyrinth/generation.rs) | `DecoderInference`, `DecoderCommand`, `GenerationReport` | Greedy KV-cache generation, `DecoderTokenSlot`, and stop-reason accounting |
 | [decoder_cycle.rs](../../src/nexome/labyrinth/decoder_cycle.rs) | `DecoderPreparedBatchSlot`, `CorpusBatchPrepSlot` | `rube::cycle::IStagedWork` batch prep & compute overlap adapters |
-| [cosim.rs](../../src/nexome/labyrinth/cosim.rs) | `KarstReadSlot` | Cross-die Karst `ICycleModel` prefetch + decoder co-simulation bridge |
+| [cosim.rs](../../src/nexome/labyrinth/cosim.rs) | `KarstReadSlot` | Upstream work slot that advances the fabric when polled and publishes the token with its decoder position |
 | [gpu_decoder.rs](../../src/nexome/labyrinth/gpu_decoder.rs) | `CudaDecoder*`, `WgpuDecoder*` | Device-resident training/KV-cache inference + `KvArgmaxLogits` (`4 B/tok`) over `decoder_kernels.cu` / `.wgsl` |
 | [mac.rs](../../src/nexome/rube/mac.rs) | `FixedPointMacTile`, `FloatToQ16`, `Q16ToFloat` | Synthesizable Q16.16 signed MAC + ReLU coroutine hardware tile in `rube::SimEngine` |
 

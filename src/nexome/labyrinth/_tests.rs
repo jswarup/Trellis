@@ -1990,18 +1990,21 @@ jeeves_test!( Labyrinth, PipelineKarstDecoderOverlapAndBackpressure, |ctx| {
     // Reset while downstream is Pending and upstream holds stalled token 1 -> drains both cleanly.
     let     resetStep = pipe.Reset().unwrap();
     jeeves_assert_eq!( ctx, resetStep.downstream, CycleEvent::Reset);
-    let     _ = pipe.RunUntil( 128, Duration::from_secs( 5), None, |_| {
+    let     drained = pipe.RunUntil( 128, Duration::from_secs( 5), None, |_| {
         PipelineInput { offer_upstream: false, ..flow }
-    }, |_, _| Ok(()), |s, ev| ev.downstream == CycleEvent::Drained || s.Downstream().Session().Position() == 1).unwrap();
+    }, |_, _| Ok(()), |_, ev| ev.downstream == CycleEvent::Drained).unwrap();
+    jeeves_assert_eq!( ctx, drained.stop, RunStop::Condition);
     // Rewind upstream read cursor to the downstream session's last accepted token before retrying.
     let     acceptedPos = pipe.Downstream().Session().Position();
     jeeves_assert_eq!( ctx, acceptedPos, 1);
-    jeeves_assert!( ctx, pipe.UpstreamMut().SeekCursor( acceptedPos - 1));
+    let     rewound = pipe.UpstreamMut().SeekCursor( acceptedPos - 1);
+    jeeves_assert!( ctx, rewound);
     let     finish = pipe.RunUntil( 256, Duration::from_secs( 5), None, |_| flow, handoff, |s, _| {
         s.Downstream().Session().Position() == 4
     }).unwrap();
     jeeves_assert_eq!( ctx, finish.stop, RunStop::Condition);
     jeeves_assert_eq!( ctx, <&[_]>::from( pipe.Downstream().Session().Tokens()), <&[_]>::from( reference.Tokens()));
+    jeeves_assert_eq!( ctx, <&[_]>::from( pipe.Downstream().Session().Scores()), <&[_]>::from( serialScores.Arr()));
     jeeves_println!( ctx, "Karst+Decoder pipeline edges: serial={serialTicks}, overlapped={overlapTicks}");
 });
 
@@ -2318,6 +2321,38 @@ jeeves_test!( Labyrinth, GpuDecoderKvCacheParityCudaAndWgpu, |ctx| {
     }
 });
 
+struct FailAfterAdmission
+{
+    _Clocked: bool,
+}
+
+impl crate::rube::ICycleModel for FailAfterAdmission
+{
+    type Error = &'static str;
+
+    fn  AdvanceCycle( &mut self) -> Result< (), Self::Error>
+    {
+        if self._Clocked { return Err( "companion stopped"); }
+        self._Clocked = true;
+        return Ok(());
+    }
+}
+
+fn  FaultPendingDecoderWork< W: crate::rube::IStagedWork>( slot: W) -> bool
+{
+    use crate::rube::{ CycleError, CycleEvent, CycleInput, CycleRunner };
+
+    let     mut runner = CycleRunner::New( slot, FailAfterAdmission { _Clocked: false });
+    let     offer = CycleInput { offer: true, ..CycleInput::default() };
+    let     admitted = runner.Step( offer);
+    let     fault = runner.Step( CycleInput::default());
+    let     stopped = runner.Step( offer);
+    return matches!( admitted, Ok( CycleEvent::Accepted))
+        && matches!( fault, Err( CycleError::Model( "companion stopped")))
+        && matches!( stopped, Err( CycleError::Faulted))
+        && runner.PublishedCount() == 0 && runner.Work().CanSubmit();
+}
+
 jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
     use crate::labyrinth::{
         CudaDecoderBatchSlot, CudaDecoderInferenceSession, CudaDecoderTokenSlot,
@@ -2368,6 +2403,9 @@ jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
         jeeves_assert_eq!( ctx, drained.stop, RunStop::Condition);
         drop( runner);
         jeeves_assert_eq!( ctx, sess.Telemetry().step_count, 0);
+        let     faulted = FaultPendingDecoderWork( CudaDecoderBatchSlot::New( &mut sess, tok.Arr(), tgt.Arr(), c1));
+        jeeves_assert!( ctx, faulted);
+        jeeves_assert_eq!( ctx, sess.Telemetry().step_count, 0);
         let  	afterParams = sess.ExportParams().unwrap();
         jeeves_assert_eq!( ctx, <&[_]>::from( afterParams.Arr()), <&[_]>::from( initParams.Arr()));
 
@@ -2391,6 +2429,11 @@ jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
         tokRunner.RunUntil( 4000, budget, drainReady, |_, ev| ev == CycleEvent::Drained || ev == CycleEvent::Idle).unwrap();
         drop( tokRunner);
         jeeves_assert_eq!( ctx, inf.CommittedLen(), 1);
+        let     faulted = FaultPendingDecoderWork( CudaDecoderTokenSlot::New( &mut inf, u32::from( b'A')));
+        jeeves_assert!( ctx, faulted);
+        jeeves_assert_eq!( ctx, inf.CommittedLen(), 1);
+        inf.StepTokenSync( u32::from( b'B')).unwrap();
+        jeeves_assert_eq!( ctx, <&[_]>::from( inf.Tokens()), &[K_BOS_TOKEN, u32::from( b'B')]);
     }
 
     if std::env::var( "TRELLIS_GPU_TEST").as_deref() == Ok( "1")
@@ -2408,6 +2451,10 @@ jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
         let  	drained = runner.RunUntil( 4000, budget, drainReady, |_, ev| ev == CycleEvent::Drained || ev == CycleEvent::Idle).unwrap();
         jeeves_assert_eq!( ctx, drained.stop, RunStop::Condition);
         drop( runner);
+        jeeves_assert_eq!( ctx, sess.Telemetry().step_count, 0);
+        let     faulted = FaultPendingDecoderWork( WgpuDecoderBatchSlot::New( &mut sess, tok.Arr(), tgt.Arr(), c1));
+        jeeves_assert!( ctx, faulted);
+        jeeves_assert!( ctx, engine.Device().poll( wgpu::PollType::Poll).unwrap().is_queue_empty());
         jeeves_assert_eq!( ctx, sess.Telemetry().step_count, 0);
         let  	afterWgpu = sess.ExportParams().unwrap();
         jeeves_assert_eq!( ctx, <&[_]>::from( afterWgpu.Arr()), <&[_]>::from( initParams.Arr()));
@@ -2430,6 +2477,11 @@ jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
         tokRunner.RunUntil( 4000, budget, drainReady, |_, ev| ev == CycleEvent::Drained || ev == CycleEvent::Idle).unwrap();
         drop( tokRunner);
         jeeves_assert_eq!( ctx, inf.CommittedLen(), 1);
+        let     faulted = FaultPendingDecoderWork( WgpuDecoderTokenSlot::New( &mut inf, u32::from( b'B')));
+        jeeves_assert!( ctx, faulted);
+        jeeves_assert_eq!( ctx, inf.CommittedLen(), 1);
+        inf.StepTokenSync( u32::from( b'A')).unwrap();
+        jeeves_assert_eq!( ctx, <&[_]>::from( inf.Tokens()), &[K_BOS_TOKEN, u32::from( b'A')]);
     }
 });
 

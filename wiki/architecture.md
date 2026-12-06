@@ -118,6 +118,10 @@ Rube builds modules, ports, netlists, and layouts, then compiles execution struc
 
 Karst models host requests, inter-die links, network routing, memory channels, and VPUs. `KarstFabric` coordinates fabric progress and exposes statistics; memory and VPU operations use Swarm's compute device. Both Karst and Rube implement the domain-neutral `CircuitXplr` trait, allowing multi-die interconnect topologies and digital logic blocks to be explored and rendered interactively in Fascia's 2D Cask schematic and 3D scene viewers via `example://` URIs.
 
+### Unified simulation
+
+The caller drives the clock, Rube controls admission and transfer, and each domain slot owns its pending result. Two slots let Karst fetch the next token while Labyrinth decodes the current one. [Simulation abstractions](unified-simulation.md#who-owns-what)
+
 ### Guest co-simulation
 
 `ZephyrVm` selects a runtime behind `IZephyrRuntime`. `LibRuntime` models behavior directly in Rust through `ZephyrCrewDriver`. `RenodeRuntime` starts an external emulator, controls it through a TCP monitor, and services the Crew co-simulation connection on a bridge thread. The Renode Python peripheral forwards guest MMIO to the shared `CrewHub`, which routes traffic into configured nodes and receive queues.

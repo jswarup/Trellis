@@ -61,6 +61,7 @@ That experiment gives three modules a purpose. **Fenst** holds the sketch model,
 | What does the computer run to produce an answer or draw a frame? | [Swarm and compute](modules/swarm.md), [Symph and camera math](modules/symph.md), and [Drove and shaders](modules/drove.md) |
 | How does a circuit remember what happened over time? | [Rube and waveforms](modules/rube.md) |
 | How does a memory request travel? | [Karst and the modeled interconnect](modules/karst.md) |
+| How can memory and a decoder work on consecutive letters at the same time? | [Run the unified simulation example](unified-simulation.md) |
 | What does it mean to run a machine inside a simulator? | [Zephyr and guest machines](modules/zephyr.md), then [Crew and messages](modules/crew.md) |
 | How can a program do algebra with an unknown number? | [Fresco and expressions](modules/fresco.md) |
 | Can I use Trellis from a Python prompt? | [The optional Python module](modules/python.md) |

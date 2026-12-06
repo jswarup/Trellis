@@ -20,8 +20,9 @@ pub enum PollStatus< E>
 
 /// One exclusively owned work slot. Poll never waits on a worker or device. A cooperative CPU
 /// slot may do one bounded unit of work per poll.
-/// Discard releases a completed or failed candidate. Dropping a slot abandons unpublished state
-/// and drains outstanding work before releasing its storage.
+/// Reset polls to completion before Discard. A terminal fault may call Discard while work is
+/// still pending. A device slot must retire that submission before reusing its staging storage.
+/// Dropping a slot abandons unpublished state and drains outstanding work before freeing it.
 pub trait IStagedWork
 {
     type Error;

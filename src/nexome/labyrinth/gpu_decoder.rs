@@ -53,6 +53,34 @@ enum SlotState
     Pending,
     Ready,
     Failed,
+    /// Completion could not be confirmed. Keep this slot closed to further submissions.
+    DrainFailed,
+}
+
+impl SlotState
+{
+    fn  DiscardCuda( &mut self, stream: &CudaStream< '_>)
+    {
+        if *self == Self::DrainFailed { return; }
+        if *self == Self::Pending && stream.Synchronize().is_err()
+        {
+            *self = Self::DrainFailed;
+            return;
+        }
+        *self = Self::Idle;
+    }
+
+    fn  DiscardWgpu( &mut self, readback: &mut Option< WgpuReadback>, engine: &WgpuComputeEngine)
+    {
+        if *self == Self::DrainFailed { return; }
+        if let Some( pending) = readback.take()
+            && pending.WaitAndUnmap( engine).is_err()
+        {
+            *self = Self::DrainFailed;
+            return;
+        }
+        *self = Self::Idle;
+    }
 }
 
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
@@ -1831,23 +1859,16 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    fn  Discard( &mut self)
     {
+        self._State.DiscardCuda( &self._Session._Stream);
         self._CancelRequested = false;
-        self._State = SlotState::Idle;
     }
 }
 
 impl Drop for CudaDecoderBatchSlot< '_, '_>
 {
-    fn	drop( &mut self)
-    {
-        if self._State == SlotState::Pending
-        {
-            let _ = self._Session.Synchronize();
-            self._State = SlotState::Idle;
-        }
-    }
+    fn  drop( &mut self) { self.Discard(); }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2019,24 +2040,17 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    fn  Discard( &mut self)
     {
+        self._State.DiscardCuda( &self._Session._Stream);
         self._CancelRequested = false;
         self._Queue.RecycleActive();
-        self._State = SlotState::Idle;
     }
 }
 
 impl Drop for CudaDecoderPreparedBatchSlot< '_, '_>
 {
-    fn	drop( &mut self)
-    {
-        if self._State == SlotState::Pending
-        {
-            let _ = self._Session.Synchronize();
-            self._State = SlotState::Idle;
-        }
-    }
+    fn  drop( &mut self) { self.Discard(); }
 }
 
 /// Downstream WGPU decoder training slot consuming `PreparedBatch` buffers in strict sequence order.
@@ -2230,28 +2244,17 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    fn  Discard( &mut self)
     {
+        self._State.DiscardWgpu( &mut self._Readback, self._Session._Engine);
         self._CancelRequested = false;
-        self._Readback = None;
         self._Queue.RecycleActive();
-        self._State = SlotState::Idle;
     }
 }
 
 impl Drop for WgpuDecoderPreparedBatchSlot< '_, '_>
 {
-    fn	drop( &mut self)
-    {
-        if self._State == SlotState::Pending
-        {
-            if let Some( rb) = self._Readback.take()
-            {
-                let _ = rb.WaitBytes( self._Session._Engine);
-            }
-            self._State = SlotState::Idle;
-        }
-    }
+    fn  drop( &mut self) { self.Discard(); }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -2753,24 +2756,17 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    fn  Discard( &mut self)
     {
+        self._State.DiscardCuda( &self._Session._Stream);
         self._CancelRequested = false;
         self._HasToken = !self._ExternalInput;
-        self._State = SlotState::Idle;
     }
 }
 
 impl Drop for CudaDecoderTokenSlot< '_, '_>
 {
-    fn	drop( &mut self)
-    {
-        if self._State == SlotState::Pending
-        {
-            let _ = self._Session._Stream.Synchronize();
-            self._State = SlotState::Idle;
-        }
-    }
+    fn  drop( &mut self) { self.Discard(); }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -3648,27 +3644,16 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    fn  Discard( &mut self)
     {
+        self._State.DiscardWgpu( &mut self._Readback, self._Session._Engine);
         self._CancelRequested = false;
-        self._Readback = None;
-        self._State = SlotState::Idle;
     }
 }
 
 impl Drop for WgpuDecoderBatchSlot< '_, '_>
 {
-    fn	drop( &mut self)
-    {
-        if self._State == SlotState::Pending
-        {
-            if let Some( rb) = self._Readback.take()
-            {
-                let _ = rb.WaitBytes( self._Session._Engine);
-            }
-            self._State = SlotState::Idle;
-        }
-    }
+    fn  drop( &mut self) { self.Discard(); }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -4140,28 +4125,17 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    fn  Discard( &mut self)
     {
+        self._State.DiscardWgpu( &mut self._Readback, self._Session._Engine);
         self._CancelRequested = false;
-        self._Readback = None;
         self._HasToken = !self._ExternalInput;
-        self._State = SlotState::Idle;
     }
 }
 
 impl Drop for WgpuDecoderTokenSlot< '_, '_>
 {
-    fn	drop( &mut self)
-    {
-        if self._State == SlotState::Pending
-        {
-            if let Some( rb) = self._Readback.take()
-            {
-                let _ = rb.WaitBytes( self._Session._Engine);
-            }
-            self._State = SlotState::Idle;
-        }
-    }
+    fn  drop( &mut self) { self.Discard(); }
 }
 
 //-------------------------------------------------------------------------------------------------

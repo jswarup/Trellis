@@ -86,6 +86,24 @@ impl WgpuReadback
     /// Blocks until the queued copy and mapping complete and returns the copied bytes.
     pub fn	WaitBytes( mut self, engine: &WgpuComputeEngine) -> Result< Buff< u8>, SwarmError>
     {
+        self.WaitForMap( engine)?;
+        return Ok( Self::CopyMapped( &self._Staging, self._Size));
+    }
+
+    /// Retire a discarded readback without allocating a host copy of its contents.
+    pub(crate) fn  WaitAndUnmap( mut self, engine: &WgpuComputeEngine) -> Result< (), SwarmError>
+    {
+        self.WaitForMap( engine)?;
+        self._Staging.unmap();
+        return Ok(());
+    }
+
+    fn  WaitForMap( &mut self, engine: &WgpuComputeEngine) -> Result< (), SwarmError>
+    {
+        if self._Done
+        {
+            return Err( SwarmError::ExecutionError( "GPU readback already consumed"));
+        }
         engine.Device().poll( wgpu::PollType::Wait {
             submission_index: None,
             timeout:          Some( std::time::Duration::from_secs( 15)),
@@ -94,7 +112,7 @@ impl WgpuReadback
             .map_err( |_| SwarmError::ExecutionError( "GPU readback timeout"))?
             .map_err( |_| SwarmError::ExecutionError( "GPU device lost during readback"))?;
         self._Done = true;
-        return Ok( Self::CopyMapped( &self._Staging, self._Size));
+        return Ok(());
     }
 
     fn	CopyMapped( staging: &wgpu::Buffer, size: u64) -> Buff< u8>

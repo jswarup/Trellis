@@ -12,11 +12,21 @@ Trellis develops a human–AI coworking model for building Rust software people 
 
 | Area | Delivered state | Reference |
 | --- | --- | --- |
-| **Unified cycle machinery (`rube`)** | `rube` owns all synchronous cycle-driven machinery (`CycleRunner`, `PipelineRunner`, `OrderedHandoffQueue`, `RunDispatchedCommand`, private RTL `CommandController`, `IsValidCommandTag`) with zero top-level `simulation` alias. Co-simulation milestones `M-Sim 0`–`4` pass across `Labyrinth`, `Karst`, `Fleck`, `Zephyr`, and `Crew`. | [Cycle kernel](../../src/nexome/rube/cycle.rs) · [Command engine](../../src/nexome/rube/command.rs) |
+| **Unified simulation (M-Sim 0–4)** | Rube drives one work slot or a two-slot pipeline. Karst memory reads, Labyrinth decoder steps, Fleck geometry updates and Zephyr guest reads use the shared command lifecycle. | [Runnable walkthrough](../unified-simulation.md) · [Cycle kernel](../../src/nexome/rube/cycle.rs) |
 | **Labyrinth affine & decoder (M1–M5+)** | CPU (`CpuOutputPartition` scoped workers), WGPU, and CUDA affine + device-resident decoder training (`decoder_kernels.cu` / `.wgsl`) with `Sgd`/`Adam` optimizers, packed-document attention masking, KV-cache & `4 B/tok` `KvArgmaxLogits` generation, Flux `F64` checkpoints, Karst 2-layer CPU/CUDA/WGPU co-simulation, synthesizable `rube::mac::FixedPointMacTile`, Fascia single-run inspection, Python bindings (`parvis::python::labyrinth`), and `--release` benchmarks (`labyrinth_perf.rs`) pass parity and replay checks. | [Labyrinth specification](../modules/labyrinth.md) |
 | **Fresco packages 0–5 (first pass)** | Per-pass DAG memoization, opt-in derivative interning, compact `Inspect` read views, optional evaluator diagnostics, and generation-tagged owned Math View / 2D & 3D plot jobs via Heist. | [Fresco module & packages](../modules/fresco.md#evaluation-and-storage-packages-05) |
 | **Flux & Silo boundaries** | `Arr::GetMut` / `MutView` removed so writable views originate from `MutArr`; `BuffStream::ReadAt` / `ReadBytesAt` distinguish short reads at EOF from I/O errors; structured errors and descriptor codecs landed. | [Flux implementation](../../src/pedestel/flux/file.rs) · [Silo views](../../src/pedestel/silo/arr.rs) |
 | **Fascia workbench & Swarm core** | Explorer tree tabs (`Explorer`, `Examples`, `Settings`), Heist UI bridge (`examples.rs`, `examples_workspace.rs`), Math View cancellation, `SketchXplr` viewer integration, and Swarm `VectorAdd` / `Collatz` validation work. | [Fascia dispatch](../../src/parvis/fascia/app.rs) · [Swarm descriptors](../../src/salvus/swarm/ops.rs) |
+
+### Unified simulation acceptance
+
+| Acceptance case | Passing result | Cove test |
+| --- | --- | --- |
+| Reset after a memory handoff and again during decoding | The decoder keeps its published prefix. Rewinding the reader and replaying produces the same tokens and CPU scores as a serial run. | `Labyrinth::PipelineKarstDecoderOverlapAndBackpressure` |
+| Upstream fails while downstream is busy | Taking the diagnostic still allows rejection on the next edge. The failed result never reaches the downstream slot. | `Labyrinth::PipelineFailureWhileDownstreamStalled` |
+| A companion faults during GPU training or inference | The faulted runner stops. A fresh training runner can publish on the same healthy session. Inference can retry with a different token at the same position. | `Labyrinth::GpuDecoderCycleRunnerAndCancellation` |
+
+Run a named case with `cargo run --offline -- -t` followed by its Cove test name from the repository root. For the device case, enable the backend you intend to check. In PowerShell, set `$env:TRELLIS_GPU_TEST='1'` for WGPU or `$env:TRELLIS_CUDA_TEST='1'` for CUDA before running it. [Test implementation](../../src/nexome/labyrinth/_tests.rs) · [GPU setup](../modules/labyrinth.md)
 
 ### Remaining delivery stages
 
@@ -26,7 +36,7 @@ Trellis develops a human–AI coworking model for building Rust software people 
 | **2. Verify storage, file, and compute boundaries** | Finish raw-view boundary documentation, atomic file replacement & parse validation in Flux, and GPU-only Swarm parity build verification. | Independent of Stage 1. |
 | **3. Reuse proven model contracts** | Measure release-profile Fresco optimization decisions, compare transactional staging across Fresco/Flux/Fleck, and verify Python boundary parity. | Uses Stage 1 & 2 evidence; requires matched `--release` measurements before adopting storage changes. |
 | **4. Give consumers independent build profiles** | Decouple CPU-headless, GPU-compute, desktop, SPIR-V artifact, and Python profiles via Cargo features without breaking the `trellis` facade. | Independent build audit across `Cargo.toml` and `tools/build.rs`. |
-| **5. Prove a headless host and extend workloads** | Run Fresco/Rube jobs through an in-process CPU-headless host first, then add versioned remote transport plus Labyrinth M5, Fleck contacts, and Zephyr hypervisor work. | Depends on Stage 3 contracts & Stage 4 CPU profile. |
+| **5. Prove a headless host and extend workloads** | Run Fresco/Rube jobs through an in-process CPU-headless host first, then add versioned remote transport, Fleck contacts, and Zephyr hypervisor work. | Depends on Stage 3 contracts & Stage 4 CPU profile. |
 
 ---
 

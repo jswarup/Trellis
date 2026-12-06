@@ -24,6 +24,10 @@ If a trace reader asks for the output at the second observation, it needs the mo
 
 ---
 
+## Follow a command across two slots
+
+Rube clocks both slot controllers and advances their shared companion once before applying either transfer decision. [Follow one pipeline edge](../unified-simulation.md#what-happens-on-one-edge)
+
 ## 1. Module Overview & Mission
 
 `rube` is Trellis's digital logic circuit design, compilation, simulation, EDA artifact ingestion, and formal verification framework. It combines gate-level modeling, hierarchical netlists, topological layout synthesis, SIMT-style data-parallel execution engines (`FastWarp`), stateful multi-cycle coroutine modules (`CoroWarp`), an end-to-end Value Change Dump (VCD) export/parsing pipeline, and advanced EDA tools:
