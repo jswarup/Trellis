@@ -8,6 +8,7 @@ pub mod cosim;
 pub mod decoder;
 pub mod error;
 pub mod gpu;
+pub mod gpu_decoder;
 pub mod tensor;
 
 pub use	affine::{
@@ -39,6 +40,12 @@ pub use	error::{ LabyrinthError, LabyrinthErrorKind };
 pub use	gpu::{
     CudaAffineSession, K_AFFINE_RELU_PTX, K_AFFINE_RELU_WGSL, K_AFFINE_WORKGROUP_WIDTH,
     WgpuAffineSession,
+};
+pub use	gpu_decoder::{
+    CudaDecoderBatchSlot, CudaDecoderInferenceSession, CudaDecoderTokenSlot,
+    CudaDecoderTrainingSession, GpuStepTelemetry, K_DECODER_CUDA_SOURCE, K_DECODER_WGSL_SOURCE,
+    WgpuDecoderBatchSlot, WgpuDecoderInferenceSession, WgpuDecoderTokenSlot,
+    WgpuDecoderTrainingSession,
 };
 pub use	tensor::{ CheckedF32Bytes, K_F32_BYTE_WIDTH, TensorDesc, ValidateFiniteF32 };
 

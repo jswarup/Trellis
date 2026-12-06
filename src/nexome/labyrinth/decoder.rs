@@ -598,24 +598,24 @@ pub struct ParamRegionInfo
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Clone, Copy, Debug)]
-struct BlockOffsets
+pub(super) struct BlockOffsets
 {
-    ln1_gamma: u32,
-    ln1_beta:  u32,
-    wq:        u32,
-    bq:        u32,
-    wk:        u32,
-    bk:        u32,
-    wv:        u32,
-    bv:        u32,
-    wo:        u32,
-    bo:        u32,
-    ln2_gamma: u32,
-    ln2_beta:  u32,
-    w1:        u32,
-    b1:        u32,
-    w2:        u32,
-    b2:        u32,
+    pub(super) ln1_gamma: u32,
+    pub(super) ln1_beta:  u32,
+    pub(super) wq:        u32,
+    pub(super) bq:        u32,
+    pub(super) wk:        u32,
+    pub(super) bk:        u32,
+    pub(super) wv:        u32,
+    pub(super) bv:        u32,
+    pub(super) wo:        u32,
+    pub(super) bo:        u32,
+    pub(super) ln2_gamma: u32,
+    pub(super) ln2_beta:  u32,
+    pub(super) w1:        u32,
+    pub(super) b1:        u32,
+    pub(super) w2:        u32,
+    pub(super) b2:        u32,
 }
 
 /// Read-only validated decoder topology, parameter inventory, and checked workspace sizes.
@@ -851,6 +851,48 @@ impl PreparedDecoderModel
     pub fn	LogitsDesc( &self) -> &TensorDesc
     {
         return &self._LogitsDesc;
+    }
+
+    #[inline]
+    pub(super) fn  TokEmbOffset( &self) -> u32
+    {
+        return self._TokEmbOffset;
+    }
+
+    #[inline]
+    pub(super) fn  PosEmbOffset( &self) -> u32
+    {
+        return self._PosEmbOffset;
+    }
+
+    #[inline]
+    pub(super) fn  Blocks( &self) -> Arr< '_, BlockOffsets>
+    {
+        return self._Blocks.Arr();
+    }
+
+    #[inline]
+    pub(super) fn  LnFGammaOffset( &self) -> u32
+    {
+        return self._LnFGammaOffset;
+    }
+
+    #[inline]
+    pub(super) fn  LnFBetaOffset( &self) -> u32
+    {
+        return self._LnFBetaOffset;
+    }
+
+    #[inline]
+    pub(super) fn  WVocabOffset( &self) -> u32
+    {
+        return self._WVocabOffset;
+    }
+
+    #[inline]
+    pub(super) fn  BVocabOffset( &self) -> u32
+    {
+        return self._BVocabOffset;
     }
 
     /// Allocate a training run initialized deterministically from `seed`.
@@ -1830,7 +1872,7 @@ fn	SplitDisjointGradMut< 'a>(
 
 //-------------------------------------------------------------------------------------------------
 
-fn	ValidateTokens(
+pub(super) fn  ValidateTokens(
     tokens: Arr< '_, u32>, vocabSize: u32, allowIgnore: bool,
 ) -> Result< (), LabyrinthError>
 {

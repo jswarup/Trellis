@@ -45,6 +45,74 @@ impl WgpuKernel
     }
 }
 
+/// Non-blocking handle for an in-flight WGPU buffer readback mapped for host inspection.
+pub struct WgpuReadback
+{
+    _Staging:  wgpu::Buffer,
+    _Size:     u64,
+    _Receiver: std::sync::mpsc::Receiver< Result< (), wgpu::BufferAsyncError>>,
+    _Done:     bool,
+}
+
+impl WgpuReadback
+{
+    /// Polls the WGPU device non-blockingly and returns `Some(bytes)` once ready.
+    pub fn	TryReadBytes( &mut self, engine: &WgpuComputeEngine) -> Result< Option< Buff< u8>>, SwarmError>
+    {
+        if self._Done
+        {
+            return Err( SwarmError::ExecutionError( "WgpuReadback already consumed"));
+        }
+        engine.Device().poll( wgpu::PollType::Poll)
+            .map_err( |_| SwarmError::ExecutionError( "GPU device poll failed"))?;
+        match self._Receiver.try_recv()
+        {
+            Ok( Ok( ())) => {
+                self._Done = true;
+                return Ok( Some( Self::CopyMapped( &self._Staging, self._Size)));
+            }
+            Ok( Err( _)) => {
+                self._Done = true;
+                return Err( SwarmError::ExecutionError( "GPU device lost during readback"));
+            }
+            Err( std::sync::mpsc::TryRecvError::Empty) => return Ok( None),
+            Err( std::sync::mpsc::TryRecvError::Disconnected) => {
+                self._Done = true;
+                return Err( SwarmError::ExecutionError( "GPU readback channel disconnected"));
+            }
+        }
+    }
+
+    /// Blocks until the queued copy and mapping complete and returns the copied bytes.
+    pub fn	WaitBytes( mut self, engine: &WgpuComputeEngine) -> Result< Buff< u8>, SwarmError>
+    {
+        engine.Device().poll( wgpu::PollType::Wait {
+            submission_index: None,
+            timeout:          Some( std::time::Duration::from_secs( 15)),
+        }).map_err( |_| SwarmError::ExecutionError( "GPU poll timeout"))?;
+        self._Receiver.recv_timeout( std::time::Duration::from_secs( 15))
+            .map_err( |_| SwarmError::ExecutionError( "GPU readback timeout"))?
+            .map_err( |_| SwarmError::ExecutionError( "GPU device lost during readback"))?;
+        self._Done = true;
+        return Ok( Self::CopyMapped( &self._Staging, self._Size));
+    }
+
+    fn	CopyMapped( staging: &wgpu::Buffer, size: u64) -> Buff< u8>
+    {
+        let  	mapped = staging.slice( ..size).get_mapped_range();
+        let  	mut stash = Stash::WithCapacity( size as u32);
+        let  	mut i = 0usize;
+        while i < mapped.len()
+        {
+            stash.Push( mapped[i]);
+            i += 1;
+        }
+        drop( mapped);
+        staging.unmap();
+        return stash.IntoBuff();
+    }
+}
+
 //--------------------------------------------------------------------------------------------------
 /// A pipeline and validated bindings tied to the engine that submits them.
 pub(crate) struct WgpuPreparedDispatch< 'a>
@@ -84,7 +152,11 @@ impl WgpuComputeEngine
     /// Attempts to initialize the WGPU compute engine with default adapter.
     pub fn	TryNew() -> Option< Self>
     {
-        let  	instance = wgpu::Instance::default();
+        let  	backends = wgpu::Backends::from_env().unwrap_or( wgpu::Backends::PRIMARY);
+        let  	instance = wgpu::Instance::new( &wgpu::InstanceDescriptor {
+            backends,
+            ..Default::default()
+        });
         let  	adapter = block_on(
             instance.request_adapter( &wgpu::RequestAdapterOptions::default()),
         ).ok()?;
@@ -155,25 +227,68 @@ impl WgpuComputeEngine
         })
     }
 
+    /// Creates a reusable WGSL shader module that can back multiple compute entry points.
+    pub fn	CreateShaderModule( &self, label: &str, wgslSource: &str) -> wgpu::ShaderModule
+    {
+        return self._Device.create_shader_module( wgpu::ShaderModuleDescriptor {
+            label:  Some( label),
+            source: wgpu::ShaderSource::Wgsl( wgslSource.into()),
+        });
+    }
+
+    /// Creates a compute pipeline from an existing WGSL shader module.
+    pub fn	CreatePipelineFromModule(
+        &self, module: &wgpu::ShaderModule, label: &str, entryPoint: &str,
+    ) -> wgpu::ComputePipeline
+    {
+        return self._Device.create_compute_pipeline( &wgpu::ComputePipelineDescriptor {
+            label:               Some( label),
+            layout:              None,
+            module,
+            entry_point:         Some( entryPoint),
+            compilation_options: Default::default(),
+            cache:               None,
+        });
+    }
+
+    /// Builds a group-0 bind group binding `buffers` at consecutive slot indices `0..N`.
+    pub fn	CreateBindGroup(
+        &self, label: &str, pipeline: &wgpu::ComputePipeline, buffers: Arr< '_, &wgpu::Buffer>,
+    ) -> wgpu::BindGroup
+    {
+        let  	entries = Buff::FromDispenser( buffers.Len(), |idx| wgpu::BindGroupEntry {
+            binding:  idx,
+            resource: buffers[idx].as_entire_binding(),
+        });
+        return self._Device.create_bind_group( &wgpu::BindGroupDescriptor {
+            label:   Some( label),
+            layout:  &pipeline.get_bind_group_layout( 0),
+            entries: entries.Arr().into(),
+        });
+    }
+
+    /// Begins async map on a `MAP_READ | COPY_DST` staging buffer after its encoder was submitted.
+    pub fn	BeginMappedReadback( &self, staging: wgpu::Buffer, size: u64) -> WgpuReadback
+    {
+        let  	( sender, receiver) = std::sync::mpsc::channel();
+        staging.slice( ..size).map_async( wgpu::MapMode::Read, move |res| {
+            let  	_ = sender.send( res);
+        });
+        return WgpuReadback {
+            _Staging:  staging,
+            _Size:     size,
+            _Receiver: receiver,
+            _Done:     false,
+        };
+    }
+
     /// Compiles a WGSL compute shader and creates its compute pipeline.
     pub fn	CompileComputePipeline(
         &self, label: &str, wgslSource: &str, entryPoint: &str,
     ) -> Result< wgpu::ComputePipeline, SwarmError>
     {
-        let  	shader = self._Device.create_shader_module( wgpu::ShaderModuleDescriptor {
-            label:  Some( label),
-            source: wgpu::ShaderSource::Wgsl( wgslSource.into()),
-        });
-        let  	pipeline = self._Device.create_compute_pipeline(
-            &wgpu::ComputePipelineDescriptor {
-                label:               Some( label),
-                layout:              None,
-                module:              &shader,
-                entry_point:         Some( entryPoint),
-                compilation_options: Default::default(),
-                cache:               None,
-            },
-        );
+        let  	shader = self.CreateShaderModule( label, wgslSource);
+        let  	pipeline = self.CreatePipelineFromModule( &shader, label, entryPoint);
         Ok( pipeline)
     }
 
