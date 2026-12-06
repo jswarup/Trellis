@@ -2,7 +2,10 @@
 #[cfg( feature = "tests")]
 pub mod _tests;
 pub mod affine;
+pub mod checkpoint;
+pub mod corpus;
 pub mod cosim;
+pub mod decoder;
 pub mod error;
 pub mod gpu;
 pub mod tensor;
@@ -11,8 +14,22 @@ pub use	affine::{
     AffineConfig, AffineRun, AffineStepReport, AffineStopReason, ForwardIntoPartition,
     ForwardPreActIntoPartition, PreparedAffineModel,
 };
+pub use	checkpoint::{
+    BuildModelArtifactFile, BuildTrainingCheckpointFile, DecodeModelArtifact,
+    DecodeTrainingCheckpoint, K_ARTIFACT_SCHEMA_VERSION, K_BYTE_TOKENIZER_ID,
+    K_MODEL_ARTIFACT_SCHEMA, K_TRAINING_CHECKPOINT_SCHEMA, LoadModelArtifact,
+    LoadTrainingCheckpoint, SaveModelArtifact, SaveTrainingCheckpoint,
+};
+pub use	corpus::{
+    ByteCorpus, DecodeByteTokens, EncodeFramedDocument, K_BOS_TOKEN, K_BYTE_VOCAB_SIZE,
+    K_EOS_TOKEN, K_IGNORE_TARGET, SplitMix64,
+};
+pub use	cosim::{ AffineCommand, AffineCommandId, AffineExecution, AffineExecutionReport, AffineOutcome };
+pub use	decoder::{
+    DecoderConfig, DecoderRun, DecoderStepReport, DecoderStopReason, K_DEFAULT_LAYER_NORM_EPS,
+    ParamRegionInfo, PreparedDecoderModel,
+};
 pub use	error::{ LabyrinthError, LabyrinthErrorKind };
-pub use cosim::{ AffineCommand, AffineCommandId, AffineExecution, AffineExecutionReport, AffineOutcome };
 pub use	gpu::{
     CudaAffineSession, K_AFFINE_RELU_PTX, K_AFFINE_RELU_WGSL, K_AFFINE_WORKGROUP_WIDTH,
     WgpuAffineSession,

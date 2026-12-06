@@ -18,6 +18,14 @@ use std::time::{ Duration, Instant };
 //-------------------------------------------------------------------------------------------------
 
 const K_NO_TAG: u32 = u32::MAX;
+const K_IN_CMD_VALID: u32 = 0;
+const K_IN_CMD_TAG: u32 = 1;
+const K_IN_SLOT_AVAIL: u32 = 2;
+const K_IN_DONE_VALID: u32 = 3;
+const K_IN_DONE_TAG: u32 = 4;
+const K_IN_DONE_OK: u32 = 5;
+const K_IN_RESULT_READY: u32 = 6;
+const K_IN_RESET: u32 = 7;
 
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AffineExecution
@@ -354,22 +362,22 @@ fn  ControllerLayout() -> ( Layout, [PortId; 8], [PortId; 6])
             let     mut state = ControllerState::Idle;
             loop
             {
-                let     reset = input.GetBool( 7);
-                let     ready = matches!( state, ControllerState::Idle) && input.GetBool( 2) && !reset;
-                let     command = if ready && input.GetBool( 0) { input.GetU32( 1) } else { K_NO_TAG };
+                let     reset = input.GetBool( K_IN_RESET);
+                let     ready = matches!( state, ControllerState::Idle) && input.GetBool( K_IN_SLOT_AVAIL) && !reset;
+                let     command = if ready && input.GetBool( K_IN_CMD_VALID) { input.GetU32( K_IN_CMD_TAG) } else { K_NO_TAG };
                 let     (tag, ok) = match state
                 {
                     ControllerState::Result( tag, ok) if !reset => (tag, ok),
                     _ => (K_NO_TAG, false),
                 };
                 let     resultValid = tag != K_NO_TAG;
-                let     transfer = resultValid && input.GetBool( 6);
+                let     transfer = resultValid && input.GetBool( K_IN_RESULT_READY);
                 state = match state
                 {
                     _ if reset || transfer => ControllerState::Idle,
                     ControllerState::Idle if command != K_NO_TAG => ControllerState::Busy( command),
-                    ControllerState::Busy( active) if input.GetBool( 3) && active == input.GetU32( 4) => {
-                        ControllerState::Result( active, input.GetBool( 5))
+                    ControllerState::Busy( active) if input.GetBool( K_IN_DONE_VALID) && active == input.GetU32( K_IN_DONE_TAG) => {
+                        ControllerState::Result( active, input.GetBool( K_IN_DONE_OK))
                     }
                     _ => state,
                 };
@@ -425,11 +433,11 @@ pub(super) enum ControllerStop
 
 pub(super) struct AffineController
 {
-    _Engine:   SimEngine,
-    _Inputs:   [PortId; 8],
-    _Outputs:  [PortId; 6],
-    _Writer:   VcdWriter,
-    _Waveform: String,
+    _Engine:    SimEngine,
+    _Inputs:    [PortId; 8],
+    _Outputs:   [PortId; 6],
+    _Writer:    VcdWriter,
+    _Waveform:  String,
     _Remaining: u32,
 }
 

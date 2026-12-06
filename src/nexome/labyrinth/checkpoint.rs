@@ -1,0 +1,414 @@
+// checkpoint.rs ----------------------------------------------------------------------------------
+use	crate::flux::{
+    FluxFile, FluxFileError, FluxFileFormat, FluxFileMetadata, FluxReadLimits, FluxValue,
+};
+use	crate::labyrinth::decoder::{ DecoderConfig, DecoderRun, PreparedDecoderModel };
+use	crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
+use	crate::silo::{ Arr, Buff, Stash };
+use	std::path::Path;
+
+//-------------------------------------------------------------------------------------------------
+
+pub const K_MODEL_ARTIFACT_SCHEMA: &str = "trellis.labyrinth.model";
+pub const K_TRAINING_CHECKPOINT_SCHEMA: &str = "trellis.labyrinth.checkpoint";
+pub const K_ARTIFACT_SCHEMA_VERSION: u64 = 1;
+pub const K_BYTE_TOKENIZER_ID: &str = "byte-258";
+
+//-------------------------------------------------------------------------------------------------
+
+impl From< FluxFileError> for LabyrinthError
+{
+    fn	from( err: FluxFileError) -> Self
+    {
+        return Self::New( LabyrinthErrorKind::BackendExecution, err.to_string());
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+pub fn	BuildModelArtifactFile( run: &DecoderRun) -> Result< FluxFile, LabyrinthError>
+{
+    let  	payload = BuildPayload( run, None)?;
+    return Ok( FluxFile::New(
+        K_MODEL_ARTIFACT_SCHEMA,
+        K_ARTIFACT_SCHEMA_VERSION,
+        payload,
+    )?);
+}
+
+pub fn	BuildTrainingCheckpointFile(
+    run: &DecoderRun, dataId: &str,
+) -> Result< FluxFile, LabyrinthError>
+{
+    let  	payload = BuildPayload( run, Some( dataId))?;
+    return Ok( FluxFile::New(
+        K_TRAINING_CHECKPOINT_SCHEMA,
+        K_ARTIFACT_SCHEMA_VERSION,
+        payload,
+    )?);
+}
+
+pub fn	EncodeModelArtifact( run: &DecoderRun) -> Result< Buff< u8>, LabyrinthError>
+{
+    let  	file = BuildModelArtifactFile( run)?;
+    return Ok( file.Encode( FluxFileFormat::Binary)?);
+}
+
+pub fn	EncodeTrainingCheckpoint(
+    run: &DecoderRun, dataId: &str,
+) -> Result< Buff< u8>, LabyrinthError>
+{
+    let  	file = BuildTrainingCheckpointFile( run, dataId)?;
+    return Ok( file.Encode( FluxFileFormat::Binary)?);
+}
+
+pub fn	SaveModelArtifact( run: &DecoderRun, path: &Path) -> Result< (), LabyrinthError>
+{
+    let  	file = BuildModelArtifactFile( run)?;
+    file.Save( path)?;
+    return Ok( ());
+}
+
+pub fn	SaveTrainingCheckpoint(
+    run: &DecoderRun, dataId: &str, path: &Path,
+) -> Result< (), LabyrinthError>
+{
+    let  	file = BuildTrainingCheckpointFile( run, dataId)?;
+    file.Save( path)?;
+    return Ok( ());
+}
+
+/// Restore weights from either a model artifact or a training checkpoint's accepted weights.
+pub fn	DecodeModelArtifact(
+    bytes: Arr< '_, u8>, limits: FluxReadLimits,
+) -> Result< DecoderRun, LabyrinthError>
+{
+    let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
+    return RestoreFromFluxFile( &file, false, None);
+}
+
+pub fn	LoadModelArtifact( path: &Path) -> Result< DecoderRun, LabyrinthError>
+{
+    let  	file = FluxFile::Read( path)?;
+    return RestoreFromFluxFile( &file, false, None);
+}
+
+pub fn	DecodeTrainingCheckpoint(
+    bytes: Arr< '_, u8>, expectedDataId: Option< &str>, limits: FluxReadLimits,
+) -> Result< DecoderRun, LabyrinthError>
+{
+    let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
+    return RestoreFromFluxFile( &file, true, expectedDataId);
+}
+
+pub fn	LoadTrainingCheckpoint(
+    path: &Path, expectedDataId: Option< &str>,
+) -> Result< DecoderRun, LabyrinthError>
+{
+    let  	file = FluxFile::Read( path)?;
+    return RestoreFromFluxFile( &file, true, expectedDataId);
+}
+
+//-------------------------------------------------------------------------------------------------
+
+fn	BuildPayload(
+    run: &DecoderRun, dataId: Option< &str>,
+) -> Result< FluxValue, LabyrinthError>
+{
+    let  	model = run.Model();
+    let  	cfg = model.Config();
+    let  	regions = model.ParamRegions();
+
+    let  	configVal = FluxValue::Record( crate::Buff![
+        ("VocabSize", FluxValue::U64( u64::from( cfg.vocab_size))),
+        ("ContextLen", FluxValue::U64( u64::from( cfg.context_len))),
+        ("ModelWidth", FluxValue::U64( u64::from( cfg.model_width))),
+        ("NumHeads", FluxValue::U64( u64::from( cfg.num_heads))),
+        ("NumLayers", FluxValue::U64( u64::from( cfg.num_layers))),
+        ("FfnWidth", FluxValue::U64( u64::from( cfg.ffn_width))),
+        ("BatchSize", FluxValue::U64( u64::from( cfg.batch_size))),
+        ("LearningRate", FluxValue::F64( f64::from( cfg.learning_rate))),
+        ("LayerNormEps", FluxValue::F64( f64::from( cfg.layer_norm_eps))),
+    ]);
+
+    let  	tensors = FluxValue::Array( Buff::FromDispenser( regions.Len(), |idx| {
+        let  	region = &regions[idx];
+        let  	shape = region.shape.Shape();
+        let  	shapeArr = FluxValue::Array( Buff::FromDispenser( shape.Rank(), |axis| {
+            FluxValue::U64( u64::from( shape.Dim( axis)))
+        }));
+        let  	slice = run.ParamSlice( region);
+        let  	valsArr = FluxValue::Array( Buff::FromDispenser( region.len, |j| {
+            FluxValue::F64( f64::from( slice[j]))
+        }));
+        return FluxValue::Record( crate::Buff![
+            ("Id", FluxValue::U64( u64::from( region.id))),
+            ("Name", FluxValue::String( region.name.clone())),
+            ("Shape", shapeArr),
+            ("Values", valsArr),
+        ]);
+    }));
+
+    let  	mut fields = Stash::WithCapacity( 12);
+    fields.Push( ( "Tokenizer", FluxValue::String( K_BYTE_TOKENIZER_ID.into())));
+    fields.Push( ( "Precision", FluxValue::String( "f32".into())));
+    fields.Push( ( "Layout", FluxValue::String( "row-major".into())));
+    fields.Push( ( "WeightRevision", FluxValue::U64( run.Revision())));
+    fields.Push( ( "Config", configVal));
+    fields.Push( ( "Tensors", tensors));
+
+    if let Some( dataset) = dataId
+    {
+        let  	optimizer = FluxValue::Record( crate::Buff![
+            ("Kind", FluxValue::String( "sgd".into())),
+            ("LearningRate", FluxValue::F64( f64::from( cfg.learning_rate))),
+        ]);
+        fields.Push( ( "Optimizer", optimizer));
+        fields.Push( ( "CompletedStep", FluxValue::U64( run.StepCount())));
+        fields.Push( ( "DataId", FluxValue::String( dataset.into())));
+        fields.Push( ( "Cursor", FluxValue::U64( u64::from( run.Cursor()))));
+        fields.Push( ( "RngState", FluxValue::U64( run.RngState())));
+        fields.Push( ( "LastLoss", FluxValue::F64( f64::from( run.LastLoss()))));
+    }
+
+    return Ok( FluxValue::Record( fields.IntoBuff()));
+}
+
+fn	RestoreFromFluxFile(
+    file: &FluxFile, requireCheckpoint: bool, expectedDataId: Option< &str>,
+) -> Result< DecoderRun, LabyrinthError>
+{
+    let  	meta = FluxFileMetadata::Extract( file.Metadata())?;
+    if meta.SchemaVersion() != K_ARTIFACT_SCHEMA_VERSION
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::InvalidDimension,
+            format!( "Unsupported Labyrinth schema version {}", meta.SchemaVersion()),
+        ));
+    }
+    let  	schema = meta.Schema();
+    let  	isCheckpoint = schema == K_TRAINING_CHECKPOINT_SCHEMA;
+    let  	isModel = schema == K_MODEL_ARTIFACT_SCHEMA;
+    if requireCheckpoint && !isCheckpoint
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::InvalidDimension,
+            format!( "Expected training checkpoint schema, found '{}'", schema),
+        ));
+    }
+    if !isCheckpoint && !isModel
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::InvalidDimension,
+            format!( "Unrecognized Labyrinth schema '{}'", schema),
+        ));
+    }
+
+    let  	payload = file.Payload();
+    if payload.Get( "Tokenizer")?.Text()? != K_BYTE_TOKENIZER_ID
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::InvalidDimension,
+            "Unsupported tokenizer identifier in Labyrinth artifact",
+        ));
+    }
+    if payload.Get( "Precision")?.Text()? != "f32"
+        || payload.Get( "Layout")?.Text()? != "row-major"
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::InvalidDimension,
+            "Unsupported tensor precision or layout in Labyrinth artifact",
+        ));
+    }
+
+    let  	weightRevision = payload.Get( "WeightRevision")?.UInt()?;
+    let  	cfgVal = payload.Get( "Config")?;
+    let  	config = DecoderConfig {
+        vocab_size:     ToU32( cfgVal.Get( "VocabSize")?.UInt()?, "VocabSize")?,
+        context_len:    ToU32( cfgVal.Get( "ContextLen")?.UInt()?, "ContextLen")?,
+        model_width:    ToU32( cfgVal.Get( "ModelWidth")?.UInt()?, "ModelWidth")?,
+        num_heads:      ToU32( cfgVal.Get( "NumHeads")?.UInt()?, "NumHeads")?,
+        num_layers:     ToU32( cfgVal.Get( "NumLayers")?.UInt()?, "NumLayers")?,
+        ffn_width:      ToU32( cfgVal.Get( "FfnWidth")?.UInt()?, "FfnWidth")?,
+        batch_size:     ToU32( cfgVal.Get( "BatchSize")?.UInt()?, "BatchSize")?,
+        learning_rate:  NarrowF32( cfgVal.Get( "LearningRate")?.Real()?, "LearningRate")?,
+        layer_norm_eps: NarrowF32( cfgVal.Get( "LayerNormEps")?.Real()?, "LayerNormEps")?,
+    };
+    let  	model = PreparedDecoderModel::Prepare( config)?;
+    let  	regions = model.ParamRegions();
+
+    let  	tensorsVal = payload.Get( "Tensors")?.Items()?;
+    if tensorsVal.Len() != regions.Len()
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::ElementCountMismatch,
+            format!(
+                "Tensor table count mismatch: expected {}, got {}",
+                regions.Len(),
+                tensorsVal.Len()
+            ),
+        ));
+    }
+
+    let  	mut stagedParams = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
+    let  	mut seenIds = Buff::FromDispenser( regions.Len(), |_| false);
+
+    let  	mut t = 0u32;
+    while t < tensorsVal.Len()
+    {
+        let  	rec = &tensorsVal[t];
+        let  	id = ToU32( rec.Get( "Id")?.UInt()?, "Tensor Id")?;
+        if id >= regions.Len()
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Tensor ID {} out of bounds ({})", id, regions.Len()),
+            ));
+        }
+        if seenIds[id]
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Duplicate tensor ID {} in Labyrinth artifact", id),
+            ));
+        }
+        seenIds[id] = true;
+
+        let  	region = &regions[id];
+        let  	name = rec.Get( "Name")?.Text()?;
+        if name != region.name.as_str()
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Tensor name mismatch for ID {}: expected '{}', got '{}'", id, region.name, name),
+            ));
+        }
+
+        let  	shapeItems = rec.Get( "Shape")?.Items()?;
+        let  	expectedShape = region.shape.Shape();
+        if shapeItems.Len() != expectedShape.Rank()
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Tensor '{}' rank mismatch", region.name),
+            ));
+        }
+        let  	mut axis = 0u32;
+        while axis < shapeItems.Len()
+        {
+            let  	dim = ToU32( shapeItems[axis].UInt()?, "Shape dim")?;
+            if dim != expectedShape.Dim( axis)
+            {
+                return Err( LabyrinthError::New(
+                    LabyrinthErrorKind::InvalidDimension,
+                    format!(
+                        "Tensor '{}' axis {} mismatch: expected {}, got {}",
+                        region.name,
+                        axis,
+                        expectedShape.Dim( axis),
+                        dim
+                    ),
+                ));
+            }
+            axis += 1;
+        }
+
+        let  	values = rec.Get( "Values")?.Items()?;
+        if values.Len() != region.len
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::ElementCountMismatch,
+                format!(
+                    "Tensor '{}' value count mismatch: expected {}, got {}",
+                    region.name,
+                    region.len,
+                    values.Len()
+                ),
+            ));
+        }
+
+        let  	mut stagedMut = stagedParams.MutArr();
+        let  	mut dst = stagedMut.Slice( region.offset, region.len);
+        let  	mut j = 0u32;
+        while j < region.len
+        {
+            let  	num = values[j].Real()?;
+            dst[j] = NarrowF32( num, "Tensor scalar")?;
+            j += 1;
+        }
+
+        t += 1;
+    }
+
+    let  	mut step = 0u64;
+    let  	mut cursor = 0u32;
+    let  	mut rngState = 0u64;
+    let  	mut lastLoss = 0.0f32;
+    if isCheckpoint && requireCheckpoint
+    {
+        let  	opt = payload.Get( "Optimizer")?;
+        if opt.Get( "Kind")?.Text()? != "sgd"
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                "Unsupported optimizer kind in training checkpoint",
+            ));
+        }
+        let  	optLr = NarrowF32( opt.Get( "LearningRate")?.Real()?, "Optimizer LearningRate")?;
+        if optLr != config.learning_rate
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                "Checkpoint optimizer learning rate does not match model config",
+            ));
+        }
+        let  	dataId = payload.Get( "DataId")?.Text()?;
+        if let Some( expected) = expectedDataId && dataId != expected
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Checkpoint DataId '{}' does not match expected '{}'", dataId, expected),
+            ));
+        }
+        step = payload.Get( "CompletedStep")?.UInt()?;
+        cursor = ToU32( payload.Get( "Cursor")?.UInt()?, "Cursor")?;
+        rngState = payload.Get( "RngState")?.UInt()?;
+        lastLoss = NarrowF32( payload.Get( "LastLoss")?.Real()?, "LastLoss")?;
+    }
+
+    let  	mut run = model.AllocWithParams( stagedParams.Arr(), step, weightRevision, cursor, rngState)?;
+    run.SetLastLoss( lastLoss);
+    return Ok( run);
+}
+
+fn	ToU32( value: u64, label: &str) -> Result< u32, LabyrinthError>
+{
+    return u32::try_from( value).map_err( |_| {
+        LabyrinthError::New(
+            LabyrinthErrorKind::ShapeOverflow,
+            format!( "{} value {} exceeds u32 capacity", label, value),
+        )
+    });
+}
+
+fn	NarrowF32( value: f64, label: &str) -> Result< f32, LabyrinthError>
+{
+    if !value.is_finite()
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::NonFiniteValue,
+            format!( "{} scalar is non-finite", label),
+        ));
+    }
+    let  	narrowed = value as f32;
+    if !narrowed.is_finite()
+    {
+        return Err( LabyrinthError::New(
+            LabyrinthErrorKind::NonFiniteValue,
+            format!( "{} scalar {} overflows f32 range", label, value),
+        ));
+    }
+    return Ok( narrowed);
+}
+
+//-------------------------------------------------------------------------------------------------
