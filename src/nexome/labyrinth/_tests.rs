@@ -2470,4 +2470,163 @@ jeeves_test!( Labyrinth, GpuDecoderThroughputAndTelemetry, |ctx| {
     jeeves_println!( ctx, "{}", summary);
 });
 
+jeeves_test!( Labyrinth, PipelineHeistGpuTrainingOverlap, |ctx| {
+    use crate::labyrinth::{
+        CorpusBatchPrepSlot, CudaDecoderPreparedBatchSlot, CudaDecoderTrainingSession,
+        WgpuDecoderPreparedBatchSlot, WgpuDecoderTrainingSession,
+    };
+    use crate::simulation::{ CycleEvent, PipelineInput, PipelineRunner, RunStop };
+
+    let  	corpus = ByteCorpus::DefaultFixture( 32).unwrap();
+    let  	config = DecoderConfig::FixtureDefault( 4, 0.2);
+    let  	model = PreparedDecoderModel::Prepare( config).unwrap();
+    let  	batches = 8u32;
+    let  	budget = Duration::from_secs( 15);
+    let  	flow = PipelineInput {
+        offer_upstream:          true,
+        upstream_visible:        true,
+        downstream_visible:      true,
+        downstream_result_ready: true,
+        reset:                   false,
+    };
+
+    // CPU serial reference for exact 8-batch parity.
+    let  	mut cpuRefRun = model.AllocInit( 1337).unwrap();
+    let  	mut batchIn = Buff::FromDispenser( config.batch_size * config.context_len, |_| 0u32);
+    let  	mut batchTgt = Buff::FromDispenser( config.batch_size * config.context_len, |_| 0u32);
+    let  	mut refCursor = 0u32;
+    USeg::FromLen( batches).Traverse( |_| {
+        refCursor = corpus.FillOrderedBatch( false, refCursor, config.batch_size, batchIn.MutArr(), batchTgt.MutArr()).unwrap();
+        let  	_ = cpuRefRun.StepBatch( batchIn.Arr(), batchTgt.Arr(), refCursor, None).unwrap();
+    });
+
+    let  	handoffCuda = |up: &mut CorpusBatchPrepSlot, down: &mut CudaDecoderPreparedBatchSlot< '_, '_>| {
+        if let Some( spare) = down.TakeRecycled()
+        {
+            up.RecycleSpare( spare);
+        }
+        if let Some( batch) = up.TakePublished()
+        {
+            down.AcceptBatch( batch)?;
+        }
+        return Ok( ());
+    };
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1")
+    {
+        let  	engine = CudaOxideEngine::New().unwrap();
+        let  	initRun = model.AllocInit( 1337).unwrap();
+        let  	mut sess = CudaDecoderTrainingSession::NewFromRun( &engine, &initRun).unwrap();
+        let  	prepSlot = CorpusBatchPrepSlot::New( corpus.clone(), config.batch_size, 0, batches).unwrap();
+        let  	execBuf = CorpusBatchPrepSlot::MakeExecuteBuffer( &corpus, config.batch_size).unwrap();
+        let  	execSlot = CudaDecoderPreparedBatchSlot::New( &mut sess, execBuf);
+        let  	mut pipe = PipelineRunner::New( prepSlot, execSlot, || {});
+
+        let  	hold = PipelineInput { downstream_result_ready: false, ..flow };
+        let  	stalled = pipe.RunUntil( 4096, budget, None, |t| {
+            if t > 0 { std::thread::sleep( Duration::from_micros( 100)); }
+            return hold;
+        }, handoffCuda, |s, _| s.UpstreamIsStalledReady() && s.DownstreamPublished() == 0).unwrap();
+        jeeves_assert_eq!( ctx, stalled.stop, RunStop::Condition);
+
+        let  	half = pipe.RunUntil( 4096, budget, None, |t| {
+            if t > 0 { std::thread::sleep( Duration::from_micros( 100)); }
+            return flow;
+        }, handoffCuda, |s, _| s.DownstreamPublished() == 4).unwrap();
+        jeeves_assert_eq!( ctx, half.stop, RunStop::Condition);
+        let  	_ = pipe.Reset().unwrap();
+        let  	drainIn = PipelineInput {
+            offer_upstream:          false,
+            upstream_visible:        true,
+            downstream_visible:      true,
+            downstream_result_ready: false,
+            reset:                   false,
+        };
+        let  	_ = pipe.RunUntil( 4096, budget, None, |t| {
+            if t > 0 { std::thread::sleep( Duration::from_micros( 100)); }
+            return drainIn;
+        }, |_, _| Ok( ()), |_, ev| ev.upstream == CycleEvent::Drained || ev.upstream == CycleEvent::Idle).unwrap();
+        let  	seq = pipe.Downstream().ExpectedSeq();
+        let  	cur = pipe.Downstream().CommittedCursor();
+        jeeves_assert!( ctx, pipe.UpstreamMut().RewindTo( seq, cur));
+
+        let  	done = pipe.RunUntil( 8192, budget, None, |t| {
+            if t > 0 { std::thread::sleep( Duration::from_micros( 100)); }
+            return flow;
+        }, handoffCuda, |s, _| s.DownstreamPublished() == batches).unwrap();
+        jeeves_assert_eq!( ctx, done.stop, RunStop::Condition);
+        drop( pipe);
+
+        let  	tel = sess.Telemetry();
+        let  	cudaParams = sess.ExportParams().unwrap();
+        let  	paramDiff = MaxAbsDiffArr( cudaParams.Arr(), cpuRefRun.Params());
+        jeeves_assert_eq!( ctx, tel.step_count, batches as u64);
+        jeeves_assert_eq!( ctx, tel.cursor, cpuRefRun.Cursor());
+        jeeves_assert!( ctx, ( tel.last_loss - cpuRefRun.LastLoss()).abs() < 2.0e-4);
+        jeeves_assert!( ctx, paramDiff < 2.0e-4, "CUDA Heist pipeline paramDiff={paramDiff}");
+        jeeves_println!( ctx, "Heist+CUDA 8-batch pipeline parity OK: loss={:.4}, paramDiff={paramDiff:.2e}", tel.last_loss);
+    }
+
+    let  	handoffWgpu = |up: &mut CorpusBatchPrepSlot, down: &mut WgpuDecoderPreparedBatchSlot< '_, '_>| {
+        if let Some( spare) = down.TakeRecycled()
+        {
+            up.RecycleSpare( spare);
+        }
+        if let Some( batch) = up.TakePublished()
+        {
+            down.AcceptBatch( batch)?;
+        }
+        return Ok( ());
+    };
+
+    if std::env::var( "TRELLIS_GPU_TEST").as_deref() == Ok( "1")
+    {
+        let  	engine = WgpuComputeEngine::New().unwrap();
+        let  	initRun = model.AllocInit( 1337).unwrap();
+        let  	mut sess = WgpuDecoderTrainingSession::NewFromRun( &engine, &initRun).unwrap();
+        let  	prepSlot = CorpusBatchPrepSlot::New( corpus.clone(), config.batch_size, 0, batches).unwrap();
+        let  	execBuf = CorpusBatchPrepSlot::MakeExecuteBuffer( &corpus, config.batch_size).unwrap();
+        let  	execSlot = WgpuDecoderPreparedBatchSlot::New( &mut sess, execBuf);
+        let  	mut pipe = PipelineRunner::New( prepSlot, execSlot, || {});
+
+        let  	half = pipe.RunUntil( 8192, budget, None, |t| {
+            if t > 0 { std::thread::sleep( Duration::from_micros( 200)); }
+            return flow;
+        }, handoffWgpu, |s, _| s.DownstreamPublished() == 4).unwrap();
+        jeeves_assert_eq!( ctx, half.stop, RunStop::Condition);
+        let  	_ = pipe.Reset().unwrap();
+        let  	drainIn = PipelineInput {
+            offer_upstream:          false,
+            upstream_visible:        true,
+            downstream_visible:      true,
+            downstream_result_ready: false,
+            reset:                   false,
+        };
+        let  	_ = pipe.RunUntil( 8192, budget, None, |t| {
+            if t > 0 { std::thread::sleep( Duration::from_micros( 200)); }
+            return drainIn;
+        }, |_, _| Ok( ()), |_, ev| ev.upstream == CycleEvent::Drained || ev.upstream == CycleEvent::Idle).unwrap();
+        let  	seq = pipe.Downstream().ExpectedSeq();
+        let  	cur = pipe.Downstream().CommittedCursor();
+        jeeves_assert!( ctx, pipe.UpstreamMut().RewindTo( seq, cur));
+
+        let  	done = pipe.RunUntil( 16384, budget, None, |t| {
+            if t > 0 { std::thread::sleep( Duration::from_micros( 200)); }
+            return flow;
+        }, handoffWgpu, |s, _| s.DownstreamPublished() == batches).unwrap();
+        jeeves_assert_eq!( ctx, done.stop, RunStop::Condition);
+        drop( pipe);
+
+        let  	tel = sess.Telemetry();
+        let  	wgpuParams = sess.ExportParams().unwrap();
+        let  	paramDiff = MaxAbsDiffArr( wgpuParams.Arr(), cpuRefRun.Params());
+        jeeves_assert_eq!( ctx, tel.step_count, batches as u64);
+        jeeves_assert_eq!( ctx, tel.cursor, cpuRefRun.Cursor());
+        jeeves_assert!( ctx, ( tel.last_loss - cpuRefRun.LastLoss()).abs() < 2.0e-4);
+        jeeves_assert!( ctx, paramDiff < 2.0e-4, "WGPU Heist pipeline paramDiff={paramDiff}");
+        jeeves_println!( ctx, "Heist+WGPU 8-batch pipeline parity OK: loss={:.4}, paramDiff={paramDiff:.2e}", tel.last_loss);
+    }
+
+});
+
 //-------------------------------------------------------------------------------------------------

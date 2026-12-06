@@ -42,10 +42,10 @@ pub use	gpu::{
     WgpuAffineSession,
 };
 pub use	gpu_decoder::{
-    CudaDecoderBatchSlot, CudaDecoderInferenceSession, CudaDecoderTokenSlot,
-    CudaDecoderTrainingSession, GpuStepTelemetry, K_DECODER_CUDA_SOURCE, K_DECODER_WGSL_SOURCE,
-    WgpuDecoderBatchSlot, WgpuDecoderInferenceSession, WgpuDecoderTokenSlot,
-    WgpuDecoderTrainingSession,
+    CudaDecoderBatchSlot, CudaDecoderInferenceSession, CudaDecoderPreparedBatchSlot,
+    CudaDecoderTokenSlot, CudaDecoderTrainingSession, GpuStepTelemetry, K_DECODER_CUDA_SOURCE,
+    K_DECODER_WGSL_SOURCE, WgpuDecoderBatchSlot, WgpuDecoderInferenceSession,
+    WgpuDecoderPreparedBatchSlot, WgpuDecoderTokenSlot, WgpuDecoderTrainingSession,
 };
 pub use	tensor::{ CheckedF32Bytes, K_F32_BYTE_WIDTH, TensorDesc, ValidateFiniteF32 };
 

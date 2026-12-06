@@ -147,6 +147,15 @@ impl PreparedBatch
     #[inline]
     pub fn  SeqId( &self) -> u32 { return self._SeqId; }
 
+    #[inline]
+    pub(super) fn  NextCursor( &self) -> u32 { return self._NextCursor; }
+
+    #[inline]
+    pub(super) fn  Inputs( &self) -> Arr< '_, u32> { return self._Inputs.Arr(); }
+
+    #[inline]
+    pub(super) fn  Targets( &self) -> Arr< '_, u32> { return self._Targets.Arr(); }
+
     #[cfg( feature = "tests")]
     pub(super) fn  WithSeqForTest( mut self, seqId: u32) -> Self
     {

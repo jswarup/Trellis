@@ -25,6 +25,7 @@ enum HingeCommand
     Empty,
     Torque( f64),
     Candidate( Result< HingePose, HingeError>),
+    Retired,
 }
 
 /// One planar rigid link driven by a constant torque for each accepted time step.
@@ -101,10 +102,18 @@ impl IStagedWork for HingeLink
     {
         return match self._Command
         {
-            HingeCommand::Candidate( Ok(_)) => PollStatus::CompletedOk,
+            HingeCommand::Candidate( Ok(_)) | HingeCommand::Retired => PollStatus::CompletedOk,
             HingeCommand::Candidate( Err( error)) => PollStatus::CompletedErr( error),
             _ => PollStatus::Pending,
         };
+    }
+
+    fn  CancelPending( &mut self)
+    {
+        if !matches!( self._Command, HingeCommand::Empty)
+        {
+            self._Command = HingeCommand::Retired;
+        }
     }
 
     fn  Publish( &mut self) -> Result< (), Self::Error>
