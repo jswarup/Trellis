@@ -366,4 +366,118 @@ for backend in ("symbolic", "forward_ad", "reverse_ad"):
     });
 });
 
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Python, LabyrinthDecoderCheckpointAndParity, |ctx| {
+    use crate::labyrinth::{
+        ByteCorpus, DecoderConfig, GenerationRequest, PreparedDecoderModel,
+    };
+
+    // Rust reference run (12 updates on default fixture, seed = 9).
+    let     rustCorpus = ByteCorpus::DefaultFixture( 32).unwrap();
+    let     rustModel = PreparedDecoderModel::Prepare( DecoderConfig::FixtureDefault( 4, 0.25)).unwrap();
+    let     mut rustRun = rustModel.AllocInit( 9).unwrap();
+    let     rustRep = rustRun.TrainCorpus( &rustCorpus, 12, None).unwrap();
+    let     rustValLoss = rustRun.EvaluateCorpus( &rustCorpus, true).unwrap();
+    let     mut rustInf = rustRun.AllocInference( 16).unwrap();
+    let     prefix = crate::labyrinth::EncodeFramedDocument( crate::silo::Arr::from( &b"tre"[..]));
+    rustInf.Prefill( prefix.Arr().Slice( 0, prefix.Len() - 1), None).unwrap();
+    let     rustGen = rustInf.Generate( GenerationRequest {
+        request_id: 7, max_new_tokens: 4, context_limit: 16,
+    }, None).unwrap();
+    let     rustTokens: Vec< u32> = Vec::from( <&[u32]>::from( rustInf.Tokens()));
+    let     rustScores: Vec< f32> = Vec::from( <&[f32]>::from( rustInf.Scores()));
+    let     rustParams: Vec< f32> = Vec::from( <&[f32]>::from( rustRun.Params()));
+
+    crate::python::ensure_initialized();
+    Python::with_gil( |py| {
+        let     locals = pyo3::types::PyDict::new( py);
+        let     code = r#"
+import os, tempfile, trellis
+
+corpus = trellis.ByteCorpus.default_fixture(32)
+model = trellis.DecoderModel.fixture_default(4, 0.25)
+run = model.alloc_init(9)
+rep = run.train_corpus(corpus, 12)
+val_loss = run.evaluate_corpus(corpus, True)
+params = run.params_list()
+
+# Explicit copy semantics: mutating exported params does not affect run weights
+mut_copy = list(params)
+mut_copy[0] = 999.0
+assert run.params_list()[0] == params[0]
+
+# Snapshot isolation: alloc_inference must not see subsequent training mutations
+inf = run.alloc_inference(16)
+assert inf.revision == rep.revision
+inf.prefill_bytes("tre")
+gen = inf.generate(4, 16, 7)
+
+ckpt_bytes = run.encode_checkpoint("fixture_py_v1")
+restored_bytes = trellis.DecoderRun.decode_checkpoint(ckpt_bytes, "fixture_py_v1")
+assert restored_bytes.params_list() == params
+assert restored_bytes.step == run.step
+assert restored_bytes.revision == run.revision
+
+# Mismatched data_id rejects without corrupting state
+rejected = False
+try:
+    trellis.DecoderRun.decode_checkpoint(ckpt_bytes, "wrong_id")
+except ValueError:
+    rejected = True
+assert rejected
+
+with tempfile.TemporaryDirectory() as tmp:
+    ckpt_path = os.path.join(tmp, "decoder.tflx")
+    run.save_checkpoint("fixture_py_v1", ckpt_path)
+    reloaded = trellis.DecoderRun.load_checkpoint(ckpt_path, "fixture_py_v1")
+    inf_reloaded = trellis.DecoderInference.load(ckpt_path, 16)
+    inf_reloaded.prefill_bytes("tre")
+    gen2 = inf_reloaded.generate(4, 16, 7)
+    assert reloaded.params_list() == params
+    assert inf_reloaded.tokens() == inf.tokens()
+    assert gen2.stop_reason == gen.stop_reason
+
+# alloc_with_params copies input values independently
+custom_in = list(params)
+copied_run = model.alloc_with_params(custom_in, step=rep.step, revision=rep.revision, cursor=run.cursor, rng_state=run.rng_state)
+custom_in[0] = -1234.0
+assert copied_run.params_list()[0] == params[0]
+
+tokens = inf.tokens()
+scores = inf.scores()
+step = rep.step
+revision = rep.revision
+cursor = rep.cursor
+rng_state = rep.rng_state
+loss = rep.loss
+inf_stop = gen.stop_reason
+"#;
+        let     res = py.run( &std::ffi::CString::new( code).unwrap(), None, Some( &locals));
+        if let Err( err) = res
+        {
+            err.print( py);
+            jeeves_assert!( ctx, false, "Embedded Python Labyrinth parity script failed");
+        }
+        let     pyStep: u64 = locals.get_item( "step").unwrap().unwrap().extract().unwrap();
+        let     pyRev: u64 = locals.get_item( "revision").unwrap().unwrap().extract().unwrap();
+        let     pyCursor: u32 = locals.get_item( "cursor").unwrap().unwrap().extract().unwrap();
+        let     pyRng: u64 = locals.get_item( "rng_state").unwrap().unwrap().extract().unwrap();
+        let     pyValLoss: f32 = locals.get_item( "val_loss").unwrap().unwrap().extract().unwrap();
+        let     pyParams: Vec< f32> = locals.get_item( "params").unwrap().unwrap().extract().unwrap();
+        let     pyTokens: Vec< u32> = locals.get_item( "tokens").unwrap().unwrap().extract().unwrap();
+        let     pyScores: Vec< f32> = locals.get_item( "scores").unwrap().unwrap().extract().unwrap();
+        let     pyStop: String = locals.get_item( "inf_stop").unwrap().unwrap().extract().unwrap();
+        jeeves_assert_eq!( ctx, pyStep, rustRep.step);
+        jeeves_assert_eq!( ctx, pyRev, rustRep.revision);
+        jeeves_assert_eq!( ctx, pyCursor, rustRep.cursor);
+        jeeves_assert_eq!( ctx, pyRng, rustRep.rng_state);
+        jeeves_assert_eq!( ctx, pyValLoss, rustValLoss);
+        jeeves_assert_eq!( ctx, pyParams, rustParams);
+        jeeves_assert_eq!( ctx, pyTokens, rustTokens);
+        jeeves_assert_eq!( ctx, pyScores, rustScores);
+        jeeves_assert_eq!( ctx, pyStop, format!( "{:?}", rustGen.stop_reason));
+    });
+});
+
 

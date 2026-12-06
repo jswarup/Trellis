@@ -7,8 +7,14 @@ providing unified Rust and Python APIs.
 from __future__ import annotations
 
 from trellis._trellis import (
+    ByteCorpus,
+    DecoderInference,
+    DecoderModel,
+    DecoderRun,
+    DecoderStepReport,
     Document,
     FrescoContext,
+    GenerationReport,
     GeometryAsset,
     GeometryService,
     InspectionInfo,
@@ -18,6 +24,8 @@ from trellis._trellis import (
     Session,
     Settings,
     Tensor,
+    decode_byte_tokens,
+    encode_byte_tokens,
     inspect,
     load_geometry,
     open,
@@ -28,8 +36,14 @@ from trellis._trellis import (
 __version__: str = version()
 
 __all__: list[str] = [
+    "ByteCorpus",
+    "DecoderInference",
+    "DecoderModel",
+    "DecoderRun",
+    "DecoderStepReport",
     "Document",
     "FrescoContext",
+    "GenerationReport",
     "GeometryAsset",
     "GeometryService",
     "InspectionInfo",
@@ -39,6 +53,8 @@ __all__: list[str] = [
     "Session",
     "Settings",
     "Tensor",
+    "decode_byte_tokens",
+    "encode_byte_tokens",
     "inspect",
     "load_geometry",
     "open",

@@ -2707,3 +2707,166 @@ jeeves_test!( Labyrinth, PipelineHeistGpuTrainingOverlap, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, KarstMultiLayerDecoderCoSimulation, |ctx| {
+    use crate::karst::KarstFabric;
+    use crate::labyrinth::{
+        CudaDecoderInferenceSession, CudaDecoderTokenSlot, DecoderTokenSlot, KarstReadSlot,
+        WgpuDecoderInferenceSession, WgpuDecoderTokenSlot,
+    };
+    use crate::rube::{ PipelineInput, PipelineRunner, RunStop };
+
+    let  	config = DecoderConfig {
+        vocab_size:     K_BYTE_VOCAB_SIZE,
+        context_len:    16,
+        model_width:    64,
+        num_heads:      4,
+        num_layers:     2,
+        ffn_width:      128,
+        batch_size:     1,
+        learning_rate:  0.1,
+        layer_norm_eps: crate::labyrinth::K_DEFAULT_LAYER_NORM_EPS,
+    };
+    let  	model = PreparedDecoderModel::Prepare( config).unwrap();
+    let  	run = model.AllocInit( 2026).unwrap();
+    let  	words = [u32::from( b'k'), u32::from( b'a'), u32::from( b'r'), u32::from( b's'), u32::from( b't')];
+    let  	addresses = [0x1000u32, 0x1004, 0x1008, 0x100C, 0x1010];
+
+    let  	mut reference = run.AllocInference( 8).unwrap();
+    reference.Prefill( Arr::from( &[K_BOS_TOKEN, words[0], words[1], words[2], words[3], words[4]]), None).unwrap();
+
+    let  	prepareFabric = || {
+        let  	mut fabric = KarstFabric::new();
+        Arr::from( &words).USeg().Traverse( |i| {
+            fabric.PostHostWrite( 0, addresses[i as usize], words[i as usize]);
+        });
+        fabric.Advance( 40);
+        fabric.EnableCycleTrace( true);
+        return fabric;
+    };
+
+    let  	flow = PipelineInput {
+        offer_upstream:          true,
+        upstream_visible:        true,
+        downstream_visible:      true,
+        downstream_result_ready: true,
+        reset:                   false,
+    };
+
+    // 1. CPU 2-layer Karst-fed pipeline
+    let  	mut cpuFabric = prepareFabric();
+    let  	cpuFabricStartCycles = cpuFabric.Stats()._CycleCount;
+    let  	mut cpuSess = run.AllocInference( 8).unwrap();
+    cpuSess.Prefill( Arr::from( &[K_BOS_TOKEN]), None).unwrap();
+    let  	cpuStart = std::time::Instant::now();
+    let  	up = KarstReadSlot::New( &mut cpuFabric, 1, 1, Arr::from( &addresses));
+    let  	down = DecoderTokenSlot::Cpu( &mut cpuSess).WithExternalInput();
+    let  	mut pipe = PipelineRunner::New( up, down, || {});
+    let  	rep = pipe.RunUntil(
+        1024,
+        Duration::from_secs( 10),
+        None,
+        |_| flow,
+        |u, d| {
+            if let Some( ( pos, tok)) = u.TakePublished()
+            {
+                let _ = d.TrySupplyToken( pos, tok)?;
+            }
+            return Ok( ());
+        },
+        |s, _| s.DownstreamPublished() == words.len() as u32,
+    ).unwrap();
+    drop( pipe);
+    let  	cpuElapsed = cpuStart.elapsed();
+    let  	cpuFabricCycles = cpuFabric.Stats()._CycleCount - cpuFabricStartCycles;
+    jeeves_assert_eq!( ctx, rep.stop, RunStop::Condition);
+    jeeves_assert!( ctx, cpuFabric.CycleTrace().Len() > 0);
+    jeeves_assert_eq!( ctx, <&[u32]>::from( cpuSess.Tokens()), <&[u32]>::from( reference.Tokens()));
+    jeeves_assert!( ctx, MaxAbsDiffArr( cpuSess.Scores(), reference.Scores()) < 1.0e-6);
+
+    let  	mut msg = format!(
+        "Karst 2-layer co-sim: fabricCycles={cpuFabricCycles}, hostRx={}, cpuDecodeMs={:.2}",
+        cpuFabric.Stats()._TotalRxCount,
+        cpuElapsed.as_secs_f64() * 1000.0,
+    );
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1")
+    {
+        let  	engine = CudaOxideEngine::New().unwrap();
+        let  	mut fabric = prepareFabric();
+        let  	f0 = fabric.Stats()._CycleCount;
+        let  	mut sess = CudaDecoderInferenceSession::NewFromRun( &engine, &run).unwrap();
+        sess.PrefillSync( Arr::from( &[K_BOS_TOKEN])).unwrap();
+        let  	t0 = std::time::Instant::now();
+        let  	up = KarstReadSlot::New( &mut fabric, 1, 1, Arr::from( &addresses));
+        let  	down = CudaDecoderTokenSlot::New( &mut sess, 0).WithExternalInput();
+        let  	mut pipe = PipelineRunner::New( up, down, || {});
+        let  	repCuda = pipe.RunUntil(
+            4096,
+            Duration::from_secs( 10),
+            None,
+            |_| flow,
+            |u, d| {
+                if let Some( ( pos, tok)) = u.TakePublished()
+                {
+                    let _ = d.TrySupplyToken( pos, tok)?;
+                }
+                return Ok( ());
+            },
+            |s, _| s.DownstreamPublished() == words.len() as u32,
+        ).unwrap();
+        drop( pipe);
+        let  	dt = t0.elapsed();
+        let  	fc = fabric.Stats()._CycleCount - f0;
+        jeeves_assert_eq!( ctx, repCuda.stop, RunStop::Condition);
+        jeeves_assert_eq!( ctx, <&[u32]>::from( sess.Tokens()), <&[u32]>::from( reference.Tokens()));
+        let  	diff = MaxAbsDiffArr( sess.LastLogits(), reference.Scores());
+        jeeves_assert!( ctx, diff < 5.0e-6, "Karst+CUDA 2-layer logitDiff={diff}");
+        msg.push_str( &format!(
+            " | cudaFabricCycles={fc}, cudaMs={:.2}, logitDiff={diff:.2e}",
+            dt.as_secs_f64() * 1000.0,
+        ));
+    }
+
+    if std::env::var( "TRELLIS_GPU_TEST").as_deref() == Ok( "1")
+    {
+        let  	engine = WgpuComputeEngine::New().unwrap();
+        let  	mut fabric = prepareFabric();
+        let  	f0 = fabric.Stats()._CycleCount;
+        let  	mut sess = WgpuDecoderInferenceSession::NewFromRun( &engine, &run).unwrap();
+        sess.PrefillSync( Arr::from( &[K_BOS_TOKEN])).unwrap();
+        let  	t0 = std::time::Instant::now();
+        let  	up = KarstReadSlot::New( &mut fabric, 1, 1, Arr::from( &addresses));
+        let  	down = WgpuDecoderTokenSlot::New( &mut sess, 0).WithExternalInput();
+        let  	mut pipe = PipelineRunner::New( up, down, || {});
+        let  	repWgpu = pipe.RunUntil(
+            4096,
+            Duration::from_secs( 10),
+            None,
+            |_| flow,
+            |u, d| {
+                if let Some( ( pos, tok)) = u.TakePublished()
+                {
+                    let _ = d.TrySupplyToken( pos, tok)?;
+                }
+                return Ok( ());
+            },
+            |s, _| s.DownstreamPublished() == words.len() as u32,
+        ).unwrap();
+        drop( pipe);
+        let  	dt = t0.elapsed();
+        let  	fc = fabric.Stats()._CycleCount - f0;
+        jeeves_assert_eq!( ctx, repWgpu.stop, RunStop::Condition);
+        jeeves_assert_eq!( ctx, <&[u32]>::from( sess.Tokens()), <&[u32]>::from( reference.Tokens()));
+        let  	diff = MaxAbsDiffArr( sess.LastLogits(), reference.Scores());
+        jeeves_assert!( ctx, diff < 5.0e-6, "Karst+WGPU 2-layer logitDiff={diff}");
+        msg.push_str( &format!(
+            " | wgpuFabricCycles={fc}, wgpuMs={:.2}, logitDiff={diff:.2e}",
+            dt.as_secs_f64() * 1000.0,
+        ));
+    }
+
+    jeeves_println!( ctx, "{msg}");
+});
+
+//-------------------------------------------------------------------------------------------------

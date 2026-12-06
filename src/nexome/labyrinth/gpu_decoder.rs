@@ -2531,6 +2531,7 @@ pub struct CudaDecoderTokenSlot< 'a, 'b>
     _Session:         &'b mut CudaDecoderInferenceSession< 'a>,
     _PendingToken:    u32,
     _HasToken:        bool,
+    _ExternalInput:   bool,
     _CancelRequested: bool,
     _State:           SlotState,
     _StagedLogits:    Buff< f32>,
@@ -2545,11 +2546,37 @@ impl< 'a, 'b> CudaDecoderTokenSlot< 'a, 'b>
             _Session:         session,
             _PendingToken:    token,
             _HasToken:        true,
+            _ExternalInput:   false,
             _CancelRequested: false,
             _State:           SlotState::Idle,
             _StagedLogits:    Buff::FromDispenser( 0, |_| 0.0f32),
             _NextToken:       0,
         };
+    }
+
+    pub fn	WithExternalInput( mut self) -> Self
+    {
+        self._ExternalInput = true;
+        self._HasToken = false;
+        return self;
+    }
+
+    pub fn	TrySupplyToken( &mut self, position: u32, token: u32) -> Result< bool, LabyrinthError>
+    {
+        if self._State != SlotState::Idle || self._HasToken || position != self._Session.CommittedLen()
+        {
+            return Ok( false);
+        }
+        if token >= self._Session._Model.Config().vocab_size
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Supplied token ID {} out of vocab range", token),
+            ));
+        }
+        self._PendingToken = token;
+        self._HasToken = true;
+        return Ok( true);
     }
 
     pub fn	NextToken( &self) -> u32
@@ -2657,6 +2684,7 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
         self._Session._CommittedLen += 1;
         self._Session._LastLogits = self._StagedLogits.clone();
         self._PendingToken = self._NextToken;
+        self._HasToken = !self._ExternalInput;
         self._State = SlotState::Idle;
         return Ok( ());
     }
@@ -2664,6 +2692,7 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
     fn	Discard( &mut self)
     {
         self._CancelRequested = false;
+        self._HasToken = !self._ExternalInput;
         self._State = SlotState::Idle;
     }
 }
@@ -3827,6 +3856,7 @@ pub struct WgpuDecoderTokenSlot< 'a, 'b>
     _Session:         &'b mut WgpuDecoderInferenceSession< 'a>,
     _PendingToken:    u32,
     _HasToken:        bool,
+    _ExternalInput:   bool,
     _CancelRequested: bool,
     _State:           SlotState,
     _Readback:        Option< WgpuReadback>,
@@ -3842,12 +3872,38 @@ impl< 'a, 'b> WgpuDecoderTokenSlot< 'a, 'b>
             _Session:         session,
             _PendingToken:    token,
             _HasToken:        true,
+            _ExternalInput:   false,
             _CancelRequested: false,
             _State:           SlotState::Idle,
             _Readback:        None,
             _StagedLogits:    Buff::FromDispenser( 0, |_| 0.0f32),
             _NextToken:       0,
         };
+    }
+
+    pub fn	WithExternalInput( mut self) -> Self
+    {
+        self._ExternalInput = true;
+        self._HasToken = false;
+        return self;
+    }
+
+    pub fn	TrySupplyToken( &mut self, position: u32, token: u32) -> Result< bool, LabyrinthError>
+    {
+        if self._State != SlotState::Idle || self._HasToken || position != self._Session.CommittedLen()
+        {
+            return Ok( false);
+        }
+        if token >= self._Session._Model.Config().vocab_size
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                format!( "Supplied token ID {} out of vocab range", token),
+            ));
+        }
+        self._PendingToken = token;
+        self._HasToken = true;
+        return Ok( true);
     }
 
     pub fn	NextToken( &self) -> u32
@@ -3957,6 +4013,7 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
         self._Session._CommittedLen += 1;
         self._Session._LastLogits = self._StagedLogits.clone();
         self._PendingToken = self._NextToken;
+        self._HasToken = !self._ExternalInput;
         self._State = SlotState::Idle;
         return Ok( ());
     }
@@ -3965,6 +4022,7 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
     {
         self._CancelRequested = false;
         self._Readback = None;
+        self._HasToken = !self._ExternalInput;
         self._State = SlotState::Idle;
     }
 }

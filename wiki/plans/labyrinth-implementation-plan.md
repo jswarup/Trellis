@@ -85,20 +85,37 @@ On each edge (`CycleRunner::Step` / `PipelineRunner::Step`):
 
 ## Delivery and acceptance
 
-Milestones **1a through 4** are implemented and verified under the bundled build (`-t Labyrinth`, `-t Rube`, `-t Fleck`, `-t Zephyr`, `-t Karst`, `-t Crew` with GPU/CUDA env vars enabled). **Milestone 5 & post-M4 scaling** contain the remaining planned work.
+Milestones **1a through 5** are implemented and verified under the bundled build (`-t Labyrinth`, `-t Rube`, `-t Fleck`, `-t Zephyr`, `-t Karst`, `-t Crew`, `-t Fascia`, and `--features python -t Python` with GPU/CUDA env vars enabled). Future extensions beyond Milestone 5 follow the scaling measurement gates below.
 
-| Milestone | Status & scope | Key evidence / remaining gates |
+| Milestone | Status & scope | Key evidence / verification |
 | --- | --- | --- |
 | **1a. Affine step** | **Completed.** Row-major `f32` affine + ReLU + squared loss + SGD across CPU (`CpuOutputPartition`), WGPU, and CUDA. | Exact hand/Fresco gradient parity (`0.5` loss -> `0.08` post-update), bounds/alias guards, cancel-before-publish, and GPU parity (`trellis::labyrinth`). |
 | **1b. Rube-controlled affine execution** | **Completed.** `AffineCommand::Run` via `rube::RunDispatchedCommand` (`Cpu`, `HeistCuda`, `RubeCpu`, `RubeCuda`). | Controller acceptance/submission/completion/publication counts, backpressure, reset/drain, stale completion filtering, and VCD waveform replay. |
 | **2. Small CPU decoder & checkpoints** | **Completed.** Byte decoder training with causal self-attention, pre-norm LayerNorm, ReLU FFN, and Flux `F64` checkpoints. | Beats uniform next-token loss (`5.5796 → 2.0000` val loss), document window boundaries, finite-diff gradient checks, exact checkpoint resume replay. |
 | **3. Cached CPU generation** | **Completed.** Prefill + step-by-step greedy generation with transactional KV cache & score buffer swap. | Matches full-context forward passes (`rtol=1e-5, atol=1e-6`), handles BOS/EOS, context limits, and cancel/retry cleanly. |
 | **4. Device-resident decoder execution** | **Completed.** CUDA and WGPU forward, KV-cache inference, backward, candidate SGD, and `PipelineRunner` batch prep adapters. | Full per-op, multi-step training, and KV-cache parity on RTX 3060 (CUDA driver `13030` + Vulkan WGPU); resident buffers drained safely on reset/cancel. |
-| **5. Workbench, Python, & scaling** | **Remaining.** Interactive Fascia inspection & Python parity, matched release profiling, larger Karst/hardware models. | **Gates**: (1) Inspect loss/tokens/waveform/stop-reason in Fascia without re-executing on browse; (2) expose decoder/checkpoint/run ops in `parvis::python` with explicit copy/ownership checks; (3) expand Karst fabric traces & multi-layer workloads under matched `--release` throughput/memory/DtoH measurements (`tokio`/`serde`-free, checked `u64` device offsets where needed). |
+| **5. Workbench, Python, & scaling** | **Completed.** Interactive Fascia inspection without browse-triggered reruns, Python decoder/checkpoint/inference bindings (`parvis::python::labyrinth`), expanded 2-layer Karst co-simulation (`CudaDecoderTokenSlot`/`WgpuDecoderTokenSlot`), and matched `--release` benchmarks. | `Fascia::LabyrinthExamplesInspectWaveformAndDecoderRunOnce` verifies waveform + loss/tokens/stop-reason preview and zero rerun on Output links; `Python::LabyrinthDecoderCheckpointAndParity` + `truss/kaa/tests/test_smoke.py` verify Rust/Python bit parity and explicit copy/checkpoint boundaries; `Labyrinth::KarstMultiLayerDecoderCoSimulation` measures 25 Karst fabric cycles alongside CPU (`6.39 ms`), CUDA (`2.24 ms`, `logitDiff=7.15e-7`), and WGPU (`15.79 ms`, `logitDiff=9.16e-7`); matched `--release` [`labyrinth_perf.rs`](../../examples/labyrinth_perf.rs) benchmarks quantify training vs batch-1 inference trade-offs below. |
 
 ---
 
-## Scaling guidelines & verification commands
+## Matched `--release` performance measurements (`RTX 3060 Laptop GPU`, 5 runs)
+
+Measured via `cargo run --release --example labyrinth_perf --offline` (`Decoder-M`: `B=8, T=32, D=64, H=4, L=2, FFN=256, params=135,426`, `steps=4`):
+
+| Workload | Backend | Median (min..max ms) | Prep ms | Throughput / latency | Resident / peak / DtoH |
+| --- | --- | --- | --- | --- | --- |
+| **Batched training** | CPU (`CpuSerial`) | `113.79` (`106.95..123.84`) | — | `8,999 tok/s` (`loss=4.2930`) | `481` allocs, `6,047 KB` peak |
+| **Batched training** | WGPU (Vulkan) | `50.57` (`48.77..61.97`) | `119.18` | `20,248 tok/s` (`loss=4.2930`) | `5,953 KB` resident, `16 B/step` DtoH |
+| **Batched training** | CUDA (Driver `13030`) | `9.21` (`9.14..9.75`) | `757.69` | `111,157 tok/s` (`loss=4.2930`) | `5,697 KB` resident, `16 B/step` DtoH |
+| **KV-cache infer** (`prompt=8, gen=16`) | CPU | `0.969` decode (`0.964..0.979`) | — | `0.499 ms` prefill, `0.563 ms` TTFT, `15,481 tok/s` | Direct host arrays |
+| **KV-cache infer** (`prompt=8, gen=16`) | CUDA | `4.579` decode (`4.457..5.349`) | — | `3.548 ms` prefill, `3.846 ms` TTFT, `3,276 tok/s` | `1,032 B/tok` logit DtoH + sync |
+| **KV-cache infer** (`prompt=8, gen=16`) | WGPU | `29.478` decode (`27.999..30.578`) | — | `17.220 ms` prefill, `18.976 ms` TTFT, `509 tok/s` | `1,032 B/tok` logit DtoH + readback |
+
+These matched measurements show CUDA delivers a **12.4×** training speedup (`111,157` vs `8,999 tok/s`) on batched multi-layer work, while host CPU leads tiny batch-1 greedy decoding (`0.563 ms` TTFT, `15,481 tok/s`) because per-token device synchronization and `1,032 B` readback dominate small widths. Future batch/beam inference or larger `D >= 256` contexts should target multi-token GPU step amortization or device-side argmax (`4 B/tok` DtoH).
+
+---
+
+## Future scaling guidelines & verification commands
 
 Before adding mixed precision, non-SGD optimizers with running moments, packed-document attention masking, tiled/fused kernels, or fixed-point Rube accelerator circuits:
 1. Measure preparation vs steady-state step time separately across matched `--release` runs (reporting tok/s, prefill latency, TTFT, decode tok/s, peak host/device memory, and transfer bytes with spread).

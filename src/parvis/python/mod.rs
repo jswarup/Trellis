@@ -13,6 +13,7 @@ pub mod circuit;
 pub mod console;
 pub mod fresco;
 pub mod geometry;
+pub mod labyrinth;
 pub mod session;
 pub mod sketch;
 
@@ -22,6 +23,10 @@ pub use fresco::{
     PyFrescoContext, PyLeastSquaresDiagnostics, PyLeastSquaresSolver, PyTensor,
 };
 pub use geometry::{PyGeometryAsset, PyGeometryService};
+pub use labyrinth::{
+    PyByteCorpus, PyDecoderInference, PyDecoderModel, PyDecoderRun, PyDecoderStepReport,
+    PyGenerationReport,
+};
 pub use session::{PyDoc, PyInspectionInfo, PyJob, PySession, PySettings};
 pub use sketch::PySketchDocument;
 
@@ -43,11 +48,19 @@ fn populate_module( m: &Bound< '_, PyModule>) -> PyResult< ()>
     m.add_class::<fresco::PyTensor>()?;
     m.add_class::<fresco::PyLeastSquaresSolver>()?;
     m.add_class::<fresco::PyLeastSquaresDiagnostics>()?;
+    m.add_class::<labyrinth::PyByteCorpus>()?;
+    m.add_class::<labyrinth::PyDecoderModel>()?;
+    m.add_class::<labyrinth::PyDecoderRun>()?;
+    m.add_class::<labyrinth::PyDecoderStepReport>()?;
+    m.add_class::<labyrinth::PyDecoderInference>()?;
+    m.add_class::<labyrinth::PyGenerationReport>()?;
     m.add_function( wrap_pyfunction!( version, m)?)?;
     m.add_function( wrap_pyfunction!( load_geometry, m)?)?;
     m.add_function( wrap_pyfunction!( open, m)?)?;
     m.add_function( wrap_pyfunction!( inspect, m)?)?;
     m.add_function( wrap_pyfunction!( run, m)?)?;
+    m.add_function( wrap_pyfunction!( labyrinth::encode_byte_tokens, m)?)?;
+    m.add_function( wrap_pyfunction!( labyrinth::decode_byte_tokens, m)?)?;
     return Ok( ());
 }
 

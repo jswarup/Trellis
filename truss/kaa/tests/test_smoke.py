@@ -111,6 +111,31 @@ class TestTrellisPackage(unittest.TestCase):
             self.assertEqual(diag.status, "ResidualSatisfied")
             self.assertTrue(np.allclose(diag.best_x_numpy(), np.array([1.0, 1.0]), atol=1e-8))
 
+    def test_labyrinth_decoder_and_checkpoint(self):
+        import tempfile, os, trellis
+
+        corpus = trellis.ByteCorpus.default_fixture(32)
+        model = trellis.DecoderModel.fixture_default(4, 0.2)
+        run = model.alloc_init(3)
+        rep = run.train_corpus(corpus, 8)
+        self.assertEqual(rep.step, 8)
+
+        inf = run.alloc_inference(16)
+        inf.prefill_bytes("tre")
+        gen = inf.generate(4, 16)
+        self.assertGreater(gen.position, 4)
+
+        raw = run.encode_checkpoint("smoke_v1")
+        restored = trellis.DecoderRun.decode_checkpoint(raw, "smoke_v1")
+        self.assertEqual(restored.params_list(), run.params_list())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "smoke.tflx")
+            run.save_checkpoint("smoke_v1", path)
+            reloaded = trellis.DecoderInference.load(path, 16)
+            reloaded.prefill_bytes("tre")
+            reloaded.generate(4, 16)
+            self.assertEqual(reloaded.tokens(), inf.tokens())
+
 
 if __name__ == "__main__":
     unittest.main()
