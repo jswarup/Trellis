@@ -337,7 +337,7 @@ Set `TRELLIS_GPU_TEST=1` for WGPU, `TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_
 | --- | --- |
 | Desktop geometry | GPU-backed viewer is implemented; large-asset streaming and advanced import/rendering features remain follow-up work. |
 | General compute | The default engine uses the CPU. Explicit wgpu compute supports the backend’s available kernels and requires a compatible adapter. |
-| Labyrinth | The affine fixture runs through CPU, WGPU, and CUDA, with Rube co-simulation coordinated by Heist. The small CPU decoder supports training, Flux checkpoint replay, and cached text generation from saved weights. An opt-in CUDA path executes the vocabulary projection through Swarm and the Heist/Rube command handoff. Device-resident decoder layers and training are planned. [Labyrinth milestones](plans/labyrinth-implementation-plan.md#delivery-and-acceptance) |
+| Labyrinth | The affine fixture and device-resident byte decoder (forward, KV-cache inference, backward, candidate SGD) execute across CPU, WGPU, and CUDA with Heist two-slot pipelines, Karst memory prefetch, Flux checkpoint replay, and Rube co-simulation. [Labyrinth milestones](plans/labyrinth-implementation-plan.md#delivery-and-acceptance) |
 | Rust graphics shaders | Host contracts exist; actual geometry/composite shaders remain WGSL. |
 | Guest execution | Library and Renode runtime implementations exist; Hypervisor selection is unimplemented. |
 | Guest firmware | Checked-in guest is bare-metal Rust; full Zephyr RTOS/vendor board integration is a separate undertaking. |
@@ -363,7 +363,7 @@ Comprehensive, feature-by-feature architecture specifications are provided for e
 | `symph` | Execution & Acceleration | [`wiki/modules/symph.md`](modules/symph.md) | Shared math algorithms, WGSL shaders (`viewport.wgsl`, `composite.wgsl`), and camera uniforms. |
 | `drove` | Execution & Acceleration | [`wiki/modules/drove.md`](modules/drove.md) | Rust-GPU SPIR-V shader crate and host entry-point contracts. |
 | `swarm` | Execution & Acceleration | [`wiki/modules/swarm.md`](modules/swarm.md) | Hardware-neutral compute engine (`SwarmEngine`) and host WGPU viewport canvas. |
-| `rube` | Simulation | [`wiki/modules/rube.md`](modules/rube.md) | 4-state logic simulator, SoA `FastWarp`, `CoroWarp`, and VCD waveform pipeline. |
+| `rube` | Simulation | [`wiki/modules/rube.md`](modules/rube.md) | 4-state logic simulator, SoA `FastWarp`, `CoroWarp`, VCD pipeline, and synchronous cycle/command orchestration (`CycleRunner`, `PipelineRunner`, `RunDispatchedCommand`). |
 | `karst` | Simulation | [`wiki/modules/karst.md`](modules/karst.md) | Multi-die SoC fabric, NoC routing, DDR5 channels, VPUs, and parallel die stepping. |
 | `crew` | Simulation | [`wiki/modules/crew.md`](modules/crew.md) | Guest MMIO window (`0x50000000`), packet routing hub (`CrewHub`), and socket bridge. |
 | `zephyr` | Simulation | [`wiki/modules/zephyr.md`](modules/zephyr.md) | Guest VM lifecycle, `LibRuntime` emulation, and external `RenodeRuntime` controller. |

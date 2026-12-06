@@ -58,6 +58,11 @@ flowchart TD
         CoroWarp[coro_kernel.rs: CoroWarp Stateful Units]
         TriggerWad[trigger.rs: TriggerWad 4-State Memory]
     end
+    subgraph SynchronousControl
+        Cycle[cycle.rs: CycleRunner, PipelineRunner, OrderedHandoffQueue]
+        Command[command.rs: RunDispatchedCommand & HeistCommandSlot]
+        Controller[controller.rs: Private RTL CommandController]
+    end
     subgraph EDA_Ecosystem
         Verilog[verilog_shard.rs: Structural Verilog Grammar]
         Aiger[aiger.rs: AIGER Ingestion, Miter & SAT CEC]
@@ -109,6 +114,9 @@ flowchart TD
 | `netlist.rs` | `Netlist` | Net interconnectivity graph resolving connected ports using `silo::DisjointSet`. |
 | `layout.rs` | `Layout` | Topological sorting, cycle detection, and compilation of modules into executable warps. |
 | `engine.rs` | `SimEngine`, `SimEngineMode`, `StepCycle` | Simulation executor managing clock cycles, input stimulus, warp evaluation, signal propagation, and lockstep co-sim. |
+| `cycle.rs` | `CycleRunner`, `PipelineRunner`, `IStagedWork`, `ICycleModel`, `OrderedHandoffQueue` | Synchronous cycle-driven co-simulation kernels, domain staging contracts, and ordered double-buffered ping-pong queues. |
+| `command.rs` | `RunDispatchedCommand`, `CommandBudget`, `CommandDispatch`, `IsValidCommandTag` | Bounded Heist-worker and Rube controller one-shot command dispatch and tag validation. |
+| `controller.rs` | Private `CommandController` FSM | Synthesizable RTL controller backing `CycleRunner`/`PipelineRunner` arbitration, reset/drain stalling, and VCD trace emission. |
 | `trigger.rs` | `TriggerWad`, `TriggerId` | Compact bit-packed storage for past, current, and future 4-state signal levels. |
 | `coro_kernel.rs` | `CoroWarp`, `CoroInstance`, `CoroKernelFactory` | Sequential module kernel engine managing coroutine state machines across cycles. |
 | `verilog_shard.rs`| `VerilogGrammar`, `VerilogModuleDef`, `VerilogPortDecl`, `VerilogWireDecl`, `VerilogGateInstance` | IEEE 1364 structural Verilog netlist parser converting Verilog files into Rube layouts and netlists. |
