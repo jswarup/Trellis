@@ -111,31 +111,45 @@ pub(crate) enum ControllerStop
 
 pub(crate) struct CommandController
 {
-    _Engine:    SimEngine,
-    _Inputs:    [PortId; 8],
-    _Outputs:   [PortId; 6],
-    _Writer:    Option< VcdWriter>,
-    _Waveform:  String,
-    _Remaining: u32,
+    _Engine:       SimEngine,
+    _Inputs:       [PortId; 8],
+    _Outputs:      [PortId; 6],
+    _Writer:       Option< VcdWriter>,
+    _Waveform:     String,
+    _Remaining:    u32,
+    _Bounded:      bool,
+    _ElapsedTicks: u32,
 }
 
 impl CommandController
 {
     pub(crate) fn  New( maxTicks: u32) -> Self
     {
-        return Self::Build( maxTicks, true);
+        return Self::Build( maxTicks, true, true);
     }
 
     pub(crate) fn  Untraced() -> Self
     {
-        return Self::Build( 0, false);
+        return Self::Build( 0, false, false);
     }
 
-    pub(crate) fn  Remaining( &self) -> u32 { return self._Remaining; }
+    pub(crate) fn  Traced() -> Self
+    {
+        return Self::Build( 0, false, true);
+    }
+
+    pub(crate) fn  WithBudget( maxTicks: u32, trace: bool) -> Self
+    {
+        return Self::Build( maxTicks, true, trace);
+    }
+
+    pub(crate) fn  ElapsedTicks( &self) -> u32 { return self._ElapsedTicks; }
+
+    pub(crate) fn  Waveform( &self) -> &str { return &self._Waveform; }
 
     pub(crate) fn  IntoWaveform( self) -> String { return self._Waveform; }
 
-    fn  Build( maxTicks: u32, trace: bool) -> Self
+    fn  Build( maxTicks: u32, bounded: bool, trace: bool) -> Self
     {
         let     (layout, inputs, outputs) = ControllerLayout();
         let     engine = SimEngine::Create( &layout);
@@ -146,19 +160,29 @@ impl CommandController
             writer.WriteHeader( &layout, &engine, &mut waveform);
         }
         return Self {
-            _Engine:    engine, _Inputs: inputs, _Outputs: outputs, _Writer: writer,
-            _Waveform:  waveform, _Remaining: maxTicks,
+            _Engine:       engine,
+            _Inputs:       inputs,
+            _Outputs:      outputs,
+            _Writer:       writer,
+            _Waveform:     waveform,
+            _Remaining:    maxTicks,
+            _Bounded:      bounded,
+            _ElapsedTicks: 0,
         };
     }
 
     /// Advances one modeled sampling edge of the controller.
     pub(crate) fn  Tick( &mut self, drive: ControllerDrive) -> Result< ControllerEdge, ControllerStop>
     {
-        if self._Writer.is_some() && self._Remaining == 0
+        if self._Bounded && self._Remaining == 0
         {
             return Err( ControllerStop::BudgetReached);
         }
-        self._Remaining = self._Remaining.saturating_sub( 1);
+        if self._Bounded
+        {
+            self._Remaining -= 1;
+        }
+        self._ElapsedTicks = self._ElapsedTicks.saturating_add( 1);
         let     values = [
             u32::from( drive.command != K_NO_TAG), drive.command, u32::from( drive.slot_available),
             u32::from( drive.completion != K_NO_TAG), drive.completion, u32::from( drive.completion_ok),

@@ -1177,10 +1177,8 @@ jeeves_test!( Labyrinth, CachedDecoderPublishesOnlyAcceptedTokens, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-fn  DecoderProjectionCommand( attempt: u32, budget: u32) -> crate::labyrinth::DecoderCommand
+fn  ProjectionFixture() -> crate::labyrinth::DecoderRun
 {
-    use crate::labyrinth::{ CommandId, DecoderCommand };
-
     let     config = DecoderConfig::FixtureDefault( 1, 0.1);
     let     model = PreparedDecoderModel::Prepare( config).unwrap();
     let     base = model.AllocInit( 1729).unwrap();
@@ -1192,7 +1190,14 @@ fn  DecoderProjectionCommand( attempt: u32, budget: u32) -> crate::labyrinth::De
             params[region.offset + crate::labyrinth::K_EOS_TOKEN] = -10.0;
         }
     });
-    let     run = model.AllocWithParams( params.Arr(), 0, 3, 0, 0).unwrap();
+    return model.AllocWithParams( params.Arr(), 0, 3, 0, 0).unwrap();
+}
+
+fn  DecoderProjectionCommand( attempt: u32, budget: u32) -> crate::labyrinth::DecoderCommand
+{
+    use crate::labyrinth::{ CommandId, DecoderCommand };
+
+    let     run = ProjectionFixture();
     let     id = CommandId { run: 18, revision: 3, step: 0, attempt };
     let     request = GenerationRequest { request_id: 29, max_new_tokens: budget, context_limit: 12 };
     return DecoderCommand::Prepare(
@@ -1296,6 +1301,292 @@ jeeves_test!( Labyrinth, DecoderVocabularyProjectionCudaParity, |ctx| {
     jeeves_assert_eq!( ctx, blocked.device_submissions, 1);
     jeeves_assert_eq!( ctx, blocked.matched_completions, 1);
     jeeves_assert_eq!( ctx, blocked.published_results, 0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+fn  RemoteReadFabric() -> crate::karst::KarstFabric
+{
+    use crate::karst::{ KarstFlit, K_KL_PORTS_PER_HIND };
+
+    let     mut fabric = crate::karst::KarstFabric::new();
+    fabric.PostHostWrite( 0, 0x1000, 0xCAFE_1234);
+    fabric.Advance( 30);
+    // Host 0 uses its direct remote link. Also seed a host 1 read at die 0 so it must
+    // traverse the inter-die link to reach the same word on die 1.
+    let     mut valid = [false; K_KL_PORTS_PER_HIND];
+    let     mut data = [0; K_KL_PORTS_PER_HIND];
+    valid[1] = true;
+    data[1] = KarstFlit::Pack( 0x1000, 0, 1, false);
+    fabric.FabricNodeMut( 0).step( &valid, &data, &[true; K_KL_PORTS_PER_HIND]);
+    fabric.EnableCycleTrace( true);
+    fabric.PostHostRead( 0, 0x1000);
+    return fabric;
+}
+
+jeeves_test!( Labyrinth, SharedCycleDecoderAndKarstReplay, |ctx| {
+    use crate::karst::{ HostResponse, K_INTERDIE_PORT_BASE, K_KL_PORTS_PER_HIND };
+    use crate::labyrinth::DecoderTokenSlot;
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, RunStop };
+
+    let     model = ProjectionFixture();
+    let     prompt = [K_BOS_TOKEN, u32::from( b't')];
+    let     session = || {
+        let     mut session = model.AllocInference( 12).unwrap();
+        session.Prefill( Arr::from( &prompt), None).unwrap();
+        return session;
+    };
+    let     budget = Duration::from_secs( 10);
+    let     accept = CycleInput { offer: true, ..CycleInput::default() };
+    let     complete = CycleInput { completion_visible: true, ..CycleInput::default() };
+    let     transfer = CycleInput { result_ready: true, ..complete };
+    let     mut reference = session();
+    let     request = GenerationRequest { request_id: 8, max_new_tokens: 1, context_limit: 12 };
+    reference.Generate( request, None).unwrap();
+
+    let     mut active = session();
+    let     slot = if std::env::var( "TRELLIS_CUDA_TEST").as_deref() == Ok( "1")
+    {
+        DecoderTokenSlot::HeistCuda( &mut active).unwrap()
+    }
+    else
+    {
+        DecoderTokenSlot::Cpu( &mut active)
+    };
+    let     mut runner = CycleRunner::New( slot, RemoteReadFabric());
+    let     event = runner.Step( accept).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Accepted);
+    let     mut response = HostResponse::default();
+    let     mut received = false;
+    let     mut direct = RemoteReadFabric();
+    direct.Advance( 1);
+    USeg::FromLen( 30).Traverse( |_| {
+        let     before = runner.Model().LinkStats();
+        let     event = runner.Step( accept).unwrap();
+        jeeves_assert_eq!( ctx, event, CycleEvent::Waiting);
+        direct.Advance( 1);
+        let     after = runner.Model().LinkStats();
+        let     trace = runner.Model().CycleTrace();
+        let     edge = &trace[trace.Len() - 1];
+        jeeves_assert_eq!( ctx, *edge, direct.CycleTrace()[trace.Len() - 1]);
+        USeg::FromLen( 2).Traverse( |die| {
+            let     die = die as usize;
+            USeg::FromLen( K_KL_PORTS_PER_HIND as u32).Traverse( |port| {
+                let     mask = 1u16 << port;
+                let     valid = edge._EgressValid[die] & mask != 0;
+                let     ready = edge._EgressReady[die] & mask != 0;
+                let     port = port as usize;
+                jeeves_assert_eq!( ctx, after._EgressAccepted[die][port] - before._EgressAccepted[die][port], u64::from( valid && ready));
+                jeeves_assert_eq!( ctx, after._EgressStalled[die][port] - before._EgressStalled[die][port], u64::from( valid && !ready));
+            });
+        });
+        received |= runner.ModelMut().PopHostResponse( 0, &mut response);
+    });
+    jeeves_assert!( ctx, received);
+    jeeves_assert_eq!( ctx, response._Addr, 0x1000);
+    jeeves_assert_eq!( ctx, response.Data(), Ok( 0xCAFE_1234));
+    let     crossed = runner.ModelMut().PopHostResponse( 1, &mut response);
+    jeeves_assert!( ctx, crossed);
+    jeeves_assert_eq!( ctx, response._Addr, 0x1000);
+    jeeves_assert_eq!( ctx, response.Data(), Ok( 0xCAFE_1234));
+    jeeves_assert_eq!( ctx, runner.Model().LinkStats()._EgressAccepted[0][K_INTERDIE_PORT_BASE], 1);
+    jeeves_assert_eq!( ctx, runner.Work().Session().Position(), 2);
+    let     report = runner.RunUntil( 100_000, budget, |_| complete, |_, event| event == CycleEvent::Completed).unwrap();
+    jeeves_assert_eq!( ctx, report.stop, RunStop::Condition);
+    let     completionEdge = runner.Tick();
+    let     event = runner.Step( complete).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Waiting);
+    let     event = runner.Step( transfer).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Published);
+
+    let     mut replay = session();
+    let     mut replay = CycleRunner::New( DecoderTokenSlot::Cpu( &mut replay), RemoteReadFabric());
+    let     report = replay.RunUntil( u32::try_from( completionEdge + 2).unwrap(), budget, |edge| CycleInput {
+        offer: edge == 1, completion_visible: edge >= completionEdge, result_ready: edge >= completionEdge + 2,
+        reset: false,
+    }, |_, event| event == CycleEvent::Published).unwrap();
+    jeeves_assert_eq!( ctx, report.stop, RunStop::Condition);
+    jeeves_assert_eq!( ctx, replay.Tick(), runner.Tick());
+    jeeves_assert_eq!( ctx, <&[_]>::from( replay.Work().Session().Scores()), <&[_]>::from( reference.Scores()));
+    let     fabric = replay.IntoModel();
+    jeeves_assert_eq!( ctx, <&[_]>::from( fabric.CycleTrace()), <&[_]>::from( runner.Model().CycleTrace()));
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Session().Tokens()), <&[_]>::from( reference.Tokens()));
+    reference.Scores().USeg().Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( runner.Work().Session().Scores()[i], reference.Scores()[i], 1e-6, 1e-5));
+    });
+
+    // Retire a second submission, drain it with admission held high, then retry the same token.
+    let     event = runner.Step( accept).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Accepted);
+    let     event = runner.Step( CycleInput { reset: true, ..transfer }).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Reset);
+    let     report = runner.RunUntil( 100_000, budget, |_| accept, |_, event| event == CycleEvent::Drained).unwrap();
+    jeeves_assert_eq!( ctx, report.stop, RunStop::Condition);
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Session().Tokens()), <&[_]>::from( reference.Tokens()));
+    let     event = runner.Step( accept).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Accepted);
+    let     report = runner.RunUntil( 100_000, budget, |_| transfer, |_, event| event == CycleEvent::Published).unwrap();
+    jeeves_assert_eq!( ctx, report.stop, RunStop::Condition);
+    reference.Generate( request, None).unwrap();
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Session().Tokens()), <&[_]>::from( reference.Tokens()));
+    reference.Scores().USeg().Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( runner.Work().Session().Scores()[i], reference.Scores()[i], 1e-6, 1e-5));
+    });
+});
+
+jeeves_test!( Labyrinth, SharedCycleTrainingCommit, |ctx| {
+    use crate::labyrinth::DecoderBatchSlot;
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, RunStop };
+
+    let     mut direct = ProjectionFixture();
+    let     mut stepped = ProjectionFixture();
+    let     cfg = *direct.Model().Config();
+    let     inputs = Buff::FromDispenser( cfg.batch_size * cfg.context_len, |i| i % 16);
+    let     targets = Buff::FromDispenser( inputs.Len(), |i| (i + 1) % 16);
+    let     expected = direct.StepBatch( inputs.Arr(), targets.Arr(), 9, None).unwrap();
+    let     ready = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     budget = Duration::from_secs( 10);
+    {
+        let     slot = DecoderBatchSlot::New( &mut stepped, inputs.Arr(), targets.Arr(), 9);
+        let     mut runner = CycleRunner::New( slot, || {});
+        let     wall = runner.RunUntil( 1, Duration::ZERO, |_| ready, |_, _| false).unwrap();
+        jeeves_assert_eq!( ctx, wall.stop, RunStop::WallDeadline);
+        jeeves_assert_eq!( ctx, wall.edges, 0);
+        let     ticks = runner.RunUntil( 2, budget, |_| ready, |_, _| false).unwrap();
+        jeeves_assert_eq!( ctx, ticks.stop, RunStop::TickBudget);
+        jeeves_assert_eq!( ctx, ticks.edges, 2);
+        jeeves_assert!( ctx, runner.Work().Report().is_none());
+        let     event = runner.Step( CycleInput { reset: true, ..ready }).unwrap();
+        jeeves_assert_eq!( ctx, event, CycleEvent::Reset);
+        let     result = runner.RunUntil( 3, budget, |_| ready, |_, event| event == CycleEvent::Published).unwrap();
+        jeeves_assert_eq!( ctx, result.stop, RunStop::Condition);
+        jeeves_assert_eq!( ctx, result.edges, 3);
+        jeeves_assert_eq!( ctx, runner.Work().Report(), Some( &expected));
+        let     event = runner.Step( ready).unwrap();
+        jeeves_assert_eq!( ctx, event, CycleEvent::Idle);
+    }
+    jeeves_assert_eq!( ctx, <&[_]>::from( stepped.Params()), <&[_]>::from( direct.Params()));
+    jeeves_assert_eq!( ctx, stepped.Cursor(), direct.Cursor());
+    jeeves_assert_eq!( ctx, stepped.RngState(), direct.RngState());
+});
+
+//-------------------------------------------------------------------------------------------------
+
+struct RetryableMockWork
+{
+    _ShouldFailFirst: bool,
+    _Attempt:         u32,
+    _Pending:         bool,
+    _ReadyOk:         bool,
+    _Published:       u32,
+    _Discards:        u32,
+}
+
+impl crate::simulation::IStagedWork for RetryableMockWork
+{
+    type Error = &'static str;
+
+    fn  CanSubmit( &self) -> bool { return !self._Pending && !self._ReadyOk; }
+
+    fn  Submit( &mut self) -> Result< (), &'static str>
+    {
+        self._Attempt += 1;
+        self._Pending = true;
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> crate::simulation::PollStatus< &'static str>
+    {
+        if !self._Pending
+        {
+            return crate::simulation::PollStatus::Pending;
+        }
+        self._Pending = false;
+        if self._ShouldFailFirst && self._Attempt == 1
+        {
+            return crate::simulation::PollStatus::CompletedErr( "injected slot failure");
+        }
+        self._ReadyOk = true;
+        return crate::simulation::PollStatus::CompletedOk;
+    }
+
+    fn  Publish( &mut self) -> Result< (), &'static str>
+    {
+        self._ReadyOk = false;
+        self._Published += 1;
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        self._Pending = false;
+        self._ReadyOk = false;
+        self._Discards += 1;
+    }
+}
+
+jeeves_test!( Labyrinth, SharedCycleFailureTagsAndTrace, |ctx| {
+    use crate::labyrinth::{ DecoderBatchSlot, DecoderTokenSlot };
+    use crate::simulation::{ CycleEvent, CycleInput, CycleRunner, IStagedWork, RunStop };
+
+    let     work = RetryableMockWork {
+        _ShouldFailFirst: true,
+        _Attempt:         0,
+        _Pending:         false,
+        _ReadyOk:         false,
+        _Published:       0,
+        _Discards:        0,
+    };
+    let     mut runner = CycleRunner::WithTrace( work, || {});
+    let     ready = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    jeeves_assert_eq!( ctx, runner.NextTag(), 1);
+    jeeves_assert_eq!( ctx, runner.Step( ready).unwrap(), CycleEvent::Accepted);
+    jeeves_assert_eq!( ctx, runner.ActiveTag(), 1);
+    jeeves_assert_eq!( ctx, runner.NextTag(), 2);
+    jeeves_assert_eq!( ctx, runner.Step( ready).unwrap(), CycleEvent::Failed);
+    jeeves_assert_eq!( ctx, runner.Step( ready).unwrap(), CycleEvent::Rejected);
+    jeeves_assert_eq!( ctx, runner.RejectedCount(), 1);
+    jeeves_assert_eq!( ctx, runner.PublishedCount(), 0);
+    jeeves_assert_eq!( ctx, runner.TakeLastError(), Some( "injected slot failure"));
+    jeeves_assert_eq!( ctx, runner.Work()._Discards, 1);
+
+    // Retry with the same CycleRunner and verify tag increments and VCD records transfer.
+    let     budget = Duration::from_secs( 5);
+    let     report = runner.RunUntil( 4, budget, |_| ready, |_, ev| ev == CycleEvent::Published).unwrap();
+    jeeves_assert_eq!( ctx, report.stop, RunStop::Condition);
+    jeeves_assert_eq!( ctx, runner.AcceptedCount(), 2);
+    jeeves_assert_eq!( ctx, runner.PublishedCount(), 1);
+    jeeves_assert_eq!( ctx, runner.NextTag(), 3);
+    jeeves_assert!( ctx, runner.Waveform().contains( "done_ok"));
+    jeeves_assert!( ctx, runner.Waveform().contains( "result_transfer"));
+
+    // RunUntilWithCancel honors CancellationToken immediately before advancing edges.
+    let     cancel = CancellationToken::New();
+    cancel.Cancel();
+    let     stopped = runner.RunUntilWithCancel( 4, budget, Some( &cancel), |_| ready, |_, _| false).unwrap();
+    jeeves_assert_eq!( ctx, stopped.stop, RunStop::Cancelled);
+    jeeves_assert_eq!( ctx, stopped.edges, 0);
+
+    // Dropping/discarding pending DecoderTokenSlot and cancelled DecoderBatchSlot preserves live state.
+    let     mut run = ProjectionFixture();
+    let     mut session = run.AllocInference( 6).unwrap();
+    session.Prefill( Arr::from( &[K_BOS_TOKEN]), None).unwrap();
+    {
+        let     mut slot = DecoderTokenSlot::Cpu( &mut session);
+        slot.Submit().unwrap();
+        slot.Discard();
+        jeeves_assert!( ctx, slot.CanSubmit());
+    }
+    jeeves_assert_eq!( ctx, session.Position(), 1);
+
+    let     cfg = *run.Model().Config();
+    let     inputs = Buff::FromDispenser( cfg.batch_size * cfg.context_len, |i| i % 16);
+    let     targets = Buff::FromDispenser( inputs.Len(), |i| ( i + 1) % 16);
+    {
+        let     mut batch = DecoderBatchSlot::WithCancel( &mut run, inputs.Arr(), targets.Arr(), 3, &cancel);
+        jeeves_assert_eq!( ctx, batch.Submit().unwrap_err().Kind(), LabyrinthErrorKind::Cancelled);
+    }
+    jeeves_assert!( ctx, !run.HasStaged());
 });
 
 //-------------------------------------------------------------------------------------------------

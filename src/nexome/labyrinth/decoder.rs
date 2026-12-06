@@ -27,6 +27,7 @@ pub struct DecoderBatchSlot< 'a>
     _Inputs:     Arr< 'a, u32>,
     _Targets:    Arr< 'a, u32>,
     _NextCursor: u32,
+    _Cancel:     Option< &'a CancellationToken>,
     _Staged:     bool,
     _Report:     Option< DecoderStepReport>,
 }
@@ -35,8 +36,21 @@ impl< 'a> DecoderBatchSlot< 'a>
 {
     pub fn  New( run: &'a mut DecoderRun, inputs: Arr< 'a, u32>, targets: Arr< 'a, u32>, nextCursor: u32) -> Self
     {
-        return Self { _Run: run, _Inputs: inputs, _Targets: targets, _NextCursor: nextCursor,
-                      _Staged: false, _Report: None };
+        return Self {
+            _Run: run, _Inputs: inputs, _Targets: targets, _NextCursor: nextCursor,
+            _Cancel: None, _Staged: false, _Report: None,
+        };
+    }
+
+    pub fn  WithCancel(
+        run: &'a mut DecoderRun, inputs: Arr< 'a, u32>, targets: Arr< 'a, u32>,
+        nextCursor: u32, cancel: &'a CancellationToken,
+    ) -> Self
+    {
+        return Self {
+            _Run: run, _Inputs: inputs, _Targets: targets, _NextCursor: nextCursor,
+            _Cancel: Some( cancel), _Staged: false, _Report: None,
+        };
     }
 
     pub fn  Report( &self) -> Option< &DecoderStepReport> { return self._Report.as_ref(); }
@@ -46,7 +60,7 @@ impl crate::simulation::IStagedWork for DecoderBatchSlot< '_>
 {
     type Error = LabyrinthError;
 
-    fn  CanSubmit( &self) -> bool { return !self._Staged && self._Report.is_none() && !self._Run._HasStaged; }
+    fn  CanSubmit( &self) -> bool { return !self._Staged && self._Report.is_none() && !self._Run.HasStaged(); }
 
     fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
@@ -54,12 +68,23 @@ impl crate::simulation::IStagedWork for DecoderBatchSlot< '_>
         {
             return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Training batch slot is busy"));
         }
-        self._Run.StageStep( self._Inputs, self._Targets, self._NextCursor, None)?;
+        let     status = self._Run.StageStep( self._Inputs, self._Targets, self._NextCursor, self._Cancel)?;
+        if status == DecoderStopReason::Cancelled
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::Cancelled, "Training batch cancelled during staging"));
+        }
         self._Staged = true;
         return Ok(());
     }
 
-    fn  Poll( &mut self) -> Result< bool, LabyrinthError> { return Ok( self._Staged); }
+    fn  Poll( &mut self) -> crate::simulation::PollStatus< LabyrinthError>
+    {
+        if self._Staged
+        {
+            return crate::simulation::PollStatus::CompletedOk;
+        }
+        return crate::simulation::PollStatus::Pending;
+    }
 
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
@@ -67,7 +92,13 @@ impl crate::simulation::IStagedWork for DecoderBatchSlot< '_>
         {
             return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No batch staged by this slot"));
         }
-        self._Report = Some( self._Run.CommitStaged( None)?);
+        let     report = self._Run.CommitStaged( self._Cancel)?;
+        if report.stop_reason == DecoderStopReason::Cancelled
+        {
+            self._Staged = false;
+            return Err( LabyrinthError::New( LabyrinthErrorKind::Cancelled, "Training batch cancelled before publication"));
+        }
+        self._Report = Some( report);
         self._Staged = false;
         return Ok(());
     }
@@ -76,7 +107,7 @@ impl crate::simulation::IStagedWork for DecoderBatchSlot< '_>
     {
         if self._Staged
         {
-            self._Run._HasStaged = false;
+            self._Run.DiscardStaged();
             self._Staged = false;
         }
     }
@@ -672,6 +703,18 @@ impl DecoderRun
     pub fn	Cursor( &self) -> u32
     {
         return self._Cursor;
+    }
+
+    #[inline]
+    pub fn	HasStaged( &self) -> bool
+    {
+        return self._HasStaged;
+    }
+
+    #[inline]
+    pub fn	DiscardStaged( &mut self)
+    {
+        self._HasStaged = false;
     }
 
     #[inline]

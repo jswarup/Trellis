@@ -4,7 +4,7 @@ use std::sync::mpsc::{ Receiver, SyncSender, TryRecvError, sync_channel };
 use std::thread::JoinHandle;
 
 use crate::heist::{ Atelier, ChorePlacement };
-use crate::simulation::IStagedWork;
+use crate::simulation::{ IStagedWork, PollStatus };
 use crate::swarm::{ CudaOxideEngine, cuda_engine::CudaPreparedAffine };
 
 use super::{
@@ -32,7 +32,7 @@ impl< 'a> DecoderTokenSlot< 'a>
     pub fn  HeistCuda( session: &'a mut DecoderInference) -> Result< Self, LabyrinthError>
     {
         let     worker = ProjectionWorker::New( session)?;
-        return Ok( Self { _Cuda: Some( worker), ..Self::Cpu( session) });
+        return Ok( Self { _Session: session, _Cuda: Some( worker), _Token: u32::MAX, _Ready: false });
     }
 
     pub fn  Session( &self) -> &DecoderInference { return self._Session; }
@@ -67,27 +67,40 @@ impl IStagedWork for DecoderTokenSlot< '_>
         return Ok(());
     }
 
-    fn  Poll( &mut self) -> Result< bool, LabyrinthError>
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
-        if self._Token == u32::MAX { return Err( SlotError( "No token is pending")); }
+        if self._Token == u32::MAX
+        {
+            return PollStatus::CompletedErr( SlotError( "No token is pending"));
+        }
         if !self._Ready && let Some( worker) = &mut self._Cuda
         {
             match worker._Reply.try_recv()
             {
                 Ok( result) => {
-                    let     row = result?;
+                    let     row = match result
+                    {
+                        Ok( row) => row,
+                        Err( err) => return PollStatus::CompletedErr( err),
+                    };
                     let     logits = &mut self._Session._Scratch._Logits;
                     let     scores = row.Arr().Slice( 0, logits.Len());
-                    ValidateFiniteF32( scores, "decoder_logits")?;
+                    if let Err( err) = ValidateFiniteF32( scores, "decoder_logits")
+                    {
+                        worker._Row = Some( row);
+                        return PollStatus::CompletedErr( err);
+                    }
                     logits.MutArr().CopyFrom( scores);
                     worker._Row = Some( row);
                 }
-                Err( TryRecvError::Empty) => return Ok( false),
-                Err( TryRecvError::Disconnected) => return Err( SlotError( "Projection worker disconnected")),
+                Err( TryRecvError::Empty) => return PollStatus::Pending,
+                Err( TryRecvError::Disconnected) => {
+                    return PollStatus::CompletedErr( SlotError( "Projection worker disconnected"));
+                }
             }
         }
         self._Ready = true;
-        return Ok( true);
+        return PollStatus::CompletedOk;
     }
 
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
@@ -102,11 +115,24 @@ impl IStagedWork for DecoderTokenSlot< '_>
 
     fn  Discard( &mut self)
     {
-        if self._Ready
+        if self._Token != u32::MAX
+            && !self._Ready
+            && let Some( worker) = &mut self._Cuda
+            && worker._Row.is_none()
+            && let Ok( Ok( row)) = worker._Reply.try_recv()
         {
-            self._Token = u32::MAX;
-            self._Ready = false;
+            worker._Row = Some( row);
         }
+        self._Token = u32::MAX;
+        self._Ready = false;
+    }
+}
+
+impl Drop for DecoderTokenSlot< '_>
+{
+    fn  drop( &mut self)
+    {
+        self.Discard();
     }
 }
 
@@ -181,7 +207,9 @@ impl Drop for ProjectionWorker
     fn  drop( &mut self)
     {
         drop( self._Request.take());
+        while self._Reply.try_recv().is_ok() {}
         if let Some( thread) = self._Thread.take() { let _ = thread.join(); }
+        while self._Reply.try_recv().is_ok() {}
     }
 }
 

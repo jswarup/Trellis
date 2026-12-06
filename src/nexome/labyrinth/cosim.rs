@@ -1,5 +1,6 @@
 // cosim.rs ---------------------------------------------------------------------------------------
-use crate::rube::controller::{ CommandController, ControllerDrive, ControllerStop, K_NO_TAG };
+use crate::rube::controller::K_NO_TAG;
+use crate::simulation::{ CycleError, CycleEvent, CycleInput, CycleRunner, IStagedWork, PollStatus };
 use crate::flock::CpuOutputPartition;
 use crate::heist::{ Atelier, CancellationToken, ChorePlacement };
 use crate::labyrinth::affine::{ ForwardIntoPartition, PreparedAffineModel };
@@ -398,71 +399,221 @@ fn  AcceptReply< T>(
 
 //-------------------------------------------------------------------------------------------------
 
+struct HeistCommandSlot< 'a, C, T>
+{
+    _Id:          CommandId,
+    _Command:     Option< C>,
+    _Admit:       Option< SyncSender< C>>,
+    _Reply:       &'a Receiver< DeviceReply< T>>,
+    _GateStalled: bool,
+    _Received:    Option< DeviceReply< T>>,
+    _Published:   Option< T>,
+    _Submitted:   bool,
+}
+
+impl< 'a, C, T> HeistCommandSlot< 'a, C, T>
+{
+    fn  New( id: CommandId, command: C, admit: SyncSender< C>, reply: &'a Receiver< DeviceReply< T>>) -> Self
+    {
+        return Self {
+            _Id:          id,
+            _Command:     Some( command),
+            _Admit:       Some( admit),
+            _Reply:       reply,
+            _GateStalled: true,
+            _Received:    None,
+            _Published:   None,
+            _Submitted:   false,
+        };
+    }
+
+    fn  WaitForReply(
+        &mut self, report: &mut CommandReport< T>, deadline: Instant, cancel: &CancellationToken,
+    ) -> bool
+    {
+        if self._Received.is_some()
+        {
+            return true;
+        }
+        if let Some( reply) = Receive( self._Reply, report, deadline, cancel)
+        {
+            self._Submitted = reply._Submitted;
+            self._Received = Some( reply);
+            return true;
+        }
+        return false;
+    }
+}
+
+impl< C, T> IStagedWork for HeistCommandSlot< '_, C, T>
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool
+    {
+        return !self._GateStalled && self._Command.is_some() && self._Admit.is_some();
+    }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     command = self._Command.take().ok_or_else( || ProtocolError( "Command was already submitted"))?;
+        let     admit = self._Admit.take().ok_or_else( || ProtocolError( "Heist command channel already used"))?;
+        if admit.send( command).is_err()
+        {
+            return Err( ProtocolError( "Heist command worker disconnected"));
+        }
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
+    {
+        if self._Received.is_none()
+            && let Ok( reply) = self._Reply.try_recv()
+            && reply._Id == self._Id
+        {
+            self._Submitted = reply._Submitted;
+            self._Received = Some( reply);
+        }
+        let     Some( mut reply) = self._Received.take() else
+        {
+            return PollStatus::Pending;
+        };
+        if reply._Id != self._Id
+        {
+            return PollStatus::Pending;
+        }
+        let     outcome = std::mem::replace(
+            &mut reply._Result,
+            Err( ProtocolError( "Command reply consumed")),
+        );
+        return match outcome
+        {
+            Ok( output) => {
+                self._Published = Some( output);
+                PollStatus::CompletedOk
+            }
+            Err( err) => PollStatus::CompletedErr( err),
+        };
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        if self._Published.is_none()
+        {
+            return Err( ProtocolError( "No completed command output staged for publication"));
+        }
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        self._Command = None;
+        self._Received = None;
+        self._Published = None;
+    }
+}
+
 fn  RunController< C, T>(
     command: C, admit: SyncSender< C>, reply: &Receiver< DeviceReply< T>>,
     maxTicks: u32, deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
 )
 {
-    let     mut controller = CommandController::New( maxTicks);
-    if let Err( ControllerStop::InvalidSignals) = DriveController( &mut controller, command, admit, reply, deadline, cancel, report)
+    let     slot = HeistCommandSlot::New( report.command, command, admit, reply);
+    let     mut runner = CycleRunner::WithBudget( slot, || {}, maxTicks, true);
+    let     _ = runner.SetNextTag( report.command.attempt);
+
+    if let Err( err) = DriveRunner( &mut runner, deadline, cancel, report)
     {
-        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube reported an invalid controller signal"));
+        match err
+        {
+            CycleError::BudgetReached => {}
+            CycleError::Controller | CycleError::Faulted => {
+                report.outcome = CommandOutcome::Failed( ProtocolError( "Rube reported an invalid controller signal"));
+            }
+            CycleError::Work( workErr) => {
+                report.outcome = CommandOutcome::Failed( workErr);
+            }
+        }
     }
-    report.simulated_ticks = maxTicks - controller.Remaining();
-    report.waveform = controller.IntoWaveform();
+
+    report.accepted_commands = runner.AcceptedCount();
+    report.simulated_ticks = runner.ControllerTicks();
+    let     ( mut work, _, waveform) = runner.IntoParts();
+    report.device_submissions = u32::from( work._Submitted);
+    if report.published_results != 0 && let Some( output) = work._Published.take()
+    {
+        report.outcome = CommandOutcome::Completed( output);
+    }
+    report.waveform = waveform;
 }
 
-fn  DriveController< C, T>(
-    controller: &mut CommandController, command: C, admit: SyncSender< C>,
-    reply: &Receiver< DeviceReply< T>>, deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
-) -> Result< (), ControllerStop>
+fn  DriveRunner< C, T>(
+    runner: &mut CycleRunner< HeistCommandSlot< '_, C, T>, impl crate::simulation::ICycleModel>,
+    deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
+) -> Result< (), CycleError< LabyrinthError>>
 {
     let     tag = report.command.attempt;
-    let     blocked = ControllerDrive { command: tag, ..ControllerDrive::default() };
     if Stopped( report, deadline, cancel)
     {
         return Ok(());
     }
-    controller.Tick( blocked)?;
-    let     offer = ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
-    let     accepted = controller.Tick( offer)?;
-    if !accepted.command_ready || accepted.accepted != tag
+    // Tick 1: offer command while slot_available stays false (backpressure check).
+    runner.Step( CycleInput { offer: true, ..CycleInput::default() })?;
+    runner.WorkMut()._GateStalled = false;
+    // Tick 2: slot opens and controller accepts the command tag, submitting it to Heist.
+    let     acceptEv = runner.Step( CycleInput { offer: true, ..CycleInput::default() })?;
+    if acceptEv != CycleEvent::Accepted || runner.ActiveTag() != tag
     {
         report.outcome = CommandOutcome::Failed( ProtocolError( "Rube did not accept the command"));
         return Ok(());
     }
-    report.accepted_commands = 1;
-    if Stopped( report, deadline, cancel) || !Admit( admit, command, report)
-    {
-        return Ok(());
-    }
-    let     Some( completed) = Receive( reply, report, deadline, cancel) else
-    {
-        let _ = controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() });
-        return Ok(());
-    };
     if Stopped( report, deadline, cancel)
     {
-        let _ = controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() });
+        let _ = runner.Reset();
         return Ok(());
     }
-    let     ok = completed._Result.is_ok();
-    let     done = ControllerDrive { completion: tag, completion_ok: ok, ..ControllerDrive::default() };
-    controller.Tick( done)?;
-    controller.Tick( ControllerDrive::default())?;
+    if !runner.WorkMut().WaitForReply( report, deadline, cancel)
+    {
+        let _ = runner.Reset();
+        return Ok(());
+    }
     if Stopped( report, deadline, cancel)
     {
-        let _ = controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() });
+        let _ = runner.Reset();
         return Ok(());
     }
-    let     result = controller.Tick( ControllerDrive { result_ready: true, ..ControllerDrive::default() })?;
-    if result.result == tag && result.result_ok == ok && result.transferred
+    // Tick 3: present completion (with ok/err status) to Rube controller.
+    let     compEv = runner.Step( CycleInput { completion_visible: true, ..CycleInput::default() })?;
+    report.matched_completions = runner.CompletedCount();
+    // Tick 4: stall result acceptance for 1 edge before asserting result_ready.
+    runner.Step( CycleInput::default())?;
+    if Stopped( report, deadline, cancel)
     {
-        AcceptReply( report, completed, deadline, cancel);
+        let _ = runner.Reset();
+        return Ok(());
     }
-    else
+    // Tick 5: assert result_ready to transfer result from controller.
+    let     xferEv = runner.Step( CycleInput { result_ready: true, ..CycleInput::default() })?;
+    match ( compEv, xferEv)
     {
-        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube result identity or status mismatch"));
+        ( CycleEvent::Completed, CycleEvent::Published) => {
+            if !Stopped( report, deadline, cancel)
+            {
+                report.published_results = 1;
+            }
+        }
+        ( CycleEvent::Failed, CycleEvent::Rejected) => {
+            if !Stopped( report, deadline, cancel)
+            {
+                let     err = runner
+                    .TakeLastError()
+                    .unwrap_or_else( || ProtocolError( "Command worker reported failure"));
+                report.outcome = CommandOutcome::Failed( err);
+            }
+        }
+        _ => {
+            report.outcome = CommandOutcome::Failed( ProtocolError( "Rube result identity or status mismatch"));
+        }
     }
     return Ok(());
 }
