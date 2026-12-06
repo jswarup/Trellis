@@ -53,7 +53,7 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `compshade.rs` | `WangHash`, `HashToFloat`, `Collatz`, `DoubleElem` | Portable computational algorithms shared between CPU kernels and shaders. |
+| `compshade.rs` | `WangHash`, `HashToFloat`, `Collatz`, `DoubleElem`, `VectorAddElem`, `CollatzElem`, `PointCloudElem` | Portable computational algorithms shared between CPU kernels and shaders. |
 | `compute.rs` | `StandardOp`, `StandardOpLabel` | Standard operation identities (`Double`, `Collatz`, `VectorAdd`, etc.). |
 | `vertshade.rs` | `CameraUniforms`, `CameraProjection`, `VertexTransformPos`, `Vec2/3/4` | Camera parameter conversion and shared point projection math. |
 | `viewport.wgsl` | WGSL shader code | Vertex and fragment shaders rendering 3D mesh triangles and point cloud splats. |
@@ -66,7 +66,7 @@ flowchart TD
 ## 3. Core Data Structures & Types
 
 ### 3.1 Camera Parameters and Projection
-`CameraUniforms` keeps its fields private. `FromValues(Arr<f32>)` reads rotation X/Y,
+`CameraUniforms` keeps its fields private. `FromValues(Arr<'_, f32>)` reads rotation X/Y,
 zoom, pan X/Y, focal scale, distance, viewport width/height, center X/Y/Z, and
 normalization scale, in that order. It returns `None` for fewer than `VALUE_COUNT`
 (13) values. `Values()` returns the same sequence for buffer serialization.
@@ -89,5 +89,5 @@ Flock's generic CPU kernel share this math.
 - **Upstream Dependencies**: `silo` for borrowed camera parameter views.
 - **Downstream Consumers**:
   - `flock`: Uses `compshade` math functions for CPU kernel equivalence.
-  - `swarm`: Reuses prepared camera projection for CPU compute; its viewport renderer consumes the embedded shaders through `drove`.
+  - `swarm`: Reuses prepared camera projection for CPU compute; its viewport renderer loads `symph/*.wgsl` directly via `include_str!` and consumes stage entry-point names from `drove`.
   - `drove`: Verifies host math contracts against Rust-GPU SPIR-V shaders.

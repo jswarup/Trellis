@@ -358,7 +358,7 @@ Comprehensive, feature-by-feature architecture specifications are provided acros
 | `silo` | Foundations | [`wiki/modules/silo.md`](modules/silo.md) | Contiguous storage, borrowed views (`Arr`/`MutArr`), and `USeg` range traversal. |
 | `stalks` | Foundations | [`wiki/modules/stalks.md`](modules/stalks.md) | `Spinlock`, `WorkPtr`, binary AST nodes, and stackful coroutines (`Coro`). |
 | `flux` | Data & Models | [`wiki/modules/flux.md`](modules/flux.md) | Stream abstraction, field-oriented serializers, and structured JSON output. |
-| `shard` | Data & Models | [`wiki/modules/shard.md`](modules/shard.md) | PEG-style parser combinators (`>>`, `\|`, `*`) and numeric lexers. |
+| `shard` | Data & Models | [`wiki/modules/shard.md`](modules/shard.md) | PEG-style parser combinators (`<`, `\|`, `*`) and numeric lexers. |
 | `fresco` | Data & Models | [`wiki/modules/fresco.md`](modules/fresco.md) | Symbolic mathematical expressions and binary term trees. |
 | `fenst` | Data & Models | [`wiki/modules/fenst.md`](modules/fenst.md) | Provider-neutral explorer hierarchy and filesystem streaming. |
 | `fleck` | Data & Models | [`wiki/modules/fleck.md`](modules/fleck.md) | Wavefront OBJ and PTS point cloud ingestion and `GeometryAsset` compiling. |
@@ -366,16 +366,19 @@ Comprehensive, feature-by-feature architecture specifications are provided acros
 | `flock` | Execution & Acceleration | [`wiki/modules/flock.md`](modules/flock.md) | SIMD/CPU compute kernels and disjoint output partitioning (`CpuOutputPartition`). |
 | `symph` | Execution & Acceleration | [`wiki/modules/symph.md`](modules/symph.md) | Shared math algorithms, WGSL shaders (`viewport.wgsl`, `composite.wgsl`), and camera uniforms. |
 | `drove` | Execution & Acceleration | [`wiki/modules/drove.md`](modules/drove.md) | Rust-GPU SPIR-V shader crate and host entry-point contracts. |
-| `swarm` | Execution & Acceleration | [`wiki/modules/swarm.md`](modules/swarm.md) | Hardware-neutral compute engine (`SwarmEngine`) and host WGPU viewport canvas. |
+| `swarm` | Execution & Acceleration | [`wiki/modules/swarm.md`](modules/swarm.md) | Hardware-neutral compute engine (`SwarmEngine`, CPU, WGPU, CUDA) and host WGPU viewport canvas. |
 | `rube` | Simulation | [`wiki/modules/rube.md`](modules/rube.md) | 4-state logic simulator, SoA `FastWarp`, `CoroWarp`, Q16.16 `FixedPointMacTile`, VCD pipeline, and synchronous cycle/command orchestration. |
 | `labyrinth` | Simulation & ML | [`wiki/modules/labyrinth.md`](modules/labyrinth.md) | Affine & byte-level causal transformer decoder across CPU, WGPU, and CUDA with Flux checkpoints and Karst/Rube co-simulation. |
 | `karst` | Simulation | [`wiki/modules/karst.md`](modules/karst.md) | Multi-die SoC fabric, NoC routing, DDR5 channels, VPUs, and parallel die stepping. |
 | `crew` | Simulation | [`wiki/modules/crew.md`](modules/crew.md) | Guest MMIO window (`0x50000000`), packet routing hub (`CrewHub`), and socket bridge. |
 | `zephyr` | Simulation | [`wiki/modules/zephyr.md`](modules/zephyr.md) | Guest VM lifecycle, `LibRuntime` emulation, and external `RenodeRuntime` controller. |
 | `fascia` | Presentation | [`wiki/modules/fascia.md`](modules/fascia.md) | Native desktop shell (Iced), 3D viewport canvas, and digital waveform viewer. |
+| `python` | Presentation & Scripting | [`wiki/modules/python.md`](modules/python.md) | Embedded CPython REPL host and dual-mode PyO3 bindings for circuits, sketches, geometry, Fresco, and Labyrinth. |
 
-Consult these documents for current architecture, design context, and remaining work:
+Consult these documents for current architecture, design context, and complete API references:
 
+- [File, Class/Struct, Trait & Method Reference](project-reference.md)
+- [Unified Simulation Code Reference](unified-simulation-reference.md)
 - [Geometry viewer](geometry-viewer.md)
 - [Integrated evolution roadmap](plans/remaining-implementation-roadmap.md)
 - [Zephyr VM design](zephyr-vm-design.md)

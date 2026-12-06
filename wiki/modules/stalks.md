@@ -47,13 +47,13 @@ flowchart TD
         BindWorker[affinity.rs: BindWorkerToCore]
     end
     subgraph Coroutines
-        Coro[coro.rs: Coro&lt;I, O, R&gt;]
-        Yielder[coro.rs: CoroYielder&lt;I, O&gt;]
-        CoroRes[coro.rs: CoroRes&lt;O, R&gt;]
+        Coro[coro.rs: Coro&lt;In, Yield, Out&gt;]
+        Yielder[coro.rs: CoroYielder&lt;In, Yield&gt;]
+        CoroRes[coro.rs: CoroRes&lt;Yield, Out&gt;]
     end
     subgraph Trees
-        Node[node.rs: Node&lt;T&gt;]
-        TreeOps[node.rs: Tree Traversal Macros]
+        Node[node.rs: BinNode, UniNode, BinOp]
+        TreeOps[node.rs: NodeTree! Macro]
     end
 
     Spinlock --> SpinMutex
@@ -67,9 +67,9 @@ flowchart TD
 | File | Primary Types & Functions | Description |
 |---|---|---|
 | `work.rs` | `Spinlock`, `SpinMutex<T>`, `IWorker`, `WorkPtr` | CAS-based spinlocks, worker thread interfaces, and zero-sized/type-erased executable work handles. |
-| `affinity.rs` | `CpuCoreMask`, `ApplyThreadAffinity`, `BindWorkerToCore` | Hardware thread affinity management: 64-bit CPU masks, OS thread pinning (Win32 `SetThreadAffinityMask`), and core round-robin binding. |
-| `coro.rs` | `Coro<I, O, R>`, `CoroYielder<I, O>`, `CoroRes<O, R>`, `ICoro` | Stackful coroutine wrapper around `corosensei`, supporting input/output transfers during suspension. |
-| `node.rs` | `Node<T>`, tree traversal macros | Generic binary node abstraction with left/right child pointers used in ASTs. |
+| `affinity.rs` | `CpuCoreMask`, `ApplyThreadAffinity`, `BindWorkerToCore` | Hardware thread affinity management: 64-bit CPU masks (`New`, `All`, `Single`, `Range`), OS thread pinning (Win32 `SetThreadAffinityMask`, stubbed `true` elsewhere), and core binding. |
+| `coro.rs` | `Coro<In, Yield, Out>`, `CoroYielder<In, Yield>`, `CoroRes<Y, R>`, `ICoro`, `Coro!` | Stackful coroutine wrapper around `corosensei`, supporting input/yield/return transfers during suspension. |
+| `node.rs` | `BinOp`, `BinNode`, `UniNode`, `NodeTree!` | Generic combinator/AST node types and operator-parsing macro used by `ShardTree!` and `TermTree!`. |
 
 ---
 
@@ -78,20 +78,21 @@ flowchart TD
 ### 3.1 `CpuCoreMask` & Hardware Affinity
 Represents CPU core sets for worker pin allocation:
 ```rust
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct CpuCoreMask {
-    _Mask: u64,
+    _Bits: u64,
 }
 
 impl CpuCoreMask {
+    pub fn New(bits: u64) -> Self { ... }
     pub fn All() -> Self { ... }
-    pub fn SingleCore(coreIndex: u32) -> Self { ... }
-    pub fn FromMask(mask: u64) -> Self { ... }
-    pub fn RawMask(&self) -> u64 { self._Mask }
+    pub fn Single(coreId: u32) -> Self { ... }
+    pub fn Range(startCore: u32, count: u32) -> Self { ... }
+    pub fn Bits(&self) -> u64 { self._Bits }
 }
 ```
-- `ApplyThreadAffinity(mask: CpuCoreMask) -> bool`: Invokes the underlying OS platform API (e.g. `SetThreadAffinityMask` on Windows) to restrict the calling thread to designated logical cores.
-- `BindWorkerToCore(workerIndex: u32, totalCores: u32)`: Utility that binds worker $i$ to core $i \pmod{\text{totalCores}}$.
+- `ApplyThreadAffinity(mask: &CpuCoreMask) -> bool`: Invokes the OS thread affinity API (`SetThreadAffinityMask` on Windows; returns `true` on non-Windows).
+- `BindWorkerToCore(coreId: u32) -> bool`: Pins the calling thread to `CpuCoreMask::Single(coreId)`.
 
 ### 3.2 `Spinlock` & `SpinMutex<T>`
 Modeled after low-overhead hardware spinlocks:
@@ -113,15 +114,15 @@ Modeled after low-overhead hardware spinlocks:
   ```
 - **`WorkPtr`**: An encapsulated executable task. Implemented as an `Option<Box<dyn FnOnce(&mut dyn IWorker) + Send>>`. Contains convenience constructors `FromFn(fn)` and `FromClosure(closure)`.
 
-### 3.4 Stackful Coroutines (`Coro<I, O, R>`)
-Provides true stack-switching coroutines:
-- **`I`**: Input payload passed on resumption (`Resume(input)`).
-- **`O`**: Output payload yielded during suspension (`Suspend(output)`).
-- **`R`**: Return payload yielded upon completion.
-- **`CoroRes`**:
+### 3.4 Stackful Coroutines (`Coro<In, Yield, Out>`)
+Provides true stack-switching coroutines (constructed via `Coro::New` or `Coro!`):
+- **`In`**: Input payload passed on resumption (`Resume(input)`).
+- **`Yield`**: Output payload yielded during suspension (`Suspend(output)`).
+- **`Out`**: Return payload yielded upon completion.
+- **`CoroRes<Y, R>`**:
   ```rust
-  pub enum CoroRes<O, R> {
-      Yield(O),
+  pub enum CoroRes<Y, R> {
+      Yield(Y),
       Done(R),
   }
   ```
@@ -133,7 +134,7 @@ Provides true stack-switching coroutines:
 ### 4.1 NUMA & Thread Pinning (`affinity.rs`)
 In multi-fabric simulations (such as `karst`), threads simulating separate hardware dies require thread pinning to prevent OS scheduler migrations across NUMA nodes:
 1. `KarstWorker` queries the host core count.
-2. Calls `BindWorkerToCore(worker_id, core_count)` upon worker thread spawn.
+2. Calls `BindWorkerToCore(core_id)` upon worker thread spawn.
 3. Locks the worker thread to a dedicated physical CPU core, maximizing L1/L2 cache hit rates and eliminating cache-line bouncing.
 
 ### 4.2 Cooperative Execution via Coroutines (`coro.rs`)

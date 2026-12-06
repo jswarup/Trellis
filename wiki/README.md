@@ -67,7 +67,7 @@ That experiment gives three modules a purpose. **Fenst** holds the sketch model,
 | Can I use Trellis from a Python prompt? | [The optional Python module](modules/python.md) |
 | How do all the parts fit together? | [Architecture and the complete module map](architecture.md), then [the bottom-up Trellis Story](Trellis-Story.md) |
 
-A name such as `trellis::silo` is how Rust code refers to a group of related code called a module. The **Path** near the top of each module page takes you to its source. Start with the example, then use the file map to find the function that makes the example work. Look up unfamiliar terms as you encounter them. [Glossary](glossary.md)
+A name such as `trellis::silo` is how Rust code refers to a group of related code called a module. The **Path** near the top of each module page takes you to its source, and the [Project Reference](project-reference.md) indexes every source file, class-like struct/enum, trait, and primary method across all 20 modules. Look up unfamiliar terms as you encounter them. [Glossary](glossary.md)
 
 If you’re contributing, start with the roadmap for Trellis’s purpose, delivery order, and acceptance checks. The format guide explains what Trellis saves, and the engineering directives describe how to make changes reviewers can follow. [Integrated evolution roadmap](plans/remaining-implementation-roadmap.md) · [Flux file format](formats/flux-file-format.md) · [Engineering and documentation guidance](../agents/AGENTS.md#writing-documentation)
 

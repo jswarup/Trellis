@@ -77,57 +77,50 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `app.rs` | `ZephyrVm` | Primary user-facing VM controller exposing `Start()`, `Stop()`, `Step()`, `Reset()`, and `State()`. |
-| `config.rs` | `ZephyrConfig`, `MachineFlavor`, `PlatformConfig` | Configuration settings: platform description (`.repl`), startup script (`.resc`), ELF binary path, port numbers. |
-| `runtime.rs` | `IZephyrRuntime`, `LibRuntime`, `RenodeRuntime`, `VmState` | Backend runtime trait, state machine types, and execution drivers. |
-| `driver.rs` | `ZephyrCrewDriver` | Host-side bus master driver providing high-level send/receive routines over `crew::CrewHub`. |
-| `cosim.rs` | `ZephyrCosimHarness`, `CosimPortMap`, `CosimStepSummary` | Cycle-accurate lockstep hardware-software co-simulation harness synchronizing VM instruction steps with `rube::SimEngine` clock cycles. |
-| `shm.rs` | `ShmRingBuffer` | Lock-free shared memory circular ring buffer supporting high-throughput IPC between guest VMs and host engines. |
+| `app.rs` | `ZephyrVm` | Primary user-facing VM facade exposing `node_id()`, `runtime() -> &mut dyn IZephyrRuntime`, and `Lib`-mode heartbeat/message helpers. |
+| `config.rs` | `ZephyrVmConfig`, `ZephyrFlavor`, `ZephyrBoard`, `Zephyr*Config` | Machine configuration hierarchy: flavor (`Lib`, `Renode`, `Hypervisor`), board, memory, execution, observability, and `crew_base_addr = 0x50000000`. |
+| `runtime.rs` | `IZephyrRuntime`, `LibRuntime`, `RenodeRuntime`, `ZephyrState`, `ZephyrError` | Backend runtime trait, state machine types (`Created`, `Running`, `Halted`, `Faulted`), and execution drivers. |
+| `driver.rs` | `ZephyrCrewDriver`, `CrewReceiveSlot`, `CrewDmaSlot` | Host-side bus master driver and `IStagedWork` RX/DMA slots over `crew::CrewHub`. |
+| `cosim.rs` | `ZephyrCosimHarness`, `CosimPortMap`, `CosimStepSummary` | Cycle-accurate lockstep hardware-software co-simulation harness (implementing `ICycleModel`) synchronizing VM instruction steps with `rube::SimEngine`. |
+| `shm.rs` | `ShmIvcb`, `ShmPacket`, `ShmRingBuffer` | PCIe BAR2 shared-memory ring buffer with `Fletcher32` checksum validation and `compiler_fence` ordering. |
 
 ---
 
 ## 3. Core Data Structures & Types
 
-### 3.1 `VmState` State Machine
+### 3.1 `ZephyrState` State Machine
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VmState {
-    Uninitialized,
-    Halted,
+pub enum ZephyrState {
+    Created,
     Running,
-    Stepping,
-    Terminated,
-    Error,
+    Halted,
+    Faulted,
 }
 ```
 
 ### 3.2 `IZephyrRuntime` Trait
 ```rust
-pub trait IZephyrRuntime: Send + Sync {
-    fn Start(&mut self) -> Result<(), String>;
-    fn Step(&mut self, instructions: u64) -> Result<(), String>;
-    fn Stop(&mut self) -> Result<(), String>;
-    fn Reset(&mut self) -> Result<(), String>;
-    fn State(&self) -> VmState;
-    fn ReadRegister(&self, reg: &str) -> Result<u64, String>;
+pub trait IZephyrRuntime: Any + Send + Sync {
+    fn start(&mut self) -> Result<(), ZephyrError>;
+    fn step(&mut self, budget: StepBudget) -> Result<StepResult, ZephyrError>;
+    fn reset(&mut self) -> Result<(), ZephyrError>;
+    fn stop(&mut self) -> Result<(), ZephyrError>;
+    fn state(&self) -> ZephyrState;
+    fn diagnostics(&self) -> ZephyrDiagnostics;
+    fn as_any(&self) -> &dyn Any;
 }
 ```
 
 ### 3.3 `ZephyrCosimHarness` & `CosimPortMap`
 Bridges virtual CPU MMIO addresses to digital circuit pins:
 ```rust
-pub struct ZephyrCosimHarness {
-    _Vm:      Box<dyn IZephyrRuntime>,
-    _Engine:  SimEngine,
-    _PortMap: CosimPortMap,
+pub struct ZephyrCosimHarness<'a> {
+    // Holds &'a mut SimEngine, Box<dyn IZephyrRuntime>, &'a CrewHub, NodeId, PortMap, and counters
 }
 
 pub struct CosimStepSummary {
-    pub _VmStepOk:      bool,
-    pub _SimCycle:      u64,
-    pub _MmioReadHit:   bool,
-    pub _MmioWriteHit:  bool,
-    pub _IrqAsserted:   bool,
+    // Private fields with getters: TotalCycles(), VmInstructions(), MmioTransactions(), IrqEvents()
 }
 ```
 
@@ -152,10 +145,10 @@ The co-simulation harness advances software firmware and digital hardware in str
 3. **Interrupt Feedback (IRQ)**: When the simulated digital peripheral asserts an interrupt output pin, the harness flags the guest CPU's IRQ line, triggering CPU interrupt service routines (ISRs) on the next cycle.
 4. **Diagnostic Tracing**: Emits structured `CosimStepSummary` records reporting cycle number, instruction count, register state, and pin values.
 
-### 4.4 Lock-Free Inter-VM IPC (`shm.rs`)
-`ShmRingBuffer` provides zero-allocation IPC across processes or emulator boundaries:
-- Head and tail pointers are cacheline-padded (`align(64)`) to eliminate false sharing.
-- Uses atomic load-acquire and store-release semantics for lock-free circular queue transfers.
+### 4.4 Shared-Memory Ring Buffer (`shm.rs`)
+`ShmRingBuffer` models a 4 KiB BAR2 layout (`ShmIvcb` header + `ShmPacket` entries validated by `Fletcher32`):
+- Uses `&mut self` synchronization and `std::sync::atomic::compiler_fence` around packet/offset reads and writes.
+- Validates offsets and payload lengths before consuming packets (`PushPacket`, `PopPacket`, `SkipPacket`).
 
 ---
 

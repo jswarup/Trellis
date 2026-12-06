@@ -55,4 +55,6 @@ For code that explicitly passes flits between workers, `KarstDmaRingBuffer` prov
 | Where traffic waits while it travels | [Network-on-chip router](../../src/nexome/karst/noc.rs) and [pipeline](../../src/nexome/karst/pipe.rs) |
 | Where the bytes live when the request finishes | [Memory channel](../../src/nexome/karst/memchan.rs) |
 | How a vector processing unit runs calculations near that memory | [VPU](../../src/nexome/karst/vpu.rs) and [Swarm compute guide](swarm.md) |
-| How the workbench exposes the fabric as a circuit you can explore | [Circuit explorer adapter](../../src/nexome/karst/circuit_xplr.rs) and [Fascia](fascia.md) |
+| How the die wrapper connects one NoC, four pipes, four channels, and four VPUs | [Fabric node](../../src/nexome/karst/fabric_node.rs) |
+| How the workbench exposes the fabric as a circuit and 2D/3D scene | [Circuit explorer adapter](../../src/nexome/karst/circuit_xplr.rs), [scene](../../src/nexome/karst/scene.rs), and [Fascia](fascia.md) |
+| Complete module file, struct, trait, and method tables | [Karst reference](../project-reference.md#32-karst-srcnexomekarst) |

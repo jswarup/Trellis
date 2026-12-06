@@ -50,10 +50,10 @@ flowchart TD
 | --- | --- | --- |
 | [affine.rs](../../src/nexome/labyrinth/affine.rs) | `AffineConfig`, `PreparedAffineModel`, `AffineRun`, `AffineCommand` | Row-major `f32` affine + ReLU + MSE across CPU, WGPU, CUDA, and Rube co-simulation |
 | [corpus.rs](../../src/nexome/labyrinth/corpus.rs) | `ByteCorpus`, `SplitMix64`, `K_IGNORE_TARGET` | Deterministic byte tokenization, ordered windows, and packed multi-document batching |
-| [decoder.rs](../../src/nexome/labyrinth/decoder.rs) | `DecoderConfig`, `PreparedDecoderModel`, `DecoderRun`, `OptimizerKind` | Causal transformer decoder, `CpuOutputPartition` scoped workers, `Sgd`/`Adam` candidate update, packed attention masking |
+| [decoder.rs](../../src/nexome/labyrinth/decoder.rs) | `DecoderConfig`, `PreparedDecoderModel`, `DecoderRun`, `OptimizerKind`, `CorpusBatchPrepSlot`, `DecoderPreparedBatchSlot` | Causal transformer decoder, `CpuOutputPartition` scoped workers, `Sgd`/`Adam` candidate update, packed attention masking, and async batch prep/consumer slots |
 | [checkpoint.rs](../../src/nexome/labyrinth/checkpoint.rs) | `EncodeTrainingCheckpoint`, `DecodeTrainingCheckpoint` | Versioned Flux `F64` weight + cursor + RNG + optional Adam moment replay |
-| [generation.rs](../../src/nexome/labyrinth/generation.rs) | `DecoderInference`, `DecoderCommand`, `GenerationReport` | Greedy KV-cache generation, `DecoderTokenSlot`, and stop-reason accounting |
-| [decoder_cycle.rs](../../src/nexome/labyrinth/decoder_cycle.rs) | `DecoderPreparedBatchSlot`, `CorpusBatchPrepSlot` | `rube::cycle::IStagedWork` batch prep & compute overlap adapters |
+| [generation.rs](../../src/nexome/labyrinth/generation.rs) | `DecoderInference`, `DecoderCommand`, `GenerationReport` | Greedy KV-cache generation and stop-reason accounting (`decoder_command.rs`, `decoder_cycle.rs` submodules) |
+| [decoder_cycle.rs](../../src/nexome/labyrinth/decoder_cycle.rs) | `DecoderTokenSlot` | `rube::cycle::IStagedWork` single-token KV-cache generation slot (`Cpu`, `Cuda`) |
 | [cosim.rs](../../src/nexome/labyrinth/cosim.rs) | `KarstReadSlot` | Upstream work slot that advances the fabric when polled and publishes the token with its decoder position |
 | [gpu_decoder.rs](../../src/nexome/labyrinth/gpu_decoder.rs) | `CudaDecoder*`, `WgpuDecoder*` | Device-resident training/KV-cache inference + `KvArgmaxLogits` (`4 B/tok`) over `decoder_kernels.cu` / `.wgsl` |
 | [mac.rs](../../src/nexome/rube/mac.rs) | `FixedPointMacTile`, `FloatToQ16`, `Q16ToFloat` | Synthesizable Q16.16 signed MAC + ReLU coroutine hardware tile in `rube::SimEngine` |

@@ -2,7 +2,7 @@
 
 To trace the letter `t` from memory into the decoder, start with `PipelineRunner::Step`. Follow the upstream slot’s `Publish`, the caller’s handoff, then the downstream slot’s `Submit` on a later edge. The [three-letter walkthrough](unified-simulation.md) shows the same sequence from the caller’s perspective.
 
-In Rust, the class-like components here are **structs**. A struct holds data, an `impl` block supplies its methods, a **trait** defines behavior several types can implement, and an **enum** names the possible states or outcomes.
+In Rust, the class-like components here are **structs**. A struct holds data, an `impl` block supplies its methods, a **trait** defines behavior several types can implement, and an **enum** names the possible states or outcomes. For the repository-wide index covering all 20 modules, see the [Trellis Project Reference](project-reference.md).
 
 ## Source files
 

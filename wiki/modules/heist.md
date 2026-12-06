@@ -70,11 +70,12 @@ flowchart TD
 | `scheduler.rs` | `PriorityScheduler`, `JobPriority`, `PriorityJob` | 4-tier priority work-stealing scheduler managing High, Normal, Low, and Background job queues. |
 | `token.rs` | `CancellationToken`, `PreemptionEpoch` | Atomic cooperative preemption and cancellation tokens enabling non-blocking task abortion. |
 | `worker.rs` | `PriorityWorker` | Worker thread execution loop executing highest-priority local tasks and stealing from peers when idle. |
+| `scoped.rs` | `ScopedExecutor` | Lightweight scoped parallel executor joining worker threads before returning without stealing queues. |
 | `atelier.rs` | `Atelier`, `AtelierState`, `ExecuteLoop` | Classical 65,536-slot pre-allocated job arena, worker thread pool, and dependency graph resolver. |
 | `maestro.rs` | `Maestro`, `MaestroContext` | Per-worker execution context owning local stealable and non-stealable queues. |
-| `placement.rs` | `ChorePlacement`, `PlacementKind` | Affinity rules: `Any` (stealable), `Prefer(w)`, and `Require(w)` (pinned, non-stealable). |
-| `choretree.rs` | `Chore`, `ChoreNode`, `PostChoreNode`, `SpawnQuellNode` | Algebraic chore tree DSL (`>>` for then, `\|` for par), type-erased closure execution, and tree decomposition. |
-| `corochore.rs` | `CoroChore`, `CoroSharedFn` | Stackful coroutine chore wrapper supporting cooperative suspension and DAG successor signaling. |
+| `placement.rs` | `ChorePlacement` | Affinity rules: `Any` (stealable), `Prefer(w)`, and `Require(w)` (pinned, non-stealable). |
+| `choretree.rs` | `Chore`, `ChoreNode`, `ChoreTarget`, `PostChoreNode`, `SpawnQuellNode` | Algebraic chore tree DSL (`>>` for then, `\|` for par), type-erased closure execution, and `SpawnQuell!` macros. |
+| `corochore.rs` | `CoroChore`, `CoroSharedFn`, `WorkerFatPtr`, `CoroChore!` | Stackful coroutine chore wrapper supporting cooperative suspension and DAG successor signaling. |
 | `atelierinfo.rs`| `AtelierInfo`, `JobInfo` | Introspection structures exposing worker thread counts, queue depths, and execution diagnostics. |
 
 ---
@@ -92,8 +93,8 @@ pub enum JobPriority {
 }
 
 pub struct PriorityJob {
-    pub _Priority: JobPriority,
-    pub _Task:     Box<dyn FnOnce(&CancellationToken) + Send>,
+    // Private fields: _Id, _Priority, _Epoch, _Token: Option<CancellationToken>,
+    // and _Task: Box<dyn FnOnce() + Send + 'static> (preemption checked in Execute()).
 }
 ```
 
@@ -101,15 +102,17 @@ pub struct PriorityJob {
 ```rust
 pub struct CancellationToken {
     _Cancelled: Arc<AtomicBool>,
+    _Epoch:     Arc<AtomicU64>,
 }
 
 pub struct PreemptionEpoch {
-    _Epoch: Arc<AtomicU64>,
+    _Value: AtomicU64,
 }
 ```
 - `token.IsCancelled() -> bool`: Returns `true` if an abort was requested.
-- `token.Cancel()`: Atomically signals all tasks sharing this token to abort immediately.
-- `epoch.Advance()`: Increments the global scheduling epoch, signaling long-running jobs to yield.
+- `token.Cancel()`: Atomically sets cancelled and increments `_Epoch`.
+- `token.WithEpoch`, `token.Epoch`, `token.AdvanceEpoch`, `token.ShouldPreempt`: Epoch-aware preemption checks.
+- `epoch.Advance()`, `epoch.Current()`, `epoch.ShouldYield`: Global epoch progression checks.
 
 ### 3.3 `ChorePlacement` (Classical Arena)
 ```rust
