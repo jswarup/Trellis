@@ -657,3 +657,20 @@ jeeves_test!(Flux, NativeFileStreamingExportAndImport, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Flux, DecodedAllocationBudget, |ctx| {
+    use crate::flux::{ FluxFile, FluxFileError, FluxFileFormat, FluxReadLimits, FluxValue };
+
+    let     file = FluxFile::New( "trellis.budget", 1,
+        FluxValue::Record( crate::Buff![("text", FluxValue::String( "é".repeat( 5_000)))]),
+    ).unwrap();
+    let     limits = FluxReadLimits { _MaxAllocationBytes: 4096, ..FluxReadLimits::default() };
+    let     binary = file.Encode( FluxFileFormat::Binary).unwrap();
+    let     text = file.Encode( FluxFileFormat::Text).unwrap();
+    let     check = |bytes| matches!( FluxFile::DecodeWithLimits( bytes, limits),
+        Err( FluxFileError::LimitExceeded { limit: "decoded allocation bytes", .. }));
+    jeeves_assert!( ctx, check( binary.Arr()));
+    jeeves_assert!( ctx, check( text.Arr()));
+});
+
+//-------------------------------------------------------------------------------------------------

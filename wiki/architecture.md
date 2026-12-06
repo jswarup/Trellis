@@ -329,7 +329,7 @@ Offline commands require dependencies and the pinned compiler components to be i
 
 `cargo build` makes the executable you can run. `cargo check --all-targets` checks types across targets such as the library and examples. `cargo test` starts Rust’s test harness and prints a result for each test target. The commands with `cargo run -- -t` start Trellis’s own test runner and select cases by name. In a focused run, look for a positive test count and zero failures. [Reading Cove output](modules/cove.md#read-one-result-from-the-runner)
 
-Hardware tests require an available adapter and `TRELLIS_GPU_TEST=1`; Renode tests require the emulator, guest ELF, and `TRELLIS_RUN_RENODE_TESTS=1`. Ordinary test success therefore does not establish hardware or emulator integration success. Manual UI input, window composition, and DPI behavior need separate interactive verification.
+Set `TRELLIS_GPU_TEST=1` for WGPU, `TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_NVRTC_TEST=1` for the CUDA runtime compiler fixture. Each needs its compatible hardware and runtime. Renode tests require the emulator, guest ELF, and `TRELLIS_RUN_RENODE_TESTS=1`. Manual UI input, window composition, and DPI behavior need separate interactive verification.
 
 ## 6. Implementation status and further reading
 
@@ -337,6 +337,7 @@ Hardware tests require an available adapter and `TRELLIS_GPU_TEST=1`; Renode tes
 | --- | --- |
 | Desktop geometry | GPU-backed viewer is implemented; large-asset streaming and advanced import/rendering features remain follow-up work. |
 | General compute | The default engine uses the CPU. Explicit wgpu compute supports the backend’s available kernels and requires a compatible adapter. |
+| Labyrinth | The affine fixture runs through CPU, WGPU, and CUDA, with Rube co-simulation coordinated by Heist. The small CPU decoder supports training and Flux checkpoint replay. Cached generation and decoder device execution are planned. [Labyrinth milestones](plans/labyrinth-implementation-plan.md#delivery-and-acceptance) |
 | Rust graphics shaders | Host contracts exist; actual geometry/composite shaders remain WGSL. |
 | Guest execution | Library and Renode runtime implementations exist; Hypervisor selection is unimplemented. |
 | Guest firmware | Checked-in guest is bare-metal Rust; full Zephyr RTOS/vendor board integration is a separate undertaking. |

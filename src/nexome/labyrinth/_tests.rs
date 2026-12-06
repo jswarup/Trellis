@@ -854,6 +854,37 @@ jeeves_test!( Labyrinth, DecoderCausalMaskAndFiniteDiffGradients, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Labyrinth, DecoderNumericAndAllocationBoundaries, |ctx| {
+    let     mut gradient = [0.0; 2];
+    let     (loss, _) = crate::labyrinth::decoder::CrossEntropyLossAndGrad(
+        Arr::from( &[1e20, 1e20]), Arr::from( &[0]), (&mut gradient).into(), 1, 2,
+    ).unwrap();
+    jeeves_assert!( ctx, ApproxEq( loss, 2.0f32.ln(), 1e-6, 1e-6));
+    jeeves_assert_eq!( ctx, gradient, [-0.5, 0.5]);
+    jeeves_assert!( ctx, DecodeByteTokens( Arr::from( &[65, u32::MAX, 66])).is_err());
+
+    let     config = DecoderConfig {
+        context_len: 2, model_width: 2, num_heads: 1, ffn_width: 2, ..DecoderConfig::FixtureDefault( 1, 0.1)
+    };
+    let     overBudget = DecoderConfig { context_len: 16_384, model_width: 1, ..config };
+    let     tooLarge = PreparedDecoderModel::Prepare( overBudget).err().unwrap();
+    jeeves_assert!( ctx, tooLarge.Message().contains( "working storage"));
+    let     tooManyLayers = PreparedDecoderModel::Prepare( DecoderConfig { num_layers: u32::MAX, ..config });
+    jeeves_assert_eq!( ctx, tooManyLayers.err().unwrap().Kind(), LabyrinthErrorKind::ShapeOverflow);
+
+    let     model = PreparedDecoderModel::Prepare( config).unwrap();
+    let     initial = model.AllocInit( 42).unwrap();
+    let     exhausted = model.AllocWithParams( initial.Params(), 0, u64::MAX, 0, 42).unwrap();
+    let     checkpoint = crate::labyrinth::checkpoint::EncodeTrainingCheckpoint( &exhausted, "fixture").unwrap();
+    let     mut restored = DecodeTrainingCheckpoint( checkpoint.Arr(), Some( "fixture"), FluxReadLimits::default()).unwrap();
+    let     update = restored.StepBatch( Arr::from( &[65, 66]), Arr::from( &[66, 67]), 1, None).unwrap_err();
+    jeeves_assert_eq!( ctx, update.Kind(), LabyrinthErrorKind::ShapeOverflow);
+    jeeves_assert_eq!( ctx, restored.Revision(), u64::MAX);
+    jeeves_assert_eq!( ctx, restored.StepCount(), 0);
+    jeeves_assert_eq!( ctx, restored.Cursor(), 0);
+    jeeves_assert_eq!( ctx, <&[f32]>::from( restored.Params()), <&[f32]>::from( initial.Params()));
+});
+
 jeeves_test!( Labyrinth, DecoderTrainsBelowUniformAndCheckpointsReplay, |ctx| {
     let  	corpus = ByteCorpus::DefaultFixture( 32).expect( "fixture corpus");
     let  	config = DecoderConfig::FixtureDefault( 4, 0.25);
@@ -894,6 +925,13 @@ jeeves_test!( Labyrinth, DecoderTrainsBelowUniformAndCheckpointsReplay, |ctx| {
 
     let  	mut resumedRun = LoadTrainingCheckpoint( &ckptPath, Some( "byte_fixture_v1"))
         .expect( "load training checkpoint");
+    jeeves_assert_eq!( ctx, resumedRun.StepCount(), 60);
+    let     different = Arr::from( &b"This is another corpus with a matching context length"[..]);
+    let     differentCorpus = ByteCorpus::FromDocuments(
+        Arr::from( &[different]), Arr::from( &[different]), 32,
+    ).unwrap();
+    let     mismatch = resumedRun.TrainCorpus( &differentCorpus, 1, None).unwrap_err();
+    jeeves_assert_eq!( ctx, mismatch.Kind(), LabyrinthErrorKind::InvalidDimension);
     jeeves_assert_eq!( ctx, resumedRun.StepCount(), 60);
     let  	resumedReport = resumedRun.TrainCorpus( &corpus, 60, None).unwrap();
     jeeves_assert_eq!( ctx, resumedReport.step, 120);

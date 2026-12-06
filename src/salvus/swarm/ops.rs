@@ -10,6 +10,10 @@ pub trait ISwarmBufferRef
 {
     fn BufferId(&self) -> usize;
     fn ByteSize(&self) -> usize;
+    fn SameBuffer(&self, other: &Self) -> bool
+    {
+        return self.BufferId() == other.BufferId();
+    }
 }
 
 impl ISwarmBufferRef for ComputeBuffer
@@ -34,6 +38,10 @@ impl ISwarmBufferRef for wgpu::Buffer
     {
         self.size() as usize
     }
+    fn SameBuffer(&self, other: &Self) -> bool
+    {
+        return self == other;
+    }
 }
 
 impl<T: ISwarmBufferRef> ISwarmBufferRef for &T
@@ -45,6 +53,10 @@ impl<T: ISwarmBufferRef> ISwarmBufferRef for &T
     fn ByteSize(&self) -> usize
     {
         (*self).ByteSize()
+    }
+    fn SameBuffer(&self, other: &Self) -> bool
+    {
+        return (*self).SameBuffer(*other);
     }
 }
 
@@ -374,7 +386,7 @@ impl StandardOpDescriptor
             let mut distinct = true;
             buffers.USeg().Span(|left| {
                 buffers.USeg().Span(|right| {
-                    if left < right && buffers[left].BufferId() == buffers[right].BufferId() {
+                    if left < right && buffers[left].SameBuffer(&buffers[right]) {
                         distinct = false;
                         return false;
                     }

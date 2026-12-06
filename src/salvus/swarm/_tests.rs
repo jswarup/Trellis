@@ -1455,6 +1455,12 @@ jeeves_test!( Swarm, WgpuComputeBackendInterfaceAndParity, |ctx| {
     );
     jeeves_assert!( ctx, gpu_alias_err.is_err());
     jeeves_assert_eq!( ctx, gpu_alias_err.unwrap_err().Kind(), SwarmErrorKind::BufferError);
+    let cloned_input = gpu_a.clone();
+    let cloned_alias_err = engine.ExecuteWith(
+        &wgpu_engine, StandardOp::VectorAdd,
+        (&[&gpu_a, &gpu_b, &cloned_input]).into(), WorkgroupDim::Linear( 1),
+    ).unwrap_err();
+    jeeves_assert_eq!( ctx, cloned_alias_err.Kind(), SwarmErrorKind::BufferError);
 });
 
 jeeves_test!(Swarm, CudaOxideStandardOpParity, |ctx| {

@@ -85,7 +85,7 @@ First run Fresco inspection and a Rube waveform job through one CPU-headless hos
 
 ### Reference model workloads
 
-Add two workloads after CPU-headless and compute acceptance. Use CPU heat diffusion to check field layout, boundary conditions, refinement behavior, and preservation of the last accepted state when a step fails. Use a small affine neural-network layer with a fixed activation, hand-computed outputs, declared precision, and CPU/accelerator parity. This layer is the first step toward Labyrinth training and inference. Promote numerical contracts when these workloads and an existing consumer agree on layout, lifetime, precision, and error behavior. [Labyrinth implementation plan](labyrinth-implementation-plan.md)
+Labyrinth already has an affine reference workload with CPU, WGPU, and CUDA parity, plus a Rube controller co-simulation, a trainable CPU decoder, and Flux checkpoint replay. These fixtures run through the current bundled build. Rerun the relevant cases when accepting the independent CPU-headless and GPU-compute profiles. The next Labyrinth milestone is cached CPU generation, with checkpoint and numerical regressions covered first. Use the planned heat-diffusion workload to check field layout, boundary conditions, refinement, and preservation of the last accepted state after a failed step. Promote numerical contracts when these workloads and an existing consumer agree on layout, lifetime, precision, and error behavior. [Labyrinth implementation plan](labyrinth-implementation-plan.md#delivery-and-acceptance)
 
 ### Domain extensions
 

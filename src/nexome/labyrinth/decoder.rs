@@ -129,6 +129,11 @@ impl PreparedDecoderModel
 {
     pub fn	Prepare( config: DecoderConfig) -> Result< Self, LabyrinthError>
     {
+        return Self::PrepareWithAllocationLimit( config, 512 * 1024 * 1024);
+    }
+
+    pub(super) fn  PrepareWithAllocationLimit( config: DecoderConfig, maxBytes: usize) -> Result< Self, LabyrinthError>
+    {
         if config.num_heads == 0
             || config.num_layers == 0
             || config.model_width == 0
@@ -174,7 +179,33 @@ impl PreparedDecoderModel
         let  	ffnHiddenDesc = TensorDesc::Matrix( seqTokens, config.ffn_width)?;
         let  	logitsDesc = TensorDesc::Matrix( seqTokens, config.vocab_size)?;
 
-        let  	mut regions = Stash::WithCapacity( 8 + config.num_layers * 16);
+        let     regionCount = config.num_layers.checked_mul( 16).and_then( |count| count.checked_add( 6))
+            .ok_or_else( || LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Decoder tensor count overflows u32"))?;
+        let     d = u128::from( config.model_width);
+        let     f = u128::from( config.ffn_width);
+        let     v = u128::from( config.vocab_size);
+        let     c = u128::from( config.context_len);
+        let     layers = u128::from( config.num_layers);
+        let     params = 2 * v * d + c * d + 2 * d + v
+            + layers * (4 * d * d + 9 * d + 2 * d * f + f);
+        let     activation = u128::from( activationDesc.ElementCount());
+        let     tokens = u128::from( seqTokens);
+        let     hidden = u128::from( ffnHiddenDesc.ElementCount());
+        let     attention = u128::from( attnProbDesc.ElementCount());
+        let     logits = u128::from( logitsDesc.ElementCount());
+        // Charge live/candidate/gradient/staged parameters, layer and shared workspaces,
+        // batch tokens, and both copies of the prepared model's metadata.
+        let     floats = 4 * params + layers * (10 * activation + 2 * tokens + attention + 2 * hidden)
+            + 9 * activation + 3 * tokens + hidden + 2 * logits;
+        let     metadata = 3 * u128::from( regionCount) * (size_of::< ParamRegionInfo>() as u128 + 64)
+            + layers * (size_of::< LayerWorkspace>() + 3 * size_of::< BlockOffsets>()) as u128;
+        let     bytes = floats * size_of::< f32>() as u128 + metadata;
+        if bytes > maxBytes as u128
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow,
+                format!( "Decoder needs {bytes} bytes of model and working storage, limit is {maxBytes}")));
+        }
+        let     mut regions = Stash::WithCapacity( regionCount);
         let  	mut cursor = 0u32;
 
         let  	mut pushRegion = |name: String, desc: TensorDesc| -> Result< u32, LabyrinthError> {
@@ -389,6 +420,7 @@ impl PreparedDecoderModel
             _Revision:   revision,
             _Cursor:     cursor,
             _Rng:        SplitMix64::New( rngState),
+            _CorpusFingerprint: None,
             _LastLoss:   0.0f32,
             _StagedLoss: 0.0f32,
             _StagedValid: 0,
@@ -508,6 +540,7 @@ pub struct DecoderRun
     _Revision:     u64,
     _Cursor:       u32,
     _Rng:          SplitMix64,
+    _CorpusFingerprint: Option< u64>,
     _LastLoss:     f32,
     _StagedLoss:   f32,
     _StagedValid:  u32,
@@ -586,6 +619,16 @@ impl DecoderRun
     pub(crate) fn	SetLastLoss( &mut self, loss: f32)
     {
         self._LastLoss = loss;
+    }
+
+    pub(super) fn  CorpusFingerprint( &self) -> Option< u64>
+    {
+        return self._CorpusFingerprint;
+    }
+
+    pub(super) fn  BindCorpus( &mut self, fingerprint: u64)
+    {
+        self._CorpusFingerprint = Some( fingerprint);
     }
 
     /// Run forward pass on `[batchSize, seqLen]` token IDs and return `[batchSize * seqLen * vocab_size]` logits.
@@ -1119,9 +1162,16 @@ impl DecoderRun
             return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
         }
 
-        CopySlice( self._Candidate.Arr(), self._Params.MutArr());
-        self._Step += 1;
-        self._Revision += 1;
+        let     next = self._Step.checked_add( 1).zip( self._Revision.checked_add( 1));
+        let     Some( (step, revision)) = next else
+        {
+            self._HasStaged = false;
+            return Err( LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Decoder step or weight revision exhausted"));
+        };
+        core::mem::swap( &mut self._Candidate, &mut self._Params);
+        self._Step = step;
+        self._Revision = revision;
+        self._CorpusFingerprint = None;
         self._LastLoss = self._StagedLoss;
         self._Cursor = self._StagedCursor;
         let  	_ = self._Rng.NextU64();
@@ -1164,6 +1214,13 @@ impl DecoderRun
                 "Corpus context length does not match model context_len",
             ));
         }
+        let     fingerprint = corpus.Fingerprint();
+        if self._CorpusFingerprint.is_some_and( |expected| expected != fingerprint)
+            || self._Cursor >= corpus.TrainWindowCount()
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::InvalidDimension,
+                "Training corpus identity or checkpoint cursor does not match the corpus"));
+        }
         if maxUpdates == 0
         {
             return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::BudgetReached));
@@ -1197,6 +1254,7 @@ impl DecoderRun
             {
                 return Ok( lastReport);
             }
+            self.BindCorpus( fingerprint);
             updates += 1;
         }
         lastReport.stop_reason = DecoderStopReason::BudgetReached;
@@ -1668,7 +1726,7 @@ fn	CausalAttentionBackward(
     }
 }
 
-fn	CrossEntropyLossAndGrad(
+pub(super) fn  CrossEntropyLossAndGrad(
     logits: Arr< '_, f32>,
     targets: Arr< '_, u32>,
     mut gradLogits: MutArr< '_, f32>,
@@ -1718,8 +1776,7 @@ fn	CrossEntropyLossAndGrad(
             gradLogits[base + v] = e as f32;
             sumExp += e;
         });
-        let  	logZ = f64::from( maxL) + sumExp.ln();
-        lossSum += logZ - f64::from( logits[base + tgt]);
+        lossSum += (f64::from( maxL) - f64::from( logits[base + tgt])) + sumExp.ln();
         let  	invSumExp = ( 1.0f64 / sumExp) as f32;
         USeg::FromLen( vocabSize).Traverse( |v| {
             let  	prob = gradLogits[base + v] * invSumExp;

@@ -84,13 +84,13 @@ pub fn	DecodeModelArtifact(
 ) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
-    return RestoreFromFluxFile( &file, false, None);
+    return RestoreFromFluxFile( &file, false, None, limits._MaxAllocationBytes);
 }
 
 pub fn	LoadModelArtifact( path: &Path) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::Read( path)?;
-    return RestoreFromFluxFile( &file, false, None);
+    return RestoreFromFluxFile( &file, false, None, FluxReadLimits::default()._MaxAllocationBytes);
 }
 
 pub fn	DecodeTrainingCheckpoint(
@@ -98,7 +98,7 @@ pub fn	DecodeTrainingCheckpoint(
 ) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
-    return RestoreFromFluxFile( &file, true, expectedDataId);
+    return RestoreFromFluxFile( &file, true, expectedDataId, limits._MaxAllocationBytes);
 }
 
 pub fn	LoadTrainingCheckpoint(
@@ -106,7 +106,7 @@ pub fn	LoadTrainingCheckpoint(
 ) -> Result< DecoderRun, LabyrinthError>
 {
     let  	file = FluxFile::Read( path)?;
-    return RestoreFromFluxFile( &file, true, expectedDataId);
+    return RestoreFromFluxFile( &file, true, expectedDataId, FluxReadLimits::default()._MaxAllocationBytes);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -166,6 +166,10 @@ fn	BuildPayload(
         fields.Push( ( "Optimizer", optimizer));
         fields.Push( ( "CompletedStep", FluxValue::U64( run.StepCount())));
         fields.Push( ( "DataId", FluxValue::String( dataset.into())));
+        if let Some( fingerprint) = run.CorpusFingerprint()
+        {
+            fields.Push( ( "CorpusFingerprint", FluxValue::U64( fingerprint)));
+        }
         fields.Push( ( "Cursor", FluxValue::U64( u64::from( run.Cursor()))));
         fields.Push( ( "RngState", FluxValue::U64( run.RngState())));
         fields.Push( ( "LastLoss", FluxValue::F64( f64::from( run.LastLoss()))));
@@ -175,7 +179,7 @@ fn	BuildPayload(
 }
 
 fn	RestoreFromFluxFile(
-    file: &FluxFile, requireCheckpoint: bool, expectedDataId: Option< &str>,
+    file: &FluxFile, requireCheckpoint: bool, expectedDataId: Option< &str>, maxBytes: usize,
 ) -> Result< DecoderRun, LabyrinthError>
 {
     let  	meta = FluxFileMetadata::Extract( file.Metadata())?;
@@ -234,7 +238,7 @@ fn	RestoreFromFluxFile(
         learning_rate:  NarrowF32( cfgVal.Get( "LearningRate")?.Real()?, "LearningRate")?,
         layer_norm_eps: NarrowF32( cfgVal.Get( "LayerNormEps")?.Real()?, "LayerNormEps")?,
     };
-    let  	model = PreparedDecoderModel::Prepare( config)?;
+    let  	model = PreparedDecoderModel::PrepareWithAllocationLimit( config, maxBytes)?;
     let  	regions = model.ParamRegions();
 
     let  	tensorsVal = payload.Get( "Tensors")?.Items()?;
@@ -250,7 +254,6 @@ fn	RestoreFromFluxFile(
         ));
     }
 
-    let  	mut stagedParams = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
     let  	mut seenIds = Buff::FromDispenser( regions.Len(), |_| false);
 
     let  	mut t = 0u32;
@@ -327,13 +330,11 @@ fn	RestoreFromFluxFile(
             ));
         }
 
-        let  	mut stagedMut = stagedParams.MutArr();
-        let  	mut dst = stagedMut.Slice( region.offset, region.len);
         let  	mut j = 0u32;
         while j < region.len
         {
             let  	num = values[j].Real()?;
-            dst[j] = NarrowF32( num, "Tensor scalar")?;
+            NarrowF32( num, "Tensor scalar")?;
             j += 1;
         }
 
@@ -344,6 +345,7 @@ fn	RestoreFromFluxFile(
     let  	mut cursor = 0u32;
     let  	mut rngState = 0u64;
     let  	mut lastLoss = 0.0f32;
+    let     mut corpusFingerprint = None;
     if isCheckpoint && requireCheckpoint
     {
         let  	opt = payload.Get( "Optimizer")?;
@@ -370,14 +372,31 @@ fn	RestoreFromFluxFile(
                 format!( "Checkpoint DataId '{}' does not match expected '{}'", dataId, expected),
             ));
         }
+        corpusFingerprint = payload.Get( "CorpusFingerprint").ok().map( FluxValue::UInt).transpose()?;
         step = payload.Get( "CompletedStep")?.UInt()?;
         cursor = ToU32( payload.Get( "Cursor")?.UInt()?, "Cursor")?;
         rngState = payload.Get( "RngState")?.UInt()?;
         lastLoss = NarrowF32( payload.Get( "LastLoss")?.Real()?, "LastLoss")?;
     }
 
-    let  	mut run = model.AllocWithParams( stagedParams.Arr(), step, weightRevision, cursor, rngState)?;
+    let     mut stagedParams = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
+    let     mut index = 0;
+    while index < tensorsVal.Len()
+    {
+        let     rec = &tensorsVal[index];
+        let     region = &regions[rec.Get( "Id")?.UInt()? as u32];
+        let     values = rec.Get( "Values")?.Items()?;
+        values.USeg().Traverse( |item| {
+            stagedParams[region.offset + item] = values[item].Real().expect( "validated scalar") as f32;
+        });
+        index += 1;
+    }
+    let     mut run = model.AllocWithParams( stagedParams.Arr(), step, weightRevision, cursor, rngState)?;
     run.SetLastLoss( lastLoss);
+    if let Some( fingerprint) = corpusFingerprint
+    {
+        run.BindCorpus( fingerprint);
+    }
     return Ok( run);
 }
 

@@ -82,7 +82,7 @@ pub fn	DecodeByteTokens( tokens: Arr< '_, u32>) -> Result< Buff< u8>, LabyrinthE
 {
     let  	mut stash = Stash::WithCapacity( tokens.Len());
     let  	mut bad = u32::MAX;
-    tokens.USeg().Span( |idx| {
+    let     valid = tokens.USeg().Span( |idx| {
         let  	tok = tokens[idx];
         if tok >= K_BYTE_VOCAB_SIZE
         {
@@ -95,7 +95,7 @@ pub fn	DecodeByteTokens( tokens: Arr< '_, u32>) -> Result< Buff< u8>, LabyrinthE
         }
         return true;
     });
-    if bad != u32::MAX
+    if !valid
     {
         return Err( LabyrinthError::New(
             LabyrinthErrorKind::InvalidDimension,
@@ -115,6 +115,7 @@ pub struct ByteCorpus
     _ContextLen:   u32,
     _TrainWindows: u32,
     _ValWindows:   u32,
+    _Fingerprint:  u64,
 }
 
 impl ByteCorpus
@@ -149,6 +150,24 @@ impl ByteCorpus
 
         let  	( trainEncoded, trainWins) = EncodeSplit( trainDocs, minTokens, "training")?;
         let  	( valEncoded, valWins) = EncodeSplit( valDocs, minTokens, "validation")?;
+        // Stable FNV-1a over the context and both ordered, length-framed document splits.
+        let     mut fingerprint = 0xcbf2_9ce4_8422_2325u64;
+        let     mut mix = |value: u32| {
+            let     bytes = value.to_le_bytes();
+            Arr::from( &bytes).USeg().Traverse( |idx| {
+                fingerprint = (fingerprint ^ u64::from( bytes[idx as usize])).wrapping_mul( 0x0100_0000_01b3);
+            });
+        };
+        mix( contextLen);
+        Arr::from( &[&trainEncoded, &valEncoded]).USeg().Traverse( |split| {
+            let     docs = [&trainEncoded, &valEncoded][split as usize];
+            mix( docs.Len());
+            docs.USeg().Traverse( |idx| {
+                let     doc = &docs[idx];
+                mix( doc.Len());
+                doc.USeg().Traverse( |pos| mix( doc[pos]));
+            });
+        });
 
         return Ok( Self {
             _TrainDocs:    trainEncoded,
@@ -156,6 +175,7 @@ impl ByteCorpus
             _ContextLen:   contextLen,
             _TrainWindows: trainWins,
             _ValWindows:   valWins,
+            _Fingerprint:  fingerprint,
         });
     }
 
@@ -194,6 +214,11 @@ impl ByteCorpus
     pub fn	TrainWindowCount( &self) -> u32
     {
         return self._TrainWindows;
+    }
+
+    pub fn  Fingerprint( &self) -> u64
+    {
+        return self._Fingerprint;
     }
 
     #[inline]
