@@ -1881,6 +1881,108 @@ jeeves_test!( Rube, AigMiterAndCecEquivalence, |ctx| {
     }
 });
 
+jeeves_test!( Rube, AigSatRejectsInvalidDefinitions, |ctx| {
+    use crate::silo::{ Arr, IArr };
+    use crate::rube::{ ParseAiger, aiger::AigSatAdapter };
+
+    let     invalidGraphs = [
+        "aag 2 1 0 1 0\n2\n4\n",
+        "aag 3 1 0 1 1\n2\n6\n6 2 4\n",
+        "aag 2 1 0 1 1\n2\n4\n4 4 2\n",
+        "aag 3 1 0 1 2\n2\n6\n4 6 2\n6 2 2\n",
+        "aag 1 2 0 1 0\n2\n2\n2\n",
+        "aag 1 1 0 1 1\n2\n2\n2 2 2\n",
+        "aag 1 1 0 1 0\n3\n2\n",
+        "aag 2 1 0 1 1\n2\n4\n5 2 2\n",
+    ];
+    Arr::from( &invalidGraphs).Traverse( |text| {
+        let     aig = ParseAiger( text).unwrap();
+        jeeves_assert!( ctx, AigSatAdapter::PrepareOutput( &aig, 0).is_err());
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Rube, AigSatAdapterAndLargeEquivalence, |ctx| {
+    use crate::metron::{ SatLimits, SatResult, SatWorkspace };
+    use crate::rube::{
+        AigBuilder, CecResult, CheckEquivalence, EvaluateAig,
+        ParseAiger, aiger::{ AigSatAdapter, CheckEquivalenceWithLimits },
+    };
+
+    // 1. Constant-true miter returns a full-length counterexample vector (1 false per input)
+    let     mut bZero = AigBuilder::New();
+    let     _z0 = bZero.AddInput( "x0");
+    let     _z1 = bZero.AddInput( "x1");
+    let     _z2 = bZero.AddInput( "x2");
+    bZero.AddOutput( 0, "out");
+    let     aigZero = bZero.Build();
+
+    let     mut bOne = AigBuilder::New();
+    let     _o0 = bOne.AddInput( "x0");
+    let     _o1 = bOne.AddInput( "x1");
+    let     _o2 = bOne.AddInput( "x2");
+    bOne.AddOutput( 1, "out");
+    let     aigOne = bOne.Build();
+
+    match CheckEquivalence( &aigZero, &aigOne).unwrap()
+    {
+        CecResult::Counterexample( ce) =>
+        {
+            jeeves_assert_eq!( ctx, ce.Size(), 3);
+            let     out0 = EvaluateAig( &aigZero, ce.Arr().into());
+            let     out1 = EvaluateAig( &aigOne, ce.Arr().into());
+            jeeves_assert!( ctx, out0[0] != out1[0]);
+        }
+        CecResult::Equivalent => panic!( "Constant 0 vs 1 must return a counterexample"),
+    }
+
+    // 2. Sparse input IDs from ASCII AIGER & direct AigSatAdapter satisfiable witness
+    let     sparseAscii = "aag 5 2 0 1 1\n2\n6\n10\n10 2 6\n";
+    let     sparseAig = ParseAiger( sparseAscii).unwrap();
+    let     sparseSat = AigSatAdapter::PrepareOutput( &sparseAig, 0).unwrap();
+    let     mut ws = SatWorkspace::New();
+    match ws.Solve( sparseSat.Problem(), &SatLimits::default())
+    {
+        SatResult::Sat( model) =>
+        {
+            let     inputs = sparseSat.DecodeInputs( model.Arr());
+            jeeves_assert_eq!( ctx, inputs.Size(), 2);
+            let     eval = EvaluateAig( &sparseAig, inputs.Arr().into());
+            jeeves_assert!( ctx, eval[0]);
+        }
+        other => panic!( "Expected Sat for sparse AIGER AND gate, got {:?}", other),
+    }
+
+    // 3. 17-input equivalent circuit forcing formal SAT fallback (a vs (a & b) | (a & !b))
+    let     mut b17_1 = AigBuilder::New();
+    let     mut b17_2 = AigBuilder::New();
+    let     mut in1_0 = 0u32;
+    let     mut in2_0 = 0u32;
+    let     mut in2_1 = 0u32;
+    crate::silo::USeg::FromLen( 17).Traverse( |i| {
+        let     name = format!( "in_{}", i);
+        let     l1 = b17_1.AddInput( &name);
+        let     l2 = b17_2.AddInput( &name);
+        if i == 0 { in1_0 = l1; in2_0 = l2; }
+        if i == 1 { in2_1 = l2; }
+    });
+    b17_1.AddOutput( in1_0, "y");
+    let     t1 = b17_2.AddAnd( in2_0, in2_1);
+    let     t2 = b17_2.AddAnd( in2_0, in2_1 ^ 1);
+    let     y2 = b17_2.AddOr( t1, t2);
+    b17_2.AddOutput( y2, "y");
+    let     aig17_1 = b17_1.Build();
+    let     aig17_2 = b17_2.Build();
+
+    jeeves_assert_eq!( ctx, CheckEquivalence( &aig17_1, &aig17_2).unwrap(), CecResult::Equivalent);
+
+    // 4. Bounded equivalence check interrupts cleanly when budget is 0
+    let     zeroLimits = SatLimits { _MaxDecisions: 0, _MaxPropagations: 0, ..SatLimits::default() };
+    let     interrupted = CheckEquivalenceWithLimits( &aig17_1, &aig17_2, &zeroLimits);
+    jeeves_assert!( ctx, interrupted.is_err());
+});
+
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, SdcParserCreateClockAndWaveform, |ctx| {

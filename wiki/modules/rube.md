@@ -34,7 +34,7 @@ Rube clocks both slot controllers and advances their shared companion once befor
 
 `rube` is Trellis's digital logic circuit design, compilation, simulation, EDA artifact ingestion, and formal verification framework. It combines gate-level modeling, hierarchical netlists, topological layout synthesis, SIMT-style data-parallel execution engines (`FastWarp`), stateful multi-cycle coroutine modules (`CoroWarp`), an end-to-end Value Change Dump (VCD) export/parsing pipeline, and advanced EDA tools:
 - **Structural Verilog Ingestion**: Ingests IEEE 1364 structural netlists via parser combinators.
-- **Formal Verification (CEC)**: Ingests AIGER models, builds miter circuits, and verifies combinational equivalence using DPLL/CDCL SAT solving.
+- **Formal Verification (CEC)**: Ingests AIGER models, builds miter circuits, and verifies combinational equivalence using `AigSatAdapter` and `trellis::metron` SAT solving.
 - **Static Timing Analysis (STA)**: SDC constraint-driven DAG timing analysis computing slack, Worst Negative Slack (WNS), and Total Negative Slack (TNS).
 - **SDF Back-Annotation**: IEEE 1497 Standard Delay Format parser back-annotating interconnect and cell delays onto timing graphs.
 - **Bounded Streaming VCD**: $O(1)$ memory streaming trace writer for long-running multi-million cycle simulations.
@@ -127,7 +127,7 @@ flowchart TD
 | `coro_kernel.rs` | `CoroWarp`, `CoroInstance`, `CoroKernelFactory` | Sequential module kernel engine managing coroutine state machines across cycles. |
 | `verilog_shard.rs`| `VerilogGrammar`, `VerilogModule`, `VerilogPort`, `VerilogWire`, `VerilogInstance`, `VerilogNetlist`, `ParseVerilogNetlist` | IEEE 1364 structural Verilog netlist parser lowering modules, primitive gates, and wires into a frozen `Layout`. |
 | `verilog.rs` | `VerilogExporter`, `ToVerilog`, `SanitizeIdentifier` | IEEE 1364 structural Verilog netlist exporter. |
-| `aiger.rs` | `Aig`, `AigBuilder`, `AigGate`, `AigLatch`, `CecResult`, `CreateMiter`, `EvaluateAig`, `CheckEquivalence` | Ingests ASCII/binary AIGER models, builds miter circuits, and formally proves equivalence via simulation + Tseitin CNF + DPLL SAT. |
+| `aiger.rs` | `Aig`, `AigBuilder`, `AigGate`, `AigLatch`, `AigSatAdapter`, `CecResult`, `CreateMiter`, `EvaluateAig`, `CheckEquivalence`, `CheckEquivalenceWithLimits` | Ingests ASCII/binary AIGER models, builds miter circuits, and formally proves equivalence via simulation + Tseitin CNF + `metron::SatWorkspace`. |
 | `sdc.rs`, `sdc_shard.rs` | `SdcConstraints`, `ClockConstraint`, `PortDelayConstraint`, `PathConstraint`, `SdcGrammar`, `ParseSdc` | Synopsys Design Constraints AST, serializer, parser, and layout validator. |
 | `sta.rs` | `StaEngine`, `StaReport`, `StaTimingPath`, `StaPathNode`, `GateDelayModel`, `RunSta`, `RunStaWithSdf` | SDC-driven Static Timing Analysis: computes arrival/required times, slack, WNS, TNS, and critical paths. |
 | `sdf.rs` | `SdfFile`, `SdfCell`, `SdfIoPath`, `SdfInterconnect`, `DelayCorner`, `DelayTriple`, `SdfGrammar`, `ParseSdf` | IEEE 1497 Standard Delay Format parser back-annotating cell and wire propagation delays onto `StaEngine`. |
@@ -196,7 +196,7 @@ Ingests AIGER binary/ASCII format models and formally proves functional equivale
 1. Constructs a Boolean **miter circuit** connecting corresponding primary inputs of Golden and Revision designs, feeding corresponding primary outputs into an XOR gate.
 2. OR-reduces all XOR outputs into a single global miter output.
 3. Transcribes the miter DAG into Conjunctive Normal Form (CNF) clauses.
-4. Invokes random/exhaustive simulation followed by Tseitin CNF and a recursive **DPLL** SAT solver (`Dpll`): if SAT, returns a counterexample input stimulus; if UNSAT, proves exact functional equivalence.
+4. Invokes random/exhaustive simulation followed by `AigSatAdapter` Tseitin CNF lowering and `metron::SatWorkspace` formal search (`CheckEquivalence` / `CheckEquivalenceWithLimits`): if SAT, returns a counterexample input stimulus; if UNSAT, proves exact functional equivalence.
 
 ### 4.4 Static Timing Analysis & SDF Back-Annotation (`sta.rs`, `sdf.rs`)
 1. **SDC Clock Constraints**: Parses `create_clock -period T` to establish target clock boundaries.

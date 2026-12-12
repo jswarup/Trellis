@@ -3336,3 +3336,181 @@ jeeves_test!(Fresco, FolioLoadsFaslgTcOncoV1, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fresco, MetronDifferenceConstraintsAndModelReplay, |ctx| {
+    use crate::silo::IArr;
+    use crate::fresco::{ CompactExprStore, FrescoDomain, SolveFrescoConstraints, VarDecl };
+    use crate::metron::{ SatLimits, SmtResult };
+
+    let     formulas = [
+        "x - y <= 3", "3 >= x - y", "x - y < 3", "3 < x - y",
+        "x - y == 3", "3 != x - y", "not (x - y <= 3)", "-3 <= x - y",
+    ];
+    Arr::from( &formulas).Traverse( |text| {
+        let     mut repos = ExprRepos::New();
+        let     root = repos.ParseExpr( text).unwrap();
+        let     x = repos.FindVar( "x");
+        let     y = repos.FindVar( "y");
+        let     decls = [
+            VarDecl { _VarId: x, _Domain: FrescoDomain::Int },
+            VarDecl { _VarId: y, _Domain: FrescoDomain::Int },
+        ];
+        let     compact = CompactExprStore::FromRepos( &repos);
+        let     readers: [&dyn crate::fresco::eval::IExprRead; 2] = [&repos, &compact];
+        Arr::from( &readers).Traverse( |reader| {
+            let     solution = SolveFrescoConstraints(
+                *reader, Arr::from( &[root]), Arr::from( &decls), &SatLimits::default(),
+            ).unwrap();
+            let     bindings = [
+                ( "x", solution.IntValue( x).unwrap() as f64),
+                ( "y", solution.IntValue( y).unwrap() as f64),
+            ];
+            jeeves_assert_eq!( ctx, repos.EvaluateNamed( root, Arr::from( &bindings)).unwrap(), 1.0);
+        });
+        let     opposite = repos.ParseExpr( "y - x <= -4").unwrap();
+        if *text == "x - y <= 3"
+        {
+            let     solution = SolveFrescoConstraints(
+                &repos, Arr::from( &[root, opposite]), Arr::from( &decls), &SatLimits::default(),
+            ).unwrap();
+            jeeves_assert_eq!( ctx, solution._Result, SmtResult::Unsat);
+        }
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fresco, MetronArithmeticGraphValidation, |ctx| {
+    use crate::fresco::PrepareFrescoConstraints;
+
+    let     mut cyclic = ExprRepos::New();
+    let     cycle = cyclic.SumCreate( Arr::Empty(), Arr::from( &[0u32]));
+    let     zero = cyclic.RealCreate( 0.0);
+    let     root = cyclic.LogicCreate( LogicOp::Le, cycle, zero);
+    let     error = PrepareFrescoConstraints( &cyclic, Arr::from( &[root]), Arr::Empty())
+        .err().expect( "Arithmetic cycle must produce a diagnostic");
+    jeeves_assert!( ctx, error._Message.contains( "Cycle"));
+
+    let     mut deep = ExprRepos::New();
+    let     zero = deep.RealCreate( 0.0);
+    let     mut value = zero;
+    USeg::FromLen( 160).Traverse( |_| {
+        value = deep.SumCreate( Arr::Empty(), Arr::from( &[value]));
+    });
+    let     root = deep.LogicCreate( LogicOp::Le, value, zero);
+    let     error = PrepareFrescoConstraints( &deep, Arr::from( &[root]), Arr::Empty())
+        .err().expect( "Deep arithmetic must produce a diagnostic");
+    jeeves_assert!( ctx, error._Message.contains( "depth"));
+
+    let     mut boolean = deep.RealCreate( 1.0);
+    USeg::FromLen( 160).Traverse( |_| {
+        boolean = deep.LogicUnaryCreate( LogicOp::Not, boolean);
+    });
+    let     error = PrepareFrescoConstraints( &deep, Arr::from( &[boolean]), Arr::Empty())
+        .err().expect( "Deep Boolean expressions must produce a diagnostic");
+    jeeves_assert!( ctx, error._Message.contains( "depth"));
+
+    let     mut shared = ExprRepos::New();
+    let     mut value = shared.RealCreate( 1.0);
+    USeg::FromLen( 40).Traverse( |_| {
+        value = shared.AddCreate( value, value);
+    });
+    let     expected = shared.RealCreate( 1_099_511_627_776.0);
+    let     root = shared.LogicCreate( LogicOp::Eq, value, expected);
+    let     prepared = PrepareFrescoConstraints( &shared, Arr::from( &[root]), Arr::Empty()).unwrap();
+    jeeves_assert!( ctx, matches!( prepared.Solve( &crate::metron::SatLimits::default())._Result,
+                                crate::metron::SmtResult::Sat( _)));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fresco, MetronBooleanAndIntegerConstraints, |ctx| {
+    use crate::fresco::{
+        CompactExprStore, FrescoDomain, PrepareFrescoConstraints, SolveFrescoConstraints, VarDecl,
+    };
+    use crate::metron::{SatLimits, SmtResult};
+
+    let     limits = SatLimits::default();
+
+    // 1. Boolean: (a or b) and not a -> a = false, b = true
+    let     mut repos = ExprRepos::New();
+    let     e = repos.ParseExpr("(a or b) and not a").unwrap();
+    let     aId = repos.FindVar("a");
+    let     bId = repos.FindVar("b");
+    let     decls = [
+        VarDecl { _VarId: aId, _Domain: FrescoDomain::Bool },
+        VarDecl { _VarId: bId, _Domain: FrescoDomain::Bool },
+    ];
+    let     sol = SolveFrescoConstraints(&repos, Arr::from(&[e]), Arr::from(&decls), &limits).unwrap();
+    jeeves_assert_eq!(ctx, sol.BoolValue(aId), Some(false));
+    jeeves_assert_eq!(ctx, sol.BoolValue(bId), Some(true));
+
+    // Also via CompactExprStore (second IExprRead implementation)
+    let     compact = CompactExprStore::FromRepos(&repos);
+    let     solCompact = SolveFrescoConstraints(&compact, Arr::from(&[e]), Arr::from(&decls), &limits).unwrap();
+    jeeves_assert_eq!(ctx, solCompact.BoolValue(aId), Some(false));
+    jeeves_assert_eq!(ctx, solCompact.BoolValue(bId), Some(true));
+
+    // 2. Two individually satisfiable roots that contradict together
+    let     notB = repos.ParseExpr("not b").unwrap();
+    let     unsatSol = SolveFrescoConstraints(&repos, Arr::from(&[e, notB]), Arr::from(&decls), &limits).unwrap();
+    jeeves_assert!(ctx, matches!(unsatSol._Result, SmtResult::Unsat));
+
+    // 3. Same-name distinct-ID variables stay distinct
+    let     mut dupRepos = ExprRepos::New();
+    let     v1 = dupRepos.VarCreate("x".into(), false);
+    let     v2 = dupRepos.VarCreate("x".into(), false);
+    let     v1Id = dupRepos.TryAt::<VarExpr>(v1).unwrap().VarIndex();
+    let     v2Id = dupRepos.TryAt::<VarExpr>(v2).unwrap().VarIndex();
+    let     notV2 = dupRepos.LogicUnaryCreate(LogicOp::Not, v2);
+    let     both = dupRepos.LogicCreate(LogicOp::And, v1, notV2);
+    let     dupDecls = [
+        VarDecl { _VarId: v1Id, _Domain: FrescoDomain::Bool },
+        VarDecl { _VarId: v2Id, _Domain: FrescoDomain::Bool },
+    ];
+    let     dupSol = SolveFrescoConstraints(&dupRepos, Arr::from(&[both]), Arr::from(&dupDecls), &limits).unwrap();
+    jeeves_assert_eq!(ctx, dupSol.BoolValue(v1Id), Some(true));
+    jeeves_assert_eq!(ctx, dupSol.BoolValue(v2Id), Some(false));
+
+    // 4. Integer SMT opening formula: ((x >= 8) or (x <= 2)) and (x <= 5) -> x <= 2
+    let     mut intRepos = ExprRepos::New();
+    let     fOpen = intRepos.ParseExpr("((x >= 8) or (x <= 2)) and (x <= 5)").unwrap();
+    let     xId = intRepos.FindVar("x");
+    let     intDecls = [VarDecl { _VarId: xId, _Domain: FrescoDomain::Int }];
+    let     intSol = SolveFrescoConstraints(&intRepos, Arr::from(&[fOpen]), Arr::from(&intDecls), &limits).unwrap();
+    let     xVal = intSol.IntValue(xId).expect("x integer model");
+    jeeves_assert!(ctx, xVal <= 2);
+
+    // 5. Adding (x >= 3) -> Unsat
+    let     ge3 = intRepos.ParseExpr("x >= 3").unwrap();
+    let     intUnsat = SolveFrescoConstraints(&intRepos, Arr::from(&[fOpen, ge3]), Arr::from(&intDecls), &limits).unwrap();
+    jeeves_assert!(ctx, matches!(intUnsat._Result, SmtResult::Unsat));
+
+    // 6. Negative-polarity integer comparison: not (x <= 5) -> x >= 6, and not (x <= 5) and (x <= 5) -> Unsat
+    let     notLe5 = intRepos.ParseExpr("not (x <= 5)").unwrap();
+    let     le5 = intRepos.ParseExpr("x <= 5").unwrap();
+    let     negSol = SolveFrescoConstraints(&intRepos, Arr::from(&[notLe5]), Arr::from(&intDecls), &limits).unwrap();
+    jeeves_assert!(ctx, negSol.IntValue(xId).unwrap() >= 6);
+    let     negUnsat = SolveFrescoConstraints(&intRepos, Arr::from(&[notLe5, le5]), Arr::from(&intDecls), &limits).unwrap();
+    jeeves_assert!(ctx, matches!(negUnsat._Result, SmtResult::Unsat));
+
+    // 7. Difference constraint negative cycle: x - y <= 3 and y - x <= -4 -> Unsat
+    let     diff1 = intRepos.ParseExpr("x - y <= 3").unwrap();
+    let     diff2 = intRepos.ParseExpr("y - x <= -4").unwrap();
+    let     yId = intRepos.FindVar("y");
+    let     xyDecls = [
+        VarDecl { _VarId: xId, _Domain: FrescoDomain::Int },
+        VarDecl { _VarId: yId, _Domain: FrescoDomain::Int },
+    ];
+    let     diffUnsat = SolveFrescoConstraints(&intRepos, Arr::from(&[diff1, diff2]), Arr::from(&xyDecls), &limits).unwrap();
+    jeeves_assert!(ctx, matches!(diffUnsat._Result, SmtResult::Unsat));
+
+    // 8. Unsupported general linear inequality (2*x + y <= 7) yields diagnostic with expression ID
+    let     bad = intRepos.ParseExpr("2*x + y <= 7").unwrap();
+    let     diag = PrepareFrescoConstraints(&intRepos, Arr::from(&[bad]), Arr::from(&xyDecls))
+        .err()
+        .expect("2*x + y <= 7 must produce a preparation diagnostic");
+    jeeves_assert!(ctx, diag._ExprId.is_some());
+});
+
+//-------------------------------------------------------------------------------------------------

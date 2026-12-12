@@ -4,5 +4,6 @@ pub mod fleck;
 pub mod fresco;
 pub mod karst;
 pub mod labyrinth;
+pub mod metron;
 pub mod rube;
 pub mod zephyr;

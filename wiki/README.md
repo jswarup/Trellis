@@ -71,4 +71,6 @@ A name such as `trellis::silo` is how Rust code refers to a group of related cod
 
 If you’re contributing, start with the roadmap. It follows a simulated result from the workbench into the framework and shows how to check what the user sees against what the model produced. It also tracks the supporting work on files, compute, and builds. [Workbench and simulation evolution roadmap](plans/remaining-implementation-roadmap.md) · [Flux file format](formats/flux-file-format.md) · [Engineering and documentation guidance](../agents/AGENTS.md#writing-documentation)
 
+Metron is Trellis's SAT and integer difference constraint framework for Rube's circuit verification and Fresco's arithmetic constraints. [Metron module guide](modules/metron.md) · [Metron implementation plan](plans/metron-implementation-plan.md)
+
 The Labyrinth guide follows one hand-worked training step and shows how it grows into a language model that Trellis trains across CPU, WGPU, CUDA, and Rube co-simulation. [Labyrinth module guide](modules/labyrinth.md)

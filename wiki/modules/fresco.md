@@ -282,6 +282,11 @@ Fresco separates three lifetimes so shared subexpressions (`t = x * x + 1`) cut 
 
 Packages 0–5 (`fresco_perf.rs` baselines, per-pass DAG memoization, opt-in derivative interning, compact `Inspect` read views, owned snapshots, and separated diagnostics) are implemented first-pass; Stage 3 of [the evolution roadmap](../plans/remaining-implementation-roadmap.md#stage-3-reuse-proven-model-contracts) governs `--release` compaction promotion and Python boundary parity.
 
+## Constraint solving (`constraints.rs`) and Folios (`folio.rs`)
+
+- **Constraint Solving (`constraints.rs`)**: `PrepareFrescoConstraints` and `SolveFrescoConstraints` lower Boolean connectives (`and`, `or`, `not`, `0`/`1`) and integer difference comparisons (`x <= c`, `x - y <= c`, `<`, `>=`, `>`, `==`, `!=`) over any `IExprRead` source (`ExprRepos` or `CompactExprStore`) into `trellis::metron` (`SmtProblem` / `SmtWorkspace`), returning exact `i128`/Boolean models or `ConstraintDiagnostic` pointing to the offending expression ID. See [Metron module guide](metron.md).
+- **System Folios (`folio.rs`)**: `Folio::FromJsonFile` / `FromJsonStr` deserializes biological/ODE system JSON models (`m_ParamAggr`, `m_FluxAggr`, `m_SpeciesAggr`, `m_SpeciesRateAggr`, `m_SpeciesInitValues`) via `Shard` (`JsonGrammar`) + `Flux`, materializing each aggregate as a `Vector(N)` root aggregate `Variable` with named `SubVar` members and dependent expressions (`Ident{ expr }`).
+
 ## Verification
 
 From the repository root, run `cargo test -p trellis --lib fresco --offline` after dependencies are available locally. Look for a passing test summary. Start with `ExactRepositoryTransactionsAndRollback` if you’re studying edits and name lookup, `MemoizedEvaluatorAcceptance` if you’re studying shared work, or `MathViewTensorIntentScalarReplacementAndExport` if you’re following document edits through to their display. Try the workbench example above to check that the result appears where a user can find it. [Fresco tests](../../src/nexome/fresco/_tests.rs) · [Fenst tests](../../src/parvis/fenst/_tests.rs) · [Roadmap verification](../plans/remaining-implementation-roadmap.md#verification-for-every-completed-work-package)

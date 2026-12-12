@@ -4,6 +4,7 @@ pub mod _tests;
 pub mod compact;
 pub mod compiled;
 pub mod condexpr;
+pub mod constraints;
 pub mod diff;
 pub mod eval;
 pub mod exprrepos;
@@ -26,6 +27,10 @@ pub mod varexpr;
 pub use	compact::{ CompactCheckpoint, CompactExprStore, ReachableCompactError };
 pub use	compiled::{ AdError, CompileError, CompileLimits, CompiledFuncKind, CompiledOp, CompiledProgram, CompiledWorkspace };
 pub use	condexpr::CondExpr;
+pub use	constraints::{
+    ConstraintDiagnostic, FrescoConstraintSolution, FrescoDomain, PrepareFrescoConstraints,
+    PreparedFrescoProblem, SolveFrescoConstraints, VarDecl,
+};
 pub use	diff::{ DiffLimits, Differentiate, DifferentiateManyWithLimits, DifferentiateVector, DifferentiateWithLimits, Jacobian };
 pub use	eval::{ EvalCounters, EvalError, EvalLimits, EvalMemoOutcome, EvalMemoStats, EvalOutcome, EvalWorkspace };
 pub use	exprrepos::{ BaseExpr, ExprCheckpoint, ExprEntry, ExprRepos, ExprTransaction };
