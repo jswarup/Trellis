@@ -626,9 +626,9 @@ impl ExamplesWorkspaceState
     {
         let reg = XplrExample::Registered();
         let mut examples = Vec::with_capacity(reg.Len() as usize);
-        for i in 0..reg.Len() {
+        crate::silo::USeg::FromLen(reg.Len()).Traverse(|i| {
             examples.push(reg[i]);
-        }
+        });
         let catalog = build_catalog(&examples);
         return Self {
             _Examples:     examples,

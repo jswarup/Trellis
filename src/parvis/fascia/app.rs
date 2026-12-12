@@ -1389,11 +1389,23 @@ impl AppState
                     PopupAction::CloseModal => {
                         if self.popups.IsModalOpen() {
                             self.popups.CloseModal();
+                            if self.tab_manager.active_tab().is_some_and(|t| t.kind == TabKind::ExamplesWorkspace)
+                                && matches!(self.examples_ws.screen, crate::fascia::examples_workspace::WorkspaceScreen::Gallery)
+                            {
+                                return iced::widget::operation::focus(EXAMPLE_SEARCH_ID);
+                            }
                         } else if self.popups.context_menu.is_some() {
                             self.popups.DismissContextMenu();
                         } else if self.tab_manager.active_tab().is_some_and(|t| t.kind == TabKind::ExamplesWorkspace)
                             && !matches!(self.examples_ws.screen, crate::fascia::examples_workspace::WorkspaceScreen::Gallery)
                         {
+                            if let Some(runId) = self.examples_ws.active_run_id
+                                && self.examples_ws.runs.get(&runId).is_some_and(|r| r.inspector_open)
+                            {
+                                return self.update(AppMessage::ExamplesWorkspace(
+                                    ExamplesWorkspaceAction::CloseInspector(runId),
+                                ));
+                            }
                             return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::BackToGallery));
                         }
                     }
@@ -2030,14 +2042,28 @@ impl AppState
                                     ],
                                 );
                             } else if let Some(node) = viewer.SelectedNode() {
-                                let port_count = viewer.layout.as_ref().map_or(0, |layout| {
-                                    layout.Pins().iter().filter(|p| p.ModuleName() == node.Name()).count() as u32
+                                let (port_count, net_count) = viewer.layout.as_ref().map_or((0, 0), |layout| {
+                                    let mut ports = 0u32;
+                                    let mut nets = Vec::<&str>::new();
+                                    for p in layout.Pins() {
+                                        if p.ModuleName() == node.Name() {
+                                            ports += 1;
+                                            let net = p.NetName();
+                                            if !net.is_empty() {
+                                                nets.push(net);
+                                            }
+                                        }
+                                    }
+                                    nets.sort_unstable();
+                                    nets.dedup();
+                                    (ports, nets.len() as u32)
                                 });
                                 self.properties.InspectCircuit(
                                     node.Name(),
                                     node.Path(),
                                     port_count,
                                     node.ChildrenIndices().len() as u32,
+                                    net_count,
                                 );
                             }
                         }

@@ -27,6 +27,8 @@ pub enum Plot2dAction
 {
     SetXMin(String),
     SetXMax(String),
+    SetYMin(String),
+    SetYMax(String),
     ResetView,
     ToggleGrid,
     Hover(Option<Point>),
@@ -47,6 +49,8 @@ pub struct Plot2dState
     pub y_max:       f64,
     pub x_min_input: String,
     pub x_max_input: String,
+    pub y_min_input: String,
+    pub y_max_input: String,
     pub show_grid:   bool,
     pub hover_point: Option<[f64; 2]>,
     pub canvas_size: Size,
@@ -67,6 +71,8 @@ impl Plot2dState
             y_max,
             x_min_input: format!("{:.2}", x_min),
             x_max_input: format!("{:.2}", x_max),
+            y_min_input: format!("{:.2}", y_min),
+            y_max_input: format!("{:.2}", y_max),
             show_grid:   true,
             hover_point: None,
             canvas_size: Size::new(640.0, 400.0),
@@ -95,10 +101,30 @@ impl Plot2dState
                     self.x_max = v;
                 }
             }
+            Plot2dAction::SetYMin(s) => {
+                self.y_min_input = s.clone();
+                if let Ok(v) = s.trim().parse::<f64>()
+                    && v.is_finite()
+                    && v < self.y_max
+                {
+                    self.y_min = v;
+                }
+            }
+            Plot2dAction::SetYMax(s) => {
+                self.y_max_input = s.clone();
+                if let Ok(v) = s.trim().parse::<f64>()
+                    && v.is_finite()
+                    && v > self.y_min
+                {
+                    self.y_max = v;
+                }
+            }
             Plot2dAction::ResetView => {
                 let (ymin, ymax) = compute_y_bounds(&self.series);
                 self.y_min = ymin;
                 self.y_max = ymax;
+                self.y_min_input = format!("{:.2}", self.y_min);
+                self.y_max_input = format!("{:.2}", self.y_max);
                 if let (Some(first), Some(last)) = (
                     self.series.first().and_then(|s| s.points.first()),
                     self.series.first().and_then(|s| s.points.last()),
@@ -131,6 +157,8 @@ impl Plot2dState
                     self.y_max = self.y_min + new_y_span;
                     self.x_min_input = format!("{:.2}", self.x_min);
                     self.x_max_input = format!("{:.2}", self.x_max);
+                    self.y_min_input = format!("{:.2}", self.y_min);
+                    self.y_max_input = format!("{:.2}", self.y_max);
                 }
             }
             Plot2dAction::Pan { dx_frac, dy_frac } => {
@@ -143,6 +171,8 @@ impl Plot2dState
                     self.y_max += y_shift;
                     self.x_min_input = format!("{:.2}", self.x_min);
                     self.x_max_input = format!("{:.2}", self.x_max);
+                    self.y_min_input = format!("{:.2}", self.y_min);
+                    self.y_max_input = format!("{:.2}", self.y_max);
                 }
             }
             Plot2dAction::Resize(w, h) => {
@@ -512,6 +542,18 @@ pub fn ViewPlot2d<'a, Message: 'static + Clone>(
             text("..").size(11).style(move |_| text::Style { color: Some(palette.text_muted) }),
             text_input("max", &state.x_max_input)
                 .on_input(move |s| on_action(Plot2dAction::SetXMax(s)))
+                .width(Length::Fixed(58.0))
+                .padding([3, 6])
+                .size(11),
+            text("y:").size(11).style(move |_| text::Style { color: Some(palette.text_muted) }),
+            text_input("min", &state.y_min_input)
+                .on_input(move |s| on_action(Plot2dAction::SetYMin(s)))
+                .width(Length::Fixed(58.0))
+                .padding([3, 6])
+                .size(11),
+            text("..").size(11).style(move |_| text::Style { color: Some(palette.text_muted) }),
+            text_input("max", &state.y_max_input)
+                .on_input(move |s| on_action(Plot2dAction::SetYMax(s)))
                 .width(Length::Fixed(58.0))
                 .padding([3, 6])
                 .size(11),

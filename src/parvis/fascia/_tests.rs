@@ -4003,7 +4003,7 @@ jeeves_test!(Fascia, RubeCircuitSimulationJobAndWaveformResultLink, |ctx| {
     let rube_uri = "example://Rube/DaddaMultiplier4x4";
     app.properties.InspectPath(&PathBuf::from(rube_uri));
     match app.properties.Target() {
-        InspectedTarget::Circuit { name, path, ports, submodules } => {
+        InspectedTarget::Circuit { name, path, ports, submodules, .. } => {
             jeeves_assert_eq!(ctx, name, "DaddaMultiplier4x4");
             jeeves_assert_eq!(ctx, path, rube_uri);
             jeeves_assert_eq!(ctx, *ports, 16);
@@ -5310,30 +5310,38 @@ jeeves_test!(Fascia, ExplorerFilterPlot2dZoomPanAndCaskPortInspection, |ctx| {
         10.0,
     );
     let origSpan = plot.x_max - plot.x_min;
+    let (origYMin, origYMax) = (plot.y_min, plot.y_max);
     plot.ProcessAction(Plot2dAction::Zoom { factor: 2.0, focus_nx: 0.5, focus_ny: 0.5 });
     jeeves_assert!(ctx, (plot.x_max - plot.x_min - origSpan * 0.5).abs() < 1e-6);
     jeeves_assert!(ctx, ((plot.x_min + plot.x_max) * 0.5 - 5.0).abs() < 1e-6);
     plot.ProcessAction(Plot2dAction::Pan { dx_frac: 0.2, dy_frac: 0.0 });
     jeeves_assert!(ctx, (plot.x_max - plot.x_min - origSpan * 0.5).abs() < 1e-6);
     jeeves_assert!(ctx, plot.x_min < 2.5);
+    plot.ProcessAction(Plot2dAction::SetYMin("-2.5".to_string()));
+    plot.ProcessAction(Plot2dAction::SetYMax("12.5".to_string()));
+    jeeves_assert!(ctx, (plot.y_min - (-2.5)).abs() < 1e-6);
+    jeeves_assert!(ctx, (plot.y_max - 12.5).abs() < 1e-6);
     plot.ProcessAction(Plot2dAction::ResetView);
     jeeves_assert!(ctx, (plot.x_min - 0.0).abs() < 1e-6);
     jeeves_assert!(ctx, (plot.x_max - 10.0).abs() < 1e-6);
+    jeeves_assert!(ctx, (plot.y_min - origYMin).abs() < 1e-6);
+    jeeves_assert!(ctx, (plot.y_max - origYMax).abs() < 1e-6);
 
-    // Opening Cask2d schematic and selecting a node reports actual Pin count into Properties.
+    // Opening Cask2d schematic and selecting a node reports actual Pin and Net Connection counts into Properties.
     let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenCask2d(PathBuf::from("example://Rube/DaddaMultiplier4x4"))));
     let tabId = app.tab_manager.active_tab().unwrap().id;
     let nodeIdxWithPins = {
         let viewer = app.Cask2d(tabId).unwrap();
         let layout = viewer.layout.as_ref().unwrap();
         layout.Nodes().iter().position(|node| {
-            layout.Pins().iter().any(|pin| pin.ModuleName() == node.Name())
+            layout.Pins().iter().any(|pin| pin.ModuleName() == node.Name() && !pin.NetName().is_empty())
         }).unwrap()
     };
     let _ = app.update(AppMessage::Cask2d(tabId, Cask2dAction::SelectNode(Some(nodeIdxWithPins))));
     match app.properties.Target() {
-        InspectedTarget::Circuit { ports, .. } => {
+        InspectedTarget::Circuit { ports, net_connections, .. } => {
             jeeves_assert!(ctx, *ports > 0);
+            jeeves_assert!(ctx, *net_connections > 0);
         }
         other => panic!("Expected InspectedTarget::Circuit, got {:?}", other),
     }

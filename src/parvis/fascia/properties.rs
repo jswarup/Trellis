@@ -44,10 +44,11 @@ pub enum InspectedTarget
     },
     Circuit
     {
-        name:       String,
-        path:       String,
-        ports:      u32,
-        submodules: u32,
+        name:            String,
+        path:            String,
+        ports:           u32,
+        submodules:      u32,
+        net_connections: u32,
     },
     Custom
     {
@@ -148,10 +149,11 @@ impl PropertiesState
 
             if suite == "Rube" && name == "DaddaMultiplier4x4" {
                 self._Target = InspectedTarget::Circuit {
-                    name:       "DaddaMultiplier4x4".to_string(),
-                    path:       path_str.to_string(),
-                    ports:      16,
-                    submodules: 28,
+                    name:            "DaddaMultiplier4x4".to_string(),
+                    path:            path_str.to_string(),
+                    ports:           16,
+                    submodules:      28,
+                    net_connections: 16,
                 };
                 return;
             }
@@ -333,6 +335,7 @@ impl PropertiesState
         path: impl Into<String>,
         ports: u32,
         submodules: u32,
+        net_connections: u32,
     )
     {
         if self._IsPinned {
@@ -343,6 +346,7 @@ impl PropertiesState
             path: path.into(),
             ports,
             submodules,
+            net_connections,
         };
     }
 
@@ -539,11 +543,12 @@ pub fn view_properties<'a, Message: 'static + Clone>(
                 body = body.push(row![open_btn, py_btn].spacing(6));
             }
         }
-        InspectedTarget::Circuit { name, path, ports, submodules } => {
+        InspectedTarget::Circuit { name, path, ports, submodules, net_connections } => {
             body = body
                 .push(property_row("Module", name.clone(), palette))
                 .push(property_row("Path", path.clone(), palette))
                 .push(property_row("Ports", ports.to_string(), palette))
+                .push(property_row("Net Connections", net_connections.to_string(), palette))
                 .push(property_row("Submodules", submodules.to_string(), palette));
 
             let path_target = path.clone();
