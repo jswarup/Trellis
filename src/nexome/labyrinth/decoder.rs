@@ -1,24 +1,564 @@
 // decoder.rs -------------------------------------------------------------------------------------
-use	crate::heist::token::CancellationToken;
-use	crate::labyrinth::corpus::{
+use crate::flock::CpuOutputPartition;
+use crate::heist::{ Atelier, ChorePlacement, ScopedExecutor };
+use crate::heist::token::CancellationToken;
+use std::sync::mpsc::{ Receiver, SyncSender, TryRecvError, sync_channel };
+use std::thread::JoinHandle;
+use crate::labyrinth::corpus::{
     ByteCorpus, K_IGNORE_TARGET, SplitMix64,
 };
-use	crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
-use	crate::labyrinth::tensor::{ CheckedF32Bytes, TensorDesc, ValidateFiniteF32 };
-use	crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
+use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
+use crate::labyrinth::tensor::{ CheckedF32Bytes, TensorDesc, ValidateFiniteF32 };
+use crate::rube::{ IStagedWork, OrderedHandoffError, OrderedHandoffQueue, PollStatus };
+use crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
 
 //-------------------------------------------------------------------------------------------------
 
 #[path = "generation.rs"]
 mod generation;
 pub use generation::{
-    DecoderCommand, DecoderCommandOutput, DecoderInference, DecoderProjectionMetrics,
+    DecoderCommand, DecoderCommandOutput, DecoderInference, DecoderProjectionMetrics, DecoderTokenSlot,
     GenerationReport, GenerationRequest, GenerationStopReason,
 };
 
 //-------------------------------------------------------------------------------------------------
 
 pub const K_DEFAULT_LAYER_NORM_EPS: f32 = 1e-5;
+
+/// Optimizer algorithm and hyperparameters bound to a `DecoderRun` and serialized checkpoints.
+#[derive( Clone, Copy, Debug, Default, PartialEq)]
+pub enum OptimizerKind
+{
+    #[default]
+    Sgd,
+    Adam
+    {
+        beta1: f32,
+        beta2: f32,
+        eps:   f32,
+    },
+}
+
+impl OptimizerKind
+{
+    pub const fn	DefaultAdam() -> Self
+    {
+        return Self::Adam { beta1: 0.9, beta2: 0.999, eps: 1e-8 };
+    }
+
+    pub fn	Validate( self) -> Result< (), LabyrinthError>
+    {
+        if let Self::Adam { beta1, beta2, eps } = self
+            && (!beta1.is_finite() || !beta2.is_finite() || !eps.is_finite()
+                || !( 0.0 < beta1 && beta1 < 1.0) || !( 0.0 < beta2 && beta2 < 1.0) || eps <= 0.0)
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                "Adam optimizer requires 0 < beta1,beta2 < 1 and finite eps > 0",
+            ));
+        }
+        return Ok( ());
+    }
+}
+
+/// One training batch borrowed until its optimizer update transfers or its slot is dropped.
+pub struct DecoderBatchSlot< 'a>
+{
+    _Run:        &'a mut DecoderRun,
+    _Inputs:     Arr< 'a, u32>,
+    _Targets:    Arr< 'a, u32>,
+    _NextCursor: u32,
+    _Cancel:     Option< &'a CancellationToken>,
+    _Staged:     bool,
+    _Report:     Option< DecoderStepReport>,
+}
+
+impl< 'a> DecoderBatchSlot< 'a>
+{
+    pub fn  New( run: &'a mut DecoderRun, inputs: Arr< 'a, u32>, targets: Arr< 'a, u32>, nextCursor: u32) -> Self
+    {
+        return Self {
+            _Run: run, _Inputs: inputs, _Targets: targets, _NextCursor: nextCursor,
+            _Cancel: None, _Staged: false, _Report: None,
+        };
+    }
+
+    pub fn  WithCancel(
+        run: &'a mut DecoderRun, inputs: Arr< 'a, u32>, targets: Arr< 'a, u32>,
+        nextCursor: u32, cancel: &'a CancellationToken,
+    ) -> Self
+    {
+        return Self {
+            _Run: run, _Inputs: inputs, _Targets: targets, _NextCursor: nextCursor,
+            _Cancel: Some( cancel), _Staged: false, _Report: None,
+        };
+    }
+
+    pub fn  Report( &self) -> Option< &DecoderStepReport> { return self._Report.as_ref(); }
+}
+
+impl IStagedWork for DecoderBatchSlot< '_>
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool { return !self._Staged && self._Report.is_none() && !self._Run.HasStaged(); }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self.CanSubmit()
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Training batch slot is busy"));
+        }
+        let     status = self._Run.StageStep( self._Inputs, self._Targets, self._NextCursor, self._Cancel)?;
+        if status == DecoderStopReason::Cancelled
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::Cancelled, "Training batch cancelled during staging"));
+        }
+        self._Staged = true;
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
+    {
+        if self._Staged
+        {
+            return PollStatus::CompletedOk;
+        }
+        return PollStatus::Pending;
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self._Staged
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No batch staged by this slot"));
+        }
+        let     report = self._Run.CommitStaged( self._Cancel)?;
+        if report.stop_reason == DecoderStopReason::Cancelled
+        {
+            self._Staged = false;
+            return Err( LabyrinthError::New( LabyrinthErrorKind::Cancelled, "Training batch cancelled before publication"));
+        }
+        self._Report = Some( report);
+        self._Staged = false;
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        if self._Staged
+        {
+            self._Run.DiscardStaged();
+            self._Staged = false;
+        }
+    }
+}
+
+impl Drop for DecoderBatchSlot< '_>
+{
+    fn  drop( &mut self) { IStagedWork::Discard( self); }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Exclusively owned double-buffer batch carrier moving between prep and execution slots.
+pub struct PreparedBatch
+{
+    _SeqId:      u32,
+    _NextCursor: u32,
+    _Inputs:     Buff< u32>,
+    _Targets:    Buff< u32>,
+}
+
+impl PreparedBatch
+{
+    fn  New( tokens: u32) -> Self
+    {
+        return Self {
+            _SeqId:      0,
+            _NextCursor: 0,
+            _Inputs:     Buff::FromDispenser( tokens, |_| 0),
+            _Targets:    Buff::FromDispenser( tokens, |_| 0),
+        };
+    }
+
+    #[inline]
+    pub fn  SeqId( &self) -> u32 { return self._SeqId; }
+
+    #[inline]
+    pub(super) fn  NextCursor( &self) -> u32 { return self._NextCursor; }
+
+    #[inline]
+    pub(super) fn  Inputs( &self) -> Arr< '_, u32> { return self._Inputs.Arr(); }
+
+    #[inline]
+    pub(super) fn  Targets( &self) -> Arr< '_, u32> { return self._Targets.Arr(); }
+
+    #[cfg( feature = "tests")]
+    pub(super) fn  WithSeqForTest( mut self, seqId: u32) -> Self
+    {
+        self._SeqId = seqId;
+        return self;
+    }
+}
+
+struct PrepJobRequest
+{
+    _SeqId:      u32,
+    _Cursor:     u32,
+    _BatchSize:  u32,
+    _Batch:      PreparedBatch,
+}
+
+#[derive( Clone, Copy, PartialEq, Eq)]
+enum PrepSlotState
+{
+    Idle,
+    Pending( u32, bool),
+    Drained,
+    Ready,
+}
+
+/// Asynchronous Heist batch preparation slot owning one ping-pong buffer while execution owns the other.
+pub struct CorpusBatchPrepSlot
+{
+    _BatchSize:   u32,
+    _MaxBatches:  u32,
+    _NextSeq:     u32,
+    _Cursor:      u32,
+    _State:       PrepSlotState,
+    _Spare:       Option< PreparedBatch>,
+    _Candidate:   Option< PreparedBatch>,
+    _Published:   Option< PreparedBatch>,
+    _Request:     Option< SyncSender< PrepJobRequest>>,
+    _Reply:       Receiver< Result< PreparedBatch, LabyrinthError>>,
+    _Thread:      Option< JoinHandle< ()>>,
+}
+
+impl CorpusBatchPrepSlot
+{
+    pub fn  New( corpus: ByteCorpus, batchSize: u32, startCursor: u32, maxBatches: u32) -> Result< Self, LabyrinthError>
+    {
+        let     tokens = batchSize.checked_mul( corpus.ContextLen()).ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Batch token count overflows u32")
+        })?;
+        let     (reqTx, reqRx) = sync_channel::< PrepJobRequest>( 1);
+        let     (repTx, repRx) = sync_channel( 1);
+        let     (startTx, startRx) = sync_channel( 1);
+        let     thread = std::thread::Builder::new().name( "labyrinth-batch-prep".into()).spawn( move || {
+            let     atelier = Atelier::New( 1);
+            atelier.MainMaestro().PostWithPlacement( ChorePlacement::Any, move |_| {
+                let _ = startTx.send( ());
+                while let Ok( mut req) = reqRx.recv()
+                {
+                    let     res = corpus.FillOrderedBatch(
+                        false,
+                        req._Cursor,
+                        req._BatchSize,
+                        req._Batch._Inputs.MutArr(),
+                        req._Batch._Targets.MutArr(),
+                    ).map( |nextCursor| {
+                        req._Batch._SeqId = req._SeqId;
+                        req._Batch._NextCursor = nextCursor;
+                        return req._Batch;
+                    });
+                    if repTx.send( res).is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            atelier.DoLaunch();
+        }).map_err( |e| LabyrinthError::New( LabyrinthErrorKind::BackendExecution, e.to_string()))?;
+        startRx.recv().map_err( |_| {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Batch prep worker failed to start")
+        })?;
+
+        return Ok( Self {
+            _BatchSize:  batchSize,
+            _MaxBatches: maxBatches,
+            _NextSeq:    0,
+            _Cursor:     startCursor,
+            _State:      PrepSlotState::Idle,
+            _Spare:      Some( PreparedBatch::New( tokens)),
+            _Candidate:  None,
+            _Published:  None,
+            _Request:    Some( reqTx),
+            _Reply:      repRx,
+            _Thread:     Some( thread),
+        });
+    }
+
+    pub fn  MakeExecuteBuffer( corpus: &ByteCorpus, batchSize: u32) -> Result< PreparedBatch, LabyrinthError>
+    {
+        let     tokens = batchSize.checked_mul( corpus.ContextLen()).ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Batch token count overflows u32")
+        })?;
+        return Ok( PreparedBatch::New( tokens));
+    }
+
+    pub fn  TakePublished( &mut self) -> Option< PreparedBatch> { return self._Published.take(); }
+
+    pub fn  RecycleSpare( &mut self, spare: PreparedBatch)
+    {
+        if self._Spare.is_none()
+        {
+            self._Spare = Some( spare);
+        }
+    }
+
+    #[inline]
+    pub fn  PreparedCursor( &self) -> u32 { return self._Cursor; }
+
+    /// Realigns an idle/drained prep slot to the last downstream-committed sequence and cursor.
+    pub fn  RewindTo( &mut self, seqId: u32, cursor: u32) -> bool
+    {
+        if !matches!( self._State, PrepSlotState::Idle | PrepSlotState::Drained)
+        {
+            return false;
+        }
+        if let Some( batch) = self._Published.take().or_else( || self._Candidate.take())
+        {
+            self._Spare = Some( batch);
+        }
+        self._NextSeq = seqId;
+        self._Cursor = cursor;
+        self._State = PrepSlotState::Idle;
+        return true;
+    }
+}
+
+impl IStagedWork for CorpusBatchPrepSlot
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool
+    {
+        return matches!( self._State, PrepSlotState::Idle)
+            && self._NextSeq < self._MaxBatches
+            && self._Spare.is_some()
+            && self._Published.is_none();
+    }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self.CanSubmit()
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Batch prep slot is busy"));
+        }
+        let     batch = self._Spare.take().expect( "CanSubmit verified spare buffer");
+        let     tx = self._Request.as_ref().ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "Batch prep worker stopped")
+        })?;
+        tx.try_send( PrepJobRequest {
+            _SeqId:     self._NextSeq,
+            _Cursor:    self._Cursor,
+            _BatchSize: self._BatchSize,
+            _Batch:     batch,
+        }).map_err( |e| LabyrinthError::New( LabyrinthErrorKind::BackendExecution, format!( "Prep send failed: {e}")))?;
+        self._State = PrepSlotState::Pending( self._NextSeq, false);
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
+    {
+        match self._State
+        {
+            PrepSlotState::Ready => return PollStatus::CompletedOk,
+            PrepSlotState::Pending( seq, retired) => {
+                match self._Reply.try_recv()
+                {
+                    Ok( Ok( batch)) => {
+                        if retired || batch._SeqId != seq
+                        {
+                            self._Spare = Some( batch);
+                            self._State = PrepSlotState::Drained;
+                            return PollStatus::CompletedErr( LabyrinthError::New(
+                                LabyrinthErrorKind::Cancelled,
+                                "Prepared batch retired before transfer",
+                            ));
+                        }
+                        self._Candidate = Some( batch);
+                        self._State = PrepSlotState::Ready;
+                        return PollStatus::CompletedOk;
+                    }
+                    Ok( Err( err)) => {
+                        self._State = PrepSlotState::Drained;
+                        return PollStatus::CompletedErr( err);
+                    }
+                    Err( TryRecvError::Empty) => return PollStatus::Pending,
+                    Err( TryRecvError::Disconnected) => {
+                        self._State = PrepSlotState::Drained;
+                        return PollStatus::CompletedErr( LabyrinthError::New(
+                            LabyrinthErrorKind::BackendExecution,
+                            "Batch prep worker disconnected",
+                        ));
+                    }
+                }
+            }
+            PrepSlotState::Idle | PrepSlotState::Drained => {
+                return PollStatus::CompletedErr( LabyrinthError::New(
+                    LabyrinthErrorKind::BackendExecution,
+                    "No prepared batch is pending",
+                ));
+            }
+        }
+    }
+
+    fn  CancelPending( &mut self)
+    {
+        match self._State
+        {
+            PrepSlotState::Pending( seq, _) => self._State = PrepSlotState::Pending( seq, true),
+            PrepSlotState::Ready => self._State = PrepSlotState::Drained,
+            _ => {}
+        }
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     batch = self._Candidate.take().ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No completed prep batch to publish")
+        })?;
+        self._Cursor = batch._NextCursor;
+        self._NextSeq += 1;
+        self._Published = Some( batch);
+        self._State = PrepSlotState::Idle;
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        if let Some( batch) = self._Candidate.take()
+        {
+            self._Spare = Some( batch);
+        }
+        self._Published = None;
+        self._State = PrepSlotState::Idle;
+    }
+}
+
+impl Drop for CorpusBatchPrepSlot
+{
+    fn  drop( &mut self)
+    {
+        drop( self._Request.take());
+        while self._Reply.try_recv().is_ok() {}
+        if let Some( thread) = self._Thread.take() { let _ = thread.join(); }
+        while self._Reply.try_recv().is_ok() {}
+    }
+}
+
+pub(super) fn  MapHandoffError( err: OrderedHandoffError) -> LabyrinthError
+{
+    return match err
+    {
+        OrderedHandoffError::SlotBusy => LabyrinthError::New(
+            LabyrinthErrorKind::BackendExecution,
+            "Downstream decoder slot already holds an active batch",
+        ),
+        OrderedHandoffError::OutOfOrder { expected, got } => LabyrinthError::New(
+            LabyrinthErrorKind::InvalidDimension,
+            format!( "Out-of-order batch sequence: expected {}, got {}", expected, got),
+        ),
+    };
+}
+
+/// Downstream decoder training slot accepting exclusively owned `PreparedBatch` buffers in strict order.
+pub struct DecoderPreparedBatchSlot< 'a>
+{
+    _Run:        &'a mut DecoderRun,
+    _Queue:      OrderedHandoffQueue< PreparedBatch>,
+    _Staged:     bool,
+    _LastReport: Option< DecoderStepReport>,
+}
+
+impl< 'a> DecoderPreparedBatchSlot< 'a>
+{
+    pub fn  New( run: &'a mut DecoderRun, recycleInit: PreparedBatch) -> Self
+    {
+        return Self {
+            _Run:        run,
+            _Queue:      OrderedHandoffQueue::New( recycleInit),
+            _Staged:     false,
+            _LastReport: None,
+        };
+    }
+
+    pub fn  AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
+    {
+        return self._Queue
+            .Accept( self._Staged, batch.SeqId(), batch)
+            .map_err( MapHandoffError);
+    }
+
+    pub fn  TakeRecycled( &mut self) -> Option< PreparedBatch> { return self._Queue.TakeRecycled(); }
+
+    pub fn  LastReport( &self) -> Option< &DecoderStepReport> { return self._LastReport.as_ref(); }
+
+    #[inline]
+    pub fn  ExpectedSeq( &self) -> u32 { return self._Queue.ExpectedSeq(); }
+
+    #[inline]
+    pub fn  CommittedCursor( &self) -> u32 { return self._Run.Cursor(); }
+}
+
+impl IStagedWork for DecoderPreparedBatchSlot< '_>
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool
+    {
+        return !self._Staged && self._Queue.HasActive() && !self._Run.HasStaged();
+    }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     batch = self._Queue.Active().ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No prepared batch handed off")
+        })?;
+        self._Run.StageStep( batch._Inputs.Arr(), batch._Targets.Arr(), batch._NextCursor, None)?;
+        self._Staged = true;
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
+    {
+        if self._Staged
+        {
+            return PollStatus::CompletedOk;
+        }
+        return PollStatus::Pending;
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        if !self._Staged
+        {
+            return Err( LabyrinthError::New( LabyrinthErrorKind::BackendExecution, "No staged decoder batch to commit"));
+        }
+        let     report = self._Run.CommitStaged( None)?;
+        self._Staged = false;
+        self._LastReport = Some( report);
+        self._Queue.CompletePublish();
+        return Ok(());
+    }
+
+    fn  Discard( &mut self)
+    {
+        if self._Staged
+        {
+            self._Run.DiscardStaged();
+            self._Staged = false;
+        }
+        self._Queue.RecycleActive();
+    }
+}
+
+impl Drop for DecoderPreparedBatchSlot< '_>
+{
+    fn  drop( &mut self) { IStagedWork::Discard( self); }
+}
 
 //-------------------------------------------------------------------------------------------------
 
@@ -92,24 +632,24 @@ pub struct ParamRegionInfo
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Clone, Copy, Debug)]
-struct BlockOffsets
+pub(super) struct BlockOffsets
 {
-    ln1_gamma: u32,
-    ln1_beta:  u32,
-    wq:        u32,
-    bq:        u32,
-    wk:        u32,
-    bk:        u32,
-    wv:        u32,
-    bv:        u32,
-    wo:        u32,
-    bo:        u32,
-    ln2_gamma: u32,
-    ln2_beta:  u32,
-    w1:        u32,
-    b1:        u32,
-    w2:        u32,
-    b2:        u32,
+    pub(super) ln1_gamma: u32,
+    pub(super) ln1_beta:  u32,
+    pub(super) wq:        u32,
+    pub(super) bq:        u32,
+    pub(super) wk:        u32,
+    pub(super) bk:        u32,
+    pub(super) wv:        u32,
+    pub(super) bv:        u32,
+    pub(super) wo:        u32,
+    pub(super) bo:        u32,
+    pub(super) ln2_gamma: u32,
+    pub(super) ln2_beta:  u32,
+    pub(super) w1:        u32,
+    pub(super) b1:        u32,
+    pub(super) w2:        u32,
+    pub(super) b2:        u32,
 }
 
 /// Read-only validated decoder topology, parameter inventory, and checked workspace sizes.
@@ -347,6 +887,48 @@ impl PreparedDecoderModel
         return &self._LogitsDesc;
     }
 
+    #[inline]
+    pub(super) fn  TokEmbOffset( &self) -> u32
+    {
+        return self._TokEmbOffset;
+    }
+
+    #[inline]
+    pub(super) fn  PosEmbOffset( &self) -> u32
+    {
+        return self._PosEmbOffset;
+    }
+
+    #[inline]
+    pub(super) fn  Blocks( &self) -> Arr< '_, BlockOffsets>
+    {
+        return self._Blocks.Arr();
+    }
+
+    #[inline]
+    pub(super) fn  LnFGammaOffset( &self) -> u32
+    {
+        return self._LnFGammaOffset;
+    }
+
+    #[inline]
+    pub(super) fn  LnFBetaOffset( &self) -> u32
+    {
+        return self._LnFBetaOffset;
+    }
+
+    #[inline]
+    pub(super) fn  WVocabOffset( &self) -> u32
+    {
+        return self._WVocabOffset;
+    }
+
+    #[inline]
+    pub(super) fn  BVocabOffset( &self) -> u32
+    {
+        return self._BVocabOffset;
+    }
+
     /// Allocate a training run initialized deterministically from `seed`.
     pub fn	AllocInit( &self, seed: u64) -> Result< DecoderRun, LabyrinthError>
     {
@@ -420,22 +1002,34 @@ impl PreparedDecoderModel
         let  	workspace = DecoderWorkspace::New( self);
 
         return Ok( DecoderRun {
-            _Model:      self.clone(),
-            _Params:     live,
-            _Candidate:  candidate,
-            _Grad:       grad,
-            _Workspace:  workspace,
-            _Step:       step,
-            _Revision:   revision,
-            _Cursor:     cursor,
-            _Rng:        SplitMix64::New( rngState),
+            _Model:             self.clone(),
+            _Params:            live,
+            _Candidate:         candidate,
+            _Grad:              grad,
+            _Workspace:         workspace,
+            _Step:              step,
+            _Revision:          revision,
+            _Cursor:            cursor,
+            _Rng:               SplitMix64::New( rngState),
             _CorpusFingerprint: None,
-            _LastLoss:   0.0f32,
-            _StagedLoss: 0.0f32,
-            _StagedValid: 0,
-            _StagedCursor: cursor,
-            _HasStaged:  false,
+            _Optimizer:         OptimizerKind::Sgd,
+            _Moment1:           Buff::New(),
+            _Moment2:           Buff::New(),
+            _CandidateM1:       Buff::New(),
+            _CandidateM2:       Buff::New(),
+            _LastLoss:          0.0f32,
+            _StagedLoss:        0.0f32,
+            _StagedValid:       0,
+            _StagedCursor:      cursor,
+            _HasStaged:         false,
         });
+    }
+
+    pub fn	AllocInitWithOptimizer(
+        &self, seed: u64, optimizer: OptimizerKind,
+    ) -> Result< DecoderRun, LabyrinthError>
+    {
+        return self.AllocInit( seed)?.WithOptimizer( optimizer);
     }
 }
 
@@ -540,21 +1134,26 @@ impl DecoderWorkspace
 /// Exclusive owner of live decoder parameters, staged updates, workspace, cursor, and PRNG state.
 pub struct DecoderRun
 {
-    _Model:        PreparedDecoderModel,
-    _Params:       Buff< f32>,
-    _Candidate:    Buff< f32>,
-    _Grad:         Buff< f32>,
-    _Workspace:    DecoderWorkspace,
-    _Step:         u64,
-    _Revision:     u64,
-    _Cursor:       u32,
-    _Rng:          SplitMix64,
+    _Model:             PreparedDecoderModel,
+    _Params:            Buff< f32>,
+    _Candidate:         Buff< f32>,
+    _Grad:              Buff< f32>,
+    _Workspace:         DecoderWorkspace,
+    _Step:              u64,
+    _Revision:          u64,
+    _Cursor:            u32,
+    _Rng:               SplitMix64,
     _CorpusFingerprint: Option< u64>,
-    _LastLoss:     f32,
-    _StagedLoss:   f32,
-    _StagedValid:  u32,
-    _StagedCursor: u32,
-    _HasStaged:    bool,
+    _Optimizer:         OptimizerKind,
+    _Moment1:           Buff< f32>,
+    _Moment2:           Buff< f32>,
+    _CandidateM1:       Buff< f32>,
+    _CandidateM2:       Buff< f32>,
+    _LastLoss:          f32,
+    _StagedLoss:        f32,
+    _StagedValid:       u32,
+    _StagedCursor:      u32,
+    _HasStaged:         bool,
 }
 
 impl DecoderRun
@@ -608,6 +1207,18 @@ impl DecoderRun
     }
 
     #[inline]
+    pub fn	HasStaged( &self) -> bool
+    {
+        return self._HasStaged;
+    }
+
+    #[inline]
+    pub fn	DiscardStaged( &mut self)
+    {
+        self._HasStaged = false;
+    }
+
+    #[inline]
     pub fn	RngState( &self) -> u64
     {
         return self._Rng.State();
@@ -617,6 +1228,62 @@ impl DecoderRun
     pub fn	LastLoss( &self) -> f32
     {
         return self._LastLoss;
+    }
+
+    #[inline]
+    pub fn	Optimizer( &self) -> OptimizerKind
+    {
+        return self._Optimizer;
+    }
+
+    #[inline]
+    pub fn	Moment1( &self) -> Arr< '_, f32>
+    {
+        return self._Moment1.Arr();
+    }
+
+    #[inline]
+    pub fn	Moment2( &self) -> Arr< '_, f32>
+    {
+        return self._Moment2.Arr();
+    }
+
+    pub fn	WithOptimizer( mut self, optimizer: OptimizerKind) -> Result< Self, LabyrinthError>
+    {
+        optimizer.Validate()?;
+        self._Optimizer = optimizer;
+        if matches!( optimizer, OptimizerKind::Adam { .. }) && self._Moment1.IsEmpty()
+        {
+            let  	total = self._Model.TotalParams();
+            self._Moment1 = Buff::FromDispenser( total, |_| 0.0f32);
+            self._Moment2 = Buff::FromDispenser( total, |_| 0.0f32);
+            self._CandidateM1 = Buff::FromDispenser( total, |_| 0.0f32);
+            self._CandidateM2 = Buff::FromDispenser( total, |_| 0.0f32);
+        }
+        return Ok( self);
+    }
+
+    pub(super) fn	RestoreAdamState(
+        &mut self, optimizer: OptimizerKind, m1: Arr< '_, f32>, m2: Arr< '_, f32>,
+    ) -> Result< (), LabyrinthError>
+    {
+        optimizer.Validate()?;
+        let  	total = self._Model.TotalParams();
+        if m1.Len() != total || m2.Len() != total
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::ElementCountMismatch,
+                "Restored Adam moment count mismatch",
+            ));
+        }
+        ValidateFiniteF32( m1, "decoder_adam_m1")?;
+        ValidateFiniteF32( m2, "decoder_adam_m2")?;
+        self._Optimizer = optimizer;
+        self._Moment1 = Buff::FromArr( m1);
+        self._Moment2 = Buff::FromArr( m2);
+        self._CandidateM1 = Buff::FromArr( m1);
+        self._CandidateM2 = Buff::FromArr( m2);
+        return Ok( ());
     }
 
     pub fn	SetCursorAndRng( &mut self, cursor: u32, rngState: u64)
@@ -645,6 +1312,40 @@ impl DecoderRun
         &mut self, tokens: Arr< '_, u32>, batchSize: u32, seqLen: u32,
     ) -> Result< Arr< '_, f32>, LabyrinthError>
     {
+        return self.ForwardLogitsCore( tokens, None, None, batchSize, seqLen, 1);
+    }
+
+    /// Run forward pass with `workers` parallel CPU threads via `CpuOutputPartition`.
+    pub fn	ForwardLogitsWithWorkers(
+        &mut self, tokens: Arr< '_, u32>, batchSize: u32, seqLen: u32, workers: u32,
+    ) -> Result< Arr< '_, f32>, LabyrinthError>
+    {
+        return self.ForwardLogitsCore( tokens, None, None, batchSize, seqLen, workers.max( 1));
+    }
+
+    /// Run forward pass over packed documents with per-token positions and document-boundary masks.
+    pub fn	ForwardLogitsPacked(
+        &mut self,
+        tokens: Arr< '_, u32>,
+        positions: Arr< '_, u32>,
+        docIds: Arr< '_, u32>,
+        batchSize: u32,
+        seqLen: u32,
+    ) -> Result< Arr< '_, f32>, LabyrinthError>
+    {
+        return self.ForwardLogitsCore( tokens, Some( positions), Some( docIds), batchSize, seqLen, 1);
+    }
+
+    fn	ForwardLogitsCore(
+        &mut self,
+        tokens: Arr< '_, u32>,
+        positions: Option< Arr< '_, u32>>,
+        docIds: Option< Arr< '_, u32>>,
+        batchSize: u32,
+        seqLen: u32,
+        workers: u32,
+    ) -> Result< Arr< '_, f32>, LabyrinthError>
+    {
         let  	cfg = *self._Model.Config();
         if batchSize == 0
             || batchSize > cfg.batch_size
@@ -658,11 +1359,32 @@ impl DecoderRun
         }
         let  	totalToks = batchSize * seqLen;
         if tokens.Len() != totalToks
+            || positions.is_some_and( |p| p.Len() != totalToks)
+            || docIds.is_some_and( |d| d.Len() != totalToks)
         {
             return Err( LabyrinthError::New(
                 LabyrinthErrorKind::ElementCountMismatch,
-                format!( "Expected {} input tokens, got {}", totalToks, tokens.Len()),
+                format!( "Expected {} input tokens/metadata, got {}", totalToks, tokens.Len()),
             ));
+        }
+        if let Some( pos) = positions
+        {
+            let  	mut badPos = false;
+            pos.USeg().Span( |idx| {
+                if pos[idx] >= cfg.context_len
+                {
+                    badPos = true;
+                    return false;
+                }
+                return true;
+            });
+            if badPos
+            {
+                return Err( LabyrinthError::New(
+                    LabyrinthErrorKind::InvalidDimension,
+                    "Packed position index exceeds context_len",
+                ));
+            }
         }
         ValidateTokens( tokens, cfg.vocab_size, false)?;
 
@@ -670,10 +1392,19 @@ impl DecoderRun
         let  	tokEmb = params.Slice( self._Model._TokEmbOffset, cfg.vocab_size * cfg.model_width);
         let  	posEmb = params.Slice( self._Model._PosEmbOffset, cfg.context_len * cfg.model_width);
 
-        // Embedding lookup -> layer 0 input (or final_in if 0 layers, guarded by Prepare)
+        // Embedding lookup -> layer 0 input
         {
             let  	mut firstIn = self._Workspace.layers[0].input.MutArr();
-            EmbeddingForward( tokens, tokEmb, posEmb, firstIn.Slice( 0, totalToks * cfg.model_width), batchSize, seqLen, cfg.model_width);
+            EmbeddingForward(
+                tokens,
+                positions,
+                tokEmb,
+                posEmb,
+                firstIn.Slice( 0, totalToks * cfg.model_width),
+                batchSize,
+                seqLen,
+                cfg.model_width,
+            );
         }
 
         let  	d = cfg.model_width;
@@ -702,14 +1433,15 @@ impl DecoderRun
                 eps,
             );
             let  	ln1Out = lw.ln1_out.Arr().Slice( 0, actLen);
-            LinearForward( ln1Out, params.Slice( blk.wq, d * d), params.Slice( blk.bq, d), lw.q.MutArr().Slice( 0, actLen), totalToks, d, d);
-            LinearForward( ln1Out, params.Slice( blk.wk, d * d), params.Slice( blk.bk, d), lw.k.MutArr().Slice( 0, actLen), totalToks, d, d);
-            LinearForward( ln1Out, params.Slice( blk.wv, d * d), params.Slice( blk.bv, d), lw.v.MutArr().Slice( 0, actLen), totalToks, d, d);
+            LinearForward( ln1Out, params.Slice( blk.wq, d * d), params.Slice( blk.bq, d), lw.q.MutArr().Slice( 0, actLen), totalToks, d, d, workers);
+            LinearForward( ln1Out, params.Slice( blk.wk, d * d), params.Slice( blk.bk, d), lw.k.MutArr().Slice( 0, actLen), totalToks, d, d, workers);
+            LinearForward( ln1Out, params.Slice( blk.wv, d * d), params.Slice( blk.bv, d), lw.v.MutArr().Slice( 0, actLen), totalToks, d, d, workers);
 
             CausalAttentionForward(
                 lw.q.Arr().Slice( 0, actLen),
                 lw.k.Arr().Slice( 0, actLen),
                 lw.v.Arr().Slice( 0, actLen),
+                docIds,
                 lw.probs.MutArr().Slice( 0, batchSize * heads * seqLen * seqLen),
                 lw.attn_out.MutArr().Slice( 0, actLen),
                 batchSize,
@@ -725,6 +1457,7 @@ impl DecoderRun
                 totalToks,
                 d,
                 d,
+                workers,
             );
             AddIntoMut( lw.input.Arr().Slice( 0, actLen), lw.h_mid.MutArr().Slice( 0, actLen));
 
@@ -747,6 +1480,7 @@ impl DecoderRun
                 totalToks,
                 d,
                 f,
+                workers,
             );
             ReluForward(
                 lw.ffn_pre.Arr().Slice( 0, totalToks * f),
@@ -769,6 +1503,7 @@ impl DecoderRun
                 totalToks,
                 f,
                 d,
+                workers,
             );
             AddIntoMut( lw.h_mid.Arr().Slice( 0, actLen), nextBuf.Slice( 0, actLen));
 
@@ -796,6 +1531,7 @@ impl DecoderRun
             totalToks,
             d,
             cfg.vocab_size,
+            workers,
         );
 
         let  	outLogits = self._Workspace.logits.Arr().Slice( 0, logitsLen);
@@ -865,6 +1601,48 @@ impl DecoderRun
         cancel: Option< &CancellationToken>,
     ) -> Result< DecoderStopReason, LabyrinthError>
     {
+        return self.StageStepCore( inputs, targets, None, None, nextCursor, 1, cancel);
+    }
+
+    pub fn	StageStepWithWorkers(
+        &mut self,
+        inputs: Arr< '_, u32>,
+        targets: Arr< '_, u32>,
+        nextCursor: u32,
+        workers: u32,
+        cancel: Option< &CancellationToken>,
+    ) -> Result< DecoderStopReason, LabyrinthError>
+    {
+        return self.StageStepCore( inputs, targets, None, None, nextCursor, workers.max( 1), cancel);
+    }
+
+    pub fn	StageStepPacked(
+        &mut self,
+        inputs: Arr< '_, u32>,
+        targets: Arr< '_, u32>,
+        positions: Arr< '_, u32>,
+        docIds: Arr< '_, u32>,
+        nextCursor: u32,
+        cancel: Option< &CancellationToken>,
+    ) -> Result< DecoderStopReason, LabyrinthError>
+    {
+        return self.StageStepCore(
+            inputs, targets, Some( positions), Some( docIds), nextCursor, 1, cancel,
+        );
+    }
+
+    #[allow( clippy::too_many_arguments)]
+    fn	StageStepCore(
+        &mut self,
+        inputs: Arr< '_, u32>,
+        targets: Arr< '_, u32>,
+        positions: Option< Arr< '_, u32>>,
+        docIds: Option< Arr< '_, u32>>,
+        nextCursor: u32,
+        workers: u32,
+        cancel: Option< &CancellationToken>,
+    ) -> Result< DecoderStopReason, LabyrinthError>
+    {
         self._HasStaged = false;
         let  	cfg = *self._Model.Config();
         let  	expectedToks = self._Model._BatchTokenDesc.ElementCount();
@@ -881,7 +1659,9 @@ impl DecoderRun
             return Ok( DecoderStopReason::Cancelled);
         }
 
-        let  	_ = self.ForwardLogits( inputs, cfg.batch_size, cfg.context_len)?;
+        let  	_ = self.ForwardLogitsCore(
+            inputs, positions, docIds, cfg.batch_size, cfg.context_len, workers,
+        )?;
         let  	logitsLen = expectedToks * cfg.vocab_size;
         let  	( loss, validCount) = CrossEntropyLossAndGrad(
             self._Workspace.logits.Arr().Slice( 0, logitsLen),
@@ -933,6 +1713,7 @@ impl DecoderRun
             expectedToks,
             d,
             v,
+            workers,
         );
         let  	( gLnfGamma, gLnfBeta) = SplitDisjointGradMut(
             &mut self._Grad,
@@ -978,6 +1759,7 @@ impl DecoderRun
                 expectedToks,
                 f,
                 d,
+                workers,
             );
             ReluBackward(
                 lw.ffn_pre.Arr().Slice( 0, ffnLen),
@@ -995,6 +1777,7 @@ impl DecoderRun
                 expectedToks,
                 d,
                 f,
+                workers,
             );
             let  	( gLn2Gamma, gLn2Beta) = SplitDisjointGradMut(
                 &mut self._Grad,
@@ -1037,6 +1820,7 @@ impl DecoderRun
                 expectedToks,
                 d,
                 d,
+                workers,
             );
             ZeroMut( self._Workspace.grad_q.MutArr().Slice( 0, actLen));
             ZeroMut( self._Workspace.grad_k.MutArr().Slice( 0, actLen));
@@ -1047,6 +1831,7 @@ impl DecoderRun
                 lw.k.Arr().Slice( 0, actLen),
                 lw.v.Arr().Slice( 0, actLen),
                 lw.probs.Arr().Slice( 0, cfg.batch_size * cfg.num_heads * cfg.context_len * cfg.context_len),
+                docIds,
                 self._Workspace.grad_q.MutArr().Slice( 0, actLen),
                 self._Workspace.grad_k.MutArr().Slice( 0, actLen),
                 self._Workspace.grad_v.MutArr().Slice( 0, actLen),
@@ -1067,6 +1852,7 @@ impl DecoderRun
                 expectedToks,
                 d,
                 d,
+                workers,
             );
             let  	( gWk, gBk) = SplitDisjointGradMut( &mut self._Grad, blk.wk, d * d, blk.bk, d);
             LinearBackward(
@@ -1079,6 +1865,7 @@ impl DecoderRun
                 expectedToks,
                 d,
                 d,
+                workers,
             );
             let  	( gWv, gBv) = SplitDisjointGradMut( &mut self._Grad, blk.wv, d * d, blk.bv, d);
             LinearBackward(
@@ -1091,6 +1878,7 @@ impl DecoderRun
                 expectedToks,
                 d,
                 d,
+                workers,
             );
             let  	( gLn1Gamma, gLn1Beta) = SplitDisjointGradMut(
                 &mut self._Grad,
@@ -1128,6 +1916,7 @@ impl DecoderRun
         );
         EmbeddingBackward(
             inputs,
+            positions,
             self._Workspace.grad_next_h.Arr().Slice( 0, actLen),
             gTokEmb,
             gPosEmb,
@@ -1142,9 +1931,45 @@ impl DecoderRun
         let  	paramArr = self._Params.Arr();
         let  	gradArr = self._Grad.Arr();
         let  	mut candMut = self._Candidate.MutArr();
-        USeg::FromLen( self._Model._TotalParams).Traverse( |i| {
-            candMut[i] = paramArr[i] - lr * gradArr[i];
-        });
+        match self._Optimizer
+        {
+            OptimizerKind::Sgd => {
+                if workers > 1
+                {
+                    let  	exec = ScopedExecutor::New( workers);
+                    CpuOutputPartition::New( 0, candMut).ForEachScoped( &exec, |i, out| {
+                        *out = paramArr[i] - lr * gradArr[i];
+                    });
+                }
+                else
+                {
+                    USeg::FromLen( self._Model._TotalParams).Traverse( |i| {
+                        candMut[i] = paramArr[i] - lr * gradArr[i];
+                    });
+                }
+            }
+            OptimizerKind::Adam { beta1, beta2, eps } => {
+                let  	stepNum = ( self._Step + 1) as f64;
+                let  	biasCorr1 = ( 1.0 - f64::from( beta1).powf( stepNum)) as f32;
+                let  	biasCorr2 = ( 1.0 - f64::from( beta2).powf( stepNum)) as f32;
+                let  	m1Prev = self._Moment1.Arr();
+                let  	m2Prev = self._Moment2.Arr();
+                let  	mut m1Cand = self._CandidateM1.MutArr();
+                let  	mut m2Cand = self._CandidateM2.MutArr();
+                USeg::FromLen( self._Model._TotalParams).Traverse( |i| {
+                    let  	g = gradArr[i];
+                    let  	m = beta1 * m1Prev[i] + ( 1.0 - beta1) * g;
+                    let  	v = beta2 * m2Prev[i] + ( 1.0 - beta2) * ( g * g);
+                    m1Cand[i] = m;
+                    m2Cand[i] = v;
+                    let  	mHat = m / biasCorr1;
+                    let  	vHat = v / biasCorr2;
+                    candMut[i] = paramArr[i] - lr * mHat / ( vHat.sqrt() + eps);
+                });
+                ValidateFiniteF32( self._CandidateM1.Arr(), "decoder_candidate_m1")?;
+                ValidateFiniteF32( self._CandidateM2.Arr(), "decoder_candidate_m2")?;
+            }
+        }
         ValidateFiniteF32( self._Candidate.Arr(), "decoder_candidate_params")?;
 
         self._StagedLoss = loss;
@@ -1178,6 +2003,11 @@ impl DecoderRun
             return Err( LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Decoder step or weight revision exhausted"));
         };
         core::mem::swap( &mut self._Candidate, &mut self._Params);
+        if matches!( self._Optimizer, OptimizerKind::Adam { .. })
+        {
+            core::mem::swap( &mut self._CandidateM1, &mut self._Moment1);
+            core::mem::swap( &mut self._CandidateM2, &mut self._Moment2);
+        }
         self._Step = step;
         self._Revision = revision;
         self._CorpusFingerprint = None;
@@ -1201,6 +2031,41 @@ impl DecoderRun
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
         let  	status = self.StageStep( inputs, targets, nextCursor, cancel)?;
+        if status == DecoderStopReason::Cancelled
+        {
+            return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
+        }
+        return self.CommitStaged( cancel);
+    }
+
+    pub fn	StepBatchWithWorkers(
+        &mut self,
+        inputs: Arr< '_, u32>,
+        targets: Arr< '_, u32>,
+        nextCursor: u32,
+        workers: u32,
+        cancel: Option< &CancellationToken>,
+    ) -> Result< DecoderStepReport, LabyrinthError>
+    {
+        let  	status = self.StageStepWithWorkers( inputs, targets, nextCursor, workers, cancel)?;
+        if status == DecoderStopReason::Cancelled
+        {
+            return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
+        }
+        return self.CommitStaged( cancel);
+    }
+
+    pub fn	StepBatchPacked(
+        &mut self,
+        inputs: Arr< '_, u32>,
+        targets: Arr< '_, u32>,
+        positions: Arr< '_, u32>,
+        docIds: Arr< '_, u32>,
+        nextCursor: u32,
+        cancel: Option< &CancellationToken>,
+    ) -> Result< DecoderStepReport, LabyrinthError>
+    {
+        let  	status = self.StageStepPacked( inputs, targets, positions, docIds, nextCursor, cancel)?;
         if status == DecoderStopReason::Cancelled
         {
             return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
@@ -1312,7 +2177,7 @@ fn	SplitDisjointGradMut< 'a>(
 
 //-------------------------------------------------------------------------------------------------
 
-fn	ValidateTokens(
+pub(super) fn  ValidateTokens(
     tokens: Arr< '_, u32>, vocabSize: u32, allowIgnore: bool,
 ) -> Result< (), LabyrinthError>
 {
@@ -1357,8 +2222,10 @@ fn	AddIntoMut( src: Arr< '_, f32>, mut dst: MutArr< '_, f32>)
     USeg::FromLen( src.Len()).Traverse( |i| dst[i] += src[i]);
 }
 
+#[allow( clippy::too_many_arguments)]
 fn	EmbeddingForward(
     tokens: Arr< '_, u32>,
+    positions: Option< Arr< '_, u32>>,
     tokEmb: Arr< '_, f32>,
     posEmb: Arr< '_, f32>,
     mut out: MutArr< '_, f32>,
@@ -1374,9 +2241,10 @@ fn	EmbeddingForward(
         while s < seqLen
         {
             let     row = b * seqLen + s;
+            let     pos = positions.map_or( s, |p| p[row]);
             EmbedToken(
                 tokEmb.Slice( tokens[row] * width, width),
-                posEmb.Slice( s * width, width),
+                posEmb.Slice( pos * width, width),
                 out.Slice( row * width, width),
             );
             s += 1;
@@ -1390,8 +2258,10 @@ fn  EmbedToken( tokenEmbedding: Arr< '_, f32>, positionEmbedding: Arr< '_, f32>,
     out.USeg().Traverse( |index| out[index] = tokenEmbedding[index] + positionEmbedding[index]);
 }
 
+#[allow( clippy::too_many_arguments)]
 fn	EmbeddingBackward(
     tokens: Arr< '_, u32>,
+    positions: Option< Arr< '_, u32>>,
     gradOut: Arr< '_, f32>,
     mut gradTokEmb: MutArr< '_, f32>,
     mut gradPosEmb: MutArr< '_, f32>,
@@ -1406,10 +2276,12 @@ fn	EmbeddingBackward(
         let  	mut s = 0u32;
         while s < seqLen
         {
-            let  	tokIdx = tokens[b * seqLen + s];
+            let  	row = b * seqLen + s;
+            let  	tokIdx = tokens[row];
+            let  	posIdx = positions.map_or( s, |p| p[row]);
             let  	tBase = tokIdx * width;
-            let  	pBase = s * width;
-            let  	gBase = ( b * seqLen + s) * width;
+            let  	pBase = posIdx * width;
+            let  	gBase = row * width;
             USeg::FromLen( width).Traverse( |d| {
                 let  	g = gradOut[gBase + d];
                 gradTokEmb[tBase + d] += g;
@@ -1507,6 +2379,7 @@ fn	LayerNormBackward(
     }
 }
 
+#[allow( clippy::too_many_arguments)]
 fn	LinearForward(
     x: Arr< '_, f32>,
     w: Arr< '_, f32>,
@@ -1515,8 +2388,25 @@ fn	LinearForward(
     rows: u32,
     inDim: u32,
     outDim: u32,
+    workers: u32,
 )
 {
+    if workers > 1 && rows * outDim >= workers
+    {
+        let  	exec = ScopedExecutor::New( workers);
+        CpuOutputPartition::New( 0, y).ForEachScoped( &exec, |flatIdx, dst| {
+            let  	r = flatIdx / outDim;
+            let  	o = flatIdx % outDim;
+            let  	xBase = r * inDim;
+            let  	wBase = o * inDim;
+            let  	mut acc = b[o];
+            USeg::FromLen( inDim).Traverse( |i| {
+                acc += x[xBase + i] * w[wBase + i];
+            });
+            *dst = acc;
+        });
+        return;
+    }
     let  	mut r = 0u32;
     while r < rows
     {
@@ -1548,8 +2438,40 @@ fn	LinearBackward(
     rows: u32,
     inDim: u32,
     outDim: u32,
+    workers: u32,
 )
 {
+    if workers > 1
+    {
+        let  	exec = ScopedExecutor::New( workers);
+        CpuOutputPartition::New( 0, gradB).ForEachScoped( &exec, |o, dst| {
+            let  	mut acc = 0.0f32;
+            USeg::FromLen( rows).Traverse( |r| {
+                acc += gradY[r * outDim + o];
+            });
+            *dst += acc;
+        });
+        CpuOutputPartition::New( 0, gradW).ForEachScoped( &exec, |idx, dst| {
+            let  	o = idx / inDim;
+            let  	i = idx % inDim;
+            let  	mut acc = 0.0f32;
+            USeg::FromLen( rows).Traverse( |r| {
+                acc += gradY[r * outDim + o] * x[r * inDim + i];
+            });
+            *dst += acc;
+        });
+        CpuOutputPartition::New( 0, gradX).ForEachScoped( &exec, |idx, dst| {
+            let  	r = idx / inDim;
+            let  	i = idx % inDim;
+            let  	gyBase = r * outDim;
+            let  	mut acc = 0.0f32;
+            USeg::FromLen( outDim).Traverse( |o| {
+                acc += gradY[gyBase + o] * w[o * inDim + i];
+            });
+            *dst += acc;
+        });
+        return;
+    }
     let  	mut r = 0u32;
     while r < rows
     {
@@ -1591,11 +2513,25 @@ fn	ReluBackward( pre: Arr< '_, f32>, mut gradAct: MutArr< '_, f32>)
     });
 }
 
+fn	DocSegmentStart( docIds: Option< Arr< '_, u32>>, batch: u32, seqLen: u32, pos: u32) -> u32
+{
+    let  	Some( ids) = docIds else { return 0; };
+    let  	rowBase = batch * seqLen;
+    let  	doc = ids[rowBase + pos];
+    let  	mut start = pos;
+    while start > 0 && ids[rowBase + start - 1] == doc
+    {
+        start -= 1;
+    }
+    return start;
+}
+
 #[allow( clippy::too_many_arguments)]
 fn	CausalAttentionForward(
     q: Arr< '_, f32>,
     k: Arr< '_, f32>,
     v: Arr< '_, f32>,
+    docIds: Option< Arr< '_, u32>>,
     mut probs: MutArr< '_, f32>,
     mut out: MutArr< '_, f32>,
     batchSize: u32,
@@ -1610,17 +2546,25 @@ fn	CausalAttentionForward(
         USeg::FromLen( numHeads).Traverse( |head| {
             let     headOffset = head * headDim;
             USeg::FromLen( seqLen).Traverse( |position| {
-                let     eligible = position + 1;
                 let     row = ((batch * numHeads + head) * seqLen + position) * seqLen;
                 let     queryBase = batchBase + position * width + headOffset;
-                let     prefixSize = eligible * width;
+                if docIds.is_some_and( |ids| ids[batch * seqLen + position] == u32::MAX)
+                {
+                    ZeroMut( probs.Slice( row, seqLen));
+                    ZeroMut( out.Slice( queryBase, headDim));
+                    return;
+                }
+                let     docStart = DocSegmentStart( docIds, batch, seqLen, position);
+                let     eligible = position + 1 - docStart;
+                let     kvBase = batchBase + docStart * width;
+                ZeroMut( probs.Slice( row, docStart));
                 AttentionHeadForward(
                     q.Slice( queryBase, headDim),
-                    k.Slice( batchBase, prefixSize),
-                    v.Slice( batchBase, prefixSize),
-                    width, headOffset, probs.Slice( row, eligible), out.Slice( queryBase, headDim),
+                    k.Slice( kvBase, eligible * width),
+                    v.Slice( kvBase, eligible * width),
+                    width, headOffset, probs.Slice( row + docStart, eligible), out.Slice( queryBase, headDim),
                 );
-                ZeroMut( probs.Slice( row + eligible, seqLen - eligible));
+                ZeroMut( probs.Slice( row + position + 1, seqLen - ( position + 1)));
             });
         });
     });
@@ -1667,6 +2611,7 @@ fn	CausalAttentionBackward(
     k: Arr< '_, f32>,
     v: Arr< '_, f32>,
     probs: Arr< '_, f32>,
+    docIds: Option< Arr< '_, u32>>,
     mut gradQ: MutArr< '_, f32>,
     mut gradK: MutArr< '_, f32>,
     mut gradV: MutArr< '_, f32>,
@@ -1690,11 +2635,17 @@ fn	CausalAttentionBackward(
             let  	mut t = 0u32;
             while t < seqLen
             {
+                if docIds.is_some_and( |ids| ids[b * seqLen + t] == u32::MAX)
+                {
+                    t += 1;
+                    continue;
+                }
+                let  	docStart = DocSegmentStart( docIds, b, seqLen, t);
                 let  	qBase = ( b * seqLen + t) * width + hOff;
                 let  	pBase = ( ( b * numHeads + h) * seqLen + t) * seqLen;
 
                 let  	mut dotPDp = 0.0f32;
-                let  	mut kv = 0u32;
+                let  	mut kv = docStart;
                 while kv <= t
                 {
                     let  	p = probs[pBase + kv];
@@ -1710,7 +2661,7 @@ fn	CausalAttentionBackward(
                     kv += 1;
                 }
 
-                let  	mut kp = 0u32;
+                let  	mut kp = docStart;
                 while kp <= t
                 {
                     let  	ds = probs[pBase + kp] * ( dp[kp] - dotPDp) * scale;

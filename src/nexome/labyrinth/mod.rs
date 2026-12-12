@@ -8,6 +8,7 @@ pub mod cosim;
 pub mod decoder;
 pub mod error;
 pub mod gpu;
+pub mod gpu_decoder;
 pub mod tensor;
 
 pub use	affine::{
@@ -26,18 +27,25 @@ pub use	corpus::{
 };
 pub use	cosim::{
     AffineCommand, AffineCommandId, AffineExecution, AffineExecutionReport, AffineOutcome,
-    CommandExecution, CommandId, CommandOutcome, CommandReport,
+    CommandExecution, CommandId, CommandOutcome, CommandReport, KarstReadSlot,
 };
 pub use	decoder::{
-    DecoderCommand, DecoderCommandOutput, DecoderConfig, DecoderInference, DecoderProjectionMetrics,
-    DecoderRun, DecoderStepReport, DecoderStopReason,
+    CorpusBatchPrepSlot, DecoderCommand, DecoderCommandOutput, DecoderConfig, DecoderInference,
+    DecoderPreparedBatchSlot, DecoderProjectionMetrics, DecoderTokenSlot,
+    DecoderBatchSlot, DecoderRun, DecoderStepReport, DecoderStopReason,
     GenerationReport, GenerationRequest, GenerationStopReason, K_DEFAULT_LAYER_NORM_EPS,
-    ParamRegionInfo, PreparedDecoderModel,
+    OptimizerKind, ParamRegionInfo, PreparedBatch, PreparedDecoderModel,
 };
 pub use	error::{ LabyrinthError, LabyrinthErrorKind };
 pub use	gpu::{
     CudaAffineSession, K_AFFINE_RELU_PTX, K_AFFINE_RELU_WGSL, K_AFFINE_WORKGROUP_WIDTH,
     WgpuAffineSession,
+};
+pub use	gpu_decoder::{
+    CudaDecoderBatchSlot, CudaDecoderInferenceSession, CudaDecoderPreparedBatchSlot,
+    CudaDecoderTokenSlot, CudaDecoderTrainingSession, GpuStepTelemetry, K_DECODER_CUDA_SOURCE,
+    K_DECODER_WGSL_SOURCE, WgpuDecoderBatchSlot, WgpuDecoderInferenceSession,
+    WgpuDecoderPreparedBatchSlot, WgpuDecoderTokenSlot, WgpuDecoderTrainingSession,
 };
 pub use	tensor::{ CheckedF32Bytes, K_F32_BYTE_WIDTH, TensorDesc, ValidateFiniteF32 };
 

@@ -26,6 +26,10 @@ If a trace reader asks for the output at the second observation, it needs the mo
 
 ---
 
+## Follow a command across two slots
+
+Rube clocks both slot controllers and advances their shared companion once before applying either transfer decision. [Follow one pipeline edge](../unified-simulation.md#what-happens-on-one-edge)
+
 ## 1. Module Overview & Mission
 
 `rube` is Trellis's digital logic circuit design, compilation, simulation, EDA artifact ingestion, and formal verification framework. It combines gate-level modeling, hierarchical netlists, topological layout synthesis, SIMT-style data-parallel execution engines (`FastWarp`), stateful multi-cycle coroutine modules (`CoroWarp`), an end-to-end Value Change Dump (VCD) export/parsing pipeline, and advanced EDA tools:
@@ -59,6 +63,11 @@ flowchart TD
         FastWarp[module.rs: FastWarp SoA SIMT]
         CoroWarp[coro_kernel.rs: CoroWarp Stateful Units]
         TriggerWad[trigger.rs: TriggerWad 4-State Memory]
+    end
+    subgraph SynchronousControl
+        Cycle[cycle.rs: CycleRunner, PipelineRunner, OrderedHandoffQueue]
+        Command[command.rs: RunDispatchedCommand & HeistCommandSlot]
+        Controller[controller.rs: Private RTL CommandController]
     end
     subgraph EDA_Ecosystem
         Verilog[verilog_shard.rs: Structural Verilog Grammar]
@@ -111,13 +120,18 @@ flowchart TD
 | `netlist.rs` | `Netlist` | Net interconnectivity graph resolving connected ports using `silo::DisjointSet`. |
 | `layout.rs` | `Layout` | Topological sorting, cycle detection, and compilation of modules into executable warps. |
 | `engine.rs` | `SimEngine`, `SimEngineMode`, `StepCycle` | Simulation executor managing clock cycles, input stimulus, warp evaluation, signal propagation, and lockstep co-sim. |
+| `cycle.rs` | `CycleRunner`, `PipelineRunner`, `IStagedWork`, `ICycleModel`, `OrderedHandoffQueue` | Synchronous cycle-driven co-simulation kernels, domain staging contracts, and ordered double-buffered ping-pong queues. |
+| `command.rs` | `RunDispatchedCommand`, `CommandBudget`, `CommandDispatch`, `IsValidCommandTag` | Bounded Heist-worker and Rube controller one-shot command dispatch and tag validation. |
+| `controller.rs` | Private `CommandController` FSM | Synthesizable RTL controller backing `CycleRunner`/`PipelineRunner` arbitration, reset/drain stalling, and VCD trace emission. |
 | `trigger.rs` | `TriggerWad`, `TriggerId` | Compact bit-packed storage for past, current, and future 4-state signal levels. |
 | `coro_kernel.rs` | `CoroWarp`, `CoroInstance`, `CoroKernelFactory` | Sequential module kernel engine managing coroutine state machines across cycles. |
-| `verilog_shard.rs`| `VerilogGrammar`, `VerilogModuleDef`, `VerilogPortDecl`, `VerilogWireDecl`, `VerilogGateInstance` | IEEE 1364 structural Verilog netlist parser converting Verilog files into Rube layouts and netlists. |
-| `aiger.rs` | `AigerModel`, `AigerHeader`, `AigerMiter`, `SatSolver`, `CheckEquivalence` | Ingests ASCII/binary AIGER models, constructs dual-circuit miter circuits, and formally proves equivalence via CDCL SAT. |
-| `sta.rs` | `TimingGraph`, `TimingNode`, `TimingEdge`, `SdcConstraint`, `StaReport`, `ComputeSlack` | SDC-driven DAG Static Timing Analysis: computes arrival/required times, slack, WNS, TNS, and critical paths. |
-| `sdf.rs` | `SdfParser`, `SdfCellDelay`, `SdfInterconnectDelay`, `SdfBackAnnotate` | IEEE 1497 Standard Delay Format parser back-annotating cell and wire propagation delays onto `TimingGraph`. |
-| `vcd_stream.rs` | `VcdStreamWriter`, `VcdStreamConfig` | Bounded $O(1)$ memory streaming VCD writer utilizing circular buffers for high-cycle trace emission without RAM blowout. |
+| `verilog_shard.rs`| `VerilogGrammar`, `VerilogModule`, `VerilogPort`, `VerilogWire`, `VerilogInstance`, `VerilogNetlist`, `ParseVerilogNetlist` | IEEE 1364 structural Verilog netlist parser lowering modules, primitive gates, and wires into a frozen `Layout`. |
+| `verilog.rs` | `VerilogExporter`, `ToVerilog`, `SanitizeIdentifier` | IEEE 1364 structural Verilog netlist exporter. |
+| `aiger.rs` | `Aig`, `AigBuilder`, `AigGate`, `AigLatch`, `CecResult`, `CreateMiter`, `EvaluateAig`, `CheckEquivalence` | Ingests ASCII/binary AIGER models, builds miter circuits, and formally proves equivalence via simulation + Tseitin CNF + DPLL SAT. |
+| `sdc.rs`, `sdc_shard.rs` | `SdcConstraints`, `ClockConstraint`, `PortDelayConstraint`, `PathConstraint`, `SdcGrammar`, `ParseSdc` | Synopsys Design Constraints AST, serializer, parser, and layout validator. |
+| `sta.rs` | `StaEngine`, `StaReport`, `StaTimingPath`, `StaPathNode`, `GateDelayModel`, `RunSta`, `RunStaWithSdf` | SDC-driven Static Timing Analysis: computes arrival/required times, slack, WNS, TNS, and critical paths. |
+| `sdf.rs` | `SdfFile`, `SdfCell`, `SdfIoPath`, `SdfInterconnect`, `DelayCorner`, `DelayTriple`, `SdfGrammar`, `ParseSdf` | IEEE 1497 Standard Delay Format parser back-annotating cell and wire propagation delays onto `StaEngine`. |
+| `vcd_stream.rs` | `VcdStreamingWriter` | Streaming VCD writer formatting headers and value changes directly into any `std::io::Write`. |
 | `gates.rs` | `AndGate`, `OrGate`, `XorGate`, `NandGate`, etc. | Standard logic primitive definitions. |
 | `latches.rs` | `RSLatch`, `CRSLatch`, `DLatch` | Bistable feedback and clocked flip-flop / latch components. |
 | `adder.rs` | `HalfAdder`, `FullAdder`, `Adder` | Structural ripple-carry and parallel adder implementations. |
@@ -132,42 +146,33 @@ flowchart TD
 ## 3. Core Data Structures & Types
 
 ### 3.1 Four-State Signal Storage (`TriggerWad`)
-Signal values are packed into 64-bit words representing three temporal stages:
-- **Past**, **Current**, and **Future**.
-- Each stage tracks value bits, unknown mask ($X$), and high-impedance mask ($Z$/$I$):
+Signal values are stored in separate `Past`, `Current`, and `Future` `Buff<T>` arrays, while 4-state `X`/`I` bits across all three temporal stages are bit-packed into one byte per trigger (`Buff<u8>`) and shifted in 8-byte chunks via `AdvanceFlagsSwar`:
   ```rust
-  pub const CURR_MASK: u64 = 0x0000_0000_FFFF_FFFF;
-  pub const CURR_X:    u64 = 0x0000_FFFF_0000_0000;
-  pub const CURR_I:    u64 = 0xFFFF_0000_0000_0000;
+  pub const PAST_X: u8 = 0x01;
+  pub const CURR_X: u8 = 0x04;
+  pub const FUTR_X: u8 = 0x10;
   ```
 
 ### 3.2 `FastWarp` (SoA SIMT Execution Chunk)
-Groups up to thousands of identical combinational gates (e.g., 64-bit ALUs) into dense arrays:
+Groups up to thousands of identical combinational gates into dense arrays (`pub(crate)` fields):
 ```rust
 pub struct FastWarp {
-    pub _Op:       KernelOp,
-    pub _ModStart: u32,
-    pub _Count:    u32,
-    pub _Mask:     u64,
-    pub _In1:      Buff<TriggerId>,
-    pub _In2:      Buff<TriggerId>,
-    pub _Out:      Buff<TriggerId>,
+    pub(crate) _Op:       KernelOp,
+    pub(crate) _ModStart: u32,
+    pub(crate) _Count:    u32,
+    pub(crate) _Mask:     u64,
+    pub(crate) _In1:      Buff<TriggerId>,
+    pub(crate) _In2:      Buff<TriggerId>,
+    pub(crate) _Out:      Buff<TriggerId>,
 }
 ```
 
-### 3.3 Static Timing Graph (`TimingGraph`)
-Represents the circuit timing DAG for delay propagation:
+### 3.3 Static Timing Graph (`StaEngine` & `StaReport`)
+Evaluates timing constraints against a `Layout`:
 ```rust
-pub struct TimingGraph {
-    _Nodes: Buff<TimingNode>,
-    _Edges: Buff<TimingEdge>,
-}
-
 pub struct StaReport {
-    pub _Wns:          f64,
-    pub _Tns:          f64,
-    pub _Violations:   u32,
-    pub _CriticalPath: Buff<u32>,
+    // Private fields with getters: Wns(), Tns(), ClockPeriod(), Paths(),
+    // IsMet(), ViolationsCount(), CriticalPath(), Summary()
 }
 ```
 
@@ -191,7 +196,7 @@ Ingests AIGER binary/ASCII format models and formally proves functional equivale
 1. Constructs a Boolean **miter circuit** connecting corresponding primary inputs of Golden and Revision designs, feeding corresponding primary outputs into an XOR gate.
 2. OR-reduces all XOR outputs into a single global miter output.
 3. Transcribes the miter DAG into Conjunctive Normal Form (CNF) clauses.
-4. Invokes a DPLL/CDCL SAT solver: if SAT, returns a counter-example input stimulus demonstrating a functional discrepancy; if UNSAT, proves exact functional equivalence.
+4. Invokes random/exhaustive simulation followed by Tseitin CNF and a recursive **DPLL** SAT solver (`Dpll`): if SAT, returns a counterexample input stimulus; if UNSAT, proves exact functional equivalence.
 
 ### 4.4 Static Timing Analysis & SDF Back-Annotation (`sta.rs`, `sdf.rs`)
 1. **SDC Clock Constraints**: Parses `create_clock -period T` to establish target clock boundaries.
@@ -213,10 +218,9 @@ To understand why a writer can emit changes as they happen, read a short trace f
 
 If you placed a cursor between ticks 1 and 2, what would you read on the second wire? **1010**. There was no entry for that wire at tick 1 because its value held steady. This is how a file recording changes can describe a continuous stretch of simulated time. Run `cargo run -- -t Rube::VcdParserBasic` from the repository root to check what the parser produces for all three timestamps. [Trace and expected values](../../src/nexome/rube/_tests.rs)
 
-Designed for multi-million-cycle simulations where standard file buffers cause memory exhaustion:
-- Emits header, timescale, and scope definitions upfront.
-- Uses a bounded ring buffer that flushes chunks to disk whenever capacity thresholds are reached.
-- Maintains strict $O(1)$ RAM residency throughout arbitrary simulation run lengths.
+Designed for streaming simulation traces directly to an `std::io::Write` sink (`VcdStreamingWriter<W>`) without holding the full timeline in memory:
+- Emits header, timescale (`WithTimescale`), and scope definitions upfront (`WriteHeader`).
+- Appends cycle changes and timestamps incrementally (`DumpCycle`, `DumpTimestamp`, `DumpValueChange`) and flushes cleanly via `Flush` / `IntoInner`.
 
 ### 4.6 Co-Simulation Stepping (`SimEngine::StepCycle`)
 Exposes `StepCycle()` as an atomic execution step:

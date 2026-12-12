@@ -47,7 +47,7 @@ flowchart TD
         Compress[compress.rs: FlxCompressKind, Rle, ChunkedLz]
         ChunkedWriter[compress.rs: ChunkedStreamWriter]
         ChunkedReader[compress.rs: ChunkedStreamReader]
-        FileCodec[file.rs: FlxFileHeader, FlxFileCodec]
+        FileCodec[file.rs: FluxFile, FluxValue, FluxReadLimits]
     end
     subgraph Descriptors
         Export[fluxexport.rs: FieldExp, IFluxExportSource]
@@ -68,14 +68,14 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `compress.rs` | `FlxCompressKind`, `CompressBlock`, `DecompressBlock`, `ChunkedStreamWriter`, `ChunkedStreamReader` | High-speed block compression codecs (None, RLE, Chunked LZ) and 64KB bounded incremental stream frame reader/writer. |
-| `file.rs` | `FlxFileHeader`, `FlxFileCodec`, `FlxFileMetadata` | Native Trellis `.flx` binary file header, chunk table directory, and document metadata persistence. |
-| `instream.rs` | `IStream`, `BuffStream`, `FixedStream` | Abstract input stream trait, backing memory slices, and lookahead cursors. |
-| `outstream.rs` | `OutStream` | High-performance binary and ASCII byte sink built over `Stash<u8>`. |
-| `jsonoutstrm.rs` | `JsonOutStream` | Structured JSON writer formatting keys, values, objects, and arrays with indentation. |
-| `fluxexport.rs` | `FieldExp`, `IFluxExportSink`, `IFluxExportSource` | Field serialization descriptor framework for emitting domain objects. |
-| `fluximport.rs` | `FieldImp`, `IFluxImportSink`, `IFluxImportSource`, `FluxError` | Deserialization sink descriptors for reconstructing domain objects from streams. |
-| `fluxbasics.rs` | Shared basic types, formatting utilities | Data primitives and integer-to-string formatters. |
+| `compress.rs` | `FlxCompressKind`, `CompressBlock`, `DecompressBlock`, `ChunkedStreamWriter`, `ChunkedStreamReader` | Escape-coded run-length block codecs (`None`, `Rle`, `ChunkedLz` forwarding to `0xFF` RLE) and 64KB bounded incremental stream framing. |
+| `file.rs` | `FluxFile`, `FluxValue`, `FluxFileMetadata`, `FluxFileInfo`, `FluxFileFormat`, `FluxReadLimits`, `Crc32c` | Native `.flx`/`.tflx` bounded container encoding/decoding, CRC-32C verification, inspection, conversion, and atomic temp-file save. |
+| `instream.rs` | `IStream`, `BuffStream`, `FixedStream` | Abstract input stream trait, borrowed memory slices, and buffered `std::io::Read` streaming (`ReadAt`, `ReadBytesAt`, `EnsureCached`, `ReadAll`). |
+| `outstream.rs` | `OutStream`, `OutSource` | Fixed-slice or buffered `Write` sink tracking cursor `Position` and flushing on drop. |
+| `jsonoutstrm.rs` | `JsonOutStream` | Structured JSON writer formatting keys, values, objects, and arrays with optional indentation via `IFluxExportSink`. |
+| `fluxexport.rs` | `FieldExp`, `IFluxExportSink`, `IFluxExportSource` | Pull-based 9-variant serialization descriptor enum and traits. |
+| `fluximport.rs` | `FieldImp`, `IObjectImport`, `IArrayImport`, `IFluxImportSink`, `IFluxImportSource`, `FluxError` | Borrow-checked deserialization descriptors and importers reconstructing domain objects from streams. |
+| `fluxbasics.rs` | `ImplFlux*!` macros & built-in trait impls | Export/import macro generators and built-in implementations for primitives, strings, `USeg`, `Arr`, `MutArr`, `Buff`, `Stash`, and `Option`. |
 
 ---
 
@@ -83,34 +83,38 @@ flowchart TD
 
 ### 3.1 Compression Strategies (`FlxCompressKind`)
 ```rust
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FlxCompressKind {
+    #[default]
     None      = 0,
     Rle       = 1,
     ChunkedLz = 2,
 }
 ```
 - `None`: Plain raw stream without compression.
-- `Rle`: Fast run-length encoding optimized for sparse 4-state logic simulations and VCD change dumps.
-- `ChunkedLz`: Fast sliding-window LZ match codec achieving >60% reduction on 3D geometry and circuit netlists.
+- `Rle`: Fast `0xFF` escape run-length encoding for runs >= 4 bytes (`CompressBlock` / `DecompressBlock`).
+- `ChunkedLz`: Currently routes to the same `0xFF` escape RLE block encoder/decoder per 64 KiB framed chunk.
 
 ### 3.2 Chunked Streaming Codecs
 ```rust
 pub struct ChunkedStreamWriter<W: Write> {
     _Writer:   W,
     _Kind:     FlxCompressKind,
-    _ChunkSize: u32,
-    _Buffer:   Stash<u8>,
+    _ChunkSize: usize,
+    _Buffer:   Vec<u8>,
+    _BytesIn:  u64,
+    _BytesOut: u64,
 }
 
 pub struct ChunkedStreamReader<R: Read> {
-    _Reader:   R,
-    _Kind:     FlxCompressKind,
-    _ChunkSize: u32,
-    _Buffer:   Buff<u8>,
+    _Reader:       R,
+    _Kind:         FlxCompressKind,
+    _CurrentChunk: Buff<u8>,
+    _ChunkOffset:  u32,
+    _ReachedEnd:   bool,
 }
 ```
-Writes and reads payload data framed into bounded chunks with chunk length prefixes and compression metadata.
+Writes and reads payload data framed into `[uncompressedLen: u32 LE][compressedLen: u32 LE][payload]` chunks.
 
 ---
 
@@ -124,24 +128,28 @@ Flux’s chunked writer divides a long stream into bounded blocks. Framing each 
 4. Total memory overhead is bounded to $< 128\text{ KB}$ regardless of whether the file is 10 MB or 100 GB.
 
 ### 4.2 Field Descriptors (`FieldExp` & `FieldImp`)
-Provides declarative schemas for domain objects without procedural macros:
+Provides pull/push serialization schemas via a 9-variant enum (`FieldExp<'a>`) and 12-variant borrow-checked import descriptor (`FieldImp<'a>`):
 ```rust
-pub struct FieldExp<'a> {
-    pub _Name:  &'static str,
-    pub _Type:  FieldType,
-    pub _Data:  FieldData<'a>,
+pub enum FieldExp<'a> {
+    Null,
+    Str(&'a str),
+    String(String),
+    U64(u64),
+    F64(f64),
+    Bool(bool),
+    Arr(Box<dyn FnMut(&mut FieldExp<'a>) -> bool + 'a>),
+    Obj(Box<dyn FnMut(&mut String, &mut FieldExp<'a>) -> bool + 'a>),
+    FluxSource(&'a dyn IFluxExportSource),
 }
 ```
-Supported types include primitives (`U8`, `U16`, `U32`, `U64`, `I32`, `F32`, `F64`), strings, raw buffers, and nested objects.
 
 ### 4.3 Formatted JSON Generation (`JsonOutStream`)
-Tracks nesting depth and manages commas, braces, and brackets automatically:
+Implements `IFluxExportSink` over `fmt::Write`, tracking nesting depth, escaping strings, converting non-finite floats to `null`, and emitting compact or indented JSON:
 ```rust
-let mut json = JsonOutStream::New();
-json.BeginObject();
-json.WriteKeyVal("name", "Die0");
-json.WriteKeyVal("cycles", 1024u64);
-json.EndObject();
+let mut out = String::new();
+let mut json = JsonOutStream::New(&mut out, false);
+json.KeyField("name", FieldExp::Str("Die0"));
+json.KeyField("cycles", FieldExp::U64(1024));
 ```
 
 ---

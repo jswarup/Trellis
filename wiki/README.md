@@ -61,13 +61,14 @@ That experiment gives three modules a purpose. **Fenst** holds the sketch model,
 | What does the computer run to produce an answer or draw a frame? | [Swarm and compute](modules/swarm.md), [Symph and camera math](modules/symph.md), and [Drove and shaders](modules/drove.md) |
 | How does a circuit remember what happened over time? | [Rube and waveforms](modules/rube.md) |
 | How does a memory request travel? | [Karst and the modeled interconnect](modules/karst.md) |
+| How can memory and a decoder work on consecutive letters at the same time? | [Run the unified simulation example](unified-simulation.md) |
 | What does it mean to run a machine inside a simulator? | [Zephyr and guest machines](modules/zephyr.md), then [Crew and messages](modules/crew.md) |
 | How can a program do algebra with an unknown number? | [Fresco and expressions](modules/fresco.md) |
 | Can I use Trellis from a Python prompt? | [The optional Python module](modules/python.md) |
 | How do all the parts fit together? | [Architecture and the complete module map](architecture.md), then [the bottom-up Trellis Story](Trellis-Story.md) |
 
-A name such as `trellis::silo` is how Rust code refers to a group of related code called a module. The **Path** near the top of each module page takes you to its source. Start with the example, then use the file map to find the function that makes the example work. Look up unfamiliar terms as you encounter them. [Glossary](glossary.md)
+A name such as `trellis::silo` is how Rust code refers to a group of related code called a module. The **Path** near the top of each module page takes you to its source, and the [Project Reference](project-reference.md) indexes every source file, class-like struct/enum, trait, and primary method across all 20 modules. Look up unfamiliar terms as you encounter them. [Glossary](glossary.md)
 
 If you’re contributing, start with the roadmap. It follows a simulated result from the workbench into the framework and shows how to check what the user sees against what the model produced. It also tracks the supporting work on files, compute, and builds. [Workbench and simulation evolution roadmap](plans/remaining-implementation-roadmap.md) · [Flux file format](formats/flux-file-format.md) · [Engineering and documentation guidance](../agents/AGENTS.md#writing-documentation)
 
-The Labyrinth plan follows one hand-worked training step and shows how it grows into a language model that Trellis can train and run. [Labyrinth implementation plan](plans/labyrinth-implementation-plan.md)
+The Labyrinth guide follows one hand-worked training step and shows how it grows into a language model that Trellis trains across CPU, WGPU, CUDA, and Rube co-simulation. [Labyrinth module guide](modules/labyrinth.md)

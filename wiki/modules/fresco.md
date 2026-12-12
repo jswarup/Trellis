@@ -22,9 +22,10 @@ Fresco parses formulas, evaluates scalar and tensor expressions, constructs symb
 
 | File | Types / entry points | Responsibility |
 |---|---|---|
-| [exprrepos.rs](../../src/nexome/fresco/exprrepos.rs) | ExprRepos, ExprEntry, BaseExpr | Boxed scalar nodes, expression/variable IDs, name index, factories, tensor-variable hierarchy, Flux import/export |
-| [exprshard.rs](../../src/nexome/fresco/exprshard.rs) | ExprGrammar, ExprParseCtx, ExprShard alias | Scalar grammar with temporary semantic staging and publication |
-| [eval.rs](../../src/nexome/fresco/eval.rs) | EvalLimits, EvalCounters, EvalWorkspace | Bounded interpretation, optional reuse of computed values, cancellation, deadlines, and counters |
+| [exprrepos.rs](../../src/nexome/fresco/exprrepos.rs) | `ExprRepos`, `ExprEntry`, `BaseExpr`, `ExprTransaction`, `ExprCheckpoint` | Boxed scalar nodes, expression/variable IDs, symbol index, interning index, tensor-variable hierarchy, rollback, and Flux I/O |
+| [exprview.rs](../../src/nexome/fresco/exprview.rs) | `ExprView`, `PolyView`, `ExprReadError` | Backend-neutral borrowed inspection descriptors decoupled from concrete node storage |
+| [exprshard.rs](../../src/nexome/fresco/exprshard.rs) | `ExprGrammar`, `ExprParseCtx`, `ExprShard`, `PublishLimits`, `PublishError` | Scalar grammar with isolated DAG staging and transactional publication |
+| [eval.rs](../../src/nexome/fresco/eval.rs) | `IExprRead`, `EvalLimits`, `EvalCounters`, `EvalWorkspace`, `EvalOutcome` | Read-only repository contract and bounded interpretation with optional DAG memoization and cancellation |
 | [compact.rs](../../src/nexome/fresco/compact.rs) | CompactExprStore | Compact storage for supported built-in expressions and reachable job snapshots |
 | [compiled.rs](../../src/nexome/fresco/compiled.rs) | CompiledProgram, CompiledWorkspace | Compiled multi-root evaluation and numerical differentiation |
 | [least_squares.rs](../../src/nexome/fresco/least_squares.rs) | LeastSquaresProblem, LeastSquaresResult | Prepares and solves supported numerical fitting problems |
@@ -35,7 +36,7 @@ Fresco parses formulas, evaluates scalar and tensor expressions, constructs symb
 | [varexpr.rs](../../src/nexome/fresco/varexpr.rs) | VarAttrib, VarExpr, VarKind | Variable identity, shape, aggregate offsets, flags |
 | realexpr.rs, sumexpr.rs, prodexpr.rs, powexpr.rs | RealExpr, SumExpr, ProdExpr, PowExpr | Scalar constants and arithmetic |
 | logicexpr.rs, condexpr.rs, funcexpr.rs | LogicExpr, CondExpr, FuncExpr | Comparisons/logic, conditional branches, unary functions |
-| [termtree.rs](../../src/nexome/fresco/termtree.rs) | Term, ITermNode, TermBinNode, TermTree macro | Compile-time tree construction and repository lowering |
+| [termtree.rs](../../src/nexome/fresco/termtree.rs) | `Term`, `ITermNode`, `AsTermNode`, `TermBinNode`, `TermTree!` | Compile-time tree construction and repository lowering (`PostTermTree`) |
 | [fresco_document.rs](../../src/parvis/fenst/fresco_document.rs) | FrescoDocument, FrescoRoot, TensorOpIntent, FrescoDocLimits | Immutable document model, revisions, validation, and isolated scalar replacement |
 | [fresco_properties.rs](../../src/parvis/fenst/fresco_properties.rs) | FrescoProperties, FrescoEvalController, EvalRequest, EvalResponse | Selection projection, numerical bindings, generation-tagged evaluation, and stale-result rejection |
 | [math_layout.rs](../../src/parvis/fenst/math_layout.rs) | MathLayout, MathBox, MathDrawCommand, MathOccurrence, MathExportOptions | Backend-neutral layout, compact tensor intent, hit testing, and bounded text/SVG export |
@@ -271,6 +272,15 @@ Semantic color roles resolve against the current palette during painting.
 selection. It shows root kind/shape/document identity, selected node identity/kind,
 literal or variable details, NonZero and tensor cell coordinates where available.
 It does not currently report root node/depth statistics.
+
+## Evaluation and storage packages (0–5)
+
+Fresco separates three lifetimes so shared subexpressions (`t = x * x + 1`) cut redundant DAG visits without corrupting numerical values, rollback, or editor selection:
+- **`ExprRepos` (`exprrepos.rs`)** owns the formula graph and `ExprTransaction` rollback (including hash + exact-compare interning during symbolic differentiation).
+- **Evaluation passes (`eval.rs`, `compiled.rs`)** own per-call memoized values valid only for one binding assignment under `EvalLimits` (cycles, depth, deadline, cancellation) and optional `EvalCounters`.
+- **Workbench documents (`fresco_document.rs`, `math_view.rs`)** own selectable occurrences and freeze validated reachable roots into `CompactExprStore` / owned snapshots before Heist evaluation or 2D/3D plotting, filtering completions by document ID, revision, and request generation.
+
+Packages 0–5 (`fresco_perf.rs` baselines, per-pass DAG memoization, opt-in derivative interning, compact `Inspect` read views, owned snapshots, and separated diagnostics) are implemented first-pass; Stage 3 of [the evolution roadmap](../plans/remaining-implementation-roadmap.md#stage-3-reuse-proven-model-contracts) governs `--release` compaction promotion and Python boundary parity.
 
 ## Verification
 

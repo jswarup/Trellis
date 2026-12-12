@@ -42,6 +42,7 @@ pub struct DieInputSignals
     pub ready:         [bool; K_KL_PORTS_PER_HIND],
     pub ingress_ready: [bool; K_KL_PORTS_PER_HIND],
     pub egress_valid:  [bool; K_KL_PORTS_PER_HIND],
+    pub egress_data:   [u64; K_KL_PORTS_PER_HIND],
 }
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct VpuDispatchDesc
@@ -118,6 +119,17 @@ pub struct KarstFabric
     _queue_stats:            KarstQueueStats,
     _parallel_dies:          bool,
 }
+impl crate::rube::ICycleModel for KarstFabric
+{
+    type Error = core::convert::Infallible;
+
+    fn  AdvanceCycle( &mut self) -> Result< (), Self::Error>
+    {
+        self.step_cycle();
+        return Ok(());
+    }
+}
+
 impl Default for KarstFabric
 {
     fn default() -> Self { Self::new() }
@@ -282,37 +294,42 @@ impl KarstFabric
         if dispatches.is_empty() {
             return Ok(());
         }
-        for desc in dispatches {
+        let mut invalid = false;
+        USeg::FromLen(dispatches.len() as u32).Traverse(|idx| {
+            let desc = dispatches[idx as usize];
             if desc._vpu_idx >= K_MEM_CHANS_PER_FABRIC || desc._chan_idx >= K_MEM_CHANS_PER_FABRIC {
-                return Err(crate::swarm::traits::SwarmError::ExecutionError("Invalid VPU or channel index"));
+                invalid = true;
             }
+        });
+        if invalid {
+            return Err(crate::swarm::traits::SwarmError::ExecutionError("Invalid VPU or channel index"));
         }
 
         let mut chan_ops: [Stash<VpuDispatchDesc>; K_MEM_CHANS_PER_FABRIC as usize] =
             Default::default();
-        for &desc in dispatches {
+        USeg::FromLen(dispatches.len() as u32).Traverse(|idx| {
+            let desc = dispatches[idx as usize];
             chan_ops[desc._chan_idx as usize].Push(desc);
-        }
+        });
 
         let fabric: &KarstFabric = self;
         let mut active_indices = [0usize; K_MEM_CHANS_PER_FABRIC as usize];
         let mut active_channels = 0u32;
-        for (idx, ops) in chan_ops.iter().enumerate() {
-            if !ops.IsEmpty() {
-                active_indices[active_channels as usize] = idx;
+        USeg::FromLen(K_MEM_CHANS_PER_FABRIC).Traverse(|idx| {
+            if !chan_ops[idx as usize].IsEmpty() {
+                active_indices[active_channels as usize] = idx as usize;
                 active_channels += 1;
             }
-        }
+        });
         let worker_count = self._workers.max(1).min(active_channels);
         let run_worker = |worker: u32| {
             let device = ComputeDevice::WithWorkers(1);
             let mut first_error = None;
-            for active_idx in (worker as usize..active_channels as usize)
-                .step_by(worker_count as usize)
-            {
+            let mut active_idx = worker as usize;
+            while active_idx < active_channels as usize {
                 let chan_idx = active_indices[active_idx];
                 let ops = chan_ops[chan_idx].Arr();
-                for i in 0..ops.Len() {
+                ops.USeg().Span(|i| {
                     let desc = ops[i];
                     if let Err(error) = fabric.vpu(desc._vpu_idx).dispatch(
                         &device, fabric.mem_chan(desc._chan_idx), desc._dim,
@@ -320,9 +337,11 @@ impl KarstFabric
                         if first_error.is_none() {
                             first_error = Some(error);
                         }
-                        break;
+                        return false;
                     }
-                }
+                    return true;
+                });
+                active_idx += worker_count as usize;
             }
             first_error
         };
@@ -333,7 +352,7 @@ impl KarstFabric
 
         let first_error = std::sync::Mutex::new(None);
         std::thread::scope(|scope| {
-            for worker in 0..worker_count - 1 {
+            USeg::FromLen(worker_count - 1).Traverse(|worker| {
                 let run_worker = &run_worker;
                 let first_error = &first_error;
                 scope.spawn(move || {
@@ -344,7 +363,7 @@ impl KarstFabric
                         }
                     }
                 });
-            }
+            });
             if let Some(error) = run_worker(worker_count - 1) {
                 let mut slot = first_error.lock().unwrap();
                 if slot.is_none() {
@@ -409,19 +428,17 @@ impl KarstFabric
                                      _TotalBytesRead:     0,
                                      _TotalVPUDispatches: 0,
                                      _CycleCount:         self._cycle_count, };
-        for h in 0..K_HOSTS_PER_FABRIC {
+        USeg::FromLen(K_HOSTS_PER_FABRIC).Traverse(|h| {
             let hs = self._hosts[h as usize].stats();
             total._TotalTxCount += hs._TxCount;
             total._TotalRxCount += hs._RxCount;
-        }
-        for c in 0..K_MEM_CHANS_PER_FABRIC {
+        });
+        USeg::FromLen(K_MEM_CHANS_PER_FABRIC).Traverse(|c| {
             let ds = self.mem_chan(c).stats();
             total._TotalBytesWritten += ds._BytesWritten;
             total._TotalBytesRead += ds._BytesRead;
-        }
-        for v in 0..K_MEM_CHANS_PER_FABRIC {
-            total._TotalVPUDispatches += self.vpu(v).dispatches();
-        }
+            total._TotalVPUDispatches += self.vpu(c).dispatches();
+        });
         total
     }
     #[inline]
@@ -433,20 +450,22 @@ impl KarstFabric
         let mut d0_kl_tx_valid = [false; K_KL_PORTS_PER_HIND];
         let mut d0_kl_tx_data = [0u64; K_KL_PORTS_PER_HIND];
         let mut d0_kl_rx_ready = [false; K_KL_PORTS_PER_HIND];
-        for t in 0..K_KL_PORTS_PER_HIND {
+        USeg::FromLen(K_KL_PORTS_PER_HIND as u32).Traverse(|t| {
+            let t = t as usize;
             d0_kl_tx_valid[t] = d0_noc.kl_tx_valid(t);
             d0_kl_tx_data[t] = d0_noc.kl_tx_data(t);
             d0_kl_rx_ready[t] = d0_noc.kl_rx_ready(t);
-        }
+        });
         let d1_noc = self._fabrics[1].noc();
         let mut d1_kl_tx_valid = [false; K_KL_PORTS_PER_HIND];
         let mut d1_kl_tx_data = [0u64; K_KL_PORTS_PER_HIND];
         let mut d1_kl_rx_ready = [false; K_KL_PORTS_PER_HIND];
-        for t in 0..K_KL_PORTS_PER_HIND {
+        USeg::FromLen(K_KL_PORTS_PER_HIND as u32).Traverse(|t| {
+            let t = t as usize;
             d1_kl_tx_valid[t] = d1_noc.kl_tx_valid(t);
             d1_kl_tx_data[t] = d1_noc.kl_tx_data(t);
             d1_kl_rx_ready[t] = d1_noc.kl_rx_ready(t);
-        }
+        });
         // 2. Sample signals from Hosts
         let mut h_l0_tx_valid = [false; K_HOSTS_PER_FABRIC as usize];
         let mut h_l0_tx_data = [0u64; K_HOSTS_PER_FABRIC as usize];
@@ -454,7 +473,8 @@ impl KarstFabric
         let mut h_l1_tx_valid = [false; K_HOSTS_PER_FABRIC as usize];
         let mut h_l1_tx_data = [0u64; K_HOSTS_PER_FABRIC as usize];
         let mut h_l1_rx_ready = [false; K_HOSTS_PER_FABRIC as usize];
-        for h in 0..K_HOSTS_PER_FABRIC as usize {
+        USeg::FromLen(K_HOSTS_PER_FABRIC).Traverse(|h| {
+            let h = h as usize;
             let l0 = self._hosts[h].link0();
             h_l0_tx_valid[h] = l0.valid();
             h_l0_tx_data[h] = l0.data();
@@ -463,9 +483,10 @@ impl KarstFabric
             h_l1_tx_valid[h] = l1.valid();
             h_l1_tx_data[h] = l1.data();
             h_l1_rx_ready[h] = l1.ready();
-        }
+        });
         // 3. Step Hosts
-        for h in 0..K_HOSTS_PER_HIND {
+        USeg::FromLen(K_HOSTS_PER_HIND as u32).Traverse(|h| {
+            let h = h as usize;
             let l0_tx_ready = d0_kl_rx_ready[h];
             let l0_rx_valid = d0_kl_tx_valid[h];
             let l0_rx_data = d0_kl_tx_data[h];
@@ -478,8 +499,9 @@ impl KarstFabric
                                 l1_tx_ready,
                                 l1_rx_valid,
                                 l1_rx_data);
-        }
-        for h in K_HOSTS_PER_HIND..K_HOSTS_PER_FABRIC as usize {
+        });
+        USeg::WithLen(K_HOSTS_PER_HIND as u32, K_HOSTS_PER_HIND as u32).Traverse(|h| {
+            let h = h as usize;
             let l0_tx_ready = d1_kl_rx_ready[h - K_HOSTS_PER_HIND];
             let l0_rx_valid = d1_kl_tx_valid[h - K_HOSTS_PER_HIND];
             let l0_rx_data = d1_kl_tx_data[h - K_HOSTS_PER_HIND];
@@ -492,7 +514,7 @@ impl KarstFabric
                                 l1_tx_ready,
                                 l1_rx_valid,
                                 l1_rx_data);
-        }
+        });
         // 4. Form inputs for Die 0 and Die 1
         let mut d0_in_valid = [false; K_KL_PORTS_PER_HIND];
         let mut d0_in_data = [0u64; K_KL_PORTS_PER_HIND];
@@ -543,11 +565,13 @@ impl KarstFabric
                            data:          d0_in_data,
                            ready:         d0_in_ready,
                            ingress_ready: d0_kl_rx_ready,
+                           egress_data:   d0_kl_tx_data,
                            egress_valid:  d0_kl_tx_valid, },
          DieInputSignals { valid:         d1_in_valid,
                            data:          d1_in_data,
                            ready:         d1_in_ready,
                            ingress_ready: d1_kl_rx_ready,
+                           egress_data:   d1_kl_tx_data,
                            egress_valid:  d1_kl_tx_valid, })
     }
     fn record_link_stats(&mut self, d0: &DieInputSignals, d1: &DieInputSignals)
@@ -616,35 +640,23 @@ impl KarstFabric
             self._cycle_trace_overflowed = true;
             return;
         }
-        let d0_noc = self._fabrics[0].noc();
-        let d1_noc = self._fabrics[1].noc();
-        let mut d0_egress_valid = [false; K_KL_PORTS_PER_HIND];
-        let mut d0_egress_data = [0u64; K_KL_PORTS_PER_HIND];
-        let mut d1_egress_valid = [false; K_KL_PORTS_PER_HIND];
-        let mut d1_egress_data = [0u64; K_KL_PORTS_PER_HIND];
-        for port in 0..K_KL_PORTS_PER_HIND {
-            d0_egress_valid[port] = d0_noc.kl_tx_valid(port);
-            d0_egress_data[port] = d0_noc.kl_tx_data(port);
-            d1_egress_valid[port] = d1_noc.kl_tx_valid(port);
-            d1_egress_data[port] = d1_noc.kl_tx_data(port);
-        }
         let mut host_tx_count = 0u32;
         let mut host_rx_count = 0u32;
-        for h in 0..K_HOSTS_PER_FABRIC {
+        USeg::FromLen(K_HOSTS_PER_FABRIC).Traverse(|h| {
             let hs = self._hosts[h as usize].stats();
             host_tx_count += hs._TxCount;
             host_rx_count += hs._RxCount;
-        }
+        });
         self._cycle_trace[self._cycle_trace_len] =
             KarstCycleTrace { _Cycle:        self._cycle_count,
                               _IngressValid: [SignalMask(&d0.valid), SignalMask(&d1.valid)],
                               _IngressReady: [SignalMask(&d0.ingress_ready),
                                               SignalMask(&d1.ingress_ready)],
                               _IngressData:  [d0.data, d1.data],
-                              _EgressValid:  [SignalMask(&d0_egress_valid),
-                                              SignalMask(&d1_egress_valid)],
+                              _EgressValid:  [SignalMask(&d0.egress_valid),
+                                              SignalMask(&d1.egress_valid)],
                               _EgressReady:  [SignalMask(&d0.ready), SignalMask(&d1.ready)],
-                              _EgressData:   [d0_egress_data, d1_egress_data],
+                              _EgressData:   [d0.egress_data, d1.egress_data],
                               _HostTxCount:  host_tx_count,
                               _HostRxCount:  host_rx_count, };
         self._cycle_trace_len += 1;
@@ -663,9 +675,9 @@ impl KarstFabric
     }
     pub fn advance(&mut self, ticks: u32) -> u64
     {
-        for _ in 0..ticks {
+        USeg::FromLen(ticks).Traverse(|_| {
             self.step_cycle();
-        }
+        });
         self._cycle_count
     }
     /// Advance independent fabrics concurrently without changing per-fabric cycle order.
@@ -734,7 +746,7 @@ impl KarstFabric
         let mut chore_tree: Option<crate::heist::choretree::ChoreNode> = None;
         let ptr = fabrics.Data() as usize;
 
-        for i in 0..fabrics.Len() {
+        USeg::FromLen(fabrics.Len()).Traverse(|i| {
             let worker = i % workers;
             let fabric_ptr = ptr + (i as usize * std::mem::size_of::<KarstFabric>());
 
@@ -757,12 +769,12 @@ impl KarstFabric
                                                                     }
                                                                 }).Require(worker);
 
-            if let Some(tree) = chore_tree {
+            if let Some(tree) = chore_tree.take() {
                 chore_tree = Some(tree | crate::heist::choretree::ChoreNode::from(chore));
             } else {
                 chore_tree = Some(crate::heist::choretree::ChoreNode::from(chore));
             }
-        }
+        });
 
         if let Some(tree) = chore_tree {
             atelier.MainMaestro().PostChoreTree(tree);

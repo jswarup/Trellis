@@ -60,19 +60,20 @@ flowchart TD
 | File | Primary Types & Functions | Description |
 |---|---|---|
 | `src/salvus/drove/mod.rs` | Re-exports | Host-side public entry points and descriptors. |
-| `src/salvus/drove/compute.rs` | `ComputeEntryPoint`, `ComputeSpirV` | Embeds the compiled SPIR-V bytecode and defines compute entry point names (`double_cs`). |
+| `src/salvus/drove/compute.rs` | `ComputeEntryPoint`, `ComputeSpirV` | Embeds the compiled SPIR-V bytecode (for `StandardOp::Double`, `None` otherwise) and defines compute entry-point names (`"compute::double_cs"`, etc.). |
 | `src/salvus/drove/geometry.rs` | `GeometryEntryPoint`, `GeometryFragmentEntryPoint` | Host descriptors for vertex and fragment mesh rendering pipelines. |
 | `src/salvus/drove/composite.rs` | `CompositeEntryPoint` | Host descriptors for post-process composition shaders. |
-| `src/salvus/drove/Cargo.toml` | Package manifest | Configures `spirv-std = "0.9"` for `spirv-unknown-vulkan1.1`. |
+| `src/salvus/drove/Cargo.toml` | Package manifest | Configures `spirv-std = "0.10.0-alpha.1"` (Rust-GPU git rev `63d5a414`) for `spirv-unknown-vulkan1.1`. |
 | `src/salvus/drove/src/lib.rs` | Shader crate entry | `#![no_std]` Rust-GPU crate entry point. |
 | `src/salvus/drove/src/compute.rs` | `double_cs` | SPIR-V compute kernel multiplying buffer elements by 2.0. |
+| `src/salvus/drove/src/composite.rs`, `geometry.rs` | Placeholder shaders | Stage placeholder doc modules ahead of future WGSL migration. |
 
 ---
 
 ## 3. Build & Compilation Topology
 
 1. During `cargo build`, Cargo executes `tools/build.rs`.
-2. `tools/build.rs` invokes `spirv_builder::SpirvBuilder::new("src/drove", "spirv-unknown-vulkan1.1")`.
+2. `tools/build.rs` invokes `spirv_builder::SpirvBuilder::new("src/salvus/drove", "spirv-unknown-vulkan1.1")`.
 3. The generated SPIR-V file is placed in `target/` and its path is exposed via the environment variable `DROVE_SPV_PATH`.
 4. `src/salvus/drove/compute.rs` imports the binary via `include_bytes!(env!("DROVE_SPV_PATH"))`.
 

@@ -1,31 +1,33 @@
 // cosim.rs ---------------------------------------------------------------------------------------
 use crate::flock::CpuOutputPartition;
-use crate::heist::{ Atelier, CancellationToken, ChorePlacement };
+use crate::heist::CancellationToken;
+use crate::karst::{ HostResponse, KarstFabric };
 use crate::labyrinth::affine::{ ForwardIntoPartition, PreparedAffineModel };
 use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use crate::labyrinth::gpu::CudaAffineSession;
-use crate::rube::coro_kernel::CoroPorts;
-use crate::rube::engine::SimEngine;
-use crate::rube::layout::Layout;
-use crate::rube::port::{ ModuleId, PortDesc, PortId };
-use crate::rube::vcd::VcdWriter;
+use crate::rube::{
+    CommandBudget, CommandDispatch, CommandOutcome as RubeCommandOutcome, CommandReply,
+    CommandReport as RubeCommandReport, ICommandProtocolError, IStagedWork, IsValidCommandTag,
+    PollStatus, RunDispatchedCommand,
+};
 use crate::silo::{ Arr, Buff };
-use crate::stalks::Coro;
 use crate::swarm::CudaOxideEngine;
-use std::sync::mpsc::{ Receiver, RecvTimeoutError, SyncSender, sync_channel };
 use std::time::{ Duration, Instant };
 
 //-------------------------------------------------------------------------------------------------
 
-const K_NO_TAG: u32 = u32::MAX;
-const K_IN_CMD_VALID: u32 = 0;
-const K_IN_CMD_TAG: u32 = 1;
-const K_IN_SLOT_AVAIL: u32 = 2;
-const K_IN_DONE_VALID: u32 = 3;
-const K_IN_DONE_TAG: u32 = 4;
-const K_IN_DONE_OK: u32 = 5;
-const K_IN_RESULT_READY: u32 = 6;
-const K_IN_RESET: u32 = 7;
+/// Offer the word from a host read for one decoder position. The caller owns the outstanding
+/// request and routes replies from that host. Drain retired reads before reusing the same address
+/// on that host. A mismatched address or busy slot leaves a data reply unconsumed.
+pub fn  TrySupplyKarstToken(
+    slot: &mut crate::labyrinth::DecoderTokenSlot< '_>, position: u32,
+    expectedAddress: u32, response: &HostResponse,
+) -> Result< bool, LabyrinthError>
+{
+    if response._Addr != expectedAddress || position != slot.Session().Position() { return Ok( false); }
+    let     token = response.Data().map_err( |fault| ProtocolError( fault.Message()))?;
+    return slot.TrySupplyToken( position, token);
+}
 
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AffineExecution
@@ -45,29 +47,19 @@ pub struct AffineCommandId
     pub attempt:  u32,
 }
 
-pub enum CommandOutcome< T>
-{
-    Completed( T),
-    Cancelled,
-    BudgetReached,
-    Failed( LabyrinthError),
-}
-
-pub struct CommandReport< T>
-{
-    pub command:            CommandId,
-    pub outcome:            CommandOutcome< T>,
-    pub accepted_commands:  u32,
-    pub device_submissions: u32,
-    pub matched_completions: u32,
-    pub published_results:  u32,
-    pub simulated_ticks:    u32,
-    pub elapsed:            Duration,
-    pub waveform:           String,
-}
+pub type CommandOutcome< T> = RubeCommandOutcome< T, LabyrinthError>;
+pub type CommandReport< T> = RubeCommandReport< CommandId, T, LabyrinthError>;
 
 pub use AffineExecution as CommandExecution;
 pub use AffineCommandId as CommandId;
+
+impl ICommandProtocolError for LabyrinthError
+{
+    fn	FromProtocol( message: &str) -> Self
+    {
+        return ProtocolError( message);
+    }
+}
 
 pub enum AffineOutcome
 {
@@ -97,10 +89,10 @@ impl From< CommandReport< Buff< f32>>> for AffineExecutionReport
         return Self {
             command:             report.command,
             outcome:             match report.outcome {
-                CommandOutcome::Completed( output) => AffineOutcome::Completed( output),
-                CommandOutcome::Cancelled => AffineOutcome::Cancelled,
-                CommandOutcome::BudgetReached => AffineOutcome::BudgetReached,
-                CommandOutcome::Failed( error) => AffineOutcome::Failed( error),
+                RubeCommandOutcome::Completed( output) => AffineOutcome::Completed( output),
+                RubeCommandOutcome::Cancelled => AffineOutcome::Cancelled,
+                RubeCommandOutcome::BudgetReached => AffineOutcome::BudgetReached,
+                RubeCommandOutcome::Failed( error) => AffineOutcome::Failed( error),
             },
             accepted_commands:   report.accepted_commands,
             device_submissions:  report.device_submissions,
@@ -174,7 +166,7 @@ impl AffineCommand
             &self._Model, self._Inputs.Arr(), self._Weights.Arr(), self._Bias.Arr(),
             CpuOutputPartition::New( 0, output.MutArr()), 1,
         );
-        return DeviceReply { _Id: self._Id, _Submitted: false, _Result: result.map( |()| output) };
+        return DeviceReply::New( self._Id, false, result.map( |()| output));
     }
 
     fn  RunCuda( &self, deadline: Instant, cancel: &CancellationToken) -> DeviceReply< Buff< f32>>
@@ -202,7 +194,7 @@ impl AffineCommand
             return Ok( Buff::FromArr( session.TakeOutput()?));
         };
         let     result = work();
-        return DeviceReply { _Id: self._Id, _Submitted: submitted, _Result: result };
+        return DeviceReply::New( self._Id, submitted, result);
     }
 
 }
@@ -211,7 +203,7 @@ impl AffineCommand
 
 pub(super) fn ValidateCommandId( id: CommandId) -> Result< (), LabyrinthError>
 {
-    if id.attempt == K_NO_TAG
+    if !IsValidCommandTag( id.attempt)
     {
         return Err( ProtocolError( "Command attempt collides with the idle controller tag"));
     }
@@ -224,110 +216,35 @@ pub(super) fn RunCommand< C: Send + 'static, T: Send + 'static>(
     execute: impl FnOnce( C, Instant, &CancellationToken) -> DeviceReply< T> + Send + 'static,
 ) -> CommandReport< T>
 {
-    let     start = Instant::now();
-    let     mut report = CommandReport {
-        command:             id,
-        outcome:             CommandOutcome::BudgetReached,
-        accepted_commands:   0,
-        device_submissions:  0,
-        matched_completions: 0,
-        published_results:   0,
-        simulated_ticks:     0,
-        elapsed:             Duration::ZERO,
-        waveform:            String::new(),
+    let  	dispatch = match execution
+    {
+        CommandExecution::Cpu => CommandDispatch::Direct,
+        CommandExecution::HeistCuda => CommandDispatch::HeistWorker,
+        CommandExecution::RubeCpu | CommandExecution::RubeCuda => CommandDispatch::RubeCycle,
     };
-    if cancel.IsCancelled()
-    {
-        report.outcome = CommandOutcome::Cancelled;
-        return report;
-    }
-    let     Some( deadline) = start.checked_add( wallBudget) else
-    {
-        report.outcome = CommandOutcome::Failed( ProtocolError( "Command wall budget is out of range"));
-        return report;
-    };
-    if Instant::now() >= deadline
-    {
-        report.elapsed = start.elapsed();
-        return report;
-    }
-    if execution == CommandExecution::Cpu
-    {
-        report.accepted_commands = 1;
-        AcceptReply( &mut report, execute( command, deadline, cancel), deadline, cancel);
-    }
-    else
-    {
-        RunHeist( command, execution, maxTicks, deadline, cancel, &mut report, execute);
-    }
-    report.elapsed = start.elapsed();
-    return report;
-}
-
-fn  RunHeist< C: Send + 'static, T: Send + 'static>(
-    command: C, execution: CommandExecution, maxTicks: u32, deadline: Instant,
-    cancel: &CancellationToken, report: &mut CommandReport< T>,
-    execute: impl FnOnce( C, Instant, &CancellationToken) -> DeviceReply< T> + Send + 'static,
-)
-{
-    let     atelier = Atelier::New( 2);
-    let     (admit, work) = sync_channel::< C>( 1);
-    let     (complete, reply) = sync_channel( 1);
-    let     jobCancel = cancel.clone();
-    let     id = report.command;
-    atelier.MainMaestro().PostWithPlacement( ChorePlacement::Require( 1), move |_| {
-        if let Ok( command) = work.recv()
-        {
-            let     result = if jobCancel.IsCancelled() || Instant::now() >= deadline
-            {
-                DeviceReply::New( id, false, Err( ProtocolError( "Command stopped before execution")))
-            }
-            else
-            {
-                execute( command, deadline, &jobCancel)
-            };
-            let _ = complete.send( result);
-        }
-    });
-
-    std::thread::scope( |scope| {
-        scope.spawn( || atelier.DoLaunch());
-        if execution == CommandExecution::HeistCuda
-        {
-            if !Stopped( report, deadline, cancel) && Admit( admit, command, report)
-            {
-                report.accepted_commands = 1;
-                if let Some( result) = Receive( &reply, report, deadline, cancel)
-                {
-                    AcceptReply( report, result, deadline, cancel);
-                }
-            }
-        }
-        else
-        {
-            RunController( command, admit, &reply, maxTicks, deadline, cancel, report);
-        }
-    });
-    if let Ok( completed) = reply.try_recv() && completed._Id == report.command
-    {
-        report.device_submissions = u32::from( completed._Submitted);
-    }
+    return RunDispatchedCommand(
+        command,
+        id,
+        id.attempt,
+        dispatch,
+        CommandBudget { max_ticks: maxTicks, wall_budget: wallBudget },
+        cancel,
+        move |cmd, deadline, tok| execute( cmd, deadline, tok)._Inner,
+    );
 }
 
 //-------------------------------------------------------------------------------------------------
 
 pub(super) struct DeviceReply< T>
 {
-    _Id:        CommandId,
-    _Submitted: bool,
-    _Result:    Result< T, LabyrinthError>,
+    _Inner: CommandReply< T, LabyrinthError>,
 }
 
 impl< T> DeviceReply< T>
 {
     pub(super) fn New( id: CommandId, submitted: bool, result: Result< T, LabyrinthError>) -> Self
     {
-        return Self { _Id: id, _Submitted: submitted, _Result: result };
+        return Self { _Inner: CommandReply::New( id.attempt, submitted, result) };
     }
 }
 
@@ -336,7 +253,7 @@ impl DeviceReply< Buff< f32>>
 {
     pub(super) fn  Inject( command: AffineCommand, result: Result< Buff< f32>, LabyrinthError>) -> Self
     {
-        return Self { _Id: command._Id, _Submitted: true, _Result: result };
+        return Self::New( command._Id, true, result);
     }
 }
 
@@ -345,288 +262,168 @@ fn  ProtocolError( message: &str) -> LabyrinthError
     return LabyrinthError::New( LabyrinthErrorKind::BackendExecution, message);
 }
 
-fn  Admit< C, T>( admit: SyncSender< C>, command: C, report: &mut CommandReport< T>) -> bool
-{
-    if admit.send( command).is_err()
-    {
-        report.outcome = CommandOutcome::Failed( ProtocolError( "Heist command worker disconnected"));
-        return false;
-    }
-    return true;
-}
-
-fn  Stopped< T>( report: &mut CommandReport< T>, deadline: Instant, cancel: &CancellationToken) -> bool
-{
-    if cancel.IsCancelled()
-    {
-        report.outcome = CommandOutcome::Cancelled;
-        return true;
-    }
-    return Instant::now() >= deadline;
-}
-
-fn  Receive< T>(
-    reply: &Receiver< DeviceReply< T>>, report: &mut CommandReport< T>, deadline: Instant, cancel: &CancellationToken,
-) -> Option< DeviceReply< T>>
-{
-    while !Stopped( report, deadline, cancel)
-    {
-        let     remaining = deadline.saturating_duration_since( Instant::now());
-        match reply.recv_timeout( remaining.min( Duration::from_millis( 5)))
-        {
-            Ok( result) => {
-                if result._Id == report.command
-                {
-                    report.device_submissions = u32::from( result._Submitted);
-                    report.matched_completions = 1;
-                    return Some( result);
-                }
-            }
-            Err( RecvTimeoutError::Timeout) => {}
-            Err( RecvTimeoutError::Disconnected) => {
-                report.outcome = CommandOutcome::Failed( ProtocolError( "Heist command completion disconnected"));
-                return None;
-            }
-        }
-    }
-    return None;
-}
-
-fn  AcceptReply< T>(
-    report: &mut CommandReport< T>, result: DeviceReply< T>, deadline: Instant, cancel: &CancellationToken,
-)
-{
-    if result._Id != report.command || report.published_results != 0 || Stopped( report, deadline, cancel)
-    {
-        return;
-    }
-    report.matched_completions = 1;
-    report.outcome = match result._Result
-    {
-        Ok( output) => {
-            report.published_results = 1;
-            CommandOutcome::Completed( output)
-        }
-        Err( err) => CommandOutcome::Failed( err),
-    };
-}
-
 //-------------------------------------------------------------------------------------------------
 
-#[derive( Clone, Copy)]
-enum ControllerState
+#[derive( Clone, Copy, PartialEq, Eq)]
+enum KarstReadState
 {
-    Idle,
-    Busy( u32),
-    Result( u32, bool),
+    Idle( u32),
+    Pending( u32, u32, bool),
+    Drained( u32),
+    Ready( u32, u32),
 }
 
-// Build one coroutine cell whose inputs are sampled once per modeled clock edge.
-fn  ControllerLayout() -> ( Layout, [PortId; 8], [PortId; 6])
+/// Issues ordered host reads against a `KarstFabric` and advances one fabric cycle per poll.
+/// Only `Publish` advances the read cursor and exposes `(position, token)` to a downstream slot.
+pub struct KarstReadSlot< 'a>
 {
-    let     mut layout = Layout::New();
-    let     controller = layout.AddCoroModule(
-        "affine_controller", ModuleId::None(),
-        &[PortDesc::Bool( "command_valid"), PortDesc::U32( "command_tag"), PortDesc::Bool( "slot_available"),
-          PortDesc::Bool( "done_valid"), PortDesc::U32( "done_tag"), PortDesc::Bool( "done_ok"),
-          PortDesc::Bool( "result_ready"), PortDesc::Bool( "reset")],
-        &[PortDesc::Bool( "command_ready"), PortDesc::U32( "accepted_tag"), PortDesc::Bool( "result_valid"),
-          PortDesc::U32( "result_tag"), PortDesc::Bool( "result_ok"), PortDesc::Bool( "result_transfer")],
-        || Coro::New( |yielder, mut input: CoroPorts| {
-            let     mut state = ControllerState::Idle;
-            loop
-            {
-                let     reset = input.GetBool( K_IN_RESET);
-                let     ready = matches!( state, ControllerState::Idle) && input.GetBool( K_IN_SLOT_AVAIL) && !reset;
-                let     command = if ready && input.GetBool( K_IN_CMD_VALID) { input.GetU32( K_IN_CMD_TAG) } else { K_NO_TAG };
-                let     (tag, ok) = match state
-                {
-                    ControllerState::Result( tag, ok) if !reset => (tag, ok),
-                    _ => (K_NO_TAG, false),
-                };
-                let     resultValid = tag != K_NO_TAG;
-                let     transfer = resultValid && input.GetBool( K_IN_RESULT_READY);
-                state = match state
-                {
-                    _ if reset || transfer => ControllerState::Idle,
-                    ControllerState::Idle if command != K_NO_TAG => ControllerState::Busy( command),
-                    ControllerState::Busy( active) if input.GetBool( K_IN_DONE_VALID) && active == input.GetU32( K_IN_DONE_TAG) => {
-                        ControllerState::Result( active, input.GetBool( K_IN_DONE_OK))
-                    }
-                    _ => state,
-                };
-                input = yielder.Suspend( CoroPorts::FromArr( Arr::from( &[
-                    u64::from( ready), u64::from( command), u64::from( resultValid),
-                    u64::from( tag), u64::from( ok), u64::from( transfer),
-                ])));
+    _Fabric:    &'a mut KarstFabric,
+    _HostId:    u32,
+    _BasePos:   u32,
+    _Addresses: Buff< u32>,
+    _State:     KarstReadState,
+    _Published: Option< ( u32, u32)>,
+}
+
+impl< 'a> KarstReadSlot< 'a>
+{
+    pub fn  New( fabric: &'a mut KarstFabric, hostId: u32, basePos: u32, addresses: Arr< '_, u32>) -> Self
+    {
+        return Self {
+            _Fabric:    fabric,
+            _HostId:    hostId,
+            _BasePos:   basePos,
+            _Addresses: Buff::FromArr( addresses),
+            _State:     KarstReadState::Idle( 0),
+            _Published: None,
+        };
+    }
+
+    pub fn  Fabric( &self) -> &KarstFabric { return self._Fabric; }
+
+    pub fn  FabricMut( &mut self) -> &mut KarstFabric { return self._Fabric; }
+
+    pub fn  Cursor( &self) -> u32
+    {
+        return match self._State
+        {
+            KarstReadState::Idle( c)
+            | KarstReadState::Pending( c, _, _)
+            | KarstReadState::Drained( c)
+            | KarstReadState::Ready( c, _) => c,
+        };
+    }
+
+    pub fn  TakePublished( &mut self) -> Option< ( u32, u32)> { return self._Published.take(); }
+
+    /// Realigns an idle read slot cursor to match the downstream session's accepted position.
+    pub fn  SeekCursor( &mut self, cursor: u32) -> bool
+    {
+        if !matches!( self._State, KarstReadState::Idle(_) | KarstReadState::Drained(_))
+        {
+            return false;
+        }
+        self._Published = None;
+        self._State = KarstReadState::Idle( cursor);
+        return true;
+    }
+}
+
+impl IStagedWork for KarstReadSlot< '_>
+{
+    type Error = LabyrinthError;
+
+    fn  CanSubmit( &self) -> bool
+    {
+        return self._Published.is_none()
+            && matches!( self._State, KarstReadState::Idle( c) if c < self._Addresses.Len());
+    }
+
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     KarstReadState::Idle( cursor) = self._State else
+        {
+            return Err( ProtocolError( "Karst read slot is not idle"));
+        };
+        if cursor >= self._Addresses.Len() || self._Published.is_some()
+        {
+            return Err( ProtocolError( "Karst read slot has no address available"));
+        }
+        let     addr = self._Addresses[cursor];
+        self._Fabric.try_post_host_read( self._HostId, addr).map_err( ProtocolError)?;
+        self._State = KarstReadState::Pending( cursor, addr, false);
+        return Ok(());
+    }
+
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
+    {
+        let     ( cursor, addr, retired) = match self._State
+        {
+            KarstReadState::Ready(_, _) => return PollStatus::CompletedOk,
+            KarstReadState::Pending( c, a, r) => ( c, a, r),
+            KarstReadState::Drained(_) | KarstReadState::Idle(_) => {
+                return PollStatus::CompletedErr( ProtocolError( "No Karst read is pending"));
             }
-        }),
-    );
-    layout.Freeze();
-    let     inputs = core::array::from_fn( |i| layout.InPort( controller, i as u32));
-    let     outputs = core::array::from_fn( |i| layout.OutPort( controller, i as u32));
-    return (layout, inputs, outputs);
-}
-
-pub(super) struct ControllerDrive
-{
-    pub command:        u32,
-    pub slot_available: bool,
-    pub completion:     u32,
-    pub completion_ok:  bool,
-    pub result_ready:   bool,
-    pub reset:          bool,
-}
-
-impl Default for ControllerDrive
-{
-    fn  default() -> Self
-    {
-        return Self {
-            command: K_NO_TAG, slot_available: false, completion: K_NO_TAG,
-            completion_ok: false, result_ready: false, reset: false,
         };
+
+        self._Fabric.Advance( 1);
+        let     mut response = HostResponse::default();
+        while self._Fabric.PopHostResponse( self._HostId, &mut response)
+        {
+            if response._Addr != addr
+            {
+                continue;
+            }
+            if retired
+            {
+                self._State = KarstReadState::Drained( cursor);
+                return PollStatus::CompletedErr( ProtocolError( "Karst read retired by reset"));
+            }
+            return match response.Data()
+            {
+                Ok( token) => {
+                    self._State = KarstReadState::Ready( cursor, token);
+                    PollStatus::CompletedOk
+                }
+                Err( fault) => {
+                    self._State = KarstReadState::Drained( cursor);
+                    PollStatus::CompletedErr( ProtocolError( fault.Message()))
+                }
+            };
+        }
+        return PollStatus::Pending;
     }
-}
 
-pub(super) struct ControllerEdge
-{
-    pub command_ready: bool,
-    pub accepted:      u32,
-    pub result:        u32,
-    pub result_ok:     bool,
-    pub transferred:   bool,
-}
-
-#[derive( Debug)]
-pub(super) enum ControllerStop
-{
-    BudgetReached,
-    InvalidSignals,
-}
-
-pub(super) struct AffineController
-{
-    _Engine:    SimEngine,
-    _Inputs:    [PortId; 8],
-    _Outputs:   [PortId; 6],
-    _Writer:    VcdWriter,
-    _Waveform:  String,
-    _Remaining: u32,
-}
-
-impl AffineController
-{
-    pub(super) fn  New( maxTicks: u32) -> Self
+    fn  CancelPending( &mut self)
     {
-        let     (layout, inputs, outputs) = ControllerLayout();
-        let     engine = SimEngine::Create( &layout);
-        let     writer = VcdWriter::New( &layout, &engine);
-        let     mut waveform = String::new();
-        writer.WriteHeader( &layout, &engine, &mut waveform);
-        return Self {
-            _Engine:    engine, _Inputs: inputs, _Outputs: outputs, _Writer: writer,
-            _Waveform:  waveform, _Remaining: maxTicks,
+        match self._State
+        {
+            KarstReadState::Pending( c, a, _) => self._State = KarstReadState::Pending( c, a, true),
+            KarstReadState::Ready( c, _) => self._State = KarstReadState::Drained( c),
+            _ => {}
+        }
+    }
+
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
+    {
+        let     KarstReadState::Ready( cursor, token) = self._State else
+        {
+            return Err( ProtocolError( "No completed Karst read staged for publication"));
         };
+        let     pos = self._BasePos.checked_add( cursor).ok_or_else( || {
+            LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Karst read position overflow")
+        })?;
+        self._Published = Some( ( pos, token));
+        self._State = KarstReadState::Idle( cursor + 1);
+        return Ok(());
     }
 
-    /// Advances one modeled sampling edge of the controller.
-    pub(super) fn  Tick( &mut self, drive: ControllerDrive) -> Result< ControllerEdge, ControllerStop>
+    fn  Discard( &mut self)
     {
-        if self._Remaining == 0
-        {
-            return Err( ControllerStop::BudgetReached);
-        }
-        self._Remaining -= 1;
-        let     values = [
-            u32::from( drive.command != K_NO_TAG), drive.command, u32::from( drive.slot_available),
-            u32::from( drive.completion != K_NO_TAG), drive.completion, u32::from( drive.completion_ok),
-            u32::from( drive.result_ready), u32::from( drive.reset),
-        ];
-        Arr::from( &self._Inputs).USeg().Traverse( |idx| {
-            self._Engine.SetU32( self._Inputs[idx as usize], values[idx as usize]);
-        });
-        self._Engine.StepCycle();
-        self._Writer.DumpCycle( &self._Engine, &mut self._Waveform);
-        if !Arr::from( &self._Outputs).USeg().Span( |idx| self._Engine.IsValid( self._Outputs[idx as usize]))
-        {
-            return Err( ControllerStop::InvalidSignals);
-        }
-        let     [ready, accepted, valid, result, ok, transfer] = self._Outputs.map( |port| self._Engine.GetU32( port));
-        return Ok( ControllerEdge {
-            command_ready: ready == 1, accepted, result: if valid == 1 { result } else { K_NO_TAG },
-            result_ok: ok == 1, transferred: transfer == 1,
-        });
+        self._Published = None;
+        let     cursor = self.Cursor();
+        self._State = KarstReadState::Idle( cursor);
     }
-}
-
-fn  RunController< C, T>(
-    command: C, admit: SyncSender< C>, reply: &Receiver< DeviceReply< T>>,
-    maxTicks: u32, deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
-)
-{
-    let     mut controller = AffineController::New( maxTicks);
-    if let Err( ControllerStop::InvalidSignals) = DriveController( &mut controller, command, admit, reply, deadline, cancel, report)
-    {
-        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube reported an invalid controller signal"));
-    }
-    report.simulated_ticks = maxTicks - controller._Remaining;
-    report.waveform = controller._Waveform;
-}
-
-fn  DriveController< C, T>(
-    controller: &mut AffineController, command: C, admit: SyncSender< C>,
-    reply: &Receiver< DeviceReply< T>>, deadline: Instant, cancel: &CancellationToken, report: &mut CommandReport< T>,
-) -> Result< (), ControllerStop>
-{
-    let     tag = report.command.attempt;
-    let     blocked = ControllerDrive { command: tag, ..ControllerDrive::default() };
-    if Stopped( report, deadline, cancel)
-    {
-        return Ok(());
-    }
-    controller.Tick( blocked)?;
-    let     offer = ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
-    let     accepted = controller.Tick( offer)?;
-    if !accepted.command_ready || accepted.accepted != tag
-    {
-        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube did not accept the command"));
-        return Ok(());
-    }
-    report.accepted_commands = 1;
-    if Stopped( report, deadline, cancel) || !Admit( admit, command, report)
-    {
-        return Ok(());
-    }
-    let     Some( completed) = Receive( reply, report, deadline, cancel) else
-    {
-        let _ = controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() });
-        return Ok(());
-    };
-    if Stopped( report, deadline, cancel)
-    {
-        let _ = controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() });
-        return Ok(());
-    }
-    let     ok = completed._Result.is_ok();
-    let     done = ControllerDrive { completion: tag, completion_ok: ok, ..ControllerDrive::default() };
-    controller.Tick( done)?;
-    controller.Tick( ControllerDrive::default())?;
-    if Stopped( report, deadline, cancel)
-    {
-        let _ = controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() });
-        return Ok(());
-    }
-    let     result = controller.Tick( ControllerDrive { result_ready: true, ..ControllerDrive::default() })?;
-    if result.result == tag && result.result_ok == ok && result.transferred
-    {
-        AcceptReply( report, completed, deadline, cancel);
-    }
-    else
-    {
-        report.outcome = CommandOutcome::Failed( ProtocolError( "Rube result identity or status mismatch"));
-    }
-    return Ok(());
 }
 
 //-------------------------------------------------------------------------------------------------

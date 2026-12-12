@@ -59,8 +59,8 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `context.rs` | `TestCase`, `TestContext`, `TestKind` | Core metadata definitions: test names, categories (Test vs Example), pass/fail counters. |
-| `jeeves.rs` | `jeeves_test!`, `jeeves_assert!`, `jeeves_assert_eq!` | Procedural and declarative macros providing test registration and assertion collection. |
+| `context.rs` | `TestCase`, `TestContext`, `TestKind`, `StandardTestGuard` | Core metadata definitions: test names, categories (`Test`, `Console`, `Example`), pass/fail/assert counters. |
+| `jeeves.rs` | `jeeves_test!`, `jeeves_assert!`, `jeeves_assert_eq!`, `jeeves_assert_ne!`, `jeeves_println!` | Declarative macros providing test registration (`Test | Console | Example | XplrExample`) and assertion collection. |
 | `runner.rs` | `run_all`, `RunOptions` | Discovers registered tests, applies command-line filters, executes cases, and prints formatted summaries. |
 
 ---
@@ -71,16 +71,16 @@ flowchart TD
 Every test registered in the application creates a static `TestCase` instance:
 ```rust
 pub struct TestCase {
-    pub name:   &'static str,
-    pub kind:   TestKind,
-    pub module: &'static str,
-    pub func:   fn(&mut TestContext),
+    pub suite: &'static str,
+    pub name:  &'static str,
+    pub kind:  TestKind,
+    pub func:  fn(&mut TestContext),
 }
 
 pub enum TestKind {
     Test,
+    Console,
     Example,
-    Benchmark,
 }
 ```
 
@@ -88,14 +88,18 @@ pub enum TestKind {
 Passed by mutable reference into every test:
 ```rust
 pub struct TestContext {
-    pub name:           &'static str,
-    pub failures:       u32,
-    pub failure_msgs:   Vec<String>,
+    pub kind:            TestKind,
+    pub verbosity:       u8,
+    pub asserts_enabled: bool,
+    pub console_output:  bool,
+    pub assert_count:    u32,
+    pub pass_count:      u32,
+    pub fail_count:      u32,
+    pub current_suite:   &'static str,
+    pub current_name:    &'static str,
 }
 ```
-Methods:
-- `record_failure(msg)`: Increments error count and appends context without triggering a panic.
-- `passed() -> bool`: Returns `failures == 0`.
+Constructed via `TestContext::new(suite, name, kind, verbosity, asserts_enabled, console_output)`.
 
 ---
 
@@ -105,19 +109,19 @@ Methods:
 Defining a test is frictionless:
 ```rust
 jeeves_test!(Heist, WorkStealing, |ctx| {
-    let atelier = Atelier::Reset(4);
-    jeeves_assert_eq!(ctx, atelier.WorkerCount(), 4);
+    let atelier = Atelier::New(4);
+    jeeves_assert_eq!(ctx, atelier.SzThreads(), 4);
 });
 ```
 This macro expands to two things simultaneously:
-1. A static registration with `inventory::submit! { TestCase { ... } }`.
-2. A standard `#[test]` function that invokes the test closure and panics if `ctx.failures > 0`, ensuring full compatibility with `cargo test`.
+1. A static registration with `inventory::submit! { TestCase { ... } }` (plus `XplrExample` registration when tagged `XplrExample`).
+2. A standard `#[test]` function guarded by `StandardTestGuard()` that invokes the closure and asserts `ctx.fail_count == 0`, ensuring full compatibility with `cargo test`.
 
 ### 4.2 CLI Test Filtering & Runner
 The Trellis CLI binary can run specific subsystems on demand:
-- `trellis -t Silo`: Runs only tests registered under the `Silo` module.
+- `trellis -t Silo`: Runs only tests registered under the `Silo` suite.
 - `trellis -t Karst`: Runs all Karst interconnect tests.
-- `RunOptions`: Configures verbosity, stop-on-failure, and module filters.
+- `RunOptions`: Configures `filter`, `verbosity`, `asserts_enabled`, `console_output`, `run_all_tests`, `run_console`, and `run_examples`.
 
 ---
 

@@ -56,5 +56,6 @@ When you know the number of points before you begin, `Buff::FromDispenser` can a
 | Process waiting items in arrival order | [Fifo](../../src/pedestel/silo/fifo.rs), a fixed-capacity queue that reuses slots as items leave |
 | Take the most recently added item first | [Stk](../../src/pedestel/silo/stk.rs), a stack over borrowed storage with synchronized push and pop |
 | Track which items belong to the same group | [DisjointSet](../../src/pedestel/silo/dset.rs), which can merge groups and find an item’s representative |
-| Understand a shared array interface or a low-level conversion | [Array traits](../../src/pedestel/silo/traits.rs) and [casting helpers](../../src/pedestel/silo/cast.rs) |
+| Understand a shared array interface or a low-level conversion | [Array traits](../../src/pedestel/silo/traits.rs) (`IArr`, `IArrMut`) and [casting helpers](../../src/pedestel/silo/cast.rs) (`ICastExt`, `MutAliasPtr`) |
 | Give two workers separate parts of one writable view | [Flock’s worked partition example](flock.md) |
+| Complete `Arr`, `MutArr`, `Buff`, `Stash`, `Stk`, `Fifo`, `DisjointSet`, `USeg`, and `cast` method tables | [Silo reference](../project-reference.md#14-silo-srcpedestelsilo) |

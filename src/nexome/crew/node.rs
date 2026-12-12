@@ -148,6 +148,23 @@ impl CrewNode
             false
         }
     }
+    /// Atomically pops `count` contiguous bytes under the RX FIFO lock, or returns `None` unchanged.
+    pub fn	PopRxBlock( &self, count: u32) -> Option< crate::silo::Buff< u8>>
+    {
+        if count == 0
+        {
+            return None;
+        }
+        let  	mut rx = self._RxQueue.Lock();
+        if rx.Size() < count
+        {
+            return None;
+        }
+        let  	out = crate::silo::Buff::FromDispenser( count, |_| {
+            rx.PopFront().unwrap_or( 0)
+        });
+        return Some( out);
+    }
     #[inline]
     pub fn	pop_rx( &self, outByte: &mut u8) -> bool
     {

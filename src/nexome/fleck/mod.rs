@@ -1,5 +1,7 @@
 //-- mod.rs ------------------------------------------------------------------------------------------------------------------------
 pub mod geometry;
+pub mod hinge;
+pub use hinge::{ CoupledLinkage, HingeError, HingeLink, HingePose, LinkSpec };
 pub mod point;
 pub mod sketch;
 pub mod sketch_constraint;
@@ -27,7 +29,7 @@ pub use sketch::{
     Circle, CircularArc, Ellipse, LineSegment, PolylineHeader, SketchBounds, SketchDocument,
     SketchEntity, SketchGroup, SketchLayer, SketchPlane, SketchPoint, SketchPrimitive, SketchStyle,
 };
-pub use sketch_constraint::{ConstraintSolver, GeometricConstraintKind};
+pub use sketch_constraint::{ ConstraintSolveError, ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind };
 pub use sketch_dimension::{DimensionKind, SketchDimension};
 pub use sketch_edit::{SketchHistory, SketchPatch, SketchPatchBuilder};
 pub use sketch_fillet::SketchFillet;

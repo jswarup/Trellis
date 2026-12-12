@@ -84,64 +84,61 @@ flowchart TD
 | `sketch_dimension.rs` | `DimensionEntity`, `DimensionKind`, `NumericLock` | Dimensional constraints (distance, angle, radius) with durable numerical locks. |
 | `sketch_edit.rs` | `TrimEntity`, `ExtendEntity`, `SplitEntity`, `OffsetCurve` | Geometric editing operations modifying existing curves and closed profiles. |
 | `sketch_fillet.rs` | `CreateFillet`, `CreateChamfer` | Corner rounding and beveling operations on intersecting 2D line segments. |
-| `sketch_xplr.rs` | `SketchDocumentXplr` | Explorer adapter exposing 2D sketch documents to the workspace file tree. |
+| `sketch_xplr.rs` | `SketchXplr`, `SketchLayersBranch`, `SketchEntitiesBranch` | Explorer adapter exposing 2D sketch documents (`Layers`, `Groups`, `Entities`) to the workspace file tree. |
 | `waveform.rs` | `WaveformDisplayModel`, `WaveformRadix`, `WaveformCursor` | Digital signal display model with multi-radix bus expansion and dual measurement cursors. |
 | `xplr.rs` | `Xplr`, `BranchXplr`, `LeafXplr`, `CircuitXplr`, `PortDescriptor`, `WireDescriptor` | Core explorer abstractions for directory branches, document leaves, circuit explorer traits, and pin/wire descriptors. |
-| `provider.rs` | `XplrProvider`, `XplrRegistry`, `FsProvider` | URI-to-root resolution, provider registration, and filesystem provider definition. |
-| `fsxplr.rs` | `FsBranch`, `FsLeaf` | Standard OS filesystem implementation leveraging `std::fs` and metadata queries. |
-| `circuit_layout.rs` | `LayoutCircuitSchematic`, `HitTestSchematicPin`, `HitTestSchematicWire` | Classical EDA schematic layout solver: topological placement, West/East pin distribution, orthogonal Manhattan routing, and hit-testing. |
-| `cask.rs` | `CaskNode`, `CaskTree`, `CaskRenderCommand`, `Rect`, `Color` | Presentation-independent 2D/3D layout node hierarchy and visual drawing primitives. |
-| `cask2d.rs` | `Cask2dLayout`, `Cask2dLayoutMode`, `Cask2dColorScheme` | 2D recursive layout engine supporting Horizontal, Vertical, NestedBoxes, and Schematic modes. |
-| `cask_scene.rs` | `CaskScene`, `ViewBox` | 3D scene representation with view frustum culling, sub-pixel pruning, and node budgets. |
+| `provider.rs`, `fsxplr.rs`, `settings.rs` | `XplrProvider`, `XplrRegistry`, `FsProvider`, `FsBranch`, `FsLeaf`, `SettingsProvider` | URI-to-root resolution (`file://`, `settings://`, `example://`), provider registration, filesystem and settings trees. |
+| `example.rs`, `fresco_resource.rs`, `rube_resource.rs` | `XplrExample`, `ExampleProvider`, `FrescoExampleXplr`, `OpenDaddaSchematic`, `RunDadda` | `inventory`-collected runnable examples, Fresco formula document root, and Dadda 4x4 schematic/simulation runner. |
+| `geometry.rs`, `waveform.rs` | `GeometryProvider`, `FleckGeometryProvider`, `WaveformModel`, `WaveformSignal`, `WaveformRadix`, `CursorMarker` | Pluggable 3D geometry loader (`obj`/`pts`) and digital waveform model/radix/cursor interfaces. |
+| `circuit_layout.rs` | `Cask2dPinNode`, `Cask2dWire`, `LayoutCircuit2d`, `DecideSubmodulePortSides` | Classical EDA schematic layout solver: topological placement, West/East pin distribution, orthogonal Manhattan routing, and point hit-testing. |
+| `cask.rs` | `Cask`, `CaskKind`, `CaskStyle`, `CaskRenderCommand`, `Rect`, `Color` | Presentation-independent 2D layout node hierarchy (`Xplr`) and visual drawing primitives. |
+| `cask2d.rs` | `Cask2dLayout`, `Cask2dLayoutMode`, `Cask2dColorScheme` | 2D recursive layout engine supporting `NestedBoxes`, `HorizontalTree`, `VerticalTree`, `IndentedList`, and `CircuitSchematic` modes. |
+| `cask_scene.rs` | `ICaskHierarchy`, `CaskScene`, `ViewBox`, `CaskVolume` | 3D scene representation with view frustum culling, sub-pixel pruning, and GPU node budgets. |
+| `fresco_document.rs`, `fresco_properties.rs`, `math_layout.rs` | `FrescoDocument`, `FrescoEvalSnapshot`, `FrescoProperties`, `FrescoEvalController`, `IMathFontMetrics`, `MathLayout` | Immutable formula documents, generation-tagged evaluation snapshots, binding controllers, and backend-neutral math typesetting/SVG/text export. |
 
 ---
 
 ## 3. Core Data Structures & Types
 
-### 3.1 2D Geometric Constraint Solver (`ConstraintSolver`)
-Solves 10 classical geometric CAD constraint types:
+### 3.1 2D Geometric Constraint Solver (`fleck::sketch_constraint`)
+Re-exported into `fenst` via forwarding sketch modules; solves 11 geometric constraint variants (`GeometricConstraintKind`):
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConstraintKind {
+pub enum GeometricConstraintKind {
     Coincident,
     Horizontal,
     Vertical,
+    Distance,
+    Length,
     Parallel,
     Perpendicular,
-    Distance,
-    EqualLength,
-    PointOnLine,
-    TangentArcLine,
     Concentric,
-}
-
-pub struct ConstraintSolver {
-    _Points:      Buff<[f64; 2]>,
-    _Constraints: Buff<GeometricConstraint>,
+    Tangent,
+    Symmetric,
+    Fixed,
 }
 ```
-- `ExtractFromDocument(doc) -> (Self, Vec<(u32, PointTarget)>)`: Ingests all points and constraints from a sketch document.
-- `Solve(max_iterations: u32, tolerance: f64) -> SolverResult`: Relaxes degrees of freedom iteratively, returning iteration counts and residual error.
-- Updates solved point coordinates back into the `SketchDocument`.
+- `ConstraintSolver::ExtractFromDocument(doc)` ingests points and constraints from `SketchDocument`.
+- `ConstraintSolver::Solve(max_iterations: u32, tolerance: f64)` relaxes degrees of freedom iteratively (`SolverResult`), updating solved coordinates back via `ApplyToDocument`.
 
 ### 3.2 Digital Waveform Display Model (`waveform.rs`)
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WaveformRadix {
-    Hexadecimal,
+    Hex,
     Decimal,
     Binary,
     Ascii,
 }
 
-pub struct WaveformCursor {
-    pub _Time:      u64,
-    pub _Active:    bool,
-    pub _MarkerIdx: u8,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorMarker {
+    MarkerA,
+    MarkerB,
 }
 ```
-- Multi-radix value formatting for digital buses.
-- Marker A and Marker B cursor measurements: computes $\Delta T = |T_B - T_A|$ and frequency $f = \frac{1}{\Delta T}$.
+- Multi-radix value formatting (`WaveformRadix::Format`) for digital buses.
+- Marker A and Marker B cursor measurements track delta time $\Delta T$ and frequency in `Fascia`.
 
 ---
 

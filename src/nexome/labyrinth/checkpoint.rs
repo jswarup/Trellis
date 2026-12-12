@@ -2,7 +2,7 @@
 use	crate::flux::{
     FluxFile, FluxFileError, FluxFileFormat, FluxFileMetadata, FluxReadLimits, FluxValue,
 };
-use	crate::labyrinth::decoder::{ DecoderConfig, DecoderInference, DecoderRun, PreparedDecoderModel };
+use	crate::labyrinth::decoder::{ DecoderConfig, DecoderInference, DecoderRun, OptimizerKind, PreparedDecoderModel };
 use	crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use	crate::silo::{ Arr, Buff, Stash };
 use	std::path::Path;
@@ -175,10 +175,28 @@ fn	BuildPayload(
 
     if let Some( dataset) = dataId
     {
-        let  	optimizer = FluxValue::Record( crate::Buff![
-            ("Kind", FluxValue::String( "sgd".into())),
-            ("LearningRate", FluxValue::F64( f64::from( cfg.learning_rate))),
-        ]);
+        let  	optimizer = match run.Optimizer()
+        {
+            OptimizerKind::Sgd => FluxValue::Record( crate::Buff![
+                ("Kind", FluxValue::String( "sgd".into())),
+                ("LearningRate", FluxValue::F64( f64::from( cfg.learning_rate))),
+            ]),
+            OptimizerKind::Adam { beta1, beta2, eps } => {
+                let  	m1 = run.Moment1();
+                let  	m2 = run.Moment2();
+                let  	m1Arr = FluxValue::Array( Buff::FromDispenser( m1.Len(), |j| FluxValue::F64( f64::from( m1[j]))));
+                let  	m2Arr = FluxValue::Array( Buff::FromDispenser( m2.Len(), |j| FluxValue::F64( f64::from( m2[j]))));
+                FluxValue::Record( crate::Buff![
+                    ("Kind", FluxValue::String( "adam".into())),
+                    ("LearningRate", FluxValue::F64( f64::from( cfg.learning_rate))),
+                    ("Beta1", FluxValue::F64( f64::from( beta1))),
+                    ("Beta2", FluxValue::F64( f64::from( beta2))),
+                    ("Eps", FluxValue::F64( f64::from( eps))),
+                    ("Moment1", m1Arr),
+                    ("Moment2", m2Arr),
+                ])
+            }
+        };
         fields.Push( ( "Optimizer", optimizer));
         fields.Push( ( "CompletedStep", FluxValue::U64( run.StepCount())));
         fields.Push( ( "DataId", FluxValue::String( dataset.into())));
@@ -198,6 +216,9 @@ struct RestoredDecoder
 {
     _Model:             PreparedDecoderModel,
     _Params:            Buff< f32>,
+    _Optimizer:         OptimizerKind,
+    _Moment1:           Buff< f32>,
+    _Moment2:           Buff< f32>,
     _Revision:          u64,
     _Step:              u64,
     _Cursor:            u32,
@@ -217,6 +238,10 @@ impl RestoredDecoder
         if let Some( fingerprint) = self._CorpusFingerprint
         {
             run.BindCorpus( fingerprint);
+        }
+        if matches!( self._Optimizer, OptimizerKind::Adam { .. })
+        {
+            run.RestoreAdamState( self._Optimizer, self._Moment1.Arr(), self._Moment2.Arr())?;
         }
         return Ok( run);
     }
@@ -395,22 +420,58 @@ fn	RestoreFromFluxFile(
     let  	mut rngState = 0u64;
     let  	mut lastLoss = 0.0f32;
     let     mut corpusFingerprint = None;
+    let     mut optimizer = OptimizerKind::Sgd;
+    let     mut moment1 = Buff::New();
+    let     mut moment2 = Buff::New();
     if isCheckpoint && requireCheckpoint
     {
         let  	opt = payload.Get( "Optimizer")?;
-        if opt.Get( "Kind")?.Text()? != "sgd"
-        {
-            return Err( LabyrinthError::New(
-                LabyrinthErrorKind::InvalidDimension,
-                "Unsupported optimizer kind in training checkpoint",
-            ));
-        }
+        let  	kindStr = opt.Get( "Kind")?.Text()?;
         let  	optLr = NarrowF32( opt.Get( "LearningRate")?.Real()?, "Optimizer LearningRate")?;
         if optLr != config.learning_rate
         {
             return Err( LabyrinthError::New(
                 LabyrinthErrorKind::InvalidDimension,
                 "Checkpoint optimizer learning rate does not match model config",
+            ));
+        }
+        if kindStr == "sgd"
+        {
+            optimizer = OptimizerKind::Sgd;
+        }
+        else if kindStr == "adam"
+        {
+            let  	beta1 = NarrowF32( opt.Get( "Beta1")?.Real()?, "Adam Beta1")?;
+            let  	beta2 = NarrowF32( opt.Get( "Beta2")?.Real()?, "Adam Beta2")?;
+            let  	eps = NarrowF32( opt.Get( "Eps")?.Real()?, "Adam Eps")?;
+            optimizer = OptimizerKind::Adam { beta1, beta2, eps };
+            optimizer.Validate()?;
+            let  	m1Items = opt.Get( "Moment1")?.Items()?;
+            let  	m2Items = opt.Get( "Moment2")?.Items()?;
+            if m1Items.Len() != model.TotalParams() || m2Items.Len() != model.TotalParams()
+            {
+                return Err( LabyrinthError::New(
+                    LabyrinthErrorKind::ElementCountMismatch,
+                    "Checkpoint Adam moment length mismatch",
+                ));
+            }
+            let  	mut m1Buf = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
+            let  	mut m2Buf = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
+            let  	mut idx = 0u32;
+            while idx < model.TotalParams()
+            {
+                m1Buf[idx] = NarrowF32( m1Items[idx].Real()?, "Adam Moment1 scalar")?;
+                m2Buf[idx] = NarrowF32( m2Items[idx].Real()?, "Adam Moment2 scalar")?;
+                idx += 1;
+            }
+            moment1 = m1Buf;
+            moment2 = m2Buf;
+        }
+        else
+        {
+            return Err( LabyrinthError::New(
+                LabyrinthErrorKind::InvalidDimension,
+                "Unsupported optimizer kind in training checkpoint",
             ));
         }
         let  	dataId = payload.Get( "DataId")?.Text()?;
@@ -443,6 +504,9 @@ fn	RestoreFromFluxFile(
     return Ok( RestoredDecoder {
         _Model:             model,
         _Params:            stagedParams,
+        _Optimizer:         optimizer,
+        _Moment1:           moment1,
+        _Moment2:           moment2,
         _Revision:          weightRevision,
         _Step:              step,
         _Cursor:            cursor,

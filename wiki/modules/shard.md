@@ -42,7 +42,7 @@ flowchart TD
     end
     subgraph Combinators
         Leaves[leaves.rs: Str, Char, Keyword]
-        BinShard[binshard.rs: Seq >>, Choice |]
+        BinShard[binshard.rs: Seq &lt;, Choice &#124;]
         RepeatShard[repeatshard.rs: Optional ?, Repetition *]
         ActionShard[actionshard.rs: Semantic Action Callbacks]
     end
@@ -64,16 +64,16 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `parser.rs` | `Parser`, `IGrammar` | Core parsing engine managing stream positions, backtracking, and recursion limits. |
-| `binshard.rs` | `BinShard` | Binary combinators: Sequential composition (`And` / `>>`) and Alternative choice (`Or` / `\|`). |
-| `repeatshard.rs` | `RepeatShard` | Unbounded repetition (`*`), positive repetition (`+`), and optional match (`?`). |
-| `actionshard.rs` | `ActionShard` | Attaches transformation functions or closure actions to grammar nodes upon match. |
-| `leaves.rs` | `Str`, `Ch`, `Eof` | Terminal grammar leaves matching exact byte sequences, strings, or end-of-file. |
-| `charset.rs` | `Charset` | Bitset-accelerated character class matching (alphanumeric, whitespace, custom ranges). |
-| `numbers.rs` | `Int`, `UInt`, `Real`, `Hex` | High-speed numeric parsers directly extracting integers and floats without intermediate allocations. |
-| `primeshard.rs` | `WSpc`, `PrimeShard` | Whitespace handling, line skipping, and lexical token framing. |
-| `jsonshard.rs` | `Json`, `JSon` | Full standard RFC 8259 JSON parser grammar returning structured values. |
-| `shardtree.rs` | `ShardTree!` | Declarative macro for constructing optimized combinator trees with inline action blocks. |
+| `parser.rs` | `Parser`, `IGrammar`, `ParseError` | Core parsing engine managing stream positions, backtracking, and recursion limits (`K_MAX_PARSE_DEPTH = 1024`). |
+| `binshard.rs` | `BinShard` | Binary combinators (`stalks::BinNode` alias): Sequential composition (`<` / `BinOp::Less`) and Alternative choice (`\|` / `BinOp::Bor`). |
+| `repeatshard.rs` | `RepeatShard` | Bounded `[first, last]` repetition (`*`, `+`, `?`) implemented on `stalks::UniNode`. |
+| `actionshard.rs` | `ActionOp`, `ActionCtxOp`, `ActionShard`, `ActionCtxShard` | Attaches stateless or context-mutating closure actions to grammar nodes upon match (`Coerce`, `CoerceCtx`). |
+| `leaves.rs` | `Str`, `IGrammar` leaf impls | Terminal grammar leaves matching `char`, `str`, `Charset`, predicate closures, and escaped double-quoted strings (`Str`). |
+| `charset.rs` | `Charset` | 256-bit byte character class matching (POSIX classes, ranges, `LazyLock` classes). |
+| `numbers.rs` | `Int`, `UInt`, `Real`, `Hex` (`*Shard`) | Zero-allocation ASCII numeric syntax matchers validating integer, hex, and floating-point tokens. |
+| `primeshard.rs` | `WSpc`, `PrimeShard` | ASCII whitespace (`WSpc`) matcher and placeholder `PrimeShard`. |
+| `jsonshard.rs` | `Json`, `JSon` (`JsonParseCtx`), `JsonGrammar`, `UnescapeJsonString` | RFC-style JSON parser streaming parsed fields directly into a `flux::FieldImp` import target (`K_MAX_JSON_DEPTH = 128`). |
+| `shardtree.rs` | `ShardTree!` | Declarative macro for constructing optimized combinator trees with inline action blocks via `NodeTree!`. |
 
 ---
 
@@ -112,8 +112,8 @@ assert!(grammar.ParseStr("point 2 north", &mut ()).is_err());
 
 The macro also accepts a character set in square brackets. For example, `["+-"]` matches one plus or minus sign, and `"point"` matches the whole word. Grammars can combine sequences, alternatives, repetition, and actions that store a recognized value in the caller’s context. [Macro implementation](../../src/pedestel/shard/shardtree.rs)
 
-### 4.3 High-Performance Numeric Parsing (`numbers.rs`)
-Directly consumes ASCII characters from the input stream and computes floating point values and integers using Horner's method, avoiding allocating intermediate string slices or invoking `str::parse::<f64>()`.
+### 4.3 Zero-Allocation Numeric Syntax Matching (`numbers.rs`)
+`Int`, `UInt`, `Real`, and `Hex` validate numeric syntax directly over the input stream and advance `Parser`'s mark without heap allocations, leaving numeric parsing/conversion to semantic actions (`actionshard.rs`) or callers.
 
 ---
 

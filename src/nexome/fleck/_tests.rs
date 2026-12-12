@@ -14,7 +14,7 @@ use crate::{
         },
     },
     flux::instream::FixedStream,
-    jeeves_test,
+    jeeves_assert, jeeves_assert_eq, jeeves_test,
     shard::Parser,
     silo::Buff,
 };
@@ -908,6 +908,217 @@ jeeves_test!(Fleck, BBox3fBasicOps, |_ctx| {
     assert_eq!(corners[6], Pt3f::New(30.0, 25.0, 40.0));
     let edges = BBox3f::BoxEdges();
     assert_eq!(edges.len(), 12);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, HingeOverflowAndRetry, |ctx| {
+    use crate::fleck::hinge::{ HingeError, HingeLink, HingePose };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     initial = HingePose::default();
+    let     link = HingeLink::New( 1.0, 1.0, 0.0, 2.0, initial).unwrap();
+    let     mut runner = CycleRunner::New( link, || {});
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    runner.WorkMut().TryCommand( f64::MAX);
+    runner.Step( drive).unwrap();
+    runner.Step( drive).unwrap();
+    let     event = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, event, CycleEvent::Rejected);
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &HingeError::NonFiniteStep));
+    jeeves_assert_eq!( ctx, runner.Work().Pose(), initial);
+    runner.WorkMut().TryCommand( 1.0);
+    runner.Step( drive).unwrap();
+    runner.Step( drive).unwrap();
+    let     retry = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, retry, CycleEvent::Published);
+    jeeves_assert_eq!( ctx, runner.Work().Pose(), HingePose { angle: 2.0, angular_velocity: 2.0 });
+});
+
+jeeves_test!( Fleck, RtlDrivenHinge, XplrExample, |ctx| {
+    use crate::fleck::hinge::{ HingeError, HingeLink, HingePose };
+    use crate::rube::{ engine::SimEngine, gates::AndGate, layout::Layout };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     mut layout = Layout::New();
+    let     enable = AndGate::New( &mut layout, "drive_enable");
+    layout.Freeze();
+    let     engine = SimEngine::Create( &layout);
+    let     link = HingeLink::New( 2.0, 2.0, 2.0, 1.0, HingePose::default()).unwrap();
+    let     mut runner = CycleRunner::WithBudget( link, engine, 48, true);
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    runner.ModelMut().SetBool( enable.In1(), true);
+    crate::silo::USeg::FromLen( 9).Traverse( |i| {
+        let     before = runner.Work().Pose();
+        runner.ModelMut().SetBool( enable.In2(), before.angle < 0.5);
+        runner.Step( CycleInput::default()).unwrap();
+        let     torque = if runner.Model().GetBool( enable.Out()) { 4.0 } else { 0.0 };
+        let     latched = runner.WorkMut().TryCommand( torque);
+        jeeves_assert!( ctx, latched);
+        runner.Step( drive).unwrap();
+        runner.Step( drive).unwrap();
+        jeeves_assert_eq!( ctx, runner.Work().Pose(), before);
+        let     event = runner.Step( drive).unwrap();
+        jeeves_assert_eq!( ctx, event, CycleEvent::Published);
+        let     velocity = 0.5_f64.powi( i as i32);
+        jeeves_assert_eq!( ctx, runner.Work().Pose(), HingePose { angle: 2.0 - 1.5 * velocity, angular_velocity: velocity });
+        let     tip = runner.Work().Tip();
+        jeeves_assert!( ctx, (tip._X.hypot( tip._Y) - 2.0).abs() < 1e-12);
+    });
+    let     accepted = runner.Work().Pose();
+    runner.WorkMut().TryCommand( 4.0);
+    runner.Step( drive).unwrap();
+    runner.Reset().unwrap();
+    let     drained = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, drained, CycleEvent::Drained);
+    runner.WorkMut().TryCommand( f64::INFINITY);
+    runner.Step( drive).unwrap();
+    let     failed = runner.Step( drive).unwrap();
+    let     rejected = runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, (failed, rejected), (CycleEvent::Failed, CycleEvent::Rejected));
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &HingeError::NonFiniteStep));
+    jeeves_assert_eq!( ctx, runner.Work().Pose(), accepted);
+    let     (_, _, waveform) = runner.IntoParts();
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Drive a hinged link with an RTL enable", "example://Fleck/RtlDrivenHinge", "vcd", waveform,
+    )));
+});
+
+jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
+    use crate::fleck::hinge::{ CoupledLinkage, HingeError, HingePose, LinkSpec };
+    use crate::silo::{ Arr, Buff, USeg };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
+
+    let  	specs = Buff::FromDispenser( 6, |i| LinkSpec {
+        length:          1.5 + 0.25 * ( i as f64),
+        inertia:         2.0,
+        damping:         1.0,
+        joint_stiffness: 0.75,
+    });
+    let  	initial = Buff::FromDispenser( 6, |_| HingePose::default());
+    let  	drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+
+    let  	mut runSteps = |workers: u32| -> ( Buff< HingePose>, Buff< crate::fleck::SketchPoint>) {
+        let  	assembly = CoupledLinkage::New( specs.Arr(), initial.Arr(), 0.25, workers).unwrap();
+        let  	mut runner = CycleRunner::New( assembly, || {});
+        USeg::FromLen( 8).Traverse( |step| {
+            let  	torques = Buff::FromDispenser( 6, |k| {
+                let  	phase = ( step as f64) * 0.4 + ( k as f64) * 0.3;
+                return if k % 2 == 0 { 3.0 * phase.cos() } else { -1.5 * phase.sin() };
+            });
+            jeeves_assert!( ctx, runner.WorkMut().TryCommand( torques.Arr()));
+            jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Accepted));
+            jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Completed));
+            jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Published));
+        });
+        let  	tips = runner.Work().TipPositions();
+        let  	poses = Buff::FromArr( runner.Work().Poses());
+        return ( poses, tips);
+    };
+
+    let  	( serialPoses, serialTips) = runSteps( 1);
+    let  	( parallelPoses, parallelTips) = runSteps( 4);
+    jeeves_assert_eq!( ctx, <&[_]>::from( parallelPoses.Arr()), <&[_]>::from( serialPoses.Arr()));
+    jeeves_assert_eq!( ctx, <&[_]>::from( parallelTips.Arr()), <&[_]>::from( serialTips.Arr()));
+
+    // Verify reset cancellation and non-finite torque rejection preserve all 6 accepted poses.
+    let  	assembly = CoupledLinkage::New( specs.Arr(), serialPoses.Arr(), 0.25, 4).unwrap();
+    let  	mut runner = CycleRunner::New( assembly, || {});
+    let  	badTorques = [1.0, 0.0, f64::INFINITY, 0.0, 0.0, 0.0];
+    jeeves_assert!( ctx, runner.WorkMut().TryCommand( Arr::from( &badTorques)));
+    runner.Step( drive).unwrap();
+    runner.Reset().unwrap();
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Drained));
+    jeeves_assert_eq!( ctx, runner.LastError(), None);
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Poses()), <&[_]>::from( serialPoses.Arr()));
+
+    jeeves_assert!( ctx, runner.WorkMut().TryCommand( Arr::from( &badTorques)));
+    runner.Step( drive).unwrap();
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Failed));
+    jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Rejected));
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &HingeError::NonFiniteStep));
+    jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Poses()), <&[_]>::from( serialPoses.Arr()));
+});
+
+jeeves_test!( Fleck, SharedCycleConstraintSolve, XplrExample, |ctx| {
+    use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     original = SketchPoint::New( 3.0, 4.0);
+    let     mut solver = ConstraintSolver::New();
+    let     fixed = solver.AddPoint( SketchPoint::New( 0.0, 0.0), true);
+    let     moving = solver.AddPoint( original, false);
+    solver.AddConstraint( GeometricConstraintKind::Horizontal { _PtA: fixed, _PtB: moving });
+    let     mut reference = solver.clone();
+    let     expected = reference.Solve( 8, 1e-8);
+
+    let     slot = ConstraintSolveSlot::New( &mut solver, 8, 1e-8);
+    let     mut runner = CycleRunner::WithBudget( slot, || {}, 12, true);
+    let     ready = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     first = [runner.Step( ready).unwrap(), runner.Step( ready).unwrap(),
+                     runner.Reset().unwrap(), runner.Step( ready).unwrap()];
+    jeeves_assert_eq!( ctx, first, [CycleEvent::Accepted, CycleEvent::Waiting, CycleEvent::Reset, CycleEvent::Drained]);
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), Some( original));
+
+    let     retry = [runner.Step( ready).unwrap(), runner.Step( ready).unwrap(), runner.Step( ready).unwrap()];
+    jeeves_assert_eq!( ctx, retry, [CycleEvent::Accepted, CycleEvent::Waiting, CycleEvent::Completed]);
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), Some( original));
+    let     transfer = runner.Step( ready).unwrap();
+    jeeves_assert_eq!( ctx, transfer, CycleEvent::Published);
+    jeeves_assert_eq!( ctx, runner.Work().LastResult(), Some( expected));
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), reference.GetPoint( moving));
+    let     (_, _, waveform) = runner.IntoParts();
+    jeeves_assert!( ctx, crate::rube::vcdio::ParseVcd( &waveform).is_ok());
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Reset and retry a sketch solve", "example://Fleck/SharedCycleConstraintSolve", "vcd", waveform,
+    )));
+});
+
+jeeves_test!( Fleck, SharedCycleConstraintRejectionPreservesPoints, |ctx| {
+    use crate::fleck::{
+        ConstraintSolveError, ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint,
+    };
+    use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
+
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     original = SketchPoint::New( 3.0, 4.0);
+    let     mut solver = ConstraintSolver::New();
+    let     fixed = solver.AddPoint( SketchPoint::New( 0.0, 0.0), true);
+    let     moving = solver.AddPoint( original, false);
+    solver.AddConstraint( GeometricConstraintKind::Horizontal { _PtA: fixed, _PtB: moving });
+    {
+        let     slot = ConstraintSolveSlot::New( &mut solver, 1, 1e-8);
+        let     mut runner = CycleRunner::New( slot, || {});
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Failed);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Rejected);
+        jeeves_assert!( ctx, matches!( runner.LastError(), Some( ConstraintSolveError::DidNotConverge(_))));
+    }
+    jeeves_assert_eq!( ctx, solver.GetPoint( moving), Some( original));
+
+    let     cancel = crate::heist::CancellationToken::New();
+    {
+        let     slot = ConstraintSolveSlot::New( &mut solver, 8, 1e-8).WithCancel( &cancel);
+        let     mut runner = CycleRunner::New( slot, || {});
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Waiting);
+        cancel.Cancel();
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Failed);
+        jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Rejected);
+        jeeves_assert_eq!( ctx, runner.LastError(), Some( &ConstraintSolveError::Cancelled));
+    }
+    jeeves_assert_eq!( ctx, solver.GetPoint( moving), Some( original));
+
+    solver.AddConstraint( GeometricConstraintKind::Fixed {
+        _Pt: moving, _Position: SketchPoint::New( f64::NAN, 0.0),
+    });
+    let     slot = ConstraintSolveSlot::New( &mut solver, 8, 1e-8);
+    let     mut runner = CycleRunner::New( slot, || {});
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Accepted);
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Failed);
+    jeeves_assert_eq!( ctx, runner.Step( drive).unwrap(), CycleEvent::Rejected);
+    jeeves_assert_eq!( ctx, runner.LastError(), Some( &ConstraintSolveError::NonFinite));
+    jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), Some( original));
 });
 
 //-------------------------------------------------------------------------------------------------

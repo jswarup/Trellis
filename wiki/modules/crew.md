@@ -49,18 +49,17 @@ flowchart TD
     Hub --> Config
     Hub --> Node
     Node --> Protocol
-    Adaptor --> Hub
-    Runner --> Adaptor
+    Adaptor --> VMRunner[vm_runner.rs: VMRunner & VmBus]
 ```
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
 | `hub.rs` | `CrewHub`, `MessageCallback` | Central message routing broker managing registered nodes, routing tables, and reset propagation. |
 | `node.rs` | `CrewNode`, `NodeStats`, `RxPushOutcome` | Per-endpoint device state tracking ingress/egress queues, transfer counters, and drop statistics. |
-| `protocol.rs` | `ProtocolMessage`, MMIO Register Constants | Register address offsets (`REG_STATUS`, `REG_TX_DATA`, etc.), status bits (`STATUS_TX_READY`), and packet framing. |
+| `protocol.rs` | `CoSimAction`, `ProtocolMessage`, MMIO Register Constants | Register address offsets (`REG_NODE_ID = 0x000`, `REG_STATUS = 0x004`, `REG_TX_DATA = 0x008`, etc.), status bits (`STATUS_TX_READY`), and 24-byte packet framing. |
 | `config.rs` | `CrewLinkConfig` | Network topology description defining permitted point-to-point and broadcast communication links. |
-| `vm_adaptor.rs` | `VMAdaptor` | Bus adapter translating guest MMIO reads/writes into Crew hub transactions. |
-| `vm_runner.rs` | `VMRunner`, `VmBus` | Execution lifecycle coordinator for virtualized buses. |
+| `vm_adaptor.rs` | `VMAdaptor` | Rube `CoroModule` adapter connecting a `VMRunner` MMIO bus to bidirectional valid/ready inter-VM link ports. |
+| `vm_runner.rs` | `VMRunner`, `VmBus` | Rube `CoroModule` wrapper for a virtualized guest MMIO initiator. |
 
 ---
 
@@ -70,11 +69,11 @@ flowchart TD
 Base address: `0x5000_0000`:
 | Offset | Name | R/W | Description |
 |---|---|---|---|
-| `0x00` | `REG_STATUS` | R | Bit 0: `STATUS_TX_READY`, Bit 1: `STATUS_RX_READY`, Bit 2: `STATUS_PEER_UP`. |
-| `0x04` | `REG_NODE_ID` | R | Local Node ID assigned to this endpoint. |
-| `0x08` | `REG_TX_DATA` | W | Writing a 32-bit word enqueues and transmits a packet. |
-| `0x0C` | `REG_RX_DATA` | R | Reading pops the next 32-bit word from the ingress queue. |
-| `0x10` | `REG_RX_COUNT` | R | Number of words currently pending in the ingress queue. |
+| `0x00` | `REG_NODE_ID` | R | Local Node ID assigned to this endpoint. |
+| `0x04` | `REG_STATUS` | R | Bit 0: `STATUS_TX_READY`, Bit 1: `STATUS_RX_READY`, Bit 2: `STATUS_PEER_UP`. |
+| `0x08` | `REG_TX_DATA` | W | Writing via `WriteBusByte` routes one byte (`Value() & 0xFF`) to peer RX FIFOs. |
+| `0x0C` | `REG_RX_DATA` | R | Reading pops the next byte from the ingress `Fifo<u8, 256>` queue. |
+| `0x10` | `REG_RX_COUNT` | R | Number of bytes currently pending in the ingress queue. |
 
 ### 3.2 `CrewHub` & `CrewNodeHandle`
 Protected by internal synchronization with zero reference counting (`Arc`):
@@ -94,12 +93,11 @@ pub struct CrewHub {
 
 ## 4. Feature-by-Feature Deep Dive
 
-### 4.1 Hub Packet Forwarding (`RoutePacket`)
-When a node writes to `REG_TX_DATA`:
-1. The packet specifies destination node ID and 32-bit payload.
-2. `CrewHub` verifies link authorization against `CrewLinkConfig`.
-3. If valid, the packet is pushed to the target's receive FIFO.
-4. Triggers any registered `MessageCallback` listeners (e.g. for logging or waveform tracing).
+### 4.1 Hub Byte Forwarding (`HandleRequest`)
+When a node writes to `REG_TX_DATA` via `CoSimAction::WriteBusByte`:
+1. `CrewHub::HandleRequest` looks up peer destination node IDs via `GetPeerNodes` (defaulting to `0 <-> 1` when no routes are registered).
+2. The low byte (`req.Value() & 0xFF`) is pushed to each peer node's `Fifo<u8, 256>` receive queue via `PushRx`.
+3. Triggers any registered `MessageCallback` listener (e.g. for logging or tracing).
 
 ### 4.2 External Socket Bridging (`crew_pydev.py`)
 For external Renode processes:

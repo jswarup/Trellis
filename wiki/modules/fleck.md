@@ -78,86 +78,60 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `sketch_sweep.rs` | `SweepProfileAlongPath`, `FrenetFrame`, `BishopFrame` | 3D Solid Sweep extruding 2D profiles along 3D paths using rotation-minimizing frames. |
-| `sketch_loft.rs` | `LoftCrossSections`, `LoftConfig` | 3D Solid Loft skinning across multiple distinct planar cross-sections. |
-| `sketch_csg.rs` | `CsgUnion`, `CsgDifference`, `CsgIntersection`, `CsgNode` | Constructive Solid Geometry Boolean operations on watertight 3D triangle meshes. |
-| `sketch_extrude.rs` | `ExtrudeSketch`, `ExtrudeConfig` | Linear prism solid extrusion with automatic front/back cap triangulation. |
-| `sketch_revolve.rs` | `RevolveSketch`, `RevolveConfig` | Rotational solid of revolution around an arbitrary axis and signed revolution angle. |
-| `sketch_tessellate.rs`| `TessellateProfile`, `SagittaTolerance` | Adaptive chordal discretization of arcs and circles based on maximum deviation. |
-| `sketch_mesh.rs` | `MeshBuilder`, `WatertightCheck` | Triangulation and stitching of side walls and planar polygon end caps. |
-| `point.rs` | `Pt3f`, `Dir3f`, `BBox3f`, `WPt3f` | 3D coordinate vectors, direction vectors, and axis-aligned bounding box calculations. |
-| `vex.rs` | `Vex3f`, vertex transformation traits | Vertex operations, cross products, dot products, and normal vector math. |
-| `waveobjio.rs` | `WaveObjModel`, `Face`, `ParseWaveObj` | Shard-powered parser for Wavefront `.obj` files (vertices, normals, faces). |
-| `ptio.rs` | `PtsCloud`, `PtsPoint`, `ParsePts` | High-speed parser for ASCII `.pts` LiDAR point clouds. |
-| `geometry.rs` | `GeometryAsset`, `GeometryAssetKind`, `FleckGeometryAssetExt` | Validated, GPU-renderable asset struct with vertex positions, normals, and indices. |
-| `sketch_flux.rs` | `SaveSketchToFlx`, `LoadSketchFromFlx` | High-speed binary `.flx` serialization of sketch documents and solids. |
-| `sketch_io.rs` | `ExportSketchObj`, `ImportSketchDxf` | Exporting 3D CAD solids to OBJ meshes and exchanging 2D sketches via DXF. |
+| `sketch.rs`, `sketch_constraint.rs`, `sketch_dimension.rs`, `sketch_edit.rs`, `sketch_fillet.rs`, `sketch_geometry.rs`, `sketch_query.rs` | `SketchDocument`, `ConstraintSolver`, `SketchDimension`, `SketchPatch`, `SketchHistory`, `SketchFillet`, `SketchGeometry`, `SketchQuery` | Core 2D CAD models, iterative constraint relaxation (`ConstraintSolveSlot`), ISO/ANSI dimensions, undo/redo patches, corner fillets, analytic geometry, and snap queries. |
+| `hinge.rs` | `HingeLink`, `CoupledLinkage`, `HingePose`, `LinkSpec` | Planar hinge dynamics and parallel multi-link chains behind `IStagedWork` and `CpuOutputPartition`. |
+| `sketch_sweep.rs` | `SketchSweep` | 3D solid sweep extruding 2D profiles along a 3D guide path using normal-reorthogonalized frames (`SweepDocument`, `SweepSingleProfile`). |
+| `sketch_loft.rs` | `LoftSection`, `SketchLoft` | 3D solid lofting across cross-sections using uniform arc-length resampling and linear quad skinning. |
+| `sketch_csg.rs` | `CsgOp`, `SketchCsg` | Mesh Boolean operations (`Union`, `Difference`, `Intersection`) filtering input triangles by centroid parity ray-casting. |
+| `sketch_extrude.rs` | `SketchExtrude` | Linear prism solid extrusion with signed-area closed profile extraction and ear-clipping caps. |
+| `sketch_revolve.rs` | `RevolveAxis`, `SketchRevolveOptions`, `SketchRevolve` | Rotational solid revolution around workplane `X` or `Y` axis with end-cap triangulation. |
+| `sketch_tessellate.rs`| `SketchTessellate` | Adaptive polyline discretization of circles, arcs, and ellipses under pixel sagitta tolerance. |
+| `sketch_mesh.rs` | `Sketch3dProjectionOptions`, `Sketch3dProjection` | Projects 2D sketch entities plus optional workplane grid and triad onto a 3D wireframe `GeometryAsset`. |
+| `point.rs` | `Pt3f`, `WPt3f`, `Dir3f`, `WPt2f`, `BBox3f` | 3D/2D coordinate vectors, direction vectors, and axis-aligned bounding box calculations. |
+| `vex.rs` | `IScalar`, `IVectorSpace`, `IInnerProductSpace`, `ICrossProduct`, `Vex<T, N>`, `Dot`, `Cross`, `Lerp` | Generic vector-space trait hierarchy and fixed-size / `Buff<T>` vector arithmetic. |
+| `waveobjio.rs` | `WaveObjModel`, `Face`, `FaceVertex`, `WaveObjGrammar`, `ParseWaveObj*` | Shard-powered parser for Wavefront `.obj` files (vertices, normals, faces, triangulation). |
+| `ptio.rs` | `RGB`, `PtsCloud`, `PtsPoint`, `PtsGrammar`, `ParsePts*` | High-speed parser for ASCII `.pts` LiDAR point clouds. |
+| `geometry.rs` | `GeometryAsset`, `GeometryVertex`, `GeometryLabels`, `GeometrySamples`, `FleckGeometryAssetExt` | Normalized GPU-renderable mesh/point-cloud asset struct (`Vertices`, `Triangles`, `Edges`). |
+| `sketch_flux.rs` | `SketchFlux` | `trellis.sketch` v1 `FluxFile` schema serialization (`Payload`, `File`, `Document`) for `SketchDocument`. |
+| `sketch_io.rs` | `SketchIo` | Human-readable `.tsketch` serialization/parsing and SVG export (`SerializeSketch`, `ParseSketch`, `ExportSvg`). |
 
 ---
 
 ## 3. Core Data Structures & Types
 
 ### 3.1 `GeometryAsset`
-The unified representation consumed by the rendering viewport:
+The normalized asset representation consumed by `swarm::viewport`:
 ```rust
 pub struct GeometryAsset {
-    pub _Kind:           GeometryAssetKind,
-    pub _Points:         Buff<[f32; 3]>,
-    pub _Normals:        Buff<[f32; 3]>,
-    pub _Indices:        Buff<u32>,
-    pub _Bbox:           BBox3f,
-    pub _VertexCount:    usize,
-    pub _PrimitiveCount: usize,
-}
-
-pub enum GeometryAssetKind {
-    Mesh,
-    PointCloud,
+    // Private fields accessed via Vertices(), Triangles(), Edges(), Labels(), Samples(),
+    // Bounds(), WorldBounds(), VertexCount(), FaceCount(), IsPointCloud(), MaxDepth()
 }
 ```
+Constructed via `GeometryAsset::FromMesh`, `GeometryAsset::FromMeshF64`, `GeometryAsset::FromPointCloudData`, `GeometryAssetFromObj`, or `GeometryAssetFromPts`.
 
-### 3.2 3D Sweep Frames (`BishopFrame`)
-```rust
-pub struct BishopFrame {
-    pub _Tangent:   [f64; 3],
-    pub _Normal:    [f64; 3],
-    pub _Binormal:  [f64; 3],
-    pub _Origin:    [f64; 3],
-}
-```
-Computes parallel transport along 3D spatial curves without the singular inflection flips inherent to classical Frenet-Serret frames.
+### 3.2 Vector & Geometric Traits (`vex.rs`, `geometry.rs`)
+- `IScalar`, `IVectorSpace`, `IInnerProductSpace`, `ICrossProduct`: Implement scalar, dot/projection/reflection, and 3D cross-product operations uniformly for `Vex<T, N>` and `Buff<T>`.
+- `FleckGeometryAssetExt`: Extension trait providing `GeometryAsset::FromPts` and `GeometryAsset::FromObj`.
 
 ---
 
 ## 4. Feature-by-Feature Deep Dive
 
-### 4.1 3D Sweep with Parallel Transport Frames (`sketch_sweep.rs`)
-1. Ingests a 2D closed sketch profile and a 3D guide curve (path).
-2. Computes the initial tangent and reference normal.
-3. Steps along path points using Bishop's parallel transport equation:
-   $$\vec{N}_{i+1} = \vec{N}_i - \frac{\vec{T}_i + \vec{T}_{i+1}}{1 + \langle \vec{T}_i, \vec{T}_{i+1} \rangle} \langle \vec{T}_{i+1}, \vec{N}_i \rangle$$
-4. Transforms profile vertices into each local cross-sectional plane.
-5. Stitches adjacent rings with quad/triangle strips and caps the ends.
+### 4.1 3D Sweep, Loft, Revolve & Extrude (`sketch_*.rs`)
+1. `SketchExtrude::ExtrudeDocument` extracts closed profiles (`SignedArea`), ear-clips end caps, and extrudes along the `SketchPlane` normal.
+2. `SketchRevolve::RevolveDocument` rotates profiles around `RevolveAxis::X` or `RevolveAxis::Y` with cap triangulation on partial sweeps.
+3. `SketchSweep::SweepDocument` extrudes closed profiles along a 3D guide polyline with re-orthogonalized local cross-section frames.
+4. `SketchLoft::LoftSections` resamples sections to uniform arc length and skins consecutive rings linearly.
 
-### 4.2 Multi-Profile Lofting (`sketch_loft.rs`)
-Interpolates a smooth skin across multiple distinct cross-sections:
-1. Normalizes vertex count across all profiles via adaptive curve subdivision.
-2. Aligns profile start vertices using minimum chordal distance matching.
-3. Generates ruled surface or cubic spline skin meshes between consecutive sections.
-4. Triangulates boundary start and end caps with planar polygon partitioners.
-
-### 4.3 Watertight CSG Booleans (`sketch_csg.rs`)
-Computes Boolean combinations between solid meshes:
-- **Union ($A \cup B$)**: Combines outer boundaries of both solids.
-- **Difference ($A \setminus B$)**: Subtracts solid $B$ from solid $A$.
-- **Intersection ($A \cap B$)**: Retains the volume shared by both solids.
-- Generates new planar intersection polygons, resolves coplanar faces, and produces a single watertight manifold output mesh.
+### 4.2 Centroid-Parity CSG (`sketch_csg.rs`)
+`SketchCsg::Apply(mesh_a, mesh_b, op)` computes `CsgOp::Union`, `CsgOp::Difference`, or `CsgOp::Intersection` by classifying each existing input triangle's centroid with ray-casting parity against the partner mesh without splitting faces.
 
 ---
 
 ## 5. Integration Boundaries
 
-- **Upstream Dependencies**: `silo` (`Buff`, `Stash`), `fenst::sketch` (2D profiles), `shard` (OBJ parsing).
+- **Upstream Dependencies**: `silo` (`Buff`, `Stash`), `shard` (`.obj`/`.pts` parsing), `flux` (`FluxFile` persistence), `rube` (`IStagedWork`), `heist` (`ScopedExecutor`), `flock` (`CpuOutputPartition`).
 - **Downstream Consumers**:
+  - `fenst::sketch*`: Re-exports 2D sketch models and constraint solver for workbench views.
   - `swarm::viewport`: Uploads `GeometryAsset` vertex/index buffers to the GPU for rendering.
-  - `python::geometry`: Exposes 3D meshes to Python scripts as NumPy arrays.
+  - `python::geometry` & `python::sketch`: Expose 3D meshes and 2D sketching to Python scripts.

@@ -47,16 +47,18 @@ flowchart TD
         InitTab[mod.rs: append_to_inittab]
     end
     subgraph Bindings
-        Session[session.rs: PySession]
+        PyDoc[session.rs: PySession, PyDoc, PyJob]
         Circuit[circuit.rs: PyLayout & PySimEngine]
         Sketch[sketch.rs: PySketchDocument]
         Geometry[geometry.rs: PyGeometryAsset & PyGeometryService]
+        FrescoPy[fresco.rs: PyFrescoContext, PyTensor]
+        LabPy[labyrinth.rs: PyByteCorpus, PyDecoderRun]
     end
     subgraph CoreTrellis
         RubeLayout[rube::Layout]
         RubeEngine[rube::SimEngine]
-        FenstDoc[fenst::sketch::SketchDocument]
-        ConstraintSolver[fenst::sketch_constraint::ConstraintSolver]
+        FenstDoc[fleck::SketchDocument]
+        ConstraintSolver[fleck::ConstraintSolver]
         FleckAsset[fleck::GeometryAsset]
     end
     subgraph ExternalDistribution
@@ -64,10 +66,12 @@ flowchart TD
     end
 
     Console --> InitTab
-    InitTab --> Session
+    InitTab --> PyDoc
     InitTab --> Circuit
     InitTab --> Sketch
     InitTab --> Geometry
+    InitTab --> FrescoPy
+    InitTab --> LabPy
 
     Circuit --> RubeLayout
     Circuit --> RubeEngine
@@ -80,13 +84,15 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `mod.rs` | `populate_module`, `trellis`, `_trellis`, `version`, `load_geometry` | Module definition, PyO3 extension exports, inittab registration, and framework metadata. |
-| `circuit.rs` | `PyLayout`, `PySimEngine` | Python bindings for hardware simulation: circuit construction, topological sorting, clock stepping, signal getters/setters, and Verilog netlist export. |
-| `sketch.rs` | `PySketchDocument` | Python bindings for CAD parametric sketching: line/circle/arc entity creation, geometric constraint solving, and 3D watertight solid extrusion. |
-| `geometry.rs` | `PyGeometryAsset`, `PyGeometryService` | Python bindings for 3D meshes and point clouds: vertex/normal/index extraction, bounding box queries, and OBJ/PTS file loading. |
-| `session.rs` | `PySession` | High-level interactive workspace session holding loaded documents, active circuits, and simulation handles. |
-| `console.rs` | `PythonConsoleEngine`, `ConsoleExecutionResult` | Background execution worker running Python scripts, capturing stdout/stderr, and exposing cooperative preemption hooks. |
-| `truss/kaa/` | Python Package Definition | Kaa Python distribution package wrapping Trellis simulation and CAD capabilities for scientific data workflows. |
+| `mod.rs` | `trellis`, `_trellis`, `version`, `load_geometry`, `open`, `inspect`, `run`, `ensure_initialized`, `probe_runtime` | Module definition, PyO3 extension exports, inittab registration, and workspace entry points. |
+| `circuit.rs` | `PyLayout`, `PySimEngine` | Python bindings for hardware simulation: circuit construction (`add_and_gate`), freezing, clock stepping, signal getters/setters, and Verilog export. |
+| `sketch.rs` | `PySketchDocument` | Python bindings for CAD parametric sketching: line/circle/arc creation, constraint solving, and 3D solid extrusion. |
+| `geometry.rs` | `PyGeometryAsset`, `PyGeometryService` | Python bindings for 3D meshes and point clouds: vertex/color/face extraction, bounding boxes, and OBJ/PTS file loading. |
+| `fresco.rs` | `PyFrescoContext`, `PyTensor`, `PyLeastSquaresDiagnostics`, `PyLeastSquaresSolver` | Context-owned symbolic algebra, differentiation, NumPy-interoperable tensors, and nonlinear least-squares solving. |
+| `labyrinth.rs` | `PyByteCorpus`, `PyDecoderModel`, `PyDecoderStepReport`, `PyDecoderRun`, `PyGenerationReport`, `PyDecoderInference` | Byte tokenization (`encode_byte_tokens`, `decode_byte_tokens`), decoder training, Flux checkpoints, and greedy KV-cache generation. |
+| `session.rs` | `PySession`, `PyDoc`, `PyInspectionInfo`, `PyJob`, `PySettings` | Workspace session opening/inspecting/running resources and managing settings/jobs. |
+| `console.rs` | `PythonConsoleEngine`, `ConsoleExecutionResult` | In-process synchronous `code.InteractiveConsole` host capturing stdout/stderr and handling `KeyboardInterrupt` signals. |
+| `truss/kaa/` | Python Package Definition | Kaa Python distribution package wrapping Trellis simulation, symbolic math, and ML workflows. |
 
 ---
 
@@ -97,57 +103,52 @@ Exposes the digital logic simulation pipeline to Python:
 ```rust
 #[pyclass(name = "Layout")]
 pub struct PyLayout {
-    pub(crate) _Inner: Layout,
+    _Inner: Layout,
 }
 
 #[pyclass(name = "SimEngine")]
 pub struct PySimEngine {
-    pub(crate) _Inner: SimEngine,
+    _Inner: SimEngine,
 }
 ```
-- `Layout.build_and_gate(name, a, b, out)`: Instantiates primitive logic gates.
-- `Layout.compile()`: Topologically sorts and synthesizes the circuit into a `SimEngine`.
-- `SimEngine.step_cycle()`: Steps the digital simulation by one clock cycle.
-- `SimEngine.set_input(name, value)` / `get_signal(name)`: Manipulates and reads 4-state logic signals.
-- `SimEngine.export_verilog()`: Emits IEEE-1364 structural Verilog netlists.
+- `Layout.new()`, `freeze()`, `module_count()`, `add_and_gate(name) -> (u32, u32, u32)`, `to_verilog(module_id)`.
+- `SimEngine.new(layout)`, `step_cycle()`, `advance(ticks)`, `cycle_count()`, `get_bool(port)`, `set_bool(port, val)`, `get_u32(port)`, `set_u32(port, val)`.
 
 ### 3.2 `PySketchDocument`
 Exposes 2D CAD drafting, geometric constraint solving, and 3D extrusion to Python:
 ```rust
 #[pyclass(name = "SketchDocument")]
 pub struct PySketchDocument {
-    pub(crate) _Inner: SketchDocument,
+    _Inner: SketchDocument,
 }
 ```
 - `add_line(x0, y0, x1, y1)`: Creates a 2D line segment.
 - `add_circle(cx, cy, r)`: Creates a 2D circle.
 - `add_arc(cx, cy, r, start_deg, end_deg)`: Creates a 2D arc segment.
-- `solve_constraints(max_iter=100, tol=1e-6)`: Invokes `fenst::sketch_constraint::ConstraintSolver` to relax degrees of freedom.
-- `extrude(depth)`: Extrudes the sketch profile into a watertight 3D triangle mesh (`GeometryAsset`).
+- `solve_constraints(max_iterations: u32) -> u32`: Invokes `fleck::sketch_constraint::ConstraintSolver` with `1e-6` tolerance.
+- `extrude(depth)`: Extrudes the sketch profile into a 3D triangle mesh (`PyGeometryAsset`).
 
 ### 3.3 `PyGeometryAsset`
 Exposes 3D meshes and LiDAR point clouds to Python:
 ```rust
 #[pyclass(name = "GeometryAsset")]
 pub struct PyGeometryAsset {
-    pub(crate) _Inner: GeometryAsset,
+    _Inner: GeometryAsset,
 }
 ```
-- `points()`: Returns flat array of vertex coordinate triples $(X, Y, Z)$.
-- `normals()`: Returns surface normal vectors.
-- `indices()`: Returns triangle element index array.
-- `bbox()`: Returns bounding box minimum, maximum, and center vectors.
+- Getters: `vertex_count`, `face_count`, `point_count`, `is_point_cloud`, `bounds`.
+- `vertex_positions()`, `vertex_colors()`, `faces()`: Return vertex coordinates, RGBA colors, and triangle indices.
 
 ---
 
 ## 4. Feature-by-Feature Deep Dive
 
 ### 4.1 In-Process REPL & Console Host (`PythonConsoleEngine`)
-Mounted inside `fascia::python_console`:
-1. Spawns an execution worker thread initializing Python via PyO3.
-2. Redirects standard output and standard error streams (`sys.stdout`, `sys.stderr`) into in-memory string sinks.
-3. Evaluates multiline Python blocks asynchronously, returning structured `ConsoleExecutionResult` with output strings, evaluation results, and traceback errors.
-4. Allows interrupting long-running Python execution loops via `PyErr_SetInterrupt()`.
+Mounted inside `fascia::python_console` (with caller threads managed by `heist_bridge` / `app`):
+1. Initializes Python via PyO3 with `trellis` pre-imported inside `code.InteractiveConsole`.
+2. Redirects `sys.stdout` and `sys.stderr` around synchronous `execute_line` calls.
+3. Evaluates single-line or multiline Python blocks, returning `ConsoleExecutionResult` (`output`, `is_error`, `needs_more_input`).
+4. Allows interrupting long-running Python loops via `PyErr_SetInterrupt()` through `interrupt()`.
 
 ### 4.2 Scripted Circuit Synthesis & Verification
 Users can write concise Python scripts to synthesize testbench circuits programmatically:

@@ -20,6 +20,9 @@ pub use affine::{ CudaPreparedAffine, K_AFFINE_RELU_PTX };
 //-------------------------------------------------------------------------------------------------
 
 const K_CUDA_SUCCESS: c_int = 0;
+const K_CUDA_NOT_READY: c_int = 600;
+const K_CU_STREAM_NON_BLOCKING: c_uint = 1;
+const K_CU_EVENT_DISABLE_TIMING: c_uint = 2;
 const K_CU_DEVICE_ATTR_COMPUTE_MAJOR: c_int = 75;
 const K_CU_DEVICE_ATTR_COMPUTE_MINOR: c_int = 76;
 const K_CU_JIT_ERROR_LOG_BUFFER: c_int = 5;
@@ -492,6 +495,279 @@ impl Drop for CudaKernel
 
 //-------------------------------------------------------------------------------------------------
 
+/// Loaded multi-kernel CUDA module compiled from PTX or NVRTC C++ source.
+pub struct CudaProgram
+{
+    _Module: usize,
+    _Label:  String,
+    _Device: i32,
+    _Ctx:    usize,
+}
+
+unsafe impl Send for CudaProgram {}
+unsafe impl Sync for CudaProgram {}
+
+impl CudaProgram
+{
+    #[inline]
+    pub fn	Label( &self) -> &str
+    {
+        return &self._Label;
+    }
+
+    /// Looks up a kernel entry point inside this loaded CUDA module.
+    pub fn	Function< 'a>( &'a self, entryPoint: &str) -> Result< CudaFunction< 'a>, SwarmError>
+    {
+        let  	entryC = CString::new( entryPoint)
+            .map_err( |_| SwarmError::CompilationError( "Entry point contains interior NUL byte"))?;
+        let  	_context = CudaContextGuard::Push( self._Ctx)?;
+        let  	api = Driver()?;
+        let  	mut func: usize = 0;
+        let  	funcRes = unsafe {
+            ( api.cu_module_get_function)( &mut func, self._Module, entryC.as_ptr())
+        };
+        if funcRes != K_CUDA_SUCCESS
+        {
+            return Err( SwarmError::CompilationError( format!(
+                "cuModuleGetFunction '{}' failed ({})",
+                entryPoint,
+                DriverErrorText( api, funcRes)
+            )));
+        }
+        return Ok( CudaFunction {
+            _Program:    self,
+            _Function:   func,
+            _EntryPoint: entryPoint.to_string(),
+        });
+    }
+}
+
+impl Drop for CudaProgram
+{
+    fn	drop( &mut self)
+    {
+        if let Ok( api) = Driver()
+        {
+            if let Ok( _context) = CudaContextGuard::Push( self._Ctx)
+            {
+                unsafe { ( api.cu_module_unload)( self._Module) };
+            }
+            unsafe { ( api.cu_device_primary_ctx_release)( self._Device) };
+        }
+    }
+}
+
+/// Borrowed entry-point handle inside a loaded `CudaProgram`.
+pub struct CudaFunction< 'a>
+{
+    _Program:    &'a CudaProgram,
+    _Function:   usize,
+    _EntryPoint: String,
+}
+
+impl CudaFunction< '_>
+{
+    #[inline]
+    pub fn	EntryPoint( &self) -> &str
+    {
+        return &self._EntryPoint;
+    }
+}
+
+/// Typed kernel launch argument for `CudaStream::Launch`.
+pub enum CudaArg< 'a>
+{
+    Buffer( &'a CudaBuffer),
+    U32( u32),
+    F32( f32),
+}
+
+/// Nonblocking CUDA stream paired with a completion event for async kernel batches.
+pub struct CudaStream< 'a>
+{
+    _Engine: &'a CudaOxideEngine,
+    _Stream: usize,
+    _Event:  usize,
+}
+
+unsafe impl Send for CudaStream< '_> {}
+
+impl< 'a> CudaStream< 'a>
+{
+    pub fn	New( engine: &'a CudaOxideEngine) -> Result< Self, SwarmError>
+    {
+        let  	context = engine.BindContext()?;
+        let  	api = context._Api;
+        let  	mut stream = Self {
+            _Engine: engine,
+            _Stream: 0,
+            _Event:  0,
+        };
+        CheckCuda(
+            api,
+            unsafe { ( api.cu_stream_create)( &mut stream._Stream, K_CU_STREAM_NON_BLOCKING) },
+            "cuStreamCreate",
+        )?;
+        CheckCuda(
+            api,
+            unsafe { ( api.cu_event_create)( &mut stream._Event, K_CU_EVENT_DISABLE_TIMING) },
+            "cuEventCreate",
+        )?;
+        return Ok( stream);
+    }
+
+    /// Launches a `CudaFunction` asynchronously on this stream with validated buffers and dims.
+    ///
+    /// # Safety
+    /// The kernel's parameter signature, grid/block work decomposition, and alias rules must match
+    /// the supplied arguments, and all passed `CudaBuffer` allocations must outlive execution.
+    pub unsafe fn  Launch(
+        &self,
+        func: &CudaFunction< '_>,
+        gridDim: ( u32, u32, u32),
+        blockDim: ( u32, u32, u32),
+        args: Arr< '_, CudaArg< '_>>,
+    ) -> Result< (), SwarmError>
+    {
+        if gridDim.0 == 0 || gridDim.1 == 0 || gridDim.2 == 0
+            || blockDim.0 == 0 || blockDim.1 == 0 || blockDim.2 == 0
+        {
+            return Err( SwarmError::ExecutionError(
+                "CUDA launch grid and block dimensions must be non-zero",
+            ));
+        }
+        if func._Program._Ctx != self._Engine._Ctx
+        {
+            return Err( SwarmError::ExecutionError( "CUDA program belongs to a different context"));
+        }
+
+        #[repr( C)]
+        enum ArgSlot
+        {
+            Ptr( u64),
+            U32( u32),
+            F32( f32),
+        }
+
+        let  	mut ctxErr = Ok( ());
+        let  	mut slots = Stash::WithCapacity( args.Len());
+        args.USeg().Span( |idx| {
+            match args[idx]
+            {
+                CudaArg::Buffer( buf) => {
+                    if let Err( err) = self._Engine.ValidateBufferContext( buf)
+                    {
+                        ctxErr = Err( err);
+                        return false;
+                    }
+                    slots.Push( ArgSlot::Ptr( buf._Ptr));
+                }
+                CudaArg::U32( val) => slots.Push( ArgSlot::U32( val)),
+                CudaArg::F32( val) => slots.Push( ArgSlot::F32( val)),
+            }
+            return true;
+        });
+        ctxErr?;
+
+        let  	mut ptrs = Stash::WithCapacity( slots.Len());
+        let  	mut slotsMut = slots.MutArr();
+        USeg::FromLen( slotsMut.Len()).Traverse( |idx| {
+            let  	ptr = match &mut slotsMut[idx]
+            {
+                ArgSlot::Ptr( v) => ( v as *mut u64).cast::< c_void>(),
+                ArgSlot::U32( v) => ( v as *mut u32).cast::< c_void>(),
+                ArgSlot::F32( v) => ( v as *mut f32).cast::< c_void>(),
+            };
+            ptrs.Push( ptr);
+        });
+
+        let  	context = self._Engine.BindContext()?;
+        let  	api = context._Api;
+        let  	params: &mut [*mut c_void] = ptrs.MutArr().into();
+        let  	res = unsafe {
+            ( api.cu_launch_kernel)(
+                func._Function,
+                gridDim.0,
+                gridDim.1,
+                gridDim.2,
+                blockDim.0,
+                blockDim.1,
+                blockDim.2,
+                0,
+                self._Stream,
+                params.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+        };
+        return CheckCuda( api, res, "cuLaunchKernel");
+    }
+
+    /// Records the stream completion event after all prior queued launches.
+    pub fn	RecordEvent( &self) -> Result< (), SwarmError>
+    {
+        let  	context = self._Engine.BindContext()?;
+        let  	api = context._Api;
+        return CheckCuda(
+            api,
+            unsafe { ( api.cu_event_record)( self._Event, self._Stream) },
+            "cuEventRecord",
+        );
+    }
+
+    /// Non-blocking completion check for the most recently recorded event.
+    pub fn	QueryEvent( &self) -> Result< bool, SwarmError>
+    {
+        let  	context = self._Engine.BindContext()?;
+        let  	api = context._Api;
+        let  	res = unsafe { ( api.cu_event_query)( self._Event) };
+        if res == K_CUDA_SUCCESS
+        {
+            return Ok( true);
+        }
+        if res == K_CUDA_NOT_READY
+        {
+            return Ok( false);
+        }
+        return CheckCuda( api, res, "cuEventQuery").map( |_| true);
+    }
+
+    /// Blocks until every operation queued on this stream completes.
+    pub fn	Synchronize( &self) -> Result< (), SwarmError>
+    {
+        let  	context = self._Engine.BindContext()?;
+        let  	api = context._Api;
+        return CheckCuda(
+            api,
+            unsafe { ( api.cu_stream_synchronize)( self._Stream) },
+            "cuStreamSynchronize",
+        );
+    }
+}
+
+impl Drop for CudaStream< '_>
+{
+    fn	drop( &mut self)
+    {
+        if let Ok( context) = self._Engine.BindContext()
+        {
+            let  	api = context._Api;
+            unsafe {
+                if self._Stream != 0
+                {
+                    let _ = ( api.cu_stream_synchronize)( self._Stream);
+                    let _ = ( api.cu_stream_destroy)( self._Stream);
+                }
+                if self._Event != 0
+                {
+                    let _ = ( api.cu_event_destroy)( self._Event);
+                }
+            }
+        }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
 /// CUDA compute engine executing PTX and NVRTC-compiled kernels through `nvcuda.dll`.
 pub struct CudaOxideEngine
 {
@@ -712,10 +988,7 @@ impl CudaOxideEngine
         }));
     }
 
-    /// Compile CUDA C++ source at runtime via NVRTC and load the resulting PTX module.
-    pub fn	CompileCuda(
-        &self, label: &str, entryPoint: &str, cudaSource: &str,
-    ) -> Result< CudaKernel, SwarmError>
+    fn  CompileNvrtcPtx( &self, label: &str, cudaSource: &str) -> Result< String, SwarmError>
     {
         let  	nvrtc = Nvrtc()?;
         let  	srcC = CString::new( cudaSource)
@@ -800,9 +1073,84 @@ impl CudaOxideEngine
             return Err( SwarmError::CompilationError( "nvrtcGetPTX failed"));
         }
         let  	ptxSlice: &[u8] = ptxBuf.Arr().into();
-        let  	ptxStr = String::from_utf8_lossy( ptxSlice)
+        return Ok( String::from_utf8_lossy( ptxSlice)
             .trim_end_matches( '\0')
-            .to_string();
+            .to_string());
+    }
+
+    fn  LoadPtxModule( &self, ptxSource: &str) -> Result< ( usize, usize), SwarmError>
+    {
+        let  	ptxC = CString::new( ptxSource)
+            .map_err( |_| SwarmError::CompilationError( "PTX source contains interior NUL byte"))?;
+        let     context = self.BindContext()?;
+        let     api = context._Api;
+        let  	mut errorLog = [0u8; 4096];
+        let  	logLen = errorLog.len();
+        let  	mut jitOpts = [
+            K_CU_JIT_ERROR_LOG_BUFFER,
+            K_CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES,
+        ];
+        let  	mut jitVals = [
+            errorLog.as_mut_ptr() as *mut c_void,
+            logLen as *mut c_void,
+        ];
+
+        let  	mut module: usize = 0;
+        let  	loadRes = unsafe {
+            ( api.cu_module_load_data_ex)(
+                &mut module,
+                ptxC.as_ptr() as *const c_void,
+                jitOpts.len() as c_uint,
+                jitOpts.as_mut_ptr(),
+                jitVals.as_mut_ptr(),
+            )
+        };
+        if loadRes != K_CUDA_SUCCESS
+        {
+            let  	logText = CStr::from_bytes_until_nul( &errorLog)
+                .map( |s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            return Err( SwarmError::CompilationError( format!(
+                "cuModuleLoadDataEx failed ({}): {}",
+                DriverErrorText( api, loadRes),
+                logText.trim()
+            )));
+        }
+
+        let  	mut retainedCtx: usize = 0;
+        let  	retainRes = unsafe { ( api.cu_device_primary_ctx_retain)( &mut retainedCtx, self._Device) };
+        if retainRes != K_CUDA_SUCCESS
+        {
+            unsafe {
+                let _ = ( api.cu_module_unload)( module);
+            }
+            return Err( SwarmError::ExecutionError( format!(
+                "cuDevicePrimaryCtxRetain failed ({})",
+                DriverErrorText( api, retainRes)
+            )));
+        }
+        return Ok( ( module, retainedCtx));
+    }
+
+    /// Compile CUDA C++ source at runtime via NVRTC into a reusable multi-kernel `CudaProgram`.
+    pub fn	CompileCudaModule( &self, label: &str, cudaSource: &str) -> Result< CudaProgram, SwarmError>
+    {
+        let  	ptxStr = self.CompileNvrtcPtx( label, cudaSource)?;
+        let  	( module, retainedCtx) = self.LoadPtxModule( &ptxStr)?;
+        return Ok( CudaProgram {
+            _Module: module,
+            _Label:  label.to_string(),
+            _Device: self._Device,
+            _Ctx:    retainedCtx,
+        });
+    }
+
+    /// Compile CUDA C++ source at runtime via NVRTC and load the resulting PTX module.
+    pub fn	CompileCuda(
+        &self, label: &str, entryPoint: &str, cudaSource: &str,
+    ) -> Result< CudaKernel, SwarmError>
+    {
+        let  	ptxStr = self.CompileNvrtcPtx( label, cudaSource)?;
         return self.CompileKernel( label, entryPoint, &KernelSource::Ptx( ptxStr));
     }
 
@@ -943,45 +1291,11 @@ impl IComputeBackend for CudaOxideEngine
             return true;
         });
 
-        let  	ptxC = CString::new( source.Code())
-            .map_err( |_| SwarmError::CompilationError( "PTX source contains interior NUL byte"))?;
         let  	entryC = CString::new( entry_point)
             .map_err( |_| SwarmError::CompilationError( "Entry point contains interior NUL byte"))?;
-
+        let  	( module, retainedCtx) = self.LoadPtxModule( source.Code())?;
         let     context = self.BindContext()?;
         let     api = context._Api;
-        let  	mut errorLog = [0u8; 4096];
-        let  	logLen = errorLog.len();
-        let  	mut jitOpts = [
-            K_CU_JIT_ERROR_LOG_BUFFER,
-            K_CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES,
-        ];
-        let  	mut jitVals = [
-            errorLog.as_mut_ptr() as *mut c_void,
-            logLen as *mut c_void,
-        ];
-
-        let  	mut module: usize = 0;
-        let  	loadRes = unsafe {
-            ( api.cu_module_load_data_ex)(
-                &mut module,
-                ptxC.as_ptr() as *const c_void,
-                jitOpts.len() as c_uint,
-                jitOpts.as_mut_ptr(),
-                jitVals.as_mut_ptr(),
-            )
-        };
-        if loadRes != K_CUDA_SUCCESS
-        {
-            let  	logText = CStr::from_bytes_until_nul( &errorLog)
-                .map( |s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            return Err( SwarmError::CompilationError( format!(
-                "cuModuleLoadDataEx failed ({}): {}",
-                DriverErrorText( api, loadRes),
-                logText.trim()
-            )));
-        }
 
         let  	mut func: usize = 0;
         let  	funcRes = unsafe {
@@ -991,24 +1305,12 @@ impl IComputeBackend for CudaOxideEngine
         {
             unsafe {
                 let _ = ( api.cu_module_unload)( module);
+                let _ = ( api.cu_device_primary_ctx_release)( self._Device);
             }
             return Err( SwarmError::CompilationError( format!(
                 "cuModuleGetFunction '{}' failed ({})",
                 entry_point,
                 DriverErrorText( api, funcRes)
-            )));
-        }
-
-        let  	mut retainedCtx: usize = 0;
-        let  	retainRes = unsafe { ( api.cu_device_primary_ctx_retain)( &mut retainedCtx, self._Device) };
-        if retainRes != K_CUDA_SUCCESS
-        {
-            unsafe {
-                let _ = ( api.cu_module_unload)( module);
-            }
-            return Err( SwarmError::ExecutionError( format!(
-                "cuDevicePrimaryCtxRetain failed ({})",
-                DriverErrorText( api, retainRes)
             )));
         }
 

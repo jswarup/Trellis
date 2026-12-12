@@ -95,21 +95,22 @@ flowchart TD
 | `app.rs` | `AppState`, `AppMessage`, `run_app` | Top-level Iced application root, event routing, and window initialization. |
 | `document.rs` | `TabDocument`, `IWorkbenchDocument`, `EditorDocument`, `DocumentStore` | Owns tab payloads, typed lookup, dirty state, close policy, and job cancellation. |
 | `shell.rs` | `view_shell` | Assembles the complete desktop layout: top menus, side drawer, tab bar, document canvas, status bar. |
-| `theme.rs` | `FasciaTheme`, `ThemePalette`, `FasciaStyle` | Theme definitions (`WindowsDark`, `WindowsLight`, `Gruvbox`), colors, fonts, and widget styling rules. |
+| `theme.rs` | `FasciaTheme`, `ThemePalette`, `FasciaStyle` | Theme definitions (`WindowsDark`, `WindowsLight`, `LinuxDark`, `LinuxLight`, `VsCodeDark`), colors, fonts, and widget styling rules. |
 | `tabs.rs` | `TabManager`, `TabItem`, `TabKind`, `TabId` | Multi-document tab management (closing, switching, dirty indicators, tab kinds). |
-| `cask_view.rs` | `CaskView`, `ProbeValue`, `BreadcrumbTrail` | Interactive EDA schematic canvas: live signal probing, pin badges, wire coloring, and breadcrumb drill-down. |
-| `waveform.rs` | `WaveformState`, `WaveformCanvas`, `Marker` | Digital waveform timeline viewer: bus expansion, hex diamonds, radix display, and dual measurement cursors. |
-| `sketch_canvas.rs`| `SketchCanvas`, `CurveCacheEntry` | 2D CAD sketch canvas using sorted `USeg Buff` cache without `RefCell` or `HashMap`. |
-| `sketch_tool.rs` | `SketchTool`, `ToolMode` | Interactive drafting tools: Select, Line, Circle, Arc, Dimension, Constraint. |
-| `sketch_view.rs` | `view_sketch_document` | View adapter binding sketch document, toolbar, inspector, and canvas together. |
-| `python_console.rs`| `PythonConsoleTab`, `ConsoleMessage` | In-process Python REPL tab with interactive code editor, output history, and execution thread. |
-| `geometry_view.rs`| `view_geometry_view` | Iced `shader::Program` adapter binding `wgpu` device/queue into `swarm::viewport`. |
-| `camera.rs` | `OrbitCamera` | Spherical orbit camera calculations (azimuth, elevation, radius, pan, zoom). |
-| `explorer.rs` | `ExplorerState`, `FileTreeNode`, `view_explorer` | Interactive filesystem tree view integrated with `fenst`. |
-| `menubar.rs` | `view_menubar`, `MenuAction` | Dropdown menus: File (Open, Save, Exit), View, Simulation, Help. |
-| `toolbar.rs` | `view_toolbar`, `ToolBarAction` | Quick action buttons: Open File, Reload, Reset Camera, Run Simulation. |
-| `activity_bar.rs`| `view_activity_bar`, `ActivityTab` | Leftmost icon bar toggling panels: Explorer, Geometry, Simulation, Settings. |
-| `status_bar.rs` | `view_status_bar`, `StatusBarInfo` | Bottom footer showing active file, cursor position, worker counts, and status messages. |
+| `cask_view.rs` | `CaskRenderer`, `Cask2dViewerState`, `SchematicProbeState`, `BreadcrumbSegment`, `LogicLevel` | Interactive EDA schematic canvas: live signal probing, pin/wire selection, and breadcrumb drill-down. |
+| `waveform.rs` | `WaveformState`, `WaveformAction`, `view_waveform` | Digital waveform timeline viewer: bus expansion, hex diamonds, radix display, and dual measurement cursors (`CursorMarker`). |
+| `sketch_canvas.rs`| `SketchCanvasState`, `SketchCanvasProgram`, `CurveCacheEntry` | 2D CAD sketch canvas using sorted `USeg` `Buff<CurveCacheEntry>` cache without `RefCell` or `HashMap`. |
+| `sketch_tool.rs` | `SketchToolController`, `SketchToolKind`, `DraftGeometry` | Interactive headless drafting controller: Select, Line, Polyline, Circle, Arc, Ellipse, Fillet, Chamfer, Dimension, Move. |
+| `sketch_view.rs` | `SketchViewerState`, `SketchViewAction`, `view_sketch_tab` | View adapter binding sketch document, history, toolbar, inspector, and canvas together. |
+| `python_console.rs`| `PythonConsoleState`, `ConsoleHistoryItem`, `ConsoleExecutionResult` | In-process Python REPL tab with interactive code editor, output history, and background execution. |
+| `geometry_view.rs`| `GeometryViewerState`, `GeometryAction`, `PointColor`, `ViewGeometry` | Iced `shader::Program` adapter binding `wgpu` device/queue into `swarm::viewport`. |
+| `camera.rs` | `ViewCamera` | Spherical orbit camera calculations (orbit, pan, zoom, perspective/orthographic toggle). |
+| `explorer.rs` | `ExplorerState`, `FileTreeNode`, `ExplorerTab`, `view_explorer*` | Interactive filesystem/examples/settings tree views with `Filter tree...` integrated with `fenst`. |
+| `menubar.rs` | `view_menubar`, `MenuAction` | Dropdown menus integrated with `CommandRegistry`. |
+| `toolbar.rs` | `view_toolbar`, `view_contextual_toolbar`, `ToolBarAction`, `ActiveToolContext` | Contextual action bar buttons integrated with `CommandRegistry`. |
+| `activity_bar.rs`| `view_activity_bar`, `ActivityTab` | Leftmost icon bar switching sidebar modes (`Explorer`, `Examples`, `Search`, `Settings`). |
+| `status_bar.rs` | `view_status_bar`, `StatusBarInfo` | Bottom footer showing active file, cursor position, encoding/indent, and status messages. |
+| `command.rs`, `popups.rs`, `properties.rs`, `output.rs`, `heist_bridge.rs`, `examples_workspace.rs`, `math_view.rs`, `plot2d.rs`, `plot3d.rs`, `icons.rs` | `CommandRegistry`, `PopupState`, `PropertiesState`, `OutputStore`, `HeistUiRuntime`, `ExamplesWorkspaceState`, `FrescoViewerState`, `Plot2dState`, `ViewIcon` | Command/shortcut dispatch, Quick Open & Command Palette, Properties inspector, Job output & Heist worker runtime, Examples gallery, Math/2D/3D viewers, and vector canvas icons. |
 
 ---
 
@@ -119,22 +120,17 @@ flowchart TD
 ```rust
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogicLevel {
-    Low,
-    High,
     Unknown,
+    Zero,
+    One,
     HighZ,
 }
 
-pub struct CaskView {
-    _Breadcrumbs: Stash<BreadcrumbItem>,
-    _ProbeValues: Buff<ProbeValue>,
-    _HoveredPin:  u32,
-    _HoveredWire: u32,
-}
+// State lives in `Cask2dViewerState` (history breadcrumbs, selected/hovered pin & net, `SchematicProbeState`).
 ```
-- Real-time signal colors: Green for `High` (`1`), Dark Gray for `Low` (`0`), Red for `Unknown` (`X`), Yellow for `HighZ` (`Z`).
+- Real-time signal colors: Green for `One` (`1`), Blue for `Zero` (`0`), Red for `Unknown` (`X`), Gray for `HighZ` (`Z`).
 - Pin badges render current logic level text directly on block perimeter terminals.
-- Breadcrumbs support pushing into submodules (`PushBreadcrumb(id)`) and popping back (`PopBreadcrumb()`).
+- Breadcrumbs support drilling into submodules (`PushHierarchy`) and popping back (`PopHierarchy`).
 
 ### 3.2 Bus Waveform Radix & Dual Cursors (`waveform.rs`)
 - **Hexagonal Transition Diamonds**: Multi-bit digital buses render with tapered hexagonal transition caps when changing values.

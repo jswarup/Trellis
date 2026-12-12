@@ -118,6 +118,10 @@ Rube builds modules, ports, netlists, and layouts, then compiles execution struc
 
 Karst models host requests, inter-die links, network routing, memory channels, and VPUs. `KarstFabric` coordinates fabric progress and exposes statistics; memory and VPU operations use Swarm's compute device. Both Karst and Rube implement the domain-neutral `CircuitXplr` trait, allowing multi-die interconnect topologies and digital logic blocks to be explored and rendered interactively in Fascia's 2D Cask schematic and 3D scene viewers via `example://` URIs.
 
+### Unified simulation
+
+The caller drives the clock, Rube controls admission and transfer, and each domain slot owns its pending result. Two slots let Karst fetch the next token while Labyrinth decodes the current one. [Simulation abstractions](unified-simulation.md#who-owns-what)
+
 ### Guest co-simulation
 
 `ZephyrVm` selects a runtime behind `IZephyrRuntime`. `LibRuntime` models behavior directly in Rust through `ZephyrCrewDriver`. `RenodeRuntime` starts an external emulator, controls it through a TCP monitor, and services the Crew co-simulation connection on a bridge thread. The Renode Python peripheral forwards guest MMIO to the shared `CrewHub`, which routes traffic into configured nodes and receive queues.
@@ -290,7 +294,7 @@ Renode is an external installation. Do not assume `tools/renode/bin/` exists sim
 | Folder | Role |
 | --- | --- |
 | `wiki/` | This architecture guide plus viewer documentation and VM design. |
-| `wiki/plans/` | The integrated evolution roadmap and supporting design records. |
+| `wiki/plans/` | The single active integration & evolution roadmap ([`remaining-implementation-roadmap.md`](plans/remaining-implementation-roadmap.md)). |
 | `agents/` | Engineering and formatting directives. These specify intended ownership/API conventions, testing practices, and change discipline. |
 | `truss/` | Python binding extension package (`truss/kaa/`) and interactive Jupyter notebooks (`truss/notebooks/`). |
 | `.vscode/` | Editor settings, extension suggestions, build tasks, and debugger launch profiles. `tools/trellis.natvis` supplies MSVC debugger visualizations. |
@@ -337,7 +341,7 @@ Set `TRELLIS_GPU_TEST=1` for WGPU, `TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_
 | --- | --- |
 | Desktop geometry | GPU-backed viewer is implemented; large-asset streaming and advanced import/rendering features remain follow-up work. |
 | General compute | The default engine uses the CPU. Explicit wgpu compute supports the backend’s available kernels and requires a compatible adapter. |
-| Labyrinth | The affine fixture runs through CPU, WGPU, and CUDA, with Rube co-simulation coordinated by Heist. The small CPU decoder supports training, Flux checkpoint replay, and cached text generation from saved weights. An opt-in CUDA path executes the vocabulary projection through Swarm and the Heist/Rube command handoff. Device-resident decoder layers and training are planned. [Labyrinth milestones](plans/labyrinth-implementation-plan.md#delivery-and-acceptance) |
+| Labyrinth | The affine fixture and byte decoder (scoped CPU workers, packed multi-document masking, `Sgd`/`Adam` + Flux checkpoints, cached & `4 B/tok` `KvArgmaxLogits` inference, device-resident CUDA/WGPU training) execute across CPU, WGPU, and CUDA with Heist two-slot pipelines, Karst 2-layer co-simulation, `rube::mac::FixedPointMacTile`, Rube waveforms in Fascia, Python parity bindings, and matched release benchmarks (`labyrinth_perf.rs`). [Labyrinth module guide](modules/labyrinth.md) |
 | Rust graphics shaders | Host contracts exist; actual geometry/composite shaders remain WGSL. |
 | Guest execution | Library and Renode runtime implementations exist; Hypervisor selection is unimplemented. |
 | Guest firmware | Checked-in guest is bare-metal Rust; full Zephyr RTOS/vendor board integration is a separate undertaking. |
@@ -346,7 +350,7 @@ Set `TRELLIS_GPU_TEST=1` for WGPU, `TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_
 
 ### Detailed Subsystem Architecture Specifications
 
-Comprehensive, feature-by-feature architecture specifications are provided for each of the 18 Trellis modules:
+Comprehensive, feature-by-feature architecture specifications are provided across Trellis's subsystems:
 
 | Subsystem | Layer | Specification Document | Primary Mission |
 |---|---|---|---|
@@ -354,7 +358,7 @@ Comprehensive, feature-by-feature architecture specifications are provided for e
 | `silo` | Foundations | [`wiki/modules/silo.md`](modules/silo.md) | Contiguous storage, borrowed views (`Arr`/`MutArr`), and `USeg` range traversal. |
 | `stalks` | Foundations | [`wiki/modules/stalks.md`](modules/stalks.md) | `Spinlock`, `WorkPtr`, binary AST nodes, and stackful coroutines (`Coro`). |
 | `flux` | Data & Models | [`wiki/modules/flux.md`](modules/flux.md) | Stream abstraction, field-oriented serializers, and structured JSON output. |
-| `shard` | Data & Models | [`wiki/modules/shard.md`](modules/shard.md) | PEG-style parser combinators (`>>`, `\|`, `*`) and numeric lexers. |
+| `shard` | Data & Models | [`wiki/modules/shard.md`](modules/shard.md) | PEG-style parser combinators (`<`, `\|`, `*`) and numeric lexers. |
 | `fresco` | Data & Models | [`wiki/modules/fresco.md`](modules/fresco.md) | Symbolic mathematical expressions and binary term trees. |
 | `fenst` | Data & Models | [`wiki/modules/fenst.md`](modules/fenst.md) | Provider-neutral explorer hierarchy and filesystem streaming. |
 | `fleck` | Data & Models | [`wiki/modules/fleck.md`](modules/fleck.md) | Wavefront OBJ and PTS point cloud ingestion and `GeometryAsset` compiling. |
@@ -362,15 +366,19 @@ Comprehensive, feature-by-feature architecture specifications are provided for e
 | `flock` | Execution & Acceleration | [`wiki/modules/flock.md`](modules/flock.md) | SIMD/CPU compute kernels and disjoint output partitioning (`CpuOutputPartition`). |
 | `symph` | Execution & Acceleration | [`wiki/modules/symph.md`](modules/symph.md) | Shared math algorithms, WGSL shaders (`viewport.wgsl`, `composite.wgsl`), and camera uniforms. |
 | `drove` | Execution & Acceleration | [`wiki/modules/drove.md`](modules/drove.md) | Rust-GPU SPIR-V shader crate and host entry-point contracts. |
-| `swarm` | Execution & Acceleration | [`wiki/modules/swarm.md`](modules/swarm.md) | Hardware-neutral compute engine (`SwarmEngine`) and host WGPU viewport canvas. |
-| `rube` | Simulation | [`wiki/modules/rube.md`](modules/rube.md) | 4-state logic simulator, SoA `FastWarp`, `CoroWarp`, and VCD waveform pipeline. |
+| `swarm` | Execution & Acceleration | [`wiki/modules/swarm.md`](modules/swarm.md) | Hardware-neutral compute engine (`SwarmEngine`, CPU, WGPU, CUDA) and host WGPU viewport canvas. |
+| `rube` | Simulation | [`wiki/modules/rube.md`](modules/rube.md) | 4-state logic simulator, SoA `FastWarp`, `CoroWarp`, Q16.16 `FixedPointMacTile`, VCD pipeline, and synchronous cycle/command orchestration. |
+| `labyrinth` | Simulation & ML | [`wiki/modules/labyrinth.md`](modules/labyrinth.md) | Affine & byte-level causal transformer decoder across CPU, WGPU, and CUDA with Flux checkpoints and Karst/Rube co-simulation. |
 | `karst` | Simulation | [`wiki/modules/karst.md`](modules/karst.md) | Multi-die SoC fabric, NoC routing, DDR5 channels, VPUs, and parallel die stepping. |
 | `crew` | Simulation | [`wiki/modules/crew.md`](modules/crew.md) | Guest MMIO window (`0x50000000`), packet routing hub (`CrewHub`), and socket bridge. |
 | `zephyr` | Simulation | [`wiki/modules/zephyr.md`](modules/zephyr.md) | Guest VM lifecycle, `LibRuntime` emulation, and external `RenodeRuntime` controller. |
 | `fascia` | Presentation | [`wiki/modules/fascia.md`](modules/fascia.md) | Native desktop shell (Iced), 3D viewport canvas, and digital waveform viewer. |
+| `python` | Presentation & Scripting | [`wiki/modules/python.md`](modules/python.md) | Embedded CPython REPL host and dual-mode PyO3 bindings for circuits, sketches, geometry, Fresco, and Labyrinth. |
 
-Consult these documents for current architecture, design context, and remaining work:
+Consult these documents for current architecture, design context, and complete API references:
 
+- [File, Class/Struct, Trait & Method Reference](project-reference.md)
+- [Unified Simulation Code Reference](unified-simulation-reference.md)
 - [Geometry viewer](geometry-viewer.md)
 - [Workbench and simulation evolution roadmap](plans/remaining-implementation-roadmap.md)
 - [Zephyr VM design](zephyr-vm-design.md)

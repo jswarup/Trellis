@@ -47,12 +47,13 @@ flowchart TD
     subgraph Backends
         Backend[backend.rs: IComputeBackend]
         CpuDevice[cpu.rs: ComputeDevice CPU Backend]
-        WgpuEngine[wgpu_engine.rs: WgpuComputeEngine GPU Backend]
+        WgpuEngine[wgpu_engine.rs: WgpuComputeEngine, WgpuReadback]
+        CudaEngine[cuda_engine.rs: CudaOxideEngine]
         Traits[traits.rs: ComputeBuffer, ComputeKernel, WorkgroupDim]
     end
     subgraph GraphicsRenderer
-        Viewport[viewport.rs: Viewport WGPU Renderer]
-        Transparency[transparency.rs: Order-Independent Transparency]
+        Viewport[viewport.rs: ViewportRenderer, ViewFrame]
+        Transparency[transparency.rs & labels.rs]
     end
 
     Engine --> Backend
@@ -69,11 +70,13 @@ flowchart TD
 | `engine.rs` | `SwarmEngine` | Compute orchestration through `ExecuteOp`, `DispatchWith`, and `ExecuteWith`. |
 | `backend.rs` | `IComputeBackend` | Trait defining backend capabilities: device creation, buffer allocation, kernel compilation, and dispatch. |
 | `cpu.rs` | `ComputeDevice` | Default CPU compute backend executing kernels across host cores via `heist` or serial fast paths. |
-| `wgpu_engine.rs` | `WgpuComputeEngine`, `ReadbackBuffer`, `ReadbackU32` | Native WGPU compute pipeline engine compiling WGSL/SPIR-V shaders, dispatching GPU passes, and reading back staging buffers. |
-| `traits.rs` | `ComputeBuffer`, `ComputeKernel`, `WorkgroupDim`, `BackendKind`, `SwarmError` | Abstract compute types representing linear memory allocations, compiled kernels, and grid dimensions. |
-| `ops.rs` | `StandardOp`, `StandardOpLabel`, `StandardOpKernelSource` | Cross-backend mapping connecting standard operations (`Double`, `Collatz`, `VectorAdd`) to CPU closures or SPIR-V/WGSL code. |
-| `viewport.rs` | `Viewport` | WGPU 3D graphics renderer handling camera uniforms, vertex buffers, offscreen textures, and composite passes. |
-| `transparency.rs`| `TransparencyPass` | Order-independent transparency compositing for semi-transparent 3D Cask layout objects. |
+| `wgpu_engine.rs` | `WgpuComputeEngine`, `WgpuKernel`, `WgpuReadback` | Native WGPU compute pipeline engine compiling WGSL/SPIR-V shaders, dispatching GPU passes, and reading back staging buffers. |
+| `cuda_engine.rs` | `CudaOxideEngine`, `CudaBuffer`, `CudaKernel`, `CudaProgram`, `CudaStream` | Dynamic Windows CUDA Driver + NVRTC compute backend (`IComputeBackend` + `ISwarmBufferRef`). |
+| `cuda_affine.rs` | `CudaPreparedAffine`, `K_AFFINE_RELU_PTX` | Pinned-host non-blocking CUDA affine+ReLU and linear runner using bundled PTX. |
+| `traits.rs` | `ComputeBuffer`, `ComputeKernel`, `WorkgroupDim`, `BackendKind`, `KernelSource`, `BufferUsage`, `SwarmError` | Abstract compute types representing linear memory allocations, compiled kernels, and grid dimensions. |
+| `ops.rs` | `ISwarmBufferRef`, `StandardOp`, `StandardOpDescriptor`, `StandardOpKernelSource` | Authoritative binding contracts, dispatch validation (`ValidateAndPlan`), and WGSL/PTX/CPU sources. |
+| `viewport.rs` | `ViewportRenderer`, `ViewFrame`, `RenderMode` | WGPU 3D graphics renderer handling camera uniforms, vertex buffers, offscreen textures, and composite passes. |
+| `transparency.rs`, `labels.rs` | `Transparency`, `TransparencyTargets`, `LabelRenderer`, `GpuLabels` | Private viewport submodules for WBOIT compositing and world-space label rendering using `symph/*.wgsl`. |
 
 ---
 
