@@ -44,7 +44,7 @@ jeeves_test!(Fenst, FilesystemExplorer, XplrExample, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!(Fenst, SketchExample, XplrExample, |ctx| {
+jeeves_test!(Fenst, SketchExample, |ctx| {
     use crate::fenst::{SketchDocument, SketchPoint, SketchXplr, Xplr};
 
     let mut doc = SketchDocument::New();
@@ -62,8 +62,7 @@ jeeves_test!(Fenst, SketchExample, XplrExample, |ctx| {
     jeeves_assert!(ctx, doc.EntityCount() >= 7);
 
     let xplr = SketchXplr::FromDocument(&doc, "MechanicalSketch", "example://Fenst/SketchExample");
-    let boxed: Box<dyn Xplr + Send> = Box::new(xplr);
-    return Ok(boxed);
+    jeeves_assert_eq!(ctx, xplr.Name(), "MechanicalSketch");
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------

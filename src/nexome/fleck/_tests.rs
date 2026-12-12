@@ -18,7 +18,7 @@ use crate::{
     shard::Parser,
     silo::Buff,
 };
-jeeves_test!(Fleck, GeometryGpuPreparation, XplrExample, |_ctx| {
+jeeves_test!(Fleck, GeometryGpuPreparation, |_ctx| {
     use crate::fleck::geometry::{FleckGeometryAssetExt, GeometryAsset};
     let  	cloud = GeometryAsset::FromPts( ParsePts( "2\n0.001 0 0 255 0 0\n0.002 0 0 0 255 0\n").unwrap()).unwrap();
     assert_eq!(cloud.VertexCount(), 2);
@@ -41,11 +41,7 @@ jeeves_test!(Fleck, GeometryGpuPreparation, XplrExample, |_ctx| {
     assert_eq!(extreme.Vertices()[1].Position(), [1.0, 0.0, 0.0]);
     assert!(GeometryAsset::FromPts(ParsePts("NaN 0 0\n").unwrap()).is_err());
     assert!(GeometryAsset::FromObj(ParseWaveObj("v inf 0 0\n").unwrap()).is_err());
-    return Ok( Box::new( FleckGeometryXplr {
-        _Name:  "Import a colored PTS point cloud".into(),
-        _Path:  "example://Fleck/GeometryGpuPreparation".into(),
-        _Asset: cloud,
-    }));
+    assert_eq!(cloud.VertexCount(), 2);
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -339,7 +335,7 @@ jeeves_test!(Fleck, PtsShardGrammarDirect, |_ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!(Fleck, WaveObjBasicCube, XplrExample, |_ctx| {
+jeeves_test!(Fleck, WaveObjBasicCube, |_ctx| {
     let objData = r#"
 # Wavefront OBJ Cube
 o Cube
@@ -372,11 +368,7 @@ f 4 1 5 8
     let triangles = model.Triangulate();
     assert_eq!(triangles.Size() as usize, 12); // 6 quads = 12 triangles
     use crate::fleck::geometry::FleckGeometryAssetExt;
-    return Ok( Box::new( FleckGeometryXplr {
-        _Name:  "Import a cube from an OBJ file".into(),
-        _Path:  "example://Fleck/WaveObjBasicCube".into(),
-        _Asset: GeometryAsset::FromObj( model)?,
-    }));
+    assert!(GeometryAsset::FromObj(model).is_ok());
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -935,7 +927,7 @@ jeeves_test!( Fleck, HingeOverflowAndRetry, |ctx| {
     jeeves_assert_eq!( ctx, runner.Work().Pose(), HingePose { angle: 2.0, angular_velocity: 2.0 });
 });
 
-jeeves_test!( Fleck, RtlDrivenHinge, XplrExample, |ctx| {
+jeeves_test!( Fleck, RtlDrivenHinge, |ctx| {
     use crate::fleck::hinge::{ HingeError, HingeLink, HingePose };
     use crate::rube::{ engine::SimEngine, gates::AndGate, layout::Layout };
     use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
@@ -979,9 +971,7 @@ jeeves_test!( Fleck, RtlDrivenHinge, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, runner.LastError(), Some( &HingeError::NonFiniteStep));
     jeeves_assert_eq!( ctx, runner.Work().Pose(), accepted);
     let     (_, _, waveform) = runner.IntoParts();
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Drive a hinged link with an RTL enable", "example://Fleck/RtlDrivenHinge", "vcd", waveform,
-    )));
+    jeeves_assert!( ctx, !waveform.is_empty());
 });
 
 jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
@@ -1040,7 +1030,7 @@ jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
     jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Poses()), <&[_]>::from( serialPoses.Arr()));
 });
 
-jeeves_test!( Fleck, SharedCycleConstraintSolve, XplrExample, |ctx| {
+jeeves_test!( Fleck, SharedCycleConstraintSolve, |ctx| {
     use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint };
     use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
@@ -1069,9 +1059,6 @@ jeeves_test!( Fleck, SharedCycleConstraintSolve, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, runner.Work().Solver().GetPoint( moving), reference.GetPoint( moving));
     let     (_, _, waveform) = runner.IntoParts();
     jeeves_assert!( ctx, crate::rube::vcdio::ParseVcd( &waveform).is_ok());
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Reset and retry a sketch solve", "example://Fleck/SharedCycleConstraintSolve", "vcd", waveform,
-    )));
 });
 
 jeeves_test!( Fleck, SharedCycleConstraintRejectionPreservesPoints, |ctx| {
@@ -1435,7 +1422,7 @@ jeeves_test!(Fleck, Sketch3dSolidExtrudeWatertightAsset, |_ctx| {
 
 //-------------------------------------------------------------------------------------------------
 // 3D Solid Revolve / Lathe Engine with Rotational Meshing and End-Caps
-jeeves_test!(Fleck, Sketch3dSolidRevolveWatertightAsset, XplrExample, |_ctx| {
+jeeves_test!(Fleck, Sketch3dSolidRevolveWatertightAsset, |_ctx| {
     use crate::fleck::sketch::{SketchDocument, SketchPoint};
 
     let mut doc = SketchDocument::New();
@@ -1489,11 +1476,7 @@ jeeves_test!(Fleck, Sketch3dSolidRevolveWatertightAsset, XplrExample, |_ctx| {
     doc_crossing.AddLine(SketchPoint::New(10.0, 20.0), SketchPoint::New(-10.0, 20.0)).unwrap();
     doc_crossing.AddLine(SketchPoint::New(-10.0, 20.0), SketchPoint::New(-10.0, 0.0)).unwrap();
     assert!(SketchRevolve::RevolveDocument(&doc_crossing, options_full).is_err());
-    return Ok( Box::new( FleckGeometryXplr {
-        _Name:  "Revolve a profile around an axis".into(),
-        _Path:  "example://Fleck/Sketch3dSolidRevolveWatertightAsset".into(),
-        _Asset: asset_partial,
-    }));
+    assert!(asset_partial.VertexCount() > 0);
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -1867,7 +1850,7 @@ jeeves_test!(Fleck, SketchPolygonTriangulationZeroAllocCircularList, |_ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fleck, SweepAlongPath, XplrExample, |_ctx| {
+jeeves_test!( Fleck, SweepAlongPath, |_ctx| {
     use crate::fleck::sketch::{ SketchDocument, SketchPoint };
     use crate::silo::Stash;
 
@@ -1889,15 +1872,9 @@ jeeves_test!( Fleck, SweepAlongPath, XplrExample, |_ctx| {
     let sweepAsset = sweepResult.unwrap();
     assert!( sweepAsset.VertexCount() >= 12, "Sweep must generate vertices for 3 slices");
     assert!( sweepAsset.FaceCount() >= 18, "Sweep must generate side and cap triangles");
-
-    return Ok( Box::new( FleckGeometryXplr {
-        _Name:  "Sweep a sketch along a guide".into(),
-        _Path:  "example://Fleck/SweepAlongPath".into(),
-        _Asset: sweepAsset,
-    }));
 });
 
-jeeves_test!( Fleck, LoftBetweenProfiles, XplrExample, |_ctx| {
+jeeves_test!( Fleck, LoftBetweenProfiles, |_ctx| {
     use crate::silo::Stash;
 
     // 2. Test 3D Loft Skinning across Sections
@@ -1921,12 +1898,6 @@ jeeves_test!( Fleck, LoftBetweenProfiles, XplrExample, |_ctx| {
     let loftAsset = loftResult.unwrap();
     assert!( loftAsset.VertexCount() == 8, "Loft must skin 8 vertices across 2 sections");
     assert!( loftAsset.FaceCount() >= 10, "Loft must generate 8 side triangles + 2 end caps");
-
-    return Ok( Box::new( FleckGeometryXplr {
-        _Name:  "Loft between two profiles".into(),
-        _Path:  "example://Fleck/LoftBetweenProfiles".into(),
-        _Asset: loftAsset,
-    }));
 });
 
 jeeves_test!( Fleck, SketchCsgBooleanOperations, |_ctx| {
@@ -1967,6 +1938,7 @@ jeeves_test!( Fleck, SketchCsgBooleanOperations, |_ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+#[derive(Clone)]
 struct FleckGeometryXplr
 {
     _Name:  String,
@@ -2015,6 +1987,225 @@ jeeves_test!(Fleck, ExtrudeAndCsg3d, XplrExample, |ctx| {
         _Path:  "example://Fleck/ExtrudeAndCsg3d".to_string(),
         _Asset: union_solid,
     }));
+});
+
+#[derive(Clone)]
+enum FleckExampleNode
+{
+    Geometry(Box<FleckGeometryXplr>),
+    Text(crate::fenst::example::ExampleText),
+}
+
+impl FleckExampleNode
+{
+    fn IntoXplr(&self) -> Box<dyn crate::fenst::Xplr>
+    {
+        return match self {
+            FleckExampleNode::Geometry(g) => g.clone(),
+            FleckExampleNode::Text(t) => Box::new(t.clone()),
+        };
+    }
+}
+
+struct FleckExampleBranch
+{
+    _Name:     String,
+    _Path:     String,
+    _Children: crate::silo::Buff<FleckExampleNode>,
+}
+
+impl FleckExampleBranch
+{
+    fn New(name: impl Into<String>, path: impl Into<String>, children: crate::silo::Buff<FleckExampleNode>) -> Self
+    {
+        return Self {
+            _Name:     name.into(),
+            _Path:     path.into(),
+            _Children: children,
+        };
+    }
+}
+
+impl crate::fenst::Xplr for FleckExampleBranch
+{
+    fn Name(&self) -> &str { return &self._Name; }
+    fn Path(&self) -> &str { return &self._Path; }
+    fn IsLeaf(&self) -> bool { return false; }
+    fn Branch(&self) -> Option<&dyn crate::fenst::BranchXplr> { return Some(self); }
+}
+
+impl crate::fenst::BranchXplr for FleckExampleBranch
+{
+    fn ChildCount(&self) -> Result<u32, String>
+    {
+        return Ok(self._Children.Size());
+    }
+
+    fn Children(&self) -> Result<crate::silo::Buff<Box<dyn crate::fenst::Xplr>>, String>
+    {
+        use crate::silo::IArr;
+        let     mut stash = crate::silo::Stash::New();
+        self._Children.Arr().Traverse(|node| {
+            stash.Push(node.IntoXplr());
+        });
+        return Ok(stash.IntoBuff());
+    }
+}
+
+jeeves_test!(Fleck, SweptAndRevolvedSolids, XplrExample, |ctx| {
+    use crate::fleck::sketch::{SketchDocument, SketchPoint};
+    use crate::silo::Stash;
+
+    let     root_path = "example://Fleck/SweptAndRevolvedSolids";
+
+    // 1. Revolve a closed profile around Y-axis (180 degrees with end caps)
+    let     mut rev_doc = SketchDocument::New();
+    rev_doc.AddLine(SketchPoint::New(10.0, 0.0), SketchPoint::New(25.0, 0.0))?;
+    rev_doc.AddLine(SketchPoint::New(25.0, 0.0), SketchPoint::New(25.0, 40.0))?;
+    rev_doc.AddLine(SketchPoint::New(25.0, 40.0), SketchPoint::New(10.0, 40.0))?;
+    rev_doc.AddLine(SketchPoint::New(10.0, 40.0), SketchPoint::New(10.0, 0.0))?;
+    let     revolve_asset = SketchRevolve::RevolveDocument(&rev_doc, SketchRevolveOptions {
+        axis:      RevolveAxis::Y,
+        angle_deg: 180.0,
+        segments:  16,
+    })?;
+
+    // 2. Sweep a square profile along a 3D guide path
+    let     mut sweep_doc = SketchDocument::New();
+    sweep_doc.AddLine(SketchPoint::New(0.0, 0.0), SketchPoint::New(10.0, 0.0))?;
+    sweep_doc.AddLine(SketchPoint::New(10.0, 0.0), SketchPoint::New(10.0, 10.0))?;
+    sweep_doc.AddLine(SketchPoint::New(10.0, 10.0), SketchPoint::New(0.0, 10.0))?;
+    sweep_doc.AddLine(SketchPoint::New(0.0, 10.0), SketchPoint::New(0.0, 0.0))?;
+    let     mut path_stash = Stash::New();
+    path_stash.Push([0.0, 0.0, 0.0]);
+    path_stash.Push([0.0, 0.0, 30.0]);
+    path_stash.Push([10.0, 0.0, 60.0]);
+    let     sweep_asset = SketchSweep::SweepDocument(&sweep_doc, path_stash.IntoBuff().Arr())?;
+
+    // 3. Loft between two 3D sections
+    let     mut sec0_stash = Stash::New();
+    sec0_stash.Push([0.0, 0.0, 0.0]);
+    sec0_stash.Push([20.0, 0.0, 0.0]);
+    sec0_stash.Push([20.0, 20.0, 0.0]);
+    sec0_stash.Push([0.0, 20.0, 0.0]);
+    let     mut sec1_stash = Stash::New();
+    sec1_stash.Push([5.0, 5.0, 40.0]);
+    sec1_stash.Push([15.0, 5.0, 40.0]);
+    sec1_stash.Push([15.0, 15.0, 40.0]);
+    sec1_stash.Push([5.0, 15.0, 40.0]);
+    let     loft_asset = SketchLoft::LoftSections(&[
+        LoftSection::From3dPoints(sec0_stash.IntoBuff().Arr()),
+        LoftSection::From3dPoints(sec1_stash.IntoBuff().Arr()),
+    ])?;
+
+    crate::jeeves_assert!(ctx, revolve_asset.FaceCount() > 0 && sweep_asset.FaceCount() > 0 && loft_asset.FaceCount() > 0);
+
+    let     summary = format!(
+        "Fleck 3D Solid Modeling Summary\n\nRevolve (180 deg, 16 segs): {} vertices, {} faces\nSweep (3-point guide): {} vertices, {} faces\nLoft (2 sections): {} vertices, {} faces",
+        revolve_asset.VertexCount(), revolve_asset.FaceCount(),
+        sweep_asset.VertexCount(), sweep_asset.FaceCount(),
+        loft_asset.VertexCount(), loft_asset.FaceCount()
+    );
+
+    let     mut children = Stash::New();
+    children.Push(FleckExampleNode::Geometry(Box::new(FleckGeometryXplr {
+        _Name:  "RevolvedSolid".into(),
+        _Path:  format!("{root_path}/RevolvedSolid"),
+        _Asset: revolve_asset,
+    })));
+    children.Push(FleckExampleNode::Geometry(Box::new(FleckGeometryXplr {
+        _Name:  "SweptSolid".into(),
+        _Path:  format!("{root_path}/SweptSolid"),
+        _Asset: sweep_asset,
+    })));
+    children.Push(FleckExampleNode::Geometry(Box::new(FleckGeometryXplr {
+        _Name:  "LoftedSolid".into(),
+        _Path:  format!("{root_path}/LoftedSolid"),
+        _Asset: loft_asset,
+    })));
+    children.Push(FleckExampleNode::Text(crate::fenst::example::ExampleText::New(
+        "SolidMetrics",
+        format!("{root_path}/SolidMetrics"),
+        "txt",
+        summary,
+    )));
+
+    return Ok(Box::new(FleckExampleBranch::New("SweptAndRevolvedSolids", root_path, children.IntoBuff())));
+});
+
+jeeves_test!(Fleck, MechanicalHingeAndConstraintSolve, XplrExample, |ctx| {
+    use crate::fleck::{ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint};
+    use crate::fleck::hinge::{HingeLink, HingePose};
+    let     _ = std::marker::PhantomData::<FleckGeometryXplr>;
+    use crate::rube::{engine::SimEngine, gates::AndGate, layout::Layout};
+    use crate::rube::{CycleEvent, CycleInput, CycleRunner};
+
+    let     root_path = "example://Fleck/MechanicalHingeAndConstraintSolve";
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+
+    // 1. RTL-driven hinge with AndGate enable
+    let     mut layout = Layout::New();
+    let     enable = AndGate::New(&mut layout, "drive_enable");
+    layout.Freeze();
+    let     engine = SimEngine::Create(&layout);
+    let     link = HingeLink::New(2.0, 2.0, 2.0, 1.0, HingePose::default()).unwrap();
+    let     mut hinge_runner = CycleRunner::WithBudget(link, engine, 48, true);
+    hinge_runner.ModelMut().SetBool(enable.In1(), true);
+    crate::silo::USeg::FromLen(9).Traverse(|_| {
+        let     before = hinge_runner.Work().Pose();
+        hinge_runner.ModelMut().SetBool(enable.In2(), before.angle < 0.5);
+        hinge_runner.Step(CycleInput::default()).unwrap();
+        let     torque = if hinge_runner.Model().GetBool(enable.Out()) { 4.0 } else { 0.0 };
+        hinge_runner.WorkMut().TryCommand(torque);
+        hinge_runner.Step(drive).unwrap();
+        hinge_runner.Step(drive).unwrap();
+        let     event = hinge_runner.Step(drive).unwrap();
+        crate::jeeves_assert_eq!(ctx, event, CycleEvent::Published);
+    });
+    let     final_pose = hinge_runner.Work().Pose();
+    let     (_, _, hinge_vcd) = hinge_runner.IntoParts();
+
+    // 2. Shared-cycle constraint solve with reset and retry
+    let     mut solver = ConstraintSolver::New();
+    let     fixed = solver.AddPoint(SketchPoint::New(0.0, 0.0), true);
+    let     moving = solver.AddPoint(SketchPoint::New(3.0, 4.0), false);
+    solver.AddConstraint(GeometricConstraintKind::Horizontal { _PtA: fixed, _PtB: moving });
+    let     slot = ConstraintSolveSlot::New(&mut solver, 8, 1e-8);
+    let     mut solve_runner = CycleRunner::WithBudget(slot, || {}, 12, true);
+    solve_runner.Step(drive).unwrap();
+    solve_runner.Step(drive).unwrap();
+    solve_runner.Reset().unwrap();
+    solve_runner.Step(drive).unwrap();
+    solve_runner.Step(drive).unwrap();
+    solve_runner.Step(drive).unwrap();
+    solve_runner.Step(drive).unwrap();
+    let     transfer = solve_runner.Step(drive).unwrap();
+    crate::jeeves_assert_eq!(ctx, transfer, CycleEvent::Published);
+    let     (_, _, solve_vcd) = solve_runner.IntoParts();
+
+    let     root = crate::fenst::example::ExampleBranch::New("MechanicalHingeAndConstraintSolve", root_path)
+        .WithLeaf(
+            "HingeWaveform",
+            format!("{root_path}/HingeWaveform"),
+            "vcd",
+            hinge_vcd,
+        )
+        .WithLeaf(
+            "ConstraintSolveWaveform",
+            format!("{root_path}/ConstraintSolveWaveform"),
+            "vcd",
+            solve_vcd,
+        )
+        .WithLeaf(
+            "Summary",
+            format!("{root_path}/Summary"),
+            "txt",
+            format!(
+                "RTL-Driven Hinge & Constraint Solve\nHinge final angle: {:.4} rad, angular_velocity: {:.4} rad/s\nConstraint solve published after reset-retry.",
+                final_pose.angle, final_pose.angular_velocity
+            ),
+        );
+    return Ok(Box::new(root));
 });
 
 //-------------------------------------------------------------------------------------------------

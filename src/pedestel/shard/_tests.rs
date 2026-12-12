@@ -226,7 +226,7 @@ jeeves_test!( Shard, RealShardTest, |ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!( Shard, JsonShardTest, XplrExample, |ctx| {
+jeeves_test!( Shard, JsonShardTest, |ctx| {
     let  	mut json = Json::New( FieldImp::Null);
     // JSON String
     let  	mut stream1 = FixedStream::from( r#"  "hello world"  "#);
@@ -248,15 +248,11 @@ jeeves_test!( Shard, JsonShardTest, XplrExample, |ctx| {
     let  	res2 = parser2.ParseGrammar( &JsonGrammar, &mut json, 0);
     jeeves_assert!( ctx, res2.is_some());
     jeeves_assert_eq!( ctx, res2.unwrap_or( 0) as usize, jsonText.len());
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Parse a nested JSON record", "example://Shard/JsonShardTest", "txt",
-        format!( "Input consumed by the JSON grammar: {} bytes\n{}", res2.unwrap(), jsonText),
-    )));
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!( Shard, JsonParsingStruct, XplrExample, |ctx| {
+jeeves_test!( Shard, JsonParsingStruct, |ctx| {
     #[derive( Default, Debug, PartialEq)]
     struct Person
     {
@@ -294,10 +290,76 @@ jeeves_test!( Shard, JsonParsingStruct, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, person._Name.as_str(), "Alice");
     jeeves_assert_eq!( ctx, person._Age, 30);
     jeeves_assert!( ctx, person._IsActive);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Read JSON into typed fields", "example://Shard/JsonParsingStruct", "txt",
-        format!( "Input: {str}\nDecoded: {person:?}"),
-    )));
+});
+
+jeeves_test!( Shard, GrammarAndJsonRoundTrip, XplrExample, |ctx| {
+    use crate::fenst::example::ExampleBranch;
+
+    #[derive( Default, Debug, PartialEq)]
+    struct DeviceConfig
+    {
+        _Label:    String,
+        _Channels: u64,
+        _Gain:     f64,
+        _Enabled:  bool,
+    }
+    impl crate::flux::IObjectImport for &mut DeviceConfig
+    {
+        fn Field( &mut self, key: &str) -> Result< FieldImp< '_>, crate::flux::FluxError>
+        {
+            return match key {
+                "label" => Ok( FieldImp::String( &mut self._Label)),
+                "channels" => Ok( FieldImp::U64( &mut self._Channels)),
+                "gain" => Ok( FieldImp::F64( &mut self._Gain)),
+                "enabled" => Ok( FieldImp::Bool( &mut self._Enabled)),
+                _ => Err( crate::flux::FluxError::TypeMismatch),
+            };
+        }
+    }
+    impl IFluxImportSource for DeviceConfig
+    {
+        fn FetchFieldImp< 'a>( &'a mut self, field: &mut FieldImp< 'a>)
+        { *field = FieldImp::Obj( Box::new( self)); }
+    }
+
+    let payload = r#"{ "label": "adc_bank_0", "channels": 8, "gain": 2.5, "enabled": true }"#;
+    let mut cfg = DeviceConfig::default();
+    {
+        let mut stream = FixedStream::from( payload);
+        let mut parser = Parser::New( &mut stream);
+        let mut fImp = FieldImp::Null;
+        cfg.FetchFieldImp( &mut fImp);
+        let mut json = Json::New( fImp);
+        let matched = parser.ParseGrammar( &JsonGrammar, &mut json, 0);
+        jeeves_assert!( ctx, matched.is_some());
+    }
+    jeeves_assert_eq!( ctx, cfg._Label.as_str(), "adc_bank_0");
+    jeeves_assert_eq!( ctx, cfg._Channels, 8);
+    jeeves_assert!( ctx, (cfg._Gain - 2.5).abs() < 1e-12);
+    jeeves_assert!( ctx, cfg._Enabled);
+
+    let mut numStream = FixedStream::from( "-1.25e3");
+    let mut numParser = Parser::New( &mut numStream);
+    let mut numSink = Json::New( FieldImp::Null);
+    let numConsumed = numParser.ParseGrammar( &JsonGrammar, &mut numSink, 0);
+    jeeves_assert!( ctx, numConsumed.is_some());
+
+    let root = "example://Shard/GrammarAndJsonRoundTrip";
+    return Ok( Box::new(
+        ExampleBranch::New( "GrammarAndJsonRoundTrip", root)
+            .WithLeaf(
+                "JsonInput",
+                format!( "{root}/JsonInput"),
+                "json",
+                payload,
+            )
+            .WithLeaf(
+                "HydratedStruct",
+                format!( "{root}/HydratedStruct"),
+                "txt",
+                format!( "{cfg:?}\nScientific literal bytes consumed: {:?}", numConsumed),
+            ),
+    ));
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------

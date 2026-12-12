@@ -207,7 +207,7 @@ jeeves_test!( Karst, FabricTopologyAndEndToEndAccess, |ctx| {
 //   3. Host 0 writes and reads remote address 0x1000 on Die 1 via KL8, verifying response match.
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Karst, FabricAddressInterleavingAndRouting, XplrExample, |ctx| {
+jeeves_test!( Karst, FabricAddressInterleavingAndRouting, |ctx| {
     let  	mut fabric = KarstFabric::new();
 
     // 1. All-hosts concurrent 1 kB address striping (Channels 0..7)
@@ -257,11 +257,6 @@ jeeves_test!( Karst, FabricAddressInterleavingAndRouting, XplrExample, |ctx| {
     jeeves_assert!( ctx, remote_fabric.PopHostResponse( 0, &mut resp));
     jeeves_assert_eq!( ctx, resp._Addr, remote_addr);
     jeeves_assert_eq!( ctx, resp._Data, remote_data);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Route a memory request across dies",
-        "example://Karst/FabricAddressInterleavingAndRouting", "txt",
-        format!( "Validated writes across 4 banks and 8 channels.\nHost 0 wrote {remote_data:#010x} to {remote_addr:#06x}.\nMemory channel 4 received the write.\nHost 0 read back {:#010x}.", resp._Data),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------

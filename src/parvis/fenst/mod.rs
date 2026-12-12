@@ -30,8 +30,8 @@ pub use cask2d::{
     Cask2dWire, DecideSubmodulePortSides, LayoutXplr2d, LayoutXplrUri, XplrToCask,
 };
 pub use example::{
-    ExampleItemXplr, ExampleProvider, ExampleSuiteXplr, ExamplesRootXplr, XplrExample,
-    XplrExampleResult,
+    ExampleBranch, ExampleItemXplr, ExampleNode, ExampleOperationReview, ExampleProvider,
+    ExampleSuiteXplr, ExampleText, ExamplesRootXplr, XplrExample, XplrExampleResult,
 };
 pub use fresco_document::{
     AllocateDocumentId, FrescoDocError, FrescoDocLimits, FrescoDocument, FrescoRoot, FrescoRootKind,

@@ -1883,7 +1883,7 @@ jeeves_test!( Rube, AigMiterAndCecEquivalence, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Rube, SdcParserCreateClockAndWaveform, XplrExample, |ctx| {
+jeeves_test!( Rube, SdcParserCreateClockAndWaveform, |ctx| {
     use crate::rube::ParseSdc;
 
     let sdc_text = r#"
@@ -1905,11 +1905,6 @@ create_clock -name clk_virt -period 5.0
     jeeves_assert_eq!(ctx, clk2.Period(), 5.0);
     jeeves_assert_eq!(ctx, clk2.WaveformFall(), 2.5);
     jeeves_assert_eq!(ctx, clk2.PortName(), "");
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Inspect SDC clock constraints", "example://Rube/SdcParserCreateClockAndWaveform", "txt",
-        format!( "{sdc_text}\nPort {} has a {} ns clock period and a falling edge at {} ns.",
-            clk1.PortName(), clk1.Period(), clk1.WaveformFall()),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------

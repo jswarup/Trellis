@@ -850,7 +850,7 @@ jeeves_test!(Swarm, SwarmExplicitBackendContract, |ctx| {
     jeeves_assert_eq!(ctx, result[3], 8.0);
 });
 
-jeeves_test!(Drove, DroveDoubleArtifact, XplrExample, |ctx| {
+jeeves_test!(Drove, DroveDoubleArtifact, |ctx| {
     let   source = StandardOpKernelSource( StandardOp::Double, BackendKind::RustGpu)
         .expect( "Drove Double SPIR-V source missing");
     jeeves_assert_eq!(ctx, source.Kind(), KernelSourceKind::SpirV);
@@ -862,11 +862,6 @@ jeeves_test!(Drove, DroveDoubleArtifact, XplrExample, |ctx| {
         Err(error) => jeeves_assert_eq!(ctx, error.Kind(), SwarmErrorKind::CompilationError),
         Ok(_) => jeeves_assert!(ctx, false),
     }
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Inspect the bundled doubling shader", "example://Drove/DroveDoubleArtifact", "txt",
-        format!( "SPIR-V export: {}\nSize: {} bytes\nVectorAdd has no bundled SPIR-V artifact.",
-            StandardOpEntryPoint( StandardOp::Double, BackendKind::RustGpu), source.ByteCode().Size()),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------

@@ -253,7 +253,7 @@ fn  ApproxEq( a: f32, b: f32, absTol: f32, relTol: f32) -> bool
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Labyrinth, AffineStepWalkthrough, XplrExample, |ctx| {
+jeeves_test!( Labyrinth, AffineStepWalkthrough, |ctx| {
     let     config = AffineConfig {
         batch_size:    1,
         in_dim:        2,
@@ -297,11 +297,6 @@ jeeves_test!( Labyrinth, AffineStepWalkthrough, XplrExample, |ctx| {
         nextOutVal,
         report2.loss
     );
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Train a one-output affine model", "example://Labyrinth/AffineStepWalkthrough", "txt",
-        format!( "Step 1 loss: {:.4}\nPrediction after the update: {:.4}\nStep 2 loss: {:.4}",
-            report1.loss, nextOutVal, report2.loss),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------

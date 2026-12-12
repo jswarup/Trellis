@@ -780,7 +780,7 @@ jeeves_test!(Fresco,
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!(Fresco, ExprReposFluxRoundTripHeterogeneousAst, XplrExample, |ctx| {
+jeeves_test!(Fresco, ExprReposFluxRoundTripHeterogeneousAst, |ctx| {
     let mut repos = ExprRepos::New();
     let e1 = repos.ParseExpr("a + b * c").unwrap();
     let e2 = repos.ParseExpr("sin(x) ^ 2").unwrap();
@@ -835,10 +835,6 @@ jeeves_test!(Fresco, ExprReposFluxRoundTripHeterogeneousAst, XplrExample, |ctx| 
     let res_orig4 = repos.EvaluateNamed(e4, bind_arr).unwrap();
     let res_rest4 = restored.EvaluateNamed(e4, bind_arr).unwrap();
     jeeves_assert_eq!(ctx, res_rest4, res_orig4);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Restore a symbolic repository", "example://Fresco/ExprReposFluxRoundTripHeterogeneousAst", "txt",
-        format!( "Restored {} expression nodes and {} variables.\nResults: {res_rest1}, {res_rest2}, {res_rest3}, {res_rest4}", restored.Size(), restored.SzVar()),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -2103,9 +2099,20 @@ fn build_symbolic_parsing_doc() -> Result<crate::fenst::FrescoDocument, String>
     let mut repos = ExprRepos::New();
     let f = repos.ParseExpr("(x + 1)^2 + 2*(x + 1)")?;
     let g = repos.ParseExpr("sin(x * y) / (1 + x^2)")?;
+    let poly = repos.ParseExpr("2*x^3 - 5*x^2 + 3*x - 1")?;
+    let trig = repos.ParseExpr("sin(x)^2 + cos(x)^2")?;
+    let x = repos.VarCreate("x".into(), true);
+    let zero = repos.RealCreate(0.0);
+    let neg_x = repos.ParseExpr("-x")?;
+    let sq_x = repos.ParseExpr("x^2 + 1")?;
+    let cond = repos.LogicCreate(LogicOp::Gt, x, zero);
+    let piecewise = repos.CondCreate(cond, sq_x, neg_x);
     let mut roots = Stash::New();
     roots.Push(FrescoRoot::Scalar("quadratic_dag", f));
     roots.Push(FrescoRoot::Scalar("rational_trig", g));
+    roots.Push(FrescoRoot::Scalar("cubic_poly", poly));
+    roots.Push(FrescoRoot::Scalar("pythagorean_id", trig));
+    roots.Push(FrescoRoot::Scalar("piecewise_cond", piecewise));
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
@@ -2122,23 +2129,34 @@ jeeves_test!(Fresco, SymbolicParsingAndDag, XplrExample, |ctx| {
     let eval_f = repos.EvaluateNamed(f, Arr::from(&[("x", 2.0)])).map_err(|e| format!("{:?}", e))?;
     jeeves_assert!(ctx, (eval_f - 15.0).abs() < 1e-10);
     let doc = build_symbolic_parsing_doc()?;
+    let flux_json = format!("{}", doc.Repos() as &dyn IFluxExportSource);
 
     let summary = format!(
-        "Parsed 2 shared DAG roots with checkpoint/rollback.\nEvaluated f(2.0) = {:.6} (expected 15.0)",
-        eval_f
+        "Parsed {} shared DAG roots (polynomials, trig, piecewise conditionals) with checkpoint/rollback.\nEvaluated f(2.0) = {:.6} (expected 15.0)\nFlux JSON size: {} bytes",
+        doc.RootCount(),
+        eval_f,
+        flux_json.len(),
     );
     return Ok(Box::new(FrescoExampleXplr::New(
-        "Symbolic Parsing & DAG",
+        "Symbolic Parsing, DAG & Conditionals",
         "example://Fresco/SymbolicParsingAndDag",
-        "Demonstrates ExprParseCtx, shared ExprRepos DAG, checkpoints, and bounded evaluation.",
+        "Demonstrates ExprParseCtx, shared ExprRepos DAG, polynomials, piecewise conditionals, checkpoints, and Flux JSON export.",
         doc.RootCount(),
         build_symbolic_parsing_doc,
-        vec![FrescoTextLeaf::New(
-            "ParseSummary.txt",
-            "example://Fresco/SymbolicParsingAndDag/ParseSummary.txt",
-            "txt",
-            summary,
-        )],
+        vec![
+            FrescoTextLeaf::New(
+                "ParseSummary.txt",
+                "example://Fresco/SymbolicParsingAndDag/ParseSummary.txt",
+                "txt",
+                summary,
+            ),
+            FrescoTextLeaf::New(
+                "FluxAstExport.json",
+                "example://Fresco/SymbolicParsingAndDag/FluxAstExport.json",
+                "json",
+                flux_json,
+            ),
+        ],
     )));
 });
 
@@ -2157,28 +2175,13 @@ fn build_polynomials_doc() -> Result<crate::fenst::FrescoDocument, String>
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
-jeeves_test!(Fresco, PolynomialsAndFunctions, XplrExample, |ctx| {
-    use crate::fenst::{FrescoExampleXplr, FrescoTextLeaf};
-
+jeeves_test!(Fresco, PolynomialsAndFunctions, |ctx| {
     let mut repos = ExprRepos::New();
-    let trig = repos.ParseExpr("sin(x)^2 + cos(x)^2")?;
-    let trig_val = repos.EvaluateNamed(trig, Arr::from(&[("x", 1.25)])).map_err(|e| format!("{:?}", e))?;
+    let trig = repos.ParseExpr("sin(x)^2 + cos(x)^2").unwrap();
+    let trig_val = repos.EvaluateNamed(trig, Arr::from(&[("x", 1.25)])).unwrap();
     jeeves_assert!(ctx, (trig_val - 1.0).abs() < 1e-12);
-    let doc = build_polynomials_doc()?;
-
-    return Ok(Box::new(FrescoExampleXplr::New(
-        "Polynomials & Functions",
-        "example://Fresco/PolynomialsAndFunctions",
-        "Demonstrates PolyExpr, PowExpr, ProdExpr, SumExpr, and transcendental FuncExpr.",
-        doc.RootCount(),
-        build_polynomials_doc,
-        vec![FrescoTextLeaf::New(
-            "IdentityCheck.txt",
-            "example://Fresco/PolynomialsAndFunctions/IdentityCheck.txt",
-            "txt",
-            format!("sin(1.25)^2 + cos(1.25)^2 = {:.12}", trig_val),
-        )],
-    )));
+    let doc = build_polynomials_doc().unwrap();
+    jeeves_assert_eq!(ctx, doc.RootCount(), 3);
 });
 
 fn build_logic_doc() -> Result<crate::fenst::FrescoDocument, String>
@@ -2201,37 +2204,22 @@ fn build_logic_doc() -> Result<crate::fenst::FrescoDocument, String>
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
-jeeves_test!(Fresco, LogicAndConditionals, XplrExample, |ctx| {
-    use crate::fenst::{FrescoExampleXplr, FrescoTextLeaf};
-
+jeeves_test!(Fresco, LogicAndConditionals, |ctx| {
     let mut repos = ExprRepos::New();
     let x = repos.VarCreate("x".into(), true);
     let zero = repos.RealCreate(0.0);
-    let neg_x = repos.ParseExpr("-x")?;
-    let sq_x = repos.ParseExpr("x^2 + 1")?;
+    let neg_x = repos.ParseExpr("-x").unwrap();
+    let sq_x = repos.ParseExpr("x^2 + 1").unwrap();
     let cond = repos.LogicCreate(LogicOp::Gt, x, zero);
     let piecewise = repos.CondCreate(cond, sq_x, neg_x);
 
-    let v_neg = repos.EvaluateNamed(piecewise, Arr::from(&[("x", -3.0)])).map_err(|e| format!("{:?}", e))?;
+    let v_neg = repos.EvaluateNamed(piecewise, Arr::from(&[("x", -3.0)])).unwrap();
     jeeves_assert!(ctx, (v_neg - 3.0).abs() < 1e-12);
 
-    let v_pos = repos.EvaluateNamed(piecewise, Arr::from(&[("x", 2.0)])).map_err(|e| format!("{:?}", e))?;
+    let v_pos = repos.EvaluateNamed(piecewise, Arr::from(&[("x", 2.0)])).unwrap();
     jeeves_assert!(ctx, (v_pos - 5.0).abs() < 1e-12);
-    let doc = build_logic_doc()?;
-
-    return Ok(Box::new(FrescoExampleXplr::New(
-        "Logic & Conditionals",
-        "example://Fresco/LogicAndConditionals",
-        "Demonstrates LogicExpr comparisons and lazy piecewise CondExpr evaluation.",
-        doc.RootCount(),
-        build_logic_doc,
-        vec![FrescoTextLeaf::New(
-            "BranchEvaluation.txt",
-            "example://Fresco/LogicAndConditionals/BranchEvaluation.txt",
-            "txt",
-            format!("piecewise(-3) = {}\npiecewise(2) = {}", v_neg, v_pos),
-        )],
-    )));
+    let doc = build_logic_doc().unwrap();
+    jeeves_assert_eq!(ctx, doc.RootCount(), 2);
 });
 
 fn build_tensors_doc() -> Result<crate::fenst::FrescoDocument, String>
@@ -2254,28 +2242,13 @@ fn build_tensors_doc() -> Result<crate::fenst::FrescoDocument, String>
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
-jeeves_test!(Fresco, TensorsAndShapes, XplrExample, |ctx| {
-    use crate::fenst::{FrescoExampleXplr, FrescoTextLeaf};
-
-    let vec_shape = TensorShape::Vector(3).map_err(|e| format!("{:?}", e))?;
-    let mat_shape = TensorShape::Matrix(2, 2).map_err(|e| format!("{:?}", e))?;
+jeeves_test!(Fresco, TensorsAndShapes, |ctx| {
+    let vec_shape = TensorShape::Vector(3).unwrap();
+    let mat_shape = TensorShape::Matrix(2, 2).unwrap();
     jeeves_assert_eq!(ctx, vec_shape.Rank(), 1);
     jeeves_assert_eq!(ctx, mat_shape.Rank(), 2);
-    let doc = build_tensors_doc()?;
-
-    return Ok(Box::new(FrescoExampleXplr::New(
-        "Tensors & Shapes",
-        "example://Fresco/TensorsAndShapes",
-        "Demonstrates TensorShape validation and symbolic vector/matrix roots in MathView.",
-        doc.RootCount(),
-        build_tensors_doc,
-        vec![FrescoTextLeaf::New(
-            "TensorShapes.txt",
-            "example://Fresco/TensorsAndShapes/TensorShapes.txt",
-            "txt",
-            "position_vec: [3]\nrotation_2d: [2, 2]".to_string(),
-        )],
-    )));
+    let doc = build_tensors_doc().unwrap();
+    jeeves_assert_eq!(ctx, doc.RootCount(), 2);
 });
 
 fn build_diff_doc() -> Result<crate::fenst::FrescoDocument, String>
@@ -2301,37 +2274,23 @@ fn build_diff_doc() -> Result<crate::fenst::FrescoDocument, String>
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
-jeeves_test!(Fresco, SymbolicDiffAndJacobian, XplrExample, |ctx| {
-    use crate::fenst::{FrescoExampleXplr, FrescoTextLeaf};
+jeeves_test!(Fresco, SymbolicDiffAndJacobian, |ctx| {
     use crate::fresco::Differentiate;
 
     let mut repos = ExprRepos::New();
-    let f0 = repos.ParseExpr("x^2 * y + sin(x)")?;
-    let f1 = repos.ParseExpr("exp(x * y) - y^2")?;
+    let f0 = repos.ParseExpr("x^2 * y + sin(x)").unwrap();
+    let f1 = repos.ParseExpr("exp(x * y) - y^2").unwrap();
     let x = repos.FindVar("x");
     let y = repos.FindVar("y");
 
-    let df0_dx = Differentiate(&mut repos, f0, x).map_err(|e| format!("{:?}", e))?;
-    let df1_dy = Differentiate(&mut repos, f1, y).map_err(|e| format!("{:?}", e))?;
+    let df0_dx = Differentiate(&mut repos, f0, x).unwrap();
+    let df1_dy = Differentiate(&mut repos, f1, y).unwrap();
     jeeves_assert!(ctx, repos.IsValidExprId(df1_dy));
 
-    let val_df0_dx = repos.EvaluateNamed(df0_dx, Arr::from(&[("x", 0.0), ("y", 1.0)])).map_err(|e| format!("{:?}", e))?;
+    let val_df0_dx = repos.EvaluateNamed(df0_dx, Arr::from(&[("x", 0.0), ("y", 1.0)])).unwrap();
     jeeves_assert!(ctx, (val_df0_dx - 1.0).abs() < 1e-12);
-    let doc = build_diff_doc()?;
-
-    return Ok(Box::new(FrescoExampleXplr::New(
-        "Symbolic Diff & Jacobian",
-        "example://Fresco/SymbolicDiffAndJacobian",
-        "Demonstrates symbolic Differentiate and 2x2 Jacobian assembly.",
-        doc.RootCount(),
-        build_diff_doc,
-        vec![FrescoTextLeaf::New(
-            "JacobianCheck.txt",
-            "example://Fresco/SymbolicDiffAndJacobian/JacobianCheck.txt",
-            "txt",
-            format!("df0/dx at (0, 1) = {:.12}", val_df0_dx),
-        )],
-    )));
+    let doc = build_diff_doc().unwrap();
+    jeeves_assert_eq!(ctx, doc.RootCount(), 4);
 });
 
 fn build_compiled_doc() -> Result<crate::fenst::FrescoDocument, String>
@@ -2345,44 +2304,96 @@ fn build_compiled_doc() -> Result<crate::fenst::FrescoDocument, String>
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
-jeeves_test!(Fresco, CompiledProgramAndAd, XplrExample, |ctx| {
-    use crate::fenst::{FrescoExampleXplr, FrescoTextLeaf};
+jeeves_test!(Fresco, CompiledProgramAndAd, |ctx| {
     use crate::fresco::{CompileLimits, CompiledProgram};
 
     let mut repos = ExprRepos::New();
-    let f = repos.ParseExpr("(x^2 + y^2) * exp(-x)")?;
+    let f = repos.ParseExpr("(x^2 + y^2) * exp(-x)").unwrap();
     let x = repos.VarCreate("x".into(), true);
     let y = repos.VarCreate("y".into(), true);
 
-    let prog = CompiledProgram::Compile(&repos, Arr::from(&[f]), &CompileLimits::default())
-        .map_err(|e| format!("{:?}", e))?;
+    let prog = CompiledProgram::Compile(&repos, Arr::from(&[f]), &CompileLimits::default()).unwrap();
     let mut ws = prog.AllocWorkspace();
     let mut inputs = vec![0.0; prog.VarCount() as usize];
     let x_idx = repos.TryAt::<VarExpr>(x).unwrap().VarIndex() as usize;
     let y_idx = repos.TryAt::<VarExpr>(y).unwrap().VarIndex() as usize;
     inputs[x_idx] = 1.0;
     inputs[y_idx] = 2.0;
-    ws.SetInputs(Arr::from(inputs.as_slice())).map_err(|e| format!("{:?}", e))?;
-    let outs = ws.Evaluate(&prog).map_err(|e| format!("{:?}", e))?;
+    ws.SetInputs(Arr::from(inputs.as_slice())).unwrap();
+    let outs = ws.Evaluate(&prog).unwrap();
     let expected = 5.0 * (-1.0f64).exp();
     jeeves_assert!(ctx, (outs[0] - expected).abs() < 1e-12);
-    let doc = build_compiled_doc()?;
+    let doc = build_compiled_doc().unwrap();
+    jeeves_assert_eq!(ctx, doc.RootCount(), 1);
+});
+
+fn build_tensors_and_calculus_doc() -> Result<crate::fenst::FrescoDocument, String>
+{
+    use crate::fenst::{FrescoDocument, FrescoRoot};
+    use crate::fresco::Differentiate;
+    use crate::silo::{Buff, Stash};
+    let mut repos = ExprRepos::New();
+    let vec_shape = TensorShape::Vector(3).map_err(|e| format!("{:?}", e))?;
+    let mat_shape = TensorShape::Matrix(2, 2).map_err(|e| format!("{:?}", e))?;
+    let v0 = repos.ParseExpr("x")?;
+    let v1 = repos.ParseExpr("y")?;
+    let v2 = repos.ParseExpr("z")?;
+    let f0 = repos.ParseExpr("x^2 * y + sin(x)")?;
+    let f1 = repos.ParseExpr("exp(x * y) - y^2")?;
+    let x = repos.FindVar("x");
+    let y = repos.FindVar("y");
+    let df0_dx = Differentiate(&mut repos, f0, x).map_err(|e| format!("{:?}", e))?;
+    let df0_dy = Differentiate(&mut repos, f0, y).map_err(|e| format!("{:?}", e))?;
+    let df1_dx = Differentiate(&mut repos, f1, x).map_err(|e| format!("{:?}", e))?;
+    let df1_dy = Differentiate(&mut repos, f1, y).map_err(|e| format!("{:?}", e))?;
+    let compiled_target = repos.ParseExpr("(x^2 + y^2) * exp(-x)")?;
+
+    let mut roots = Stash::New();
+    roots.Push(FrescoRoot::Tensor("position_vec", vec_shape, Buff::FromArr(Arr::from(&[v0, v1, v2]))));
+    roots.Push(FrescoRoot::Scalar("f0", f0));
+    roots.Push(FrescoRoot::Scalar("f1", f1));
+    roots.Push(FrescoRoot::Tensor("jacobian_2x2", mat_shape, Buff::FromArr(Arr::from(&[df0_dx, df0_dy, df1_dx, df1_dy]))));
+    roots.Push(FrescoRoot::Scalar("compiled_target", compiled_target));
+    return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
+}
+
+jeeves_test!(Fresco, TensorsAndDifferentialCalculus, XplrExample, |ctx| {
+    use crate::fenst::{FrescoExampleXplr, FrescoTextLeaf};
+    use crate::fresco::{CompileLimits, CompiledProgram, Differentiate};
+
+    let mut repos = ExprRepos::New();
+    let f0 = repos.ParseExpr("x^2 * y + sin(x)")?;
+    let x = repos.FindVar("x");
+    let df0_dx = Differentiate(&mut repos, f0, x).map_err(|e| format!("{:?}", e))?;
+    let val_df0_dx = repos.EvaluateNamed(df0_dx, Arr::from(&[("x", 0.0), ("y", 1.0)])).map_err(|e| format!("{:?}", e))?;
+    jeeves_assert!(ctx, (val_df0_dx - 1.0).abs() < 1e-12);
+
+    let f_comp = repos.ParseExpr("(x^2 + y^2) * exp(-x)")?;
+    let x_var = repos.VarCreate("x".into(), true);
+    let y_var = repos.VarCreate("y".into(), true);
+    let prog = CompiledProgram::Compile(&repos, Arr::from(&[f_comp]), &CompileLimits::default())
+        .map_err(|e| format!("{:?}", e))?;
+    let mut ws = prog.AllocWorkspace();
+    let mut inputs = vec![0.0; prog.VarCount() as usize];
+    inputs[repos.TryAt::<VarExpr>(x_var).unwrap().VarIndex() as usize] = 1.0;
+    inputs[repos.TryAt::<VarExpr>(y_var).unwrap().VarIndex() as usize] = 2.0;
+    ws.SetInputs(Arr::from(inputs.as_slice())).map_err(|e| format!("{:?}", e))?;
+    let outs = ws.Evaluate(&prog).map_err(|e| format!("{:?}", e))?;
+    let doc = build_tensors_and_calculus_doc()?;
 
     return Ok(Box::new(FrescoExampleXplr::New(
-        "Compiled Program & AD",
-        "example://Fresco/CompiledProgramAndAd",
-        "Demonstrates topological CompiledProgram bytecode and workspace evaluation.",
+        "Tensors & Differential Calculus",
+        "example://Fresco/TensorsAndDifferentialCalculus",
+        "Demonstrates TensorShape roots, symbolic 2x2 Jacobian differentiation, and CompiledProgram bytecode evaluation.",
         doc.RootCount(),
-        build_compiled_doc,
+        build_tensors_and_calculus_doc,
         vec![FrescoTextLeaf::New(
-            "CompiledOps.txt",
-            "example://Fresco/CompiledProgramAndAd/CompiledOps.txt",
+            "CalculusSummary.txt",
+            "example://Fresco/TensorsAndDifferentialCalculus/CalculusSummary.txt",
             "txt",
             format!(
-                "Ops: {}\nRoots: {}\nEval(1.0, 2.0) = {:.12}",
-                prog.OpCount(),
-                prog.RootCount(),
-                outs[0]
+                "Roots: {}\ndf0/dx at (0, 1) = {:.12}\nCompiledProgram ops: {}, Eval(1.0, 2.0) = {:.12}",
+                doc.RootCount(), val_df0_dx, prog.OpCount(), outs[0]
             ),
         )],
     )));

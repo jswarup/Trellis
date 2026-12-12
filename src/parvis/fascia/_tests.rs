@@ -4779,8 +4779,8 @@ jeeves_test!(Fascia, ExamplesWorkspaceCatalogAndRunStateMachine, |ctx| {
     let catalog = app.examples_ws.Catalog();
     jeeves_assert_eq!(ctx, catalog.len(), reg.Len() as usize);
     let suites = [
-        "Cove", "Crew", "Drove", "Fascia", "Fenst", "Fleck", "Flock", "Flux", "Fresco",
-        "Heist", "Karst", "Labyrinth", "Rube", "Shard", "Silo", "Stalks", "Swarm", "Symph", "Zephyr",
+        "Crew", "Fascia", "Fenst", "Fleck", "Flock", "Flux", "Fresco",
+        "Heist", "Karst", "Labyrinth", "Rube", "Shard", "Silo", "Swarm", "Symph", "Zephyr",
         #[cfg( feature = "python")]
         "Python",
     ];

@@ -441,7 +441,7 @@ jeeves_test!(Silo, StashBuildConsole, Console, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 // Example Tests
-jeeves_test!(Silo, StashBuildBuffExample, XplrExample, |ctx| {
+jeeves_test!(Silo, StashBuildBuffExample, |ctx| {
     jeeves_println!(ctx,
                     "         [Example] Using Stash locally to build and extract a Buff:");
     let mut stash = Stash::<u32>::New();
@@ -454,12 +454,8 @@ jeeves_test!(Silo, StashBuildBuffExample, XplrExample, |ctx| {
                   jeeves_println!(ctx, "           arr[{}] = {}", i, arr[i]);
               });
     jeeves_assert_eq!(ctx, arr[4], 35);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Build an owned buffer from a growable stash", "example://Silo/StashBuildBuffExample", "txt",
-        format!( "Stash transferred ownership to Buff. Its borrowed view holds {:?}.", <&[u32]>::from( arr)),
-    )));
 });
-jeeves_test!(Silo, StkUsageExample, XplrExample, |ctx| {
+jeeves_test!(Silo, StkUsageExample, |ctx| {
     jeeves_println!(ctx, "         [Example] Stk lock-free atomic stack view:");
     let mut data = [0u32; 4];
     let size = AtomicU32::new(0);
@@ -471,13 +467,10 @@ jeeves_test!(Silo, StkUsageExample, XplrExample, |ctx| {
     stk.Pop(&mut val);
     jeeves_println!(ctx, "           popped = {}", val);
     jeeves_assert_eq!(ctx, val, 88);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Push and pop an atomic stack", "example://Silo/StkUsageExample", "txt",
-        format!( "Pushed 77, then 88. The first pop returned {val}. Remaining items: {}", stk.Size()),
-    )));
 });
-jeeves_test!(Silo, DsetUsageExample, XplrExample, |ctx| {
-    jeeves_println!(ctx,
+jeeves_test!(Silo, DsetUsageExample, |ctx| {
+    jeeves_println!(
+                    ctx,
                     "         [Example] DisjointSet (Union-Find) clustering:");
     let mut d = DisjointSet::WithCapacity(5);
     d.Union(0, 2);
@@ -485,13 +478,10 @@ jeeves_test!(Silo, DsetUsageExample, XplrExample, |ctx| {
     jeeves_println!(ctx, "           Same(0, 4) = {}", d.Same(0, 4));
     let same_0_4 = d.Same(0, 4);
     jeeves_assert!(ctx, same_0_4);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Join disjoint sets", "example://Silo/DsetUsageExample", "txt",
-        format!( "Joined (0, 2) and (2, 4). Do 0 and 4 share a group? {same_0_4}"),
-    )));
 });
-jeeves_test!(Silo, FifoUsageExample, XplrExample, |ctx| {
-    jeeves_println!(ctx,
+jeeves_test!(Silo, FifoUsageExample, |ctx| {
+    jeeves_println!(
+                    ctx,
                     "         [Example] Fifo circular ring buffer streaming:");
     let mut q = Fifo::<&'static str, 3>::New();
     q.PushBack("alpha");
@@ -502,10 +492,6 @@ jeeves_test!(Silo, FifoUsageExample, XplrExample, |ctx| {
     let     third = q.PopFront();
     jeeves_assert_eq!( ctx, [first, second, third], [Some( "alpha"), Some( "beta"), Some( "gamma")]);
     jeeves_assert!(ctx, q.IsEmpty());
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Drain a first-in, first-out queue", "example://Silo/FifoUsageExample", "txt",
-        format!( "Enqueued alpha, beta, gamma.\nDequeued: {first:?}, {second:?}, {third:?}.\nQueue is empty: {}", q.IsEmpty()),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -613,7 +599,7 @@ jeeves_test!(Silo, CastTraits, |ctx| {
     *alias.MutRef() = 5678;
     jeeves_assert_eq!(ctx, *alias.Ref(), 5678);
 });
-jeeves_test!(Silo, CastUsageExample, XplrExample, |ctx| {
+jeeves_test!(Silo, CastUsageExample, |ctx| {
     jeeves_println!(ctx,
                     "         [Example] Silo Cast zero-cost pointer and array traits:");
     let ints = [100u32, 200, 300];
@@ -626,10 +612,84 @@ jeeves_test!(Silo, CastUsageExample, XplrExample, |ctx| {
     let recast: Arr<'_, u32> = bytes.CastArrFrom();
     jeeves_println!(ctx, "           recast first item: {}", recast[0]);
     jeeves_assert_eq!(ctx, recast[0], 100);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Reinterpret a borrowed byte view", "example://Silo/CastUsageExample", "txt",
-        format!( "Borrowed three u32 values as {} bytes. Recast view: {:?}.", bytes.Size(), <&[u32]>::from( recast)),
-    )));
+});
+
+jeeves_test!(Silo, ContiguousCollectionsAndViews, XplrExample, |ctx| {
+    use crate::fenst::example::ExampleBranch;
+
+    let mut stash = Stash::<u32>::New();
+    USeg::New(1, 6).Traverse(|i| stash.Push(i * 7));
+    let buff = stash.ExtractBuff();
+    let arr = buff.Arr();
+    jeeves_assert_eq!(ctx, arr[5], 42);
+
+    let mut stkBuf = [0u32; 4];
+    let stkSize = AtomicU32::new(0);
+    let stk = Stk::Create(&stkSize, MutArr::from(&mut stkBuf));
+    stk.Push(11);
+    stk.Push(22);
+    stk.Push(33);
+    let mut popped = 0u32;
+    stk.Pop(&mut popped);
+    jeeves_assert_eq!(ctx, popped, 33);
+
+    let mut dset = DisjointSet::WithCapacity(8);
+    dset.Union(0, 2);
+    dset.Union(2, 4);
+    dset.Union(4, 6);
+    dset.Union(1, 3);
+    jeeves_assert!(ctx, dset.Same(0, 6));
+    jeeves_assert!(ctx, !dset.Same(0, 3));
+
+    let mut q = Fifo::<&'static str, 3>::New();
+    q.PushBack("alpha");
+    q.PushBack("beta");
+    let first = q.PopFront();
+    q.PushBack("gamma");
+    q.PushBack("delta");
+    let second = q.PopFront();
+    jeeves_assert_eq!(ctx, first, Some("alpha"));
+    jeeves_assert_eq!(ctx, second, Some("beta"));
+
+    let ints = [100u32, 200, 300];
+    let bytes = Arr::from(&ints).CastArr();
+    let recast: Arr<'_, u32> = bytes.CastArrFrom();
+    jeeves_assert_eq!(ctx, recast[2], 300);
+
+    let root = "example://Silo/ContiguousCollectionsAndViews";
+    return Ok(Box::new(
+        ExampleBranch::New("ContiguousCollectionsAndViews", root)
+            .WithLeaf(
+                "StashToBuff",
+                format!("{root}/StashToBuff"),
+                "txt",
+                format!("Stash->Buff len={}, items={:?}", buff.Size(), <&[u32]>::from(arr)),
+            )
+            .WithLeaf(
+                "AtomicStack",
+                format!("{root}/AtomicStack"),
+                "txt",
+                format!("Pushed [11, 22, 33], popped={popped}, remaining={}", stk.Size()),
+            )
+            .WithLeaf(
+                "DisjointSetClusters",
+                format!("{root}/DisjointSetClusters"),
+                "txt",
+                format!("Even cluster Same(0,6)={}, Cross Same(0,3)={}", dset.Same(0, 6), dset.Same(0, 3)),
+            )
+            .WithLeaf(
+                "RingBufferWrap",
+                format!("{root}/RingBufferWrap"),
+                "txt",
+                format!("Dequeued=[{first:?}, {second:?}], remaining={}", q.Size()),
+            )
+            .WithLeaf(
+                "TypedByteCasts",
+                format!("{root}/TypedByteCasts"),
+                "txt",
+                format!("3xu32 -> {} bytes -> recast {:?}", bytes.Size(), <&[u32]>::from(recast)),
+            ),
+    ));
 });
 jeeves_test!(Silo, DropCountTracking, |ctx| {
     use std::sync::atomic::{AtomicUsize, Ordering};

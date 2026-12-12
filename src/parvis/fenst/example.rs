@@ -65,6 +65,118 @@ impl LeafXplr for ExampleText
 
 //-------------------------------------------------------------------------------------------------
 
+/// Cloneable node inside an inspectable example tree.
+#[derive(Clone)]
+pub enum ExampleNode
+{
+    Leaf(ExampleText),
+    Branch(ExampleBranch),
+}
+
+impl Xplr for ExampleNode
+{
+    fn Name(&self) -> &str
+    {
+        return match self {
+            Self::Leaf(leaf) => leaf.Name(),
+            Self::Branch(branch) => branch.Name(),
+        };
+    }
+
+    fn Path(&self) -> &str
+    {
+        return match self {
+            Self::Leaf(leaf) => leaf.Path(),
+            Self::Branch(branch) => branch.Path(),
+        };
+    }
+
+    fn IsLeaf(&self) -> bool { return matches!(self, Self::Leaf(_)); }
+
+    fn Leaf(&self) -> Option<&dyn LeafXplr>
+    {
+        return match self {
+            Self::Leaf(leaf) => Some(leaf),
+            Self::Branch(_) => None,
+        };
+    }
+
+    fn Branch(&self) -> Option<&dyn BranchXplr>
+    {
+        return match self {
+            Self::Leaf(_) => None,
+            Self::Branch(branch) => Some(branch),
+        };
+    }
+}
+
+/// Inspectable branch node grouping child `ExampleText` / `ExampleBranch` nodes.
+#[derive(Clone)]
+pub struct ExampleBranch
+{
+    _Name:     String,
+    _Path:     String,
+    _Children: Stash<ExampleNode>,
+}
+
+impl ExampleBranch
+{
+    pub fn New(name: impl Into<String>, path: impl Into<String>) -> Self
+    {
+        return Self {
+            _Name:     name.into(),
+            _Path:     path.into(),
+            _Children: Stash::New(),
+        };
+    }
+
+    pub fn WithLeaf(
+        mut self,
+        name: impl Into<String>,
+        path: impl Into<String>,
+        extension: impl Into<String>,
+        content: impl Into<String>,
+    ) -> Self
+    {
+        self._Children.Push(ExampleNode::Leaf(ExampleText::New(name, path, extension, content)));
+        return self;
+    }
+
+    pub fn WithBranch(mut self, branch: ExampleBranch) -> Self
+    {
+        self._Children.Push(ExampleNode::Branch(branch));
+        return self;
+    }
+}
+
+impl Xplr for ExampleBranch
+{
+    fn Name(&self) -> &str { return &self._Name; }
+    fn Path(&self) -> &str { return &self._Path; }
+    fn IsLeaf(&self) -> bool { return false; }
+    fn Branch(&self) -> Option<&dyn BranchXplr> { return Some(self); }
+}
+
+impl BranchXplr for ExampleBranch
+{
+    fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
+    {
+        let mut out = Stash::WithCapacity(self._Children.Size());
+        USeg::FromLen(self._Children.Size()).Traverse(|i| {
+            let child: Box<dyn Xplr> = match &self._Children[i] {
+                ExampleNode::Leaf(leaf) => Box::new(leaf.clone()),
+                ExampleNode::Branch(branch) => Box::new(branch.clone()),
+            };
+            out.Push(child);
+        });
+        return Ok(out.IntoBuff());
+    }
+
+    fn ChildCount(&self) -> Result<u32, String> { return Ok(self._Children.Size()); }
+}
+
+//-------------------------------------------------------------------------------------------------
+
 /// Completed compute example with its validation record and an inspectable summary.
 pub struct ExampleOperationReview
 {

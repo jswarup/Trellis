@@ -14,11 +14,7 @@ jeeves_test!( Cove, ConsoleLogTest, Console, |ctx| {
     jeeves_println!( ctx, "         [Console] Cove console log verification");
     jeeves_assert_eq!( ctx, 1 + 1, 2);
 });
-jeeves_test!( Cove, BasicUsageExample, XplrExample, |ctx| {
+jeeves_test!( Cove, BasicUsageExample, |ctx| {
     jeeves_println!( ctx, "         [Example] Cove runner example execution");
     jeeves_assert_eq!( ctx, 10 * 2, 20);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Run a Cove assertion", "example://Cove/BasicUsageExample", "txt",
-        format!( "Assert that 10 * 2 equals 20. Result: {}", 10 * 2),
-    )));
 });

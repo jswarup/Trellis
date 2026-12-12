@@ -10,8 +10,8 @@ use	std::sync::Arc;
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Zephyr, SharedCycleGuestReceive, XplrExample, |ctx| {
-    use std::{ fmt::Write, time::Instant };
+jeeves_test!( Zephyr, SharedCycleGuestReceive, |ctx| {
+    use std::fmt::Write;
     use crate::rube::engine::SimEngine;
     use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
     use crate::zephyr::{ CosimPortMap, IZephyrRuntime, LibRuntime, ZephyrCosimHarness };
@@ -32,7 +32,6 @@ jeeves_test!( Zephyr, SharedCycleGuestReceive, XplrExample, |ctx| {
     let     hold = CycleInput { result_ready: false, ..drive };
     let     reset = CycleInput { reset: true, ..drive };
     let     mut trace = String::from( "Edge  Controller event  Guest 1 RX depth\n");
-    let     start = Instant::now();
     let     mut edge = |r: &mut CycleRunner< CrewReceiveSlot< '_>, ZephyrCosimHarness< '_>>, input| {
         let     event = r.Step( input).unwrap();
         writeln!( trace, "{:4}  {:16?}  {}", r.Tick(), event, hub.NodeRxCount( 1)).unwrap();
@@ -64,12 +63,6 @@ jeeves_test!( Zephyr, SharedCycleGuestReceive, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, runner.LastError(), Some( &CrewReceiveError::Offline));
     jeeves_assert_eq!( ctx, hub.GetNodeStats( 1)._ReadsServiced, 2);
     jeeves_assert_eq!( ctx, runner.Model().CycleCount(), runner.Tick());
-    let     elapsed = start.elapsed();
-    let     report = format!( "LibRuntime, CPU\n{} guest edges in {elapsed:?}\n\n{trace}\nController waveform\n{}",
-                              runner.Tick(), runner.Waveform());
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Read the guest receive register", "example://Zephyr/SharedCycleGuestReceive", "txt", report,
-    )));
 });
 
 jeeves_test!( Zephyr, ReceiveRechecksRegisterOnTransfer, |ctx| {
@@ -136,7 +129,7 @@ jeeves_test!( Zephyr, DriverApi, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Zephyr, DualVmExchange, XplrExample, |ctx| {
+jeeves_test!( Zephyr, DualVmExchange, |ctx| {
     let  	hub = Arc::new( CrewHub::new());
     hub.add_node( 0);
     hub.add_node( 1);
@@ -186,10 +179,6 @@ jeeves_test!( Zephyr, DualVmExchange, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, s0._BytesReceived, msg1.len() as u32);
     jeeves_assert_eq!( ctx, s1._BytesSent, msg1.len() as u32);
     jeeves_assert_eq!( ctx, s1._BytesReceived, msg0.len() as u32);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Exchange messages between library guests", "example://Zephyr/DualVmExchange", "txt",
-        format!( "Guest 0 received: {rx0}Guest 1 received: {rx1}Guest 0 reported {} bytes sent.", s0._BytesSent),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -496,10 +485,30 @@ jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, runner.PublishedCount(), 0);
     jeeves_assert_eq!( ctx, runner.Work().LastResult(), None);
 
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Step a guest and a circuit in lockstep", "example://Zephyr/CosimHarnessLockstepAndMmio", "txt",
-        format!( "MMIO writes: {}\nCircuit cycles: {}\nGuest instructions: {}", summary.MmioTransactions(), summary.TotalCycles(), summary.VmInstructions()),
-    )));
+    let     root_path = "example://Zephyr/CosimHarnessLockstepAndMmio";
+    let     root = crate::fenst::example::ExampleBranch::New( "CosimHarnessLockstepAndMmio", root_path)
+        .WithLeaf(
+            "LockstepSummary",
+            format!( "{root_path}/LockstepSummary"),
+            "txt",
+            format!(
+                "Zephyr Cosim Harness Lockstep & MMIO\nNode ID: 0\nMMIO writes: {}\nLockstep cycles: {}\nGuest instructions: {}\nPost-solver cycles: {}",
+                summary.MmioTransactions(), summary.TotalCycles(), summary.VmInstructions(), runner.Model().CycleCount()
+            ),
+        )
+        .WithLeaf(
+            "PortMapping",
+            format!( "{root_path}/PortMapping"),
+            "json",
+            "{\n  \"gate\": \"AndG\",\n  \"mmio_base\": \"0x50000000\",\n  \"rx_port\": \"In1\",\n  \"tx_port\": \"Out\",\n  \"irq_port\": \"In2\"\n}",
+        )
+        .WithLeaf(
+            "FaultAndConstraintSolver",
+            format!( "{root_path}/FaultAndConstraintSolver"),
+            "txt",
+            "CycleRunner + ConstraintSolveSlot:\n  Step 1: Accepted\n  Step 2: Completed\n  After Runtime.stop(): Err(CycleError::Model(ZephyrError::NotStarted)) -> Err(CycleError::Faulted)\n  Published count: 0",
+        );
+    return Ok( Box::new( root));
 });
 
 jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {

@@ -406,7 +406,7 @@ jeeves_test!( Flux, FluxImportNarrowOverflow, |ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, XplrExample, |ctx| {
+jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, |ctx| {
     use	crate::flux::compress::{
         ChunkedStreamReader, ChunkedStreamWriter, CompressBlock, DecompressBlock, FlxCompressKind,
     };
@@ -470,10 +470,6 @@ jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, XplrExample, |ctx| {
 
     jeeves_assert_eq!( ctx, totalRead, 4096);
     jeeves_assert_eq!( ctx, restoredData, sampleData);
-    return Ok( Box::new( crate::fenst::example::ExampleText::New(
-        "Compress and restore a stream", "example://Flux/StreamCompressionAndChunkedStreaming", "txt",
-        format!( "{} repetitive bytes compress to {compressedSize} bytes in one block.\nThe chunked stream restored {totalRead} bytes using 256-byte chunks and 128-byte reads.", sampleData.len()),
-    )));
 });
 
 //-------------------------------------------------------------------------------------------------
