@@ -7,8 +7,8 @@
 pub use	inventory;
 
 mod pedestel;
-mod salvus;
-mod nexome;
+mod skene;
+mod atrium;
 mod parvis;
 
 pub use pedestel::cove;
@@ -17,20 +17,20 @@ pub use pedestel::shard;
 pub use pedestel::silo;
 pub use pedestel::stalks;
 
-pub use salvus::drove;
-pub use salvus::flock;
-pub use salvus::heist;
-pub use salvus::swarm;
-pub use salvus::symph;
+pub use skene::drove;
+pub use skene::flock;
+pub use skene::heist;
+pub use skene::swarm;
+pub use skene::symph;
 
-pub use nexome::crew;
-pub use nexome::fleck;
-pub use nexome::fresco;
-pub use nexome::karst;
-pub use nexome::labyrinth;
-pub use nexome::metron;
-pub use nexome::rube;
-pub use nexome::zephyr;
+pub use atrium::crew;
+pub use atrium::fleck;
+pub use atrium::fresco;
+pub use atrium::karst;
+pub use atrium::labyrinth;
+pub use atrium::metron;
+pub use atrium::rube;
+pub use atrium::zephyr;
 
 pub use parvis::fascia;
 pub use parvis::fenst;

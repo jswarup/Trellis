@@ -14,7 +14,7 @@ cargo run -- -t Karst::FlitAndLinkWireFormat
 
 Cove prints the case name next to `[ RUN ]`, followed by `[ PASS ]` when the comparisons succeed. The summary should begin with `1 tests run, 1 passed, 0 failed.` The name has two pieces. `Karst` is the suite, and `FlitAndLinkWireFormat` is the case. Filtering matches text anywhere in the full name and ignores capitalization. Try removing everything after `Karst` to see how a broader filter selects a whole group.
 
-The `-t` flag is what enables Cove assertions. If you use `-c` or `-e` alone, you can see console or example output while assertions are bypassed. Use the summary to check both how many cases ran and whether you asked the runner to verify them. If a case fails, find its `jeeves_test!` declaration and read the setup, the action, and the expected result in that order. [Case used in this example](../../src/nexome/karst/_tests.rs)
+The `-t` flag is what enables Cove assertions. If you use `-c` or `-e` alone, you can see console or example output while assertions are bypassed. Use the summary to check both how many cases ran and whether you asked the runner to verify them. If a case fails, find its `jeeves_test!` declaration and read the setup, the action, and the expected result in that order. [Case used in this example](../../src/atrium/karst/_tests.rs)
 
 **Path:** [`src/pedestel/cove/`](../../src/pedestel/cove/)\
 **Crate Member:** `trellis::cove`  

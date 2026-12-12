@@ -1,6 +1,6 @@
 # Zephyr VM Flavors
 
-The library and Renode runtimes are implemented. Use this design for runtime behavior, reference trace scenarios, and the proposed hypervisor. The integrated roadmap gives the delivery order from the Crew and Zephyr exchange in the workbench through the reference Renode trace. [Runtime implementation](../src/nexome/zephyr/runtime.rs) · [Guest exchange plan](plans/remaining-implementation-roadmap.md#follow-a-crew-and-zephyr-exchange) · [Domain extensions](plans/remaining-implementation-roadmap.md#domain-extensions)
+The library and Renode runtimes are implemented. Use this design for runtime behavior, reference trace scenarios, and the proposed hypervisor. The integrated roadmap gives the delivery order from the Crew and Zephyr exchange in the workbench through the reference Renode trace. [Runtime implementation](../src/atrium/zephyr/runtime.rs) · [Guest exchange plan](plans/remaining-implementation-roadmap.md#follow-a-crew-and-zephyr-exchange) · [Domain extensions](plans/remaining-implementation-roadmap.md#domain-extensions)
 
 ## Why have several ways to run a guest?
 
@@ -169,7 +169,7 @@ This flavor must not reimplement Crew behavior. Reads and writes at the Crew MMI
 
 ## Topology and Scheduling
 
-`CrewHub::AddLink` installs a configured route from a source node to one or more destinations. Use explicit links in the multi-guest reference scenarios. The original configuration sketch expresses the shape of a link. [Route installation](../src/nexome/crew/hub.rs)
+`CrewHub::AddLink` installs a configured route from a source node to one or more destinations. Use explicit links in the multi-guest reference scenarios. The original configuration sketch expresses the shape of a link. [Route installation](../src/atrium/crew/hub.rs)
 
 ```rust
 pub struct CrewLinkConfig {

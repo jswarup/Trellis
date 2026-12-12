@@ -85,7 +85,7 @@ impl DecoderCommand
     }
 
     #[cfg( feature = "tests")]
-    pub(in crate::nexome::labyrinth) fn RunAndCancelAfterSubmit(
+    pub(in crate::atrium::labyrinth) fn RunAndCancelAfterSubmit(
         self, cancel: &CancellationToken,
     ) -> CommandReport< DecoderCommandOutput>
     {

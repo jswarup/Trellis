@@ -499,7 +499,7 @@ Traditional task schedulers dynamically allocate tasks (`Box<dyn Task>`) onto th
 `heist::Atelier` pre-allocates an arena of 65,536 slots:
 
 ```rust
-// In src/salvus/heist/atelier.rs
+// In src/skene/heist/atelier.rs
 pub const K_JOB_CAPACITY: usize = 65536;
 
 pub struct AtelierState {
@@ -535,7 +535,7 @@ The arena bounds the number of simultaneously available job identifiers and avoi
 Each worker thread owns a `Maestro` context containing three queues:
 
 ```rust
-// In src/salvus/heist/maestro.rs
+// In src/skene/heist/maestro.rs
 pub struct Maestro {
     pub _Index:         u32,
     pub _RunQueue:      SpinMutex<Stash<u16>>,
@@ -734,7 +734,7 @@ Suppose a processor sends a write to memory. One link carries the request, a rou
 Transactions across the network fabric are represented as 64-bit flits:
 
 ```rust
-// In src/nexome/karst/link.rs
+// In src/atrium/karst/link.rs
 pub struct KarstFlit {
     pub _Addr:    u32,
     pub _Data:    u32,
@@ -802,7 +802,7 @@ The abstraction lets callers describe work in terms of inputs, outputs, and disp
 Instead of writing shaders in HLSL or GLSL, Trellis uses **Rust-GPU**:
 
 ```rust
-// In src/salvus/drove/src/compute.rs
+// In src/skene/drove/src/compute.rs
 #![cfg_attr(target_arch = "spirv", no_std)]
 use spirv_std::{glam::UVec3, spirv};
 
@@ -851,7 +851,7 @@ Return to the three-point triangle from the introduction. One line in the file c
 The asset groups the vertex data and index-like topology needed by the renderer, along with the original bounds and a flag distinguishing point clouds from meshes. The example below shows the core fields; optional label, sample, and level-of-detail data are omitted to keep the layout readable.
 
 ```rust
-// In src/nexome/fleck/geometry.rs
+// In src/atrium/fleck/geometry.rs
 #[repr(C)]
 pub struct GeometryVertex {
     _Position: [f32; 3],

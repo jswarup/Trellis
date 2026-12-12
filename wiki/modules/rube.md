@@ -18,9 +18,9 @@ Here is the AND example after each change has had time to propagate. You can rea
 | Only A has risen | 1 | 0 | 0 |
 | B has risen as well | 1 | 1 | 1 |
 
-If a trace reader asks for the output at the second observation, it needs the most recent recorded output value. A VCD records changes, so the output can still be 0 even when that time has no new output entry. From the repository root, run `cargo run -- -t Rube::VcdDisplayModelTimeline` to see a passing example of a display model answering queries over a short trace. The fixture uses its own signals and times. [Timeline test](../../src/nexome/rube/_tests.rs)
+If a trace reader asks for the output at the second observation, it needs the most recent recorded output value. A VCD records changes, so the output can still be 0 even when that time has no new output entry. From the repository root, run `cargo run -- -t Rube::VcdDisplayModelTimeline` to see a passing example of a display model answering queries over a short trace. The fixture uses its own signals and times. [Timeline test](../../src/atrium/rube/_tests.rs)
 
-**Path:** [`src/nexome/rube/`](../../src/nexome/rube/)\
+**Path:** [`src/atrium/rube/`](../../src/atrium/rube/)\
 **Crate Member:** `trellis::rube`  
 **Status:** Digital Simulation & EDA Subsystem
 
@@ -216,7 +216,7 @@ To understand why a writer can emit changes as they happen, read a short trace f
 | `#1` | `1!` | `sig1` rises to 1. The last recorded value of `sig2` still applies. |
 | `#2` | `0!` and `b1100 "` | `sig1` falls to 0 and `sig2` changes to 1100. |
 
-If you placed a cursor between ticks 1 and 2, what would you read on the second wire? **1010**. There was no entry for that wire at tick 1 because its value held steady. This is how a file recording changes can describe a continuous stretch of simulated time. Run `cargo run -- -t Rube::VcdParserBasic` from the repository root to check what the parser produces for all three timestamps. [Trace and expected values](../../src/nexome/rube/_tests.rs)
+If you placed a cursor between ticks 1 and 2, what would you read on the second wire? **1010**. There was no entry for that wire at tick 1 because its value held steady. This is how a file recording changes can describe a continuous stretch of simulated time. Run `cargo run -- -t Rube::VcdParserBasic` from the repository root to check what the parser produces for all three timestamps. [Trace and expected values](../../src/atrium/rube/_tests.rs)
 
 Designed for streaming simulation traces directly to an `std::io::Write` sink (`VcdStreamingWriter<W>`) without holding the full timeline in memory:
 - Emits header, timescale (`WithTimescale`), and scope definitions upfront (`WriteHeader`).

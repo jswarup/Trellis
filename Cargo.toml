@@ -7,8 +7,8 @@ authors = ["Trellis Contributors"]
 description = "Trellis algorithms and systems framework"
 
 [workspace]
-members = ["src/salvus/drove"]
-default-members = [".", "src/salvus/drove"]
+members = ["src/skene/drove"]
+default-members = [".", "src/skene/drove"]
 exclude = ["tools/zephyr-firmware/app"]
 
 [dependencies]

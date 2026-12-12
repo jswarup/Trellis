@@ -12,7 +12,7 @@ From the repository root, run `cargo run -- --ui` and choose **File > New Math V
 
 In **Bindings**, enter `a = 1`, `b = 3`, and `c = 2` in their individual fields. Click **Eval**. On paper, `b²` is 9 and `4ac` is 8, so expect 1 in the evaluation result. Then try `b = 5`. You should get 17 using the same displayed formula. The input values you supplied are the bindings. The formula stays available for another evaluation with different bindings. [Built-in examples](../../src/parvis/fenst/fresco_document.rs) · [Math View controls](../../src/parvis/fascia/math_view.rs)
 
-**Path:** [`src/nexome/fresco/`](../../src/nexome/fresco/)
+**Path:** [`src/atrium/fresco/`](../../src/atrium/fresco/)
 
 **Rust module:** `trellis::fresco`
 
@@ -22,21 +22,21 @@ Fresco parses formulas, evaluates scalar and tensor expressions, constructs symb
 
 | File | Types / entry points | Responsibility |
 |---|---|---|
-| [exprrepos.rs](../../src/nexome/fresco/exprrepos.rs) | `ExprRepos`, `ExprEntry`, `BaseExpr`, `ExprTransaction`, `ExprCheckpoint` | Boxed scalar nodes, expression/variable IDs, symbol index, interning index, tensor-variable hierarchy, rollback, and Flux I/O |
-| [exprview.rs](../../src/nexome/fresco/exprview.rs) | `ExprView`, `PolyView`, `ExprReadError` | Backend-neutral borrowed inspection descriptors decoupled from concrete node storage |
-| [exprshard.rs](../../src/nexome/fresco/exprshard.rs) | `ExprGrammar`, `ExprParseCtx`, `ExprShard`, `PublishLimits`, `PublishError` | Scalar grammar with isolated DAG staging and transactional publication |
-| [eval.rs](../../src/nexome/fresco/eval.rs) | `IExprRead`, `EvalLimits`, `EvalCounters`, `EvalWorkspace`, `EvalOutcome` | Read-only repository contract and bounded interpretation with optional DAG memoization and cancellation |
-| [compact.rs](../../src/nexome/fresco/compact.rs) | CompactExprStore | Compact storage for supported built-in expressions and reachable job snapshots |
-| [compiled.rs](../../src/nexome/fresco/compiled.rs) | CompiledProgram, CompiledWorkspace | Compiled multi-root evaluation and numerical differentiation |
-| [least_squares.rs](../../src/nexome/fresco/least_squares.rs) | LeastSquaresProblem, LeastSquaresResult | Prepares and solves supported numerical fitting problems |
-| [diff.rs](../../src/nexome/fresco/diff.rs) | Differentiate, DifferentiateVector, Jacobian | Symbolic derivative expression construction |
-| [polyexpr.rs](../../src/nexome/fresco/polyexpr.rs) | PolyExpr, Monomial, CanonicalPolynomial | Partitioned scalar operands and supported polynomial expansion/collection |
-| [shape.rs](../../src/nexome/fresco/shape.rs) | TensorShape, ShapeError | Rank/dimensions, row-major indexing, slicing, broadcasting |
-| [tensor.rs](../../src/nexome/fresco/tensor.rs) | TensorExpr, TensorError | Shape plus flat expression IDs, structural and algebraic tensor operations |
-| [varexpr.rs](../../src/nexome/fresco/varexpr.rs) | VarAttrib, VarExpr, VarKind | Variable identity, shape, aggregate offsets, flags |
+| [exprrepos.rs](../../src/atrium/fresco/exprrepos.rs) | `ExprRepos`, `ExprEntry`, `BaseExpr`, `ExprTransaction`, `ExprCheckpoint` | Boxed scalar nodes, expression/variable IDs, symbol index, interning index, tensor-variable hierarchy, rollback, and Flux I/O |
+| [exprview.rs](../../src/atrium/fresco/exprview.rs) | `ExprView`, `PolyView`, `ExprReadError` | Backend-neutral borrowed inspection descriptors decoupled from concrete node storage |
+| [exprshard.rs](../../src/atrium/fresco/exprshard.rs) | `ExprGrammar`, `ExprParseCtx`, `ExprShard`, `PublishLimits`, `PublishError` | Scalar grammar with isolated DAG staging and transactional publication |
+| [eval.rs](../../src/atrium/fresco/eval.rs) | `IExprRead`, `EvalLimits`, `EvalCounters`, `EvalWorkspace`, `EvalOutcome` | Read-only repository contract and bounded interpretation with optional DAG memoization and cancellation |
+| [compact.rs](../../src/atrium/fresco/compact.rs) | CompactExprStore | Compact storage for supported built-in expressions and reachable job snapshots |
+| [compiled.rs](../../src/atrium/fresco/compiled.rs) | CompiledProgram, CompiledWorkspace | Compiled multi-root evaluation and numerical differentiation |
+| [least_squares.rs](../../src/atrium/fresco/least_squares.rs) | LeastSquaresProblem, LeastSquaresResult | Prepares and solves supported numerical fitting problems |
+| [diff.rs](../../src/atrium/fresco/diff.rs) | Differentiate, DifferentiateVector, Jacobian | Symbolic derivative expression construction |
+| [polyexpr.rs](../../src/atrium/fresco/polyexpr.rs) | PolyExpr, Monomial, CanonicalPolynomial | Partitioned scalar operands and supported polynomial expansion/collection |
+| [shape.rs](../../src/atrium/fresco/shape.rs) | TensorShape, ShapeError | Rank/dimensions, row-major indexing, slicing, broadcasting |
+| [tensor.rs](../../src/atrium/fresco/tensor.rs) | TensorExpr, TensorError | Shape plus flat expression IDs, structural and algebraic tensor operations |
+| [varexpr.rs](../../src/atrium/fresco/varexpr.rs) | VarAttrib, VarExpr, VarKind | Variable identity, shape, aggregate offsets, flags |
 | realexpr.rs, sumexpr.rs, prodexpr.rs, powexpr.rs | RealExpr, SumExpr, ProdExpr, PowExpr | Scalar constants and arithmetic |
 | logicexpr.rs, condexpr.rs, funcexpr.rs | LogicExpr, CondExpr, FuncExpr | Comparisons/logic, conditional branches, unary functions |
-| [termtree.rs](../../src/nexome/fresco/termtree.rs) | `Term`, `ITermNode`, `AsTermNode`, `TermBinNode`, `TermTree!` | Compile-time tree construction and repository lowering (`PostTermTree`) |
+| [termtree.rs](../../src/atrium/fresco/termtree.rs) | `Term`, `ITermNode`, `AsTermNode`, `TermBinNode`, `TermTree!` | Compile-time tree construction and repository lowering (`PostTermTree`) |
 | [fresco_document.rs](../../src/parvis/fenst/fresco_document.rs) | FrescoDocument, FrescoRoot, TensorOpIntent, FrescoDocLimits | Immutable document model, revisions, validation, and isolated scalar replacement |
 | [fresco_properties.rs](../../src/parvis/fenst/fresco_properties.rs) | FrescoProperties, FrescoEvalController, EvalRequest, EvalResponse | Selection projection, numerical bindings, generation-tagged evaluation, and stale-result rejection |
 | [math_layout.rs](../../src/parvis/fenst/math_layout.rs) | MathLayout, MathBox, MathDrawCommand, MathOccurrence, MathExportOptions | Backend-neutral layout, compact tensor intent, hit testing, and bounded text/SVG export |
@@ -49,7 +49,7 @@ Fresco parses formulas, evaluates scalar and tensor expressions, constructs symb
 
 Think of the repository as the place that owns all parts of the formula. A multiplication stores IDs for its operands. Two operands can refer to the same expression, much as two cells in a spreadsheet can refer to the same cell. Follow an ID back to the repository that issued it to inspect the node.
 
-`ExprRepos` holds separate `Stash` collections for expression entries and variable attributes, plus a sorted name-to-variable index. Its entries hold boxed expressions, and composite operands refer to `u32` IDs. `CompactExprStore` provides a separate representation for supported built-in nodes. The desktop evaluation snapshot uses it for the reachable portion of an expression when possible. [Repository](../../src/nexome/fresco/exprrepos.rs) · [Compact storage](../../src/nexome/fresco/compact.rs)
+`ExprRepos` holds separate `Stash` collections for expression entries and variable attributes, plus a sorted name-to-variable index. Its entries hold boxed expressions, and composite operands refer to `u32` IDs. `CompactExprStore` provides a separate representation for supported built-in nodes. The desktop evaluation snapshot uses it for the reachable portion of an expression when possible. [Repository](../../src/atrium/fresco/exprrepos.rs) · [Compact storage](../../src/atrium/fresco/compact.rs)
 
 Expression IDs and variable IDs are different namespaces:
 
@@ -69,7 +69,7 @@ aggregate creation checks parent/generated-name collisions. Exact lookup precede
 bracket-alias normalization. IDs are meaningful only in their owning repository
 and valid lifetime.
 
-If you try an edit that inserts a new name between two existing names, rolling back must remove the new name and preserve lookup for the original two. `ExprTransaction` records a checkpoint and lets the caller commit or roll back. Rollback truncates the appended state and rebuilds the symbol index when it changed. The explicit `Intern*Create` paths can reuse IDs for structurally identical expressions and also maintain their lookup state through rollback. [Repository transaction tests](../../src/nexome/fresco/_tests.rs)
+If you try an edit that inserts a new name between two existing names, rolling back must remove the new name and preserve lookup for the original two. `ExprTransaction` records a checkpoint and lets the caller commit or roll back. Rollback truncates the appended state and rebuilds the symbol index when it changed. The explicit `Intern*Create` paths can reuse IDs for structurally identical expressions and also maintain their lookup state through rollback. [Repository transaction tests](../../src/atrium/fresco/_tests.rs)
 
 ## Parsing and construction
 
@@ -92,7 +92,7 @@ Compatibility details:
 - NodeTree/TermTree macro grouping is not the same as text-parser precedence;
   explicitly group mixed operations.
 
-The parser tracks input positions and staged expression data. At the publication boundary, `PublishWithLimits` checks the staged nodes under limits such as depth and total work before mapping them into the repository in a transaction. If you compose the grammar inside a larger one, use the context’s transaction support where both the input position and staged state need to roll back. [Staging and publication](../../src/nexome/fresco/exprshard.rs)
+The parser tracks input positions and staged expression data. At the publication boundary, `PublishWithLimits` checks the staged nodes under limits such as depth and total work before mapping them into the repository in a transaction. If you compose the grammar inside a larger one, use the context’s transaction support where both the input position and staged state need to roll back. [Staging and publication](../../src/atrium/fresco/exprshard.rs)
 
 ## Tensor shapes and expressions
 
@@ -100,7 +100,7 @@ Picture a sheet with three rows and four columns. Its **shape** is `(3, 4)`, its
 
 Now imagine adding a column of three adjustments to a row of four readings. For each pair, take the adjustment from its row and the reading from its column. You get a three-by-four result. This is **broadcasting**: a dimension of length one can supply the same entry across the matching dimension of the result. The shape calculation tells Fresco whether the pairing is possible before anyone evaluates the individual sums.
 
-From the repository root, run `cargo run -- -t Fresco::TensorShapeOperationsAndBroadcasting`. The test checks the offset 11 and combines shapes `(3, 1)` and `(1, 4)` to obtain `(3, 4)`. It checks the shape of the result, so you can work through it with an empty grid on paper. [Shape implementation](../../src/nexome/fresco/shape.rs) · [Fresco tests](../../src/nexome/fresco/_tests.rs)
+From the repository root, run `cargo run -- -t Fresco::TensorShapeOperationsAndBroadcasting`. The test checks the offset 11 and combines shapes `(3, 1)` and `(1, 4)` to obtain `(3, 4)`. It checks the shape of the result, so you can work through it with an empty grid on paper. [Shape implementation](../../src/atrium/fresco/shape.rs) · [Fresco tests](../../src/atrium/fresco/_tests.rs)
 
 TensorShape supports rank zero through six. Scalar() returns a scalar shape.
 Vector, Matrix, and FromArr return Result and check zero dimensions/count overflow.
@@ -144,7 +144,7 @@ visited-node, edge, shared-visit, result, and peak-depth counters on success.
 
 Conditionals evaluate the branch selected by the condition. AND and OR skip their right operand when the left operand already determines the result. Logical results are numeric 0 or 1. The outcome methods report counters for the work done, including partial counts on failure. Value-only methods keep the limits in effect.
 
-When two expressions share `x² + 1`, the memoized path can calculate it once for a particular set of inputs and reuse that value within the evaluation. `EvalWorkspace` provides storage for this work. Changing the input bindings starts a new pass. From the repository root, run `cargo run -- -t Fresco::MemoizedEvaluatorAcceptance` for a passing case that checks the final value and how often the evaluator computed or reused shared nodes. [Evaluation modes](../../src/nexome/fresco/eval.rs) · [Memoization tests](../../src/nexome/fresco/_tests.rs)
+When two expressions share `x² + 1`, the memoized path can calculate it once for a particular set of inputs and reuse that value within the evaluation. `EvalWorkspace` provides storage for this work. Changing the input bindings starts a new pass. From the repository root, run `cargo run -- -t Fresco::MemoizedEvaluatorAcceptance` for a passing case that checks the final value and how often the evaluator computed or reused shared nodes. [Evaluation modes](../../src/atrium/fresco/eval.rs) · [Memoization tests](../../src/atrium/fresco/_tests.rs)
 
 | Function group | Evaluator | Symbolic differentiation |
 |---|---|---|
@@ -197,7 +197,7 @@ rebuilds the name index on commit. It does not yet perform full graph/shape vali
 Schema versions and external roots need an explicit format. Successful decoding does
 not by itself establish a valid model.
 
-For a numerical fitting problem, think of comparing a model’s predictions with measurements. Each difference is a **residual**. Least squares looks for parameters that reduce the sum of the squared residuals. `LeastSquaresProblem` prepares and solves supported problems. `CompiledProgram` prepares supported graphs for repeated evaluation, and its workspace supports forward and reverse automatic differentiation for supported operations. The Python bindings expose Fresco tensors and solver diagnostics. [Compiled evaluation](../../src/nexome/fresco/compiled.rs) · [Least squares](../../src/nexome/fresco/least_squares.rs) · [Python bindings](../../src/parvis/python/fresco.rs)
+For a numerical fitting problem, think of comparing a model’s predictions with measurements. Each difference is a **residual**. Least squares looks for parameters that reduce the sum of the squared residuals. `LeastSquaresProblem` prepares and solves supported problems. `CompiledProgram` prepares supported graphs for repeated evaluation, and its workspace supports forward and reverse automatic differentiation for supported operations. The Python bindings expose Fresco tensors and solver diagnostics. [Compiled evaluation](../../src/atrium/fresco/compiled.rs) · [Least squares](../../src/atrium/fresco/least_squares.rs) · [Python bindings](../../src/parvis/python/fresco.rs)
 
 ## Native Math View and Layout Engine
 
@@ -289,4 +289,4 @@ Packages 0–5 (`fresco_perf.rs` baselines, per-pass DAG memoization, opt-in der
 
 ## Verification
 
-From the repository root, run `cargo test -p trellis --lib fresco --offline` after dependencies are available locally. Look for a passing test summary. Start with `ExactRepositoryTransactionsAndRollback` if you’re studying edits and name lookup, `MemoizedEvaluatorAcceptance` if you’re studying shared work, or `MathViewTensorIntentScalarReplacementAndExport` if you’re following document edits through to their display. Try the workbench example above to check that the result appears where a user can find it. [Fresco tests](../../src/nexome/fresco/_tests.rs) · [Fenst tests](../../src/parvis/fenst/_tests.rs) · [Roadmap verification](../plans/remaining-implementation-roadmap.md#verification-for-every-completed-work-package)
+From the repository root, run `cargo test -p trellis --lib fresco --offline` after dependencies are available locally. Look for a passing test summary. Start with `ExactRepositoryTransactionsAndRollback` if you’re studying edits and name lookup, `MemoizedEvaluatorAcceptance` if you’re studying shared work, or `MathViewTensorIntentScalarReplacementAndExport` if you’re following document edits through to their display. Try the workbench example above to check that the result appears where a user can find it. [Fresco tests](../../src/atrium/fresco/_tests.rs) · [Fenst tests](../../src/parvis/fenst/_tests.rs) · [Roadmap verification](../plans/remaining-implementation-roadmap.md#verification-for-every-completed-work-package)

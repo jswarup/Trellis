@@ -1,3 +1,3 @@
 // sketch_edit.rs ---------------------------------------------------------------------------------------------------
-//! Forwarding re-exports from `nexome::fleck::sketch_edit`.
+//! Forwarding re-exports from `atrium::fleck::sketch_edit`.
 pub use crate::fleck::sketch_edit::*;

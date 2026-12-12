@@ -24,7 +24,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::salvus::heist::atelier::AtelierState">
+  <Type Name="trellis::skene::heist::atelier::AtelierState">
     <DisplayString>AtelierState</DisplayString>
     <Expand>
       <Item Name="Failed">_Failed</Item>
@@ -43,7 +43,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::salvus::swarm::traits::KernelSource">
+  <Type Name="trellis::skene::swarm::traits::KernelSource">
     <DisplayString>KernelSource</DisplayString>
     <Expand>
       <Item Name="Source payload">_Payload</Item>
@@ -56,7 +56,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::rube::layout::Layout">
+  <Type Name="trellis::atrium::rube::layout::Layout">
     <DisplayString>Layout modules={_Modules._Sz.v} hierarchyCompiled={_HierarchyCompiled}</DisplayString>
     <Expand>
       <Item Name="Modules">_Modules</Item>
@@ -213,21 +213,21 @@
     <DisplayString>{suite,s8}::{name,s8}</DisplayString>
   </Type>
 
-  <Type Name="trellis::salvus::swarm::traits::WorkgroupDim">
+  <Type Name="trellis::skene::swarm::traits::WorkgroupDim">
     <DisplayString>[{_X}, {_Y}, {_Z}]</DisplayString>
   </Type>
   <Type Name="trellis::swarm::traits::WorkgroupDim">
     <DisplayString>[{_X}, {_Y}, {_Z}]</DisplayString>
   </Type>
 
-  <Type Name="trellis::salvus::swarm::traits::BufferUsage">
+  <Type Name="trellis::skene::swarm::traits::BufferUsage">
     <DisplayString>BufferUsage 0x{_Bits,x}</DisplayString>
   </Type>
   <Type Name="trellis::swarm::traits::BufferUsage">
     <DisplayString>BufferUsage 0x{_Bits,x}</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::rube::vcd_model::VcdSignal">
+  <Type Name="trellis::atrium::rube::vcd_model::VcdSignal">
     <DisplayString>VCD signal bits={_Bits} changes={_Changes._Cap}</DisplayString>
     <Expand>
       <Item Name="Name">_FullName</Item>
@@ -246,7 +246,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::rube::vcd_model::VcdDisplayModel">
+  <Type Name="trellis::atrium::rube::vcd_model::VcdDisplayModel">
     <DisplayString>VCD signals={_Signals._Cap} time=[{_TimeMin}, {_TimeMax}]</DisplayString>
     <Expand>
       <Item Name="Timescale">_Timescale</Item>
@@ -263,14 +263,14 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::salvus::symph::vertshade::CameraUniforms">
+  <Type Name="trellis::skene::symph::vertshade::CameraUniforms">
     <DisplayString>Camera {_Width} x {_Height} zoom={_Zoom} distance={_Distance}</DisplayString>
   </Type>
   <Type Name="trellis::symph::vertshade::CameraUniforms">
     <DisplayString>Camera {_Width} x {_Height} zoom={_Zoom} distance={_Distance}</DisplayString>
   </Type>
 
-  <Type Name="trellis::salvus::symph::vertshade::CameraProjection">
+  <Type Name="trellis::skene::symph::vertshade::CameraProjection">
     <DisplayString>Prepared camera {_Camera._Width} x {_Camera._Height}</DisplayString>
     <Expand>
       <Item Name="Camera">_Camera</Item>
@@ -291,7 +291,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::karst::host_node::KarstHostNode">
+  <Type Name="trellis::atrium::karst::host_node::KarstHostNode">
     <DisplayString>Host {_host_id} link0 valid={_L0TxValid} link1 valid={_L1TxValid}</DisplayString>
     <Expand>
       <Item Name="Statistics">_stats</Item>
@@ -318,7 +318,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::karst::noc::KarstNoc">
+  <Type Name="trellis::atrium::karst::noc::KarstNoc">
     <DisplayString>NoC die={_die_id}</DisplayString>
     <Expand>
       <Item Name="Link RX ready">_KlRxReady</Item>
@@ -341,35 +341,35 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::salvus::symph::vertshade::Vec3">
+  <Type Name="trellis::skene::symph::vertshade::Vec3">
     <DisplayString>({x}, {y}, {z})</DisplayString>
   </Type>
   <Type Name="trellis::symph::vertshade::Vec3">
     <DisplayString>({x}, {y}, {z})</DisplayString>
   </Type>
 
-  <Type Name="trellis::salvus::symph::vertshade::Vec4">
+  <Type Name="trellis::skene::symph::vertshade::Vec4">
     <DisplayString>({x}, {y}, {z}, {w})</DisplayString>
   </Type>
   <Type Name="trellis::symph::vertshade::Vec4">
     <DisplayString>({x}, {y}, {z}, {w})</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::crew::protocol::ProtocolMessage">
+  <Type Name="trellis::atrium::crew::protocol::ProtocolMessage">
     <DisplayString>ProtocolMessage act={_ActionId} addr=0x{_Addr,x} val=0x{_Value,x}</DisplayString>
   </Type>
   <Type Name="trellis::crew::protocol::ProtocolMessage">
     <DisplayString>ProtocolMessage act={_ActionId} addr=0x{_Addr,x} val=0x{_Value,x}</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::karst::link::KarstFlit">
+  <Type Name="trellis::atrium::karst::link::KarstFlit">
     <DisplayString>KarstFlit w={_IsWrite} src={_SrcId} addr=0x{_Addr,x} data=0x{_Data,x}</DisplayString>
   </Type>
   <Type Name="trellis::karst::link::KarstFlit">
     <DisplayString>KarstFlit w={_IsWrite} src={_SrcId} addr=0x{_Addr,x} data=0x{_Data,x}</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::karst::link::KarstLinkChannel">
+  <Type Name="trellis::atrium::karst::link::KarstLinkChannel">
     <DisplayString>valid={_valid} ready={_ready} data=0x{_data,x}</DisplayString>
     <Expand>
       <Item Name="Valid">_valid</Item>
@@ -386,7 +386,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::karst::link::KarstLink">
+  <Type Name="trellis::atrium::karst::link::KarstLink">
     <DisplayString>tx=(valid={_tx._valid}, ready={_tx._ready}) rx=(valid={_rx._valid}, ready={_rx._ready})</DisplayString>
     <Expand>
       <Item Name="TX Channel">_tx</Item>
@@ -401,35 +401,35 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::fresco::varexpr::VarExpr">
+  <Type Name="trellis::atrium::fresco::varexpr::VarExpr">
     <DisplayString>VarExpr index={_VarIndex}</DisplayString>
   </Type>
   <Type Name="trellis::fresco::varexpr::VarExpr">
     <DisplayString>VarExpr index={_VarIndex}</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::fresco::varexpr::VarAttrib">
+  <Type Name="trellis::atrium::fresco::varexpr::VarAttrib">
     <DisplayString>VarAttrib name={_Name,s8}</DisplayString>
   </Type>
   <Type Name="trellis::fresco::varexpr::VarAttrib">
     <DisplayString>VarAttrib name={_Name,s8}</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::karst::host_node::HostResponse">
+  <Type Name="trellis::atrium::karst::host_node::HostResponse">
     <DisplayString>HostResponse addr=0x{_Addr,x} data=0x{_Data,x} fault={_Fault}</DisplayString>
   </Type>
   <Type Name="trellis::karst::host_node::HostResponse">
     <DisplayString>HostResponse addr=0x{_Addr,x} data=0x{_Data,x} fault={_Fault}</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::karst::memchan::MemChan">
+  <Type Name="trellis::atrium::karst::memchan::MemChan">
     <DisplayString>MemChan chan={_chan_idx} cap={_capacity}</DisplayString>
   </Type>
   <Type Name="trellis::karst::memchan::MemChan">
     <DisplayString>MemChan chan={_chan_idx} cap={_capacity}</DisplayString>
   </Type>
 
-  <Type Name="trellis::nexome::karst::vpu::Vpu">
+  <Type Name="trellis::atrium::karst::vpu::Vpu">
     <DisplayString>Vpu idx={_vpu_idx} dispatches={_dispatches}</DisplayString>
   </Type>
   <Type Name="trellis::karst::vpu::Vpu">
@@ -468,7 +468,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::fleck::geometry::GeometryAsset">
+  <Type Name="trellis::atrium::fleck::geometry::GeometryAsset">
     <DisplayString>Geometry vertices={_Vertices._Cap} levels={_Levels._Cap}</DisplayString>
     <Expand>
       <Item Name="Vertices">_Vertices</Item>
@@ -491,7 +491,7 @@
     </Expand>
   </Type>
 
-  <Type Name="trellis::nexome::fleck::geometry::GeometrySamples">
+  <Type Name="trellis::atrium::fleck::geometry::GeometrySamples">
     <DisplayString>Point samples={_Vertices._Cap} levels={_Levels._Cap}</DisplayString>
     <Expand>
       <Item Name="Vertices">_Vertices</Item>

@@ -10,15 +10,15 @@ Follow the input buffers, the selected operation, and the output buffer through 
 
 The `VectorAdd` example needs three buffers, or blocks of storage. The first two contain values to read. The third contains output slots to write. At index 0, the kernel reads one value from each input, adds them, and writes the sum to index 0 in the output. Index 1 follows the same rule with its own pair of values. The caller must also know when the backend has finished writing so it can read the result.
 
-From the repository root, run `cargo run -- -t Swarm::CpuDeviceVectorAddOp`. Expect one passing case that compares output values with the sums of its input pairs. `SwarmEngine::Auto()` selects the CPU. An application or test can explicitly request a wgpu compute device when a compatible adapter is available. [Vector addition tests](../../src/salvus/swarm/_tests.rs) · [Backend selection](../../src/salvus/swarm/engine.rs)
+From the repository root, run `cargo run -- -t Swarm::CpuDeviceVectorAddOp`. Expect one passing case that compares output values with the sums of its input pairs. `SwarmEngine::Auto()` selects the CPU. An application or test can explicitly request a wgpu compute device when a compatible adapter is available. [Vector addition tests](../../src/skene/swarm/_tests.rs) · [Backend selection](../../src/skene/swarm/engine.rs)
 
 ### Inspect a VectorAdd run
 
 Open **Examples > Swarm > SwarmVectorAddExample** and choose **Run example**. In **Compute review**, look for two active elements. One input contains four numbers and the other contains two, so only the first two positions have both operands. Each number occupies four bytes, so the review shows bytes `0..8` for each buffer, with byte 8 marking the end of the range. The first two buffers are read and the output buffer is written.
 
-The output starts as `[-1, -1, -1, -1]`. After the CPU workers join, it reads `[11, 22, -1, -1]`. Open the result from **Output** to return to the same completed run. To compare the command-line result, run `cargo run --offline -- -t SwarmVectorAddExample` from the repository root with the pinned Rust toolchain and cached dependencies. The command prints the same ranges and output and reports one passing test. [Example fixture](../../src/salvus/swarm/_tests.rs) · [Retained workbench view](../../src/parvis/fascia/examples_workspace.rs)
+The output starts as `[-1, -1, -1, -1]`. After the CPU workers join, it reads `[11, 22, -1, -1]`. Open the result from **Output** to return to the same completed run. To compare the command-line result, run `cargo run --offline -- -t SwarmVectorAddExample` from the repository root with the pinned Rust toolchain and cached dependencies. The command prints the same ranges and output and reports one passing test. [Example fixture](../../src/skene/swarm/_tests.rs) · [Retained workbench view](../../src/parvis/fascia/examples_workspace.rs)
 
-**Path:** [`src/salvus/swarm/`](../../src/salvus/swarm/)\
+**Path:** [`src/skene/swarm/`](../../src/skene/swarm/)\
 **Crate Member:** `trellis::swarm`  
 **Status:** Unified Compute & GPU Acceleration Subsystem
 
@@ -31,7 +31,7 @@ The output starts as `[-1, -1, -1, -1]`. After the CPU workers join, it reads `[
 ### Design Principles
 - **Backend Polymorphism (`IComputeBackend`)**: Unified kernel dispatch, buffer allocation, and memory transfers regardless of whether the hardware target is CPU, Vulkan, Metal, DX12, or WebGPU.
 - GPU compute submits commands through a wgpu queue. To inspect a result on the CPU, the engine copies data to a staging buffer and waits for it to become readable.
-- GPU tests check the operations and inputs in their fixtures and require hardware opt-in. [Swarm tests](../../src/salvus/swarm/_tests.rs)
+- GPU tests check the operations and inputs in their fixtures and require hardware opt-in. [Swarm tests](../../src/skene/swarm/_tests.rs)
 
 ---
 
@@ -83,7 +83,7 @@ flowchart TD
 ## 3. Core Data Structures & Types
 
 ### 3.1 `WgpuComputeEngine` (Direct GPU Compute)
-`TryNew()` returns an engine when wgpu provides a compatible adapter and device. `New()` presents failure as a `SwarmError`, and `WithDevice` accepts an existing device and queue. The engine implements the backend operations for creating storage, compiling a supported compute pipeline, dispatching work, and reading results into CPU-visible memory. [Wgpu compute engine](../../src/salvus/swarm/wgpu_engine.rs)
+`TryNew()` returns an engine when wgpu provides a compatible adapter and device. `New()` presents failure as a `SwarmError`, and `WithDevice` accepts an existing device and queue. The engine implements the backend operations for creating storage, compiling a supported compute pipeline, dispatching work, and reading results into CPU-visible memory. [Wgpu compute engine](../../src/skene/swarm/wgpu_engine.rs)
 
 ### 3.2 `WorkgroupDim`
 Specifies 3D dispatch dimensions through constructors and read accessors:

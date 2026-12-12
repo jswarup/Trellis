@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Trellis develops a human–AI coworking model for building Rust software people can read, reason about, and maintain across mathematics, geometry, compute, and simulation. Reviewers should always be able to trace where data lives, who may mutate which range, how work traverses it, where synchronization happens, and when a result becomes visible. `CpuOutputPartition` ([`flock/kernel.rs`](../../src/salvus/flock/kernel.rs)) is the canonical boundary pattern. [Engineering directives](../../agents/AGENTS.md) · [Architecture walkthrough](../architecture.md)
+Trellis develops a human–AI coworking model for building Rust software people can read, reason about, and maintain across mathematics, geometry, compute, and simulation. Reviewers should always be able to trace where data lives, who may mutate which range, how work traverses it, where synchronization happens, and when a result becomes visible. `CpuOutputPartition` ([`flock/kernel.rs`](../../src/skene/flock/kernel.rs)) is the canonical boundary pattern. [Engineering directives](../../agents/AGENTS.md) · [Architecture walkthrough](../architecture.md)
 
 ## Starting point and delivery order
 
@@ -12,11 +12,11 @@ Trellis develops a human–AI coworking model for building Rust software people 
 
 | Area | Delivered state | Reference |
 | --- | --- | --- |
-| **Unified simulation (M-Sim 0–4)** | Rube drives one work slot or a two-slot pipeline. Karst memory reads, Labyrinth decoder steps, Fleck geometry updates and Zephyr guest reads use the shared command lifecycle. | [Runnable walkthrough](../unified-simulation.md) · [Cycle kernel](../../src/nexome/rube/cycle.rs) |
+| **Unified simulation (M-Sim 0–4)** | Rube drives one work slot or a two-slot pipeline. Karst memory reads, Labyrinth decoder steps, Fleck geometry updates and Zephyr guest reads use the shared command lifecycle. | [Runnable walkthrough](../unified-simulation.md) · [Cycle kernel](../../src/atrium/rube/cycle.rs) |
 | **Labyrinth affine & decoder (M1–M5+)** | CPU (`CpuOutputPartition` scoped workers), WGPU, and CUDA affine + device-resident decoder training (`decoder_kernels.cu` / `.wgsl`) with `Sgd`/`Adam` optimizers, packed-document attention masking, KV-cache & `4 B/tok` `KvArgmaxLogits` generation, Flux `F64` checkpoints, Karst 2-layer CPU/CUDA/WGPU co-simulation, synthesizable `rube::mac::FixedPointMacTile`, Fascia single-run inspection, Python bindings (`parvis::python::labyrinth`), and `--release` benchmarks (`labyrinth_perf.rs`) pass parity and replay checks. | [Labyrinth specification](../modules/labyrinth.md) |
 | **Fresco packages 0–5 (first pass)** | Per-pass DAG memoization, opt-in derivative interning, compact `Inspect` read views, optional evaluator diagnostics, and generation-tagged owned Math View / 2D & 3D plot jobs via Heist. | [Fresco module & packages](../modules/fresco.md#evaluation-and-storage-packages-05) |
 | **Flux, Silo & Fleck boundaries** | `Arr::GetMut` / `MutView` removed so writable views originate from `MutArr`; `BuffStream::ReadAt` / `ReadBytesAt` distinguish short reads at EOF from I/O errors; `SketchSavePoint` preserves dirty-state tracking across async saves. | [Flux implementation](../../src/pedestel/flux/file.rs) · [Silo views](../../src/pedestel/silo/arr.rs) |
-| **Fascia workbench & Swarm core** | Explorer tree tabs (`Explorer`, `Examples`, `Settings`), Heist UI bridge (`examples.rs`, `examples_workspace.rs`), Dadda recording (`RecordDadda` / `DaddaRecording`), Math View cancellation, `SketchXplr` viewer integration, and Swarm `VectorAdd` / `Collatz` validation (`ExampleOperationReview`) work. | [Fascia dispatch](../../src/parvis/fascia/app.rs) · [Swarm descriptors](../../src/salvus/swarm/ops.rs) |
+| **Fascia workbench & Swarm core** | Explorer tree tabs (`Explorer`, `Examples`, `Settings`), Heist UI bridge (`examples.rs`, `examples_workspace.rs`), Dadda recording (`RecordDadda` / `DaddaRecording`), Math View cancellation, `SketchXplr` viewer integration, and Swarm `VectorAdd` / `Collatz` validation (`ExampleOperationReview`) work. | [Fascia dispatch](../../src/parvis/fascia/app.rs) · [Swarm descriptors](../../src/skene/swarm/ops.rs) |
 
 ### Unified simulation acceptance
 
@@ -26,7 +26,7 @@ Trellis develops a human–AI coworking model for building Rust software people 
 | Upstream fails while downstream is busy | Taking the diagnostic still allows rejection on the next edge. The failed result never reaches the downstream slot. | `Labyrinth::PipelineFailureWhileDownstreamStalled` |
 | A companion faults during GPU training or inference | The faulted runner stops. A fresh training runner can publish on the same healthy session. Inference can retry with a different token at the same position. | `Labyrinth::GpuDecoderCycleRunnerAndCancellation` |
 
-Run a named case with `cargo run --offline -- -t` followed by its Cove test name from the repository root. For the device case, enable the backend you intend to check. In PowerShell, set `$env:TRELLIS_GPU_TEST='1'` for WGPU or `$env:TRELLIS_CUDA_TEST='1'` for CUDA before running it. [Test implementation](../../src/nexome/labyrinth/_tests.rs) · [GPU setup](../modules/labyrinth.md)
+Run a named case with `cargo run --offline -- -t` followed by its Cove test name from the repository root. For the device case, enable the backend you intend to check. In PowerShell, set `$env:TRELLIS_GPU_TEST='1'` for WGPU or `$env:TRELLIS_CUDA_TEST='1'` for CUDA before running it. [Test implementation](../../src/atrium/labyrinth/_tests.rs) · [GPU setup](../modules/labyrinth.md)
 
 ### Remaining delivery stages
 
@@ -56,7 +56,7 @@ Prioritize focus, discoverability, and all current circuit interactions. Take up
 
 The worker captures the input pairs, runs the same circuit used by the example schematic, and records the simulator cycle and product for each settled pair. It parses the waveform before returning the result. The Output job keeps the recording and, for workspace requests, the ID of the run that asked for it. Output and Quick Open reopen that recording directly. [Dadda fixture](../../src/parvis/fenst/rube_resource.rs) · [Job and run completion](../../src/parvis/fascia/app.rs) · [Dadda walkthrough](../modules/fascia.md#record-a-dadda-multiplication)
 
-The four default pairs produce `0`, `15`, `63`, and `225`. Selecting a sample moves the active waveform cursor to its settled cycle. The schematic Properties panel reads the selected pin or net at that cursor using the full signal scope. The tests compare every input and output bit at each sample, exercise nested aliases, run alternate inputs, check the settling limit, and verify cancellation and exact recording reopen. [Fascia workflow tests](../../src/parvis/fascia/_tests.rs) · [Fenst recording tests](../../src/parvis/fenst/_tests.rs) · [Rube waveform model](../../src/nexome/rube/vcd_model.rs)
+The four default pairs produce `0`, `15`, `63`, and `225`. Selecting a sample moves the active waveform cursor to its settled cycle. The schematic Properties panel reads the selected pin or net at that cursor using the full signal scope. The tests compare every input and output bit at each sample, exercise nested aliases, run alternate inputs, check the settling limit, and verify cancellation and exact recording reopen. [Fascia workflow tests](../../src/parvis/fascia/_tests.rs) · [Fenst recording tests](../../src/parvis/fenst/_tests.rs) · [Rube waveform model](../../src/atrium/rube/vcd_model.rs)
 
 Before changing worker placement or retention again, measure input capture, simulation, trace parsing, and first paint separately. Exercise the sample controls and schematic navigation with the keyboard in the desktop app. Use this recording handoff as the reference when introducing bounded circuit steps. [Rube stepping](#step-and-inspect-a-rube-circuit)
 
@@ -84,7 +84,7 @@ The live catalog derives from `XplrExample::Registered()` (1:1 visibility, exclu
 
 ### Make writable views originate at the owner
 
-Audit and document lifetime, initialized extent, and exclusive access proofs across every remaining raw boundary (`Silo` owned-buffer views, [`rube/eval.rs`](../../src/nexome/rube/eval.rs) bank borrows, [`heist/choretree.rs`](../../src/salvus/heist/choretree.rs) type-erased callbacks), verifying out-of-range immutability on disjoint partitions. [Data abstraction review](../data-abstraction-review.md)
+Audit and document lifetime, initialized extent, and exclusive access proofs across every remaining raw boundary (`Silo` owned-buffer views, [`rube/eval.rs`](../../src/atrium/rube/eval.rs) bank borrows, [`heist/choretree.rs`](../../src/skene/heist/choretree.rs) type-erased callbacks), verifying out-of-range immutability on disjoint partitions. [Data abstraction review](../data-abstraction-review.md)
 
 ### Complete Flux file boundaries
 
@@ -92,7 +92,7 @@ Audit `BuffStream` parse, validation, and atomic file replacement edge cases aga
 
 ### Expose the Swarm review record
 
-Keep `cargo run --offline -- -t SwarmVectorAddExample` and opt-in WGPU `VectorAdd` / `Collatz` parity green (prefix validation, `[11.0, 22.0, -1.0, -1.0]`, alias rejection). Finish verifying the parity fixture under a dedicated GPU-only build profile in Stage 4. [`swarm/_tests.rs`](../../src/salvus/swarm/_tests.rs) · [Compute review guide](../trellis-ai-generated-rust-review.md#pilot-a-checked-contract-for-vectoradd)
+Keep `cargo run --offline -- -t SwarmVectorAddExample` and opt-in WGPU `VectorAdd` / `Collatz` parity green (prefix validation, `[11.0, 22.0, -1.0, -1.0]`, alias rejection). Finish verifying the parity fixture under a dedicated GPU-only build profile in Stage 4. [`swarm/_tests.rs`](../../src/skene/swarm/_tests.rs) · [Compute review guide](../trellis-ai-generated-rust-review.md#pilot-a-checked-contract-for-vectoradd)
 
 ---
 
@@ -132,7 +132,7 @@ Labyrinth Milestones 1–5 and post-M5 plan extensions are complete: affine CPU/
 
 ### Domain extensions
 
-- **Geometry & mechanical assemblies**: After desktop, import, and GPU checks pass, profile benchmark-scene parsing, first upload, repaint, and cancellation (`geometry-viewer.md`). Extend `Fleck` assemblies (`HingeLink`, `CoupledLinkage`) with **contact impulses**, and check multi-DPI desktop scaling. [Geometry milestones](../geometry-viewer.md#remaining-milestones) · [Linkage models](../../src/nexome/fleck/hinge.rs)
+- **Geometry & mechanical assemblies**: After desktop, import, and GPU checks pass, profile benchmark-scene parsing, first upload, repaint, and cancellation (`geometry-viewer.md`). Extend `Fleck` assemblies (`HingeLink`, `CoupledLinkage`) with **contact impulses**, and check multi-DPI desktop scaling. [Geometry milestones](../geometry-viewer.md#remaining-milestones) · [Linkage models](../../src/atrium/fleck/hinge.rs)
 - **Guest runtimes (`Zephyr`)**: With Renode reference traces matched cleanly to board profile + firmware, build the planned hypervisor (ELF loading, deterministic instruction stepping, shared Crew MMIO, timer/IRQ semantics, snapshot/restore, trace comparison) and gate full Zephyr RTOS/shared-memory transport on concrete consumers. [Zephyr VM design](../zephyr-vm-design.md#hypervisor-flavor) · [Firmware notes](../../tools/zephyr-firmware/README.md)
 - **Interchange & Rust-GPU shaders**: Add non-VCD EDA formats or Rust-written graphics shaders only with a named consumer, fixture, and matched performance check. [Architecture status](../architecture.md#6-implementation-status-and-further-reading)
 
@@ -153,4 +153,4 @@ cargo run --offline -- -t
 git diff --check
 ```
 
-Enable `$env:TRELLIS_GPU_TEST='1'`, `TRELLIS_CUDA_TEST='1'`, `TRELLIS_NVRTC_TEST='1'` on GPU hosts and `TRELLIS_RUN_RENODE_TESTS='1'` when testing Renode firmware; record any unverified hardware/UI checks explicitly alongside automated results. [Cove walkthrough](../README.md#run-one-small-check) · [Swarm fixtures](../../src/salvus/swarm/_tests.rs) · [Renode fixtures](../../src/nexome/zephyr/_test/mod.rs)
+Enable `$env:TRELLIS_GPU_TEST='1'`, `TRELLIS_CUDA_TEST='1'`, `TRELLIS_NVRTC_TEST='1'` on GPU hosts and `TRELLIS_RUN_RENODE_TESTS='1'` when testing Renode firmware; record any unverified hardware/UI checks explicitly alongside automated results. [Cove walkthrough](../README.md#run-one-small-check) · [Swarm fixtures](../../src/skene/swarm/_tests.rs) · [Renode fixtures](../../src/atrium/zephyr/_test/mod.rs)

@@ -32,7 +32,7 @@ another wrapper would add indirection without protecting an invariant.
 
 ### Kernel source ownership
 
-`src/salvus/swarm/traits.rs`: `KernelSource` previously stored a discriminator, a string,
+`src/skene/swarm/traits.rs`: `KernelSource` previously stored a discriminator, a string,
 a byte buffer, an optional closure, and optional standard-operation metadata in
 parallel. A private `KernelPayload` enum now carries exactly one source payload.
 CPU metadata lives with the CPU closure. Constructors, accessors, and clone
@@ -58,7 +58,7 @@ These tests exercise the retained deadlock and ownership contracts.
 
 ### Shared-memory packet slots
 
-`src/nexome/zephyr/shm.rs`: push, pop, and skip now share a validated `USeg` slot
+`src/atrium/zephyr/shm.rs`: push, pop, and skip now share a validated `USeg` slot
 calculation. Offsets must be within physical capacity and aligned to packet size.
 Subtraction after bounds validation replaces overflow-prone offset addition.
 Unused tail bytes remain excluded; exact-end offsets wrap on the next operation.
@@ -77,7 +77,7 @@ the existing corruption recovery and long-running wrap tests.
 
 ### Link startup state
 
-`src/nexome/karst/link.rs`: channel `Default` now delegates to `new()`. This removes a
+`src/atrium/karst/link.rs`: channel `Default` now delegates to `new()`. This removes a
 second initialization policy that started default-constructed links with readiness
 false while explicitly constructed links started ready. A regression covers both
 channel and bidirectional-link equality, readiness, and idle transfer state.

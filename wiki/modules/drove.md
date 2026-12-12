@@ -10,9 +10,9 @@ Follow `double_cs` as a small example. Its job is to double a number at an outpu
 
 As a hand calculation, imagine storage that starts with `[3, 5]`. Work at position zero reads 3 and writes 6. Work at position one reads 5 and writes 10. The positions tell separate invocations, or individual executions of the shader, which value to update.
 
-During a root build, the build script compiles the shader crate and makes the resulting program available to the host. The host-side contract records such details as the name of the entry point and where its storage buffer is bound. You can read the shader and then find that matching name on the host side. Building the artifact is the step that makes it available to a backend. Dispatch and result readback belong to the compute path. [Build script](../../tools/build.rs) · [Host contracts](../../src/salvus/drove/) · [Shader implementation](../../src/salvus/drove/src/) · [Swarm compute guide](swarm.md)
+During a root build, the build script compiles the shader crate and makes the resulting program available to the host. The host-side contract records such details as the name of the entry point and where its storage buffer is bound. You can read the shader and then find that matching name on the host side. Building the artifact is the step that makes it available to a backend. Dispatch and result readback belong to the compute path. [Build script](../../tools/build.rs) · [Host contracts](../../src/skene/drove/) · [Shader implementation](../../src/skene/drove/src/) · [Swarm compute guide](swarm.md)
 
-**Path:** [`src/salvus/drove/`](../../src/salvus/drove/)\
+**Path:** [`src/skene/drove/`](../../src/skene/drove/)\
 **Crate Member:** `trellis::drove` (Host Contracts) and nested `drove` (Rust-GPU Workspace Member)  
 **Status:** GPU Shader Compilation Framework
 
@@ -21,8 +21,8 @@ During a root build, the build script compiles the shader crate and makes the re
 ## 1. Module Overview & Mission
 
 `drove` represents Trellis's GPU shader architecture. It operates across two distinct build environments:
-1. **The Nested Rust-GPU Crate (`src/salvus/drove/src/`)**: A separate `no_std` Cargo workspace crate using `spirv-std` that compiles native Rust code into Vulkan-compatible SPIR-V binaries via `rustc_codegen_spirv` in `tools/build.rs`.
-2. **The Host Module (`src/salvus/drove/`)**: Compiles as part of `trellis`, exposing typed host entry points (`ComputeEntryPoint`, `GeometryEntryPoint`) and embedding the compiled SPIR-V bytecode directly into the binary.
+1. **The Nested Rust-GPU Crate (`src/skene/drove/src/`)**: A separate `no_std` Cargo workspace crate using `spirv-std` that compiles native Rust code into Vulkan-compatible SPIR-V binaries via `rustc_codegen_spirv` in `tools/build.rs`.
+2. **The Host Module (`src/skene/drove/`)**: Compiles as part of `trellis`, exposing typed host entry points (`ComputeEntryPoint`, `GeometryEntryPoint`) and embedding the compiled SPIR-V bytecode directly into the binary.
 
 ### Design Principles
 - **Rust-to-SPIR-V Native Compilation**: Authoring compute and graphics kernels in idiomatic Rust rather than GLSL or HLSL.
@@ -46,8 +46,8 @@ flowchart TD
         SpvArtifact[DROVE_SPV_PATH / embedded bytes]
     end
     subgraph NestedShaderCrate
-        ShaderLib[src/salvus/drove/src/lib.rs: #![no_std] spirv-std]
-        ComputeKernel[src/salvus/drove/src/compute.rs: double_cs]
+        ShaderLib[src/skene/drove/src/lib.rs: #![no_std] spirv-std]
+        ComputeKernel[src/skene/drove/src/compute.rs: double_cs]
     end
 
     BuildRs -->|Compiles| ShaderLib
@@ -59,23 +59,23 @@ flowchart TD
 
 | File | Primary Types & Functions | Description |
 |---|---|---|
-| `src/salvus/drove/mod.rs` | Re-exports | Host-side public entry points and descriptors. |
-| `src/salvus/drove/compute.rs` | `ComputeEntryPoint`, `ComputeSpirV` | Embeds the compiled SPIR-V bytecode (for `StandardOp::Double`, `None` otherwise) and defines compute entry-point names (`"compute::double_cs"`, etc.). |
-| `src/salvus/drove/geometry.rs` | `GeometryEntryPoint`, `GeometryFragmentEntryPoint` | Host descriptors for vertex and fragment mesh rendering pipelines. |
-| `src/salvus/drove/composite.rs` | `CompositeEntryPoint` | Host descriptors for post-process composition shaders. |
-| `src/salvus/drove/Cargo.toml` | Package manifest | Configures `spirv-std = "0.10.0-alpha.1"` (Rust-GPU git rev `63d5a414`) for `spirv-unknown-vulkan1.1`. |
-| `src/salvus/drove/src/lib.rs` | Shader crate entry | `#![no_std]` Rust-GPU crate entry point. |
-| `src/salvus/drove/src/compute.rs` | `double_cs` | SPIR-V compute kernel multiplying buffer elements by 2.0. |
-| `src/salvus/drove/src/composite.rs`, `geometry.rs` | Placeholder shaders | Stage placeholder doc modules ahead of future WGSL migration. |
+| `src/skene/drove/mod.rs` | Re-exports | Host-side public entry points and descriptors. |
+| `src/skene/drove/compute.rs` | `ComputeEntryPoint`, `ComputeSpirV` | Embeds the compiled SPIR-V bytecode (for `StandardOp::Double`, `None` otherwise) and defines compute entry-point names (`"compute::double_cs"`, etc.). |
+| `src/skene/drove/geometry.rs` | `GeometryEntryPoint`, `GeometryFragmentEntryPoint` | Host descriptors for vertex and fragment mesh rendering pipelines. |
+| `src/skene/drove/composite.rs` | `CompositeEntryPoint` | Host descriptors for post-process composition shaders. |
+| `src/skene/drove/Cargo.toml` | Package manifest | Configures `spirv-std = "0.10.0-alpha.1"` (Rust-GPU git rev `63d5a414`) for `spirv-unknown-vulkan1.1`. |
+| `src/skene/drove/src/lib.rs` | Shader crate entry | `#![no_std]` Rust-GPU crate entry point. |
+| `src/skene/drove/src/compute.rs` | `double_cs` | SPIR-V compute kernel multiplying buffer elements by 2.0. |
+| `src/skene/drove/src/composite.rs`, `geometry.rs` | Placeholder shaders | Stage placeholder doc modules ahead of future WGSL migration. |
 
 ---
 
 ## 3. Build & Compilation Topology
 
 1. During `cargo build`, Cargo executes `tools/build.rs`.
-2. `tools/build.rs` invokes `spirv_builder::SpirvBuilder::new("src/salvus/drove", "spirv-unknown-vulkan1.1")`.
+2. `tools/build.rs` invokes `spirv_builder::SpirvBuilder::new("src/skene/drove", "spirv-unknown-vulkan1.1")`.
 3. The generated SPIR-V file is placed in `target/` and its path is exposed via the environment variable `DROVE_SPV_PATH`.
-4. `src/salvus/drove/compute.rs` imports the binary via `include_bytes!(env!("DROVE_SPV_PATH"))`.
+4. `src/skene/drove/compute.rs` imports the binary via `include_bytes!(env!("DROVE_SPV_PATH"))`.
 
 ---
 

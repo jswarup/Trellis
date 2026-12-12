@@ -10,9 +10,9 @@ The code preparing a frame and the program drawing it must agree on what the cam
 
 Picture a point at `(1, 0, 0)` and a camera looking toward the center of the scene. Orbit the camera to the side. The point still has the same model coordinates, but its screen position can change because the camera now sees it from another direction. A **transform** converts from one coordinate system to another. This makes it possible for many points to share the same camera information on a frame.
 
-For another distinction, compare two equal objects at different distances. A perspective view can draw the farther one smaller. An orthographic view keeps their projected sizes equal when their orientation and scale are the same. Those are choices about projection, so switching between them changes how positions are displayed. In the geometry viewer, place the pointer over the viewport and press **5** to switch projections. Try it on a model with visible depth. [Viewer controls](../geometry-viewer.md) · [Symph source](../../src/salvus/symph/)
+For another distinction, compare two equal objects at different distances. A perspective view can draw the farther one smaller. An orthographic view keeps their projected sizes equal when their orientation and scale are the same. Those are choices about projection, so switching between them changes how positions are displayed. In the geometry viewer, place the pointer over the viewport and press **5** to switch projections. Try it on a model with visible depth. [Viewer controls](../geometry-viewer.md) · [Symph source](../../src/skene/symph/)
 
-**Path:** [`src/salvus/symph/`](../../src/salvus/symph/)\
+**Path:** [`src/skene/symph/`](../../src/skene/symph/)\
 **Crate Member:** `trellis::symph`  
 **Status:** Compute & Graphics Math Framework
 

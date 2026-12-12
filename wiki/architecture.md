@@ -19,7 +19,7 @@ Start with an OBJ file containing three positions and a face. The file is text. 
 
 If you turn the camera, follow the last two rows. The tab updates its camera and the viewport draws another frame with geometry it already has. If you open a different file, start again at the first row because the model data must be loaded. Those paths explain why file import, camera interaction, and rendering have different owners in the architecture. [Triangle walkthrough](geometry-viewer.md)
 
-Reviewed against the repository source on 2026-09-21. This document describes the current implementation; planned capabilities are identified explicitly. Here, a module's **framework** means its abstractions, execution model, dependencies, and integration boundaries, including custom frameworks built inside Trellis.
+Reviewed against the repository source on 2026-12-12. This document describes the current implementation; planned capabilities are identified explicitly. Here, a module's **framework** means its abstractions, execution model, dependencies, and integration boundaries, including custom frameworks built inside Trellis.
 
 ## 1. High-level architecture
 
@@ -30,7 +30,7 @@ Most subsystems are Rust modules within the `trellis` crate, rather than separat
 | Boundary | Entry point | Role |
 | --- | --- | --- |
 | Main Rust package | [`src/lib.rs`](../src/lib.rs), [`src/main.rs`](../src/main.rs) | Public subsystem library plus CLI and desktop executable. |
-| GPU workspace member | [`src/salvus/drove/Cargo.toml`](../src/salvus/drove/Cargo.toml), [`src/salvus/drove/src/lib.rs`](../src/salvus/drove/src/lib.rs) | Rust-GPU shader crate compiled to SPIR-V by the root build script. |
+| GPU workspace member | [`src/skene/drove/Cargo.toml`](../src/skene/drove/Cargo.toml), [`src/skene/drove/src/lib.rs`](../src/skene/drove/src/lib.rs) | Rust-GPU shader crate compiled to SPIR-V by the root build script. |
 | Separate firmware application | [`tools/zephyr-firmware/app/Cargo.toml`](../tools/zephyr-firmware/app/Cargo.toml) | Bare-metal RISC-V guest, explicitly excluded from the root workspace. |
 
 The following diagram shows major uses and data paths, not every Rust import. Cove tests span the modules; Silo storage underlies most of them.
@@ -47,10 +47,15 @@ flowchart TD
     Viewport --> Symph[Symph: shared math and WGSL]
     Fleck --> Shard[Shard: grammars and parser]
     Rube --> Shard
+    Rube --> Metron[Metron: SAT and SMT]
     Shard --> Flux[Flux: streams and serialization]
     Fresco[Fresco: expressions] --> Flux
+    Fresco --> Metron
     Rube --> Heist
     Karst[Karst: fabric simulation] --> Swarm[Swarm: compute interfaces]
+    Labyrinth[Labyrinth: transformer & co-sim] --> Swarm
+    Labyrinth --> Karst
+    Labyrinth --> Rube
     Swarm --> Flock[Flock: CPU kernels]
     Swarm --> Drove[Drove: GPU program contracts]
     Swarm --> Heist
@@ -68,7 +73,7 @@ flowchart TD
 | Foundations | [`silo`](modules/silo.md), [`stalks`](modules/stalks.md), [`cove`](modules/cove.md) | Memory ownership, traversal, synchronization, coroutines, reusable trees, and verification. |
 | Data and models | [`flux`](modules/flux.md), [`shard`](modules/shard.md), [`fresco`](modules/fresco.md), [`fenst`](modules/fenst.md), [`fleck`](modules/fleck.md) | Serialization, grammars, expression models, explorer data, and geometry. |
 | Execution and acceleration | [`heist`](modules/heist.md), [`swarm`](modules/swarm.md), [`flock`](modules/flock.md), [`symph`](modules/symph.md), [`drove`](modules/drove.md) | Worker scheduling, compute contracts, CPU kernels, shared shader logic, GPU artifacts, and rendering resources. |
-| Simulation | [`rube`](modules/rube.md), [`karst`](modules/karst.md), [`crew`](modules/crew.md), [`zephyr`](modules/zephyr.md) | Digital circuits, interconnect/memory fabric, guest communication, and VM execution. |
+| Simulation, ML & Verification | [`rube`](modules/rube.md), [`karst`](modules/karst.md), [`labyrinth`](modules/labyrinth.md), [`metron`](modules/metron.md), [`crew`](modules/crew.md), [`zephyr`](modules/zephyr.md) | Digital circuits, interconnect/memory fabric, transformer training/co-sim, SAT/SMT constraint solving, guest communication, and VM execution. |
 | Presentation & Scripting | [`fascia`](modules/fascia.md), [`python`](modules/python.md) | Desktop shell, file navigation, document tabs, geometry interaction, waveform display, and embedded CPython REPL scripting. |
 
 These are explanatory groupings, not enforced dependency tiers. For example, `stalks` also supplies tree abstractions to data-oriented modules, and `swarm` contains both compute and geometry-rendering code.
@@ -132,7 +137,7 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 
 ### `src/`: library and executable roots
 
-[`lib.rs`](../src/lib.rs) declares the 19 public subsystem modules and re-exports Cove types and registration support. [`main.rs`](../src/main.rs) handles GUI selection, test/example flags, filtering, verbosity, and runner exit status. Most source folders use `mod.rs` as their public API assembly point.
+[`lib.rs`](../src/lib.rs) declares the 21 subsystem modules (20 default plus optional `python` behind `feature = "python"`) and re-exports Cove types and registration support. [`main.rs`](../src/main.rs) handles GUI selection, test/example flags, filtering, verbosity, and runner exit status. Most source folders use `mod.rs` as their public API assembly point.
 
 ### `src/pedestel/cove/`: verification framework
 *Detailed Architecture Specification: [`wiki/modules/cove.md`](modules/cove.md)*
@@ -155,7 +160,7 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 
 **Boundary:** supplies mechanisms to Heist, Karst, Rube, Shard, and Fresco. Heist owns higher-level scheduling; Karst uses thread affinity for NUMA multi-die scaling.
 
-### `src/salvus/heist/`: job execution framework
+### `src/skene/heist/`: job execution framework
 *Detailed Architecture Specification: [`wiki/modules/heist.md`](modules/heist.md)*
 
 **Framework:** `Atelier` owns execution state and worker lifecycle; `Maestro` manages worker queues and stealing. `scheduler.rs` provides a 4-tier `PriorityScheduler` (`High`, `Normal`, `Low`, `Background`) with cross-worker priority stealing; `token.rs` provides `CancellationToken` and `PreemptionEpoch` for cooperative preemption. Chore trees describe job composition; `CoroChore` adapts coroutine work.
@@ -176,7 +181,7 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 
 **Boundary:** reusable syntax machinery for Fleck (OBJ), Rube (Verilog, VCD, SDF), and Fresco (algebraic expressions). Domain actions construct and validate their own models.
 
-### `src/nexome/fresco/`: symbolic expression and differentiation framework
+### `src/atrium/fresco/`: symbolic expression and differentiation framework
 *Detailed Architecture Specification: [`wiki/modules/fresco.md`](modules/fresco.md)*
 
 **Framework:** an `ExprRepos` stores expression entries and variable attributes. `diff.rs` implements recursive analytical symbolic differentiation (`Differentiate`) across sum, product, quotient, power, and elementary functions. `polyexpr.rs` provides `CanonicalPolynomial` and `Monomial` with graded lexicographical ordering and algebraic operations. `termtree.rs` maps reusable Stalks tree structures into expressions.
@@ -190,35 +195,35 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 
 **Boundary:** separates Fascia's UI from filesystem, CAD drafting, and hardware models. Trait-based adapters allow Rube circuits, Karst fabrics, and virtual configurations to render seamlessly in Cask2D.
 
-### `src/nexome/fleck/`: geometry, CAD solids, and import framework
+### `src/atrium/fleck/`: geometry, CAD solids, and import framework
 *Detailed Architecture Specification: [`wiki/modules/fleck.md`](modules/fleck.md)*
 
 **Framework:** `sketch_sweep.rs` implements 3D solid sweep along 3D curves using Frenet and Bishop parallel transport frames; `sketch_loft.rs` performs multi-profile lofting; `sketch_csg.rs` computes Boolean CSG Union/Difference/Intersection meshes. `sketch_extrude.rs` and `sketch_revolve.rs` provide linear and rotational solids. `ptio.rs` and `waveobjio.rs` parse PTS and OBJ assets into contiguous `GeometryAsset` buffers.
 
 **Boundary:** depends on Shard/Flux, Silo, and Fenst sketches. Owns 3D solid construction and geometry preparation; Fascia owns interaction and Swarm owns GPU resources. All solid operations guarantee watertight manifold boundary meshes.
 
-### `src/salvus/swarm/`: compute abstraction and GPU acceleration framework
+### `src/skene/swarm/`: compute abstraction and GPU acceleration framework
 *Detailed Architecture Specification: [`wiki/modules/swarm.md`](modules/swarm.md)*
 
 **Framework:** `traits.rs` defines buffers, kernels, backend/source kinds, dimensions, and errors. `backend.rs` defines `IComputeBackend`. `wgpu_engine.rs` implements `WgpuComputeEngine` for compute pipelines and staging-buffer readback. `cpu.rs` contains the CPU compute device. `ops.rs` maps shared operations to executable sources. `viewport.rs` owns persistent geometry uploads, render pipelines, depth/color targets, and composition.
 
 **Boundary:** integrates Heist, Flock, Symph, Drove, and Fleck. The CPU path is the default. GPU tests cover specific workloads on an available adapter.
 
-### `src/salvus/flock/`: CPU kernel framework
+### `src/skene/flock/`: CPU kernel framework
 *Detailed Architecture Specification: [`wiki/modules/flock.md`](modules/flock.md)*
 
 **Framework:** `kernel.rs` contains CPU kernel function types and the standard-operation closure mapping, exposed by `mod.rs`.
 
 **Boundary:** consumed by Swarm's CPU device as the CPU equivalent of compute operations.
 
-### `src/salvus/symph/`: shared computation and shader logic
+### `src/skene/symph/`: shared computation and shader logic
 *Detailed Architecture Specification: [`wiki/modules/symph.md`](modules/symph.md)*
 
 **Framework:** `compute.rs` defines standard operation identities and labels; `compshade.rs` supplies portable computation helpers; `vertshade.rs` defines camera/vertex transformation contracts. `viewport.wgsl`, `composite.wgsl`, `transparency.wgsl`, and `labels.wgsl` are active graphics and billboard shaders.
 
 **Boundary:** common operation/math definitions support the CPU/GPU separation. Active shaders are loaded by Swarm's viewport and Fascia's rendering passes.
 
-### `src/salvus/drove/` and `src/salvus/drove/src/`: GPU contracts and shader crate
+### `src/skene/drove/` and `src/skene/drove/src/`: GPU contracts and shader crate
 *Detailed Architecture Specification: [`wiki/modules/drove.md`](modules/drove.md)*
 
 **Framework:** this directory has two distinct compilation roles. The outer `mod.rs`, `compute.rs`, `geometry.rs`, and `composite.rs` compile as part of `trellis` and expose host-side entry-point contracts. The nested `src/lib.rs` and its modules form the separate `drove` workspace crate using `spirv-std`.
@@ -227,30 +232,44 @@ The Crew register window starts at `0x50000000`. The guest application and Renod
 
 ### `src/drove_host/`: empty local directory
 
-This directory is empty in the reviewed checkout and is not declared in `src/lib.rs` or the workspace manifest. Active host-side Drove contracts are in `src/salvus/drove/`; this directory contributes no additional module or build boundary.
+This directory is empty in the reviewed checkout and is not declared in `src/lib.rs` or the workspace manifest. Active host-side Drove contracts are in `src/skene/drove/`; this directory contributes no additional module or build boundary.
 
-### `src/nexome/rube/`: digital circuit, EDA, and waveform framework
+### `src/atrium/rube/`: digital circuit, EDA, and waveform framework
 *Detailed Architecture Specification: [`wiki/modules/rube.md`](modules/rube.md)*
 
 **Framework:** `module.rs`, `netlist.rs`, and `layout.rs` represent circuit structure. `verilog_shard.rs` ingests IEEE-1364 structural netlists; `aiger.rs` ingests AIGER models and proves formal equivalence via CDCL SAT miters; `sta.rs` performs SDC-driven DAG Static Timing Analysis (WNS, TNS); `sdf.rs` back-annotates IEEE 1497 delays; `vcd_stream.rs` provides bounded $O(1)$ streaming VCD traces. `engine.rs` manages 4-state simulation and `StepCycle` lockstep co-sim.
 
 **Boundary:** uses Silo, Stalks, Heist, Shard, and Flux. Core domain structures maintain zero-`Arc` and zero-`Rc`/`RefCell` compliance. Fascia consumes its VCD display model and interactive 2D schematics.
 
-### `src/nexome/karst/`: interconnect and memory-fabric framework
+### `src/atrium/karst/`: interconnect and memory-fabric framework
 *Detailed Architecture Specification: [`wiki/modules/karst.md`](modules/karst.md)*
 
 **Framework:** `fabric.rs` coordinates the multi-fabric model. `worker.rs` implements `KarstWorker` and `KarstDmaRingBuffer` for zero-copy inter-die flit transfer. `AdvanceIndependentWithAffinity` binds die simulation threads to dedicated CPU cores. Host nodes issue transactions; fabric nodes combine NoC routing, links, queues, memory channels, and VPUs. `link.rs` defines flits and channels; `circuit_xplr.rs` and `scene.rs` expose the multi-die interconnect hierarchy to schematic capture.
 
 **Boundary:** uses Silo queues, Stalks CPU affinity, and Swarm compute buffers/kernels. Domain circuit structures maintain zero-`Arc` ownership. Registered as `example://Karst/System`.
 
-### `src/nexome/crew/`: guest communication framework
+### `src/atrium/labyrinth/`: transformer training & co-simulation framework
+*Detailed Architecture Specification: [`wiki/modules/labyrinth.md`](modules/labyrinth.md)*
+
+**Framework:** trains and runs affine models and byte-level decoder transformers across CPU (`CpuOutputPartition` + `ScopedExecutor`), WGPU, and CUDA (`decoder_kernels.cu` / `.wgsl`), with Flux `F64` checkpoints and Rube/Karst `IStagedWork` co-simulation slots.
+
+**Boundary:** consumes Swarm compute backends, Silo views, Flux checkpoints, and Rube/Karst cycle-stepped handoffs.
+
+### `src/atrium/metron/`: SAT & integer difference constraint framework
+*Detailed Architecture Specification: [`wiki/modules/metron.md`](modules/metron.md)*
+
+**Framework:** `sat.rs` provides contiguous clause storage (`SatProblem`) and iterative trail-based DPLL (`SatWorkspace`); `arith.rs` implements Bellman–Ford integer difference logic (`x - y <= c`) with exact `i128` models and negative-cycle conflict extraction; `smt.rs` orchestrates the DPLL(T) conflict-learning loop (`SmtProblem`, `SmtWorkspace`).
+
+**Boundary:** used by `rube/aiger.rs` (`AigSatAdapter`) for combinational equivalence checking and `fresco/constraints.rs` (`FrescoConstraintSession`) for Boolean and integer difference constraints.
+
+### `src/atrium/crew/`: guest communication framework
 *Detailed Architecture Specification: [`wiki/modules/crew.md`](modules/crew.md)*
 
 **Framework:** `protocol.rs` defines MMIO registers, status bits, and co-simulation packets. `CrewNode` owns receive state and counters; `CrewHub` owns node lookup, configured routing, MMIO handling, callbacks, and reset behavior. `vm_adaptor.rs` and `vm_runner.rs` provide VM-facing adaptation/runner abstractions.
 
 **Boundary:** shared by Zephyr's library driver and Renode bridge, using Silo storage and Stalks synchronization. Zero-`Arc` ownership throughout `CrewHub` and `CrewNode`. The hub handles device semantics; CPU instruction execution belongs to the runtime/emulator.
 
-### `src/nexome/zephyr/` and `src/nexome/zephyr/_test/`: guest runtime & co-simulation framework
+### `src/atrium/zephyr/` and `src/atrium/zephyr/_test/`: guest runtime & co-simulation framework
 *Detailed Architecture Specification: [`wiki/modules/zephyr.md`](modules/zephyr.md)*
 
 **Framework:** `app.rs` owns `ZephyrVm`; `config.rs` holds flavor/machine/execution settings; `runtime.rs` defines `IZephyrRuntime`, `LibRuntime`, and `RenodeRuntime`; `driver.rs` implements the host-side Crew driver; `cosim.rs` implements `ZephyrCosimHarness`, `CosimPortMap`, and `CosimStepSummary` for lockstep co-simulation with Rube; `shm.rs` implements lock-free `ShmRingBuffer` shared memory.
@@ -294,7 +313,7 @@ Renode is an external installation. Do not assume `tools/renode/bin/` exists sim
 | Folder | Role |
 | --- | --- |
 | `wiki/` | This architecture guide plus viewer documentation and VM design. |
-| `wiki/plans/` | The single active integration & evolution roadmap ([`remaining-implementation-roadmap.md`](plans/remaining-implementation-roadmap.md)). |
+| `wiki/plans/` | Active roadmap ([`remaining-implementation-roadmap.md`](plans/remaining-implementation-roadmap.md)) and completed Metron plans ([`metron-implementation-plan.md`](plans/metron-implementation-plan.md), [`metron-integrated-enhancement-plan.md`](plans/metron-integrated-enhancement-plan.md)). |
 | `agents/` | Engineering and formatting directives. These specify intended ownership/API conventions, testing practices, and change discipline. |
 | `truss/` | Python binding extension package (`truss/kaa/`) and interactive Jupyter notebooks (`truss/notebooks/`). |
 | `.vscode/` | Editor settings, extension suggestions, build tasks, and debugger launch profiles. `tools/trellis.natvis` supplies MSVC debugger visualizations. |

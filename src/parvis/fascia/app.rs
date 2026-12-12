@@ -631,9 +631,9 @@ impl AppState
     /// Simulates a 4x4 structural Dadda multiplier on explicit stimulus vectors and captures real VCD transitions.
     pub fn SimulateDaddaMult(stimulus: &[(u8, u8)]) -> String
     {
-        use crate::nexome::rube::dadda::DaddaMult4x4;
-        use crate::nexome::rube::engine::SimEngine;
-        use crate::nexome::rube::layout::Layout;
+        use crate::atrium::rube::dadda::DaddaMult4x4;
+        use crate::atrium::rube::engine::SimEngine;
+        use crate::atrium::rube::layout::Layout;
 
         let mut layout = Layout::New();
         let mult = DaddaMult4x4::New(&mut layout, "Dadda4x4");

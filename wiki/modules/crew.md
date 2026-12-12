@@ -10,9 +10,9 @@ Read the register map from the guest’s point of view. Which values describe a 
 
 Think of a node as one participant in the exchange. The routing test brings two nodes online, then has node 0 write the byte for the letter `Z` to its transmit register, `TX_DATA`. The hub reports a successful write and puts the byte in node 1’s receive queue. Node 1 then reads `RX_DATA` and gets `Z` back.
 
-There are two observations to look for. The write response says the device accepted the request. A separate check of the receive queue and the read result shows where the byte arrived. From the repository root, run `cargo run -- -t Crew::MmioInterVmRouting`. Expect one passing case. The test makes device requests directly in Rust, so it can run without starting Renode. [Routing test](../../src/nexome/crew/_tests.rs)
+There are two observations to look for. The write response says the device accepted the request. A separate check of the receive queue and the read result shows where the byte arrived. From the repository root, run `cargo run -- -t Crew::MmioInterVmRouting`. Expect one passing case. The test makes device requests directly in Rust, so it can run without starting Renode. [Routing test](../../src/atrium/crew/_tests.rs)
 
-**Path:** [`src/nexome/crew/`](../../src/nexome/crew/)\
+**Path:** [`src/atrium/crew/`](../../src/atrium/crew/)\
 **Crate Member:** `trellis::crew`  
 **Status:** Co-Simulation & Hardware Emulation Interface
 

@@ -6,11 +6,11 @@ Imagine an affine layer with inputs `[2, 1]`, weights `[1, -1]`, bias `0`, and R
 
 - **Forward**: `(2 * 1 + 1 * (-1) + 0) = 1.0`. Half-squared error toward target `0.0` gives loss `0.5`.
 - **Backward & candidate update**: Gradients are `[2, 1]` (weights) and `1` (bias). With SGD learning rate `0.1`, the candidate parameters become `[0.8, -1.1]` and `-0.1`, which lower loss to `0.08` (output `0.4`) on replay.
-- **Publication boundary**: Only finite, validated updates publish a new revision. Cancellation, non-finiteness, or controller reset releases the candidate while leaving the prior revision intact. [Affine Cove walkthrough](../../src/nexome/labyrinth/_tests.rs)
+- **Publication boundary**: Only finite, validated updates publish a new revision. Cancellation, non-finiteness, or controller reset releases the candidate while leaving the prior revision intact. [Affine Cove walkthrough](../../src/atrium/labyrinth/_tests.rs)
 
 Karst can read ahead of the decoder. After a reset, the caller rewinds the read cursor to the decoder’s last published position. [Trace the handoff and replay](../unified-simulation.md#reset-retry-and-failure)
 
-**Path:** [`src/nexome/labyrinth/`](../../src/nexome/labyrinth/) · [`src/nexome/rube/mac.rs`](../../src/nexome/rube/mac.rs)
+**Path:** [`src/atrium/labyrinth/`](../../src/atrium/labyrinth/) · [`src/atrium/rube/mac.rs`](../../src/atrium/rube/mac.rs)
 
 **Rust module:** `trellis::labyrinth`
 
@@ -41,22 +41,22 @@ flowchart TD
 | **Inference run** | Fixed weight snapshot, KV cache (`[layer, pos, width]`), sampling cursor, generated tokens, two score buffers. | Prefill publishes whole prompt; generation writes only next position and swaps score buffers or reads `4 B/tok` `KvArgmaxLogits` on publish (`rtol=1e-5, atol=1e-6`). |
 | **Backend (`Swarm` / `Heist`)** | `CpuOutputPartition` host ranges or resident WGPU/CUDA buffers and streams. | CPU partitions split over output/parameter rows cleanly without scatter collisions; CUDA slots drain pending streams on cancel/timeout before freeing buffers. |
 
-- **No UI leakage**: `src/nexome/labyrinth` stays free of `parvis` dependencies for CPU-headless builds. [Flock partitions](../../src/salvus/flock/kernel.rs) · [Swarm descriptors](../../src/salvus/swarm/ops.rs) · [CUDA ownership](../../src/salvus/swarm/cuda_affine.rs)
-- **Byte corpus & checkpoints (`Flux`)**: 256 byte tokens + BOS/EOS markers (`258` vocab); windows stay within one document (`FillOrderedBatch`), or pack multiple documents per sequence with position resets and causal document-boundary masking (`FillPackedDocuments`). Model artifacts and resumable checkpoints encode row-major `F64` Flux arrays with `Sgd` or `Adam` moments (`Beta1`, `Beta2`, `Eps`, `Moment1`, `Moment2`), finiteness, and corpus-fingerprint validation. [Checkpoint schema](../../src/nexome/labyrinth/checkpoint.rs) · [Flux file format](../formats/flux-file-format.md)
+- **No UI leakage**: `src/atrium/labyrinth` stays free of `parvis` dependencies for CPU-headless builds. [Flock partitions](../../src/skene/flock/kernel.rs) · [Swarm descriptors](../../src/skene/swarm/ops.rs) · [CUDA ownership](../../src/skene/swarm/cuda_affine.rs)
+- **Byte corpus & checkpoints (`Flux`)**: 256 byte tokens + BOS/EOS markers (`258` vocab); windows stay within one document (`FillOrderedBatch`), or pack multiple documents per sequence with position resets and causal document-boundary masking (`FillPackedDocuments`). Model artifacts and resumable checkpoints encode row-major `F64` Flux arrays with `Sgd` or `Adam` moments (`Beta1`, `Beta2`, `Eps`, `Moment1`, `Moment2`), finiteness, and corpus-fingerprint validation. [Checkpoint schema](../../src/atrium/labyrinth/checkpoint.rs) · [Flux file format](../formats/flux-file-format.md)
 
 ### Architecture & module map
 
 | File | Types / entry points | Responsibility |
 | --- | --- | --- |
-| [affine.rs](../../src/nexome/labyrinth/affine.rs) | `AffineConfig`, `PreparedAffineModel`, `AffineRun`, `AffineCommand` | Row-major `f32` affine + ReLU + MSE across CPU, WGPU, CUDA, and Rube co-simulation |
-| [corpus.rs](../../src/nexome/labyrinth/corpus.rs) | `ByteCorpus`, `SplitMix64`, `K_IGNORE_TARGET` | Deterministic byte tokenization, ordered windows, and packed multi-document batching |
-| [decoder.rs](../../src/nexome/labyrinth/decoder.rs) | `DecoderConfig`, `PreparedDecoderModel`, `DecoderRun`, `OptimizerKind`, `CorpusBatchPrepSlot`, `DecoderPreparedBatchSlot` | Causal transformer decoder, `CpuOutputPartition` scoped workers, `Sgd`/`Adam` candidate update, packed attention masking, and async batch prep/consumer slots |
-| [checkpoint.rs](../../src/nexome/labyrinth/checkpoint.rs) | `EncodeTrainingCheckpoint`, `DecodeTrainingCheckpoint` | Versioned Flux `F64` weight + cursor + RNG + optional Adam moment replay |
-| [generation.rs](../../src/nexome/labyrinth/generation.rs) | `DecoderInference`, `DecoderCommand`, `GenerationReport` | Greedy KV-cache generation and stop-reason accounting (`decoder_command.rs`, `decoder_cycle.rs` submodules) |
-| [decoder_cycle.rs](../../src/nexome/labyrinth/decoder_cycle.rs) | `DecoderTokenSlot` | `rube::cycle::IStagedWork` single-token KV-cache generation slot (`Cpu`, `Cuda`) |
-| [cosim.rs](../../src/nexome/labyrinth/cosim.rs) | `KarstReadSlot` | Upstream work slot that advances the fabric when polled and publishes the token with its decoder position |
-| [gpu_decoder.rs](../../src/nexome/labyrinth/gpu_decoder.rs) | `CudaDecoder*`, `WgpuDecoder*` | Device-resident training/KV-cache inference + `KvArgmaxLogits` (`4 B/tok`) over `decoder_kernels.cu` / `.wgsl` |
-| [mac.rs](../../src/nexome/rube/mac.rs) | `FixedPointMacTile`, `FloatToQ16`, `Q16ToFloat` | Synthesizable Q16.16 signed MAC + ReLU coroutine hardware tile in `rube::SimEngine` |
+| [affine.rs](../../src/atrium/labyrinth/affine.rs) | `AffineConfig`, `PreparedAffineModel`, `AffineRun`, `AffineCommand` | Row-major `f32` affine + ReLU + MSE across CPU, WGPU, CUDA, and Rube co-simulation |
+| [corpus.rs](../../src/atrium/labyrinth/corpus.rs) | `ByteCorpus`, `SplitMix64`, `K_IGNORE_TARGET` | Deterministic byte tokenization, ordered windows, and packed multi-document batching |
+| [decoder.rs](../../src/atrium/labyrinth/decoder.rs) | `DecoderConfig`, `PreparedDecoderModel`, `DecoderRun`, `OptimizerKind`, `CorpusBatchPrepSlot`, `DecoderPreparedBatchSlot` | Causal transformer decoder, `CpuOutputPartition` scoped workers, `Sgd`/`Adam` candidate update, packed attention masking, and async batch prep/consumer slots |
+| [checkpoint.rs](../../src/atrium/labyrinth/checkpoint.rs) | `EncodeTrainingCheckpoint`, `DecodeTrainingCheckpoint` | Versioned Flux `F64` weight + cursor + RNG + optional Adam moment replay |
+| [generation.rs](../../src/atrium/labyrinth/generation.rs) | `DecoderInference`, `DecoderCommand`, `GenerationReport` | Greedy KV-cache generation and stop-reason accounting (`decoder_command.rs`, `decoder_cycle.rs` submodules) |
+| [decoder_cycle.rs](../../src/atrium/labyrinth/decoder_cycle.rs) | `DecoderTokenSlot` | `rube::cycle::IStagedWork` single-token KV-cache generation slot (`Cpu`, `Cuda`) |
+| [cosim.rs](../../src/atrium/labyrinth/cosim.rs) | `KarstReadSlot` | Upstream work slot that advances the fabric when polled and publishes the token with its decoder position |
+| [gpu_decoder.rs](../../src/atrium/labyrinth/gpu_decoder.rs) | `CudaDecoder*`, `WgpuDecoder*` | Device-resident training/KV-cache inference + `KvArgmaxLogits` (`4 B/tok`) over `decoder_kernels.cu` / `.wgsl` |
+| [mac.rs](../../src/atrium/rube/mac.rs) | `FixedPointMacTile`, `FloatToQ16`, `Q16ToFloat` | Synthesizable Q16.16 signed MAC + ReLU coroutine hardware tile in `rube::SimEngine` |
 
 ---
 

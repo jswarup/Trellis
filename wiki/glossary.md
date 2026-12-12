@@ -57,5 +57,8 @@ See the guides to [Heist](modules/heist.md), [Flock](modules/flock.md), [Swarm](
 | MMIO and register | Memory-mapped input/output (MMIO) lets software talk to a device by reading and writing addresses. A register is a named device value or control at one of those addresses. |
 | Expression graph and binding | An expression graph stores parts of a formula and which parts use other parts. A binding gives a variable a value for a particular calculation, such as `x = 3`. |
 | Scalar and tensor | A scalar is one value. A tensor arranges values in a shape, such as a vector with three entries or a matrix with two rows and three columns. |
+| Folio | A system model (such as a biological ODE network) loaded into Fresco's `ExprRepos` with named aggregate variables (`m_ParamAggr`, `m_FluxAggr`, `m_SpeciesAggr`, `m_SpeciesRateAggr`). |
+| SAT and SMT | **SAT** (Boolean satisfiability) searches for true/false variable assignments satisfying clauses. **SMT** (satisfiability modulo theories) pairs SAT with a domain solver such as integer difference bounds (`x - y <= c`). |
+| Miter and AIGER | AIGER represents combinational AND-inverter graphs. A **miter** compares two circuits and outputs true wherever their outputs differ, turning equivalence checking into SAT. |
 
-See the guides to [Rube](modules/rube.md), [Karst](modules/karst.md), [Crew](modules/crew.md), [Zephyr](modules/zephyr.md), and [Fresco](modules/fresco.md).
+See the guides to [Rube](modules/rube.md), [Karst](modules/karst.md), [Crew](modules/crew.md), [Zephyr](modules/zephyr.md), [Fresco](modules/fresco.md), and [Metron](modules/metron.md).

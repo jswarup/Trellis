@@ -50,11 +50,13 @@ The main library modules are:
 | `cove` | Self-registering tests, assertions, and the command-line test runner. |
 | `heist` and `stalks` | Job execution, work stealing, synchronization, and coroutine primitives. |
 | `flux` and `shard` | Stream/field serialization and composable parsing. |
-| `fresco` | Formula storage, symbolic mathematics, numerical evaluation, and fitting. |
+| `fresco` | Formula storage, symbolic mathematics, numerical evaluation, fitting, and system folios. |
+| `metron` | SAT solver, exact integer difference logic, and DPLL(T) SMT loop. |
 | `fleck`, `fenst`, and `fascia` | Geometry import, explorer providers, and the Iced desktop workbench. |
 | `swarm`, `flock`, `symph`, and `drove` | Compute contracts, CPU kernels, shared math/shaders, and Rust-GPU artifacts. |
-| `rube` | Digital-circuit simulation, VCD handling, and waveform models. |
+| `rube` | Digital-circuit simulation, VCD handling, formal CEC, and waveform models. |
 | `karst` | Host, link, NoC, memory-channel, and VPU fabric simulation. |
+| `labyrinth` | Transformer and affine training/inference across CPU, WGPU, CUDA, and co-simulation. |
 | `crew` and `zephyr` | Guest communication, runtime simulation, and Renode integration. |
 
 For the full dependency map, execution flows, and current implementation

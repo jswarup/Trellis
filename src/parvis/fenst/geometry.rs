@@ -1,6 +1,6 @@
 // geometry.rs ------------------------------------------------------------------------------------
 //! Explorer registry and presentation provider interfaces for geometry assets in `fenst`.
-//! Core geometry domain structures are canonically defined in `nexome::fleck::geometry`.
+//! Core geometry domain structures are canonically defined in `atrium::fleck::geometry`.
 
 pub use crate::fleck::geometry::*;
 use std::sync::{OnceLock, RwLock};
