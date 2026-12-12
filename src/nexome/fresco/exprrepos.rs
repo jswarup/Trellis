@@ -804,6 +804,57 @@ impl ExprRepos
         self.VarAttrAt( varId).SubVarOffset()
     }
 
+    pub fn  SetVarDepExpr( &mut self, varId: u32, depExpr: u32) -> Result< (), ShapeError>
+    {
+        if !self.IsValidVarId( varId)
+        {
+            return Err( ShapeError::IndexOutOfBounds {
+                axis:  0,
+                index: varId,
+                dim:   self._VarAttribs.Size(),
+            });
+        }
+        self._VarAttribs[varId].SetDepExpr( depExpr);
+        return Ok( ());
+    }
+
+    /// Creates a named aggregate variable (`Vector(len)`) whose elements are named
+    /// sub-variables (`SubVar`) laid out contiguously after `aggrVarId`.
+    pub fn  AggregateVarCreate( &mut self, name: &str, memberNames: Arr< '_, String>) -> Result< u32, ShapeError>
+    {
+        let     len = memberNames.Size();
+        let     shape = TensorShape::Vector( len)?;
+        if self.FindVarExact( name) != u32::MAX
+        {
+            return Err( ShapeError::DuplicateSymbol( name.to_string()));
+        }
+        let     mut idx = 0u32;
+        while idx < len
+        {
+            let     memberName = &memberNames[idx];
+            if self.FindVarExact( memberName) != u32::MAX
+            {
+                return Err( ShapeError::DuplicateSymbol( memberName.clone()));
+            }
+            idx += 1;
+        }
+
+        let     aggrVarId = self._VarAttribs.Size();
+        let     mut aggrAttr = VarAttrib::WithShape( name.to_string(), shape);
+        aggrAttr.SetSubVarStart( aggrVarId + 1);
+        self._VarAttribs.Push( aggrAttr);
+        self.InsertSymbolIndex( aggrVarId, name);
+
+        crate::silo::USeg::FromLen( len).Traverse( |i| {
+            let     memberName = memberNames[i].clone();
+            let     subVarId = self._VarAttribs.Size();
+            let     subAttr = VarAttrib::SubVar( memberName.clone(), aggrVarId, i);
+            self._VarAttribs.Push( subAttr);
+            self.InsertSymbolIndex( subVarId, &memberName);
+        });
+        return Ok( aggrVarId);
+    }
+
     pub fn  RealCreate( &mut self, value: f64) -> u32
     {
         self.Store( Box::new( RealExpr::New( value)))

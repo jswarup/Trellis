@@ -90,6 +90,12 @@ impl VarAttrib
     pub fn	DepExpr( &self) -> u32
     { self._DepExpr }
 
+    pub fn	SetDepExpr( &mut self, depExpr: u32)
+    { self._DepExpr = depExpr; }
+
+    pub fn	HasDepExpr( &self) -> bool
+    { self._DepExpr != u32::MAX }
+
     pub fn	AggrIndex( &self) -> u32
     { self._AggrIndex }
 

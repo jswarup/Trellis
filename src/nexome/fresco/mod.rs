@@ -9,6 +9,7 @@ pub mod eval;
 pub mod exprrepos;
 pub mod exprshard;
 pub mod exprview;
+pub mod folio;
 pub mod funcexpr;
 pub mod least_squares;
 pub mod logicexpr;
@@ -30,6 +31,7 @@ pub use	eval::{ EvalCounters, EvalError, EvalLimits, EvalMemoOutcome, EvalMemoSt
 pub use	exprrepos::{ BaseExpr, ExprCheckpoint, ExprEntry, ExprRepos, ExprTransaction };
 pub use	exprshard::{ ExprGrammar, ExprParseCtx, ExprShard, PublishError, PublishLimits };
 pub use exprview::{ExprReadError, ExprView, PolyView};
+pub use	folio::{ Folio, FolioEntry };
 pub use	funcexpr::FuncExpr;
 pub use	least_squares::{
     DerivativeBackend, LeastSquaresCounters, LeastSquaresLimits, LeastSquaresOptions,

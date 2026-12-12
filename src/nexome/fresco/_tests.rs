@@ -3233,3 +3233,58 @@ jeeves_test!(Fresco, OptionalDiagnosticsLimitParity, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fresco, FolioLoadsFaslgTcOncoV1, |ctx| {
+    use crate::fresco::Folio;
+    use std::path::Path;
+
+    let     path = Path::new("workdir/FASLG_TC_ONCO_V1.json");
+    let     folio = Folio::FromJsonFile(path).expect("FASLG_TC_ONCO_V1.json should load as Folio");
+    let     repos = folio.Repos();
+
+    jeeves_assert_eq!(ctx, folio.ParamExprs().Size(), 1196);
+    jeeves_assert_eq!(ctx, folio.FluxExprs().Size(), 285);
+    jeeves_assert_eq!(ctx, folio.SpeciesExprs().Size(), 207);
+    jeeves_assert_eq!(ctx, folio.SpeciesRateExprs().Size(), 207);
+    jeeves_assert_eq!(ctx, folio.SpeciesInitValues().Size(), 207);
+
+    // Each aggregate is itself a root aggregate Variable with Vector(N) shape.
+    let     checks = [
+        (folio.ParamAggrVarId(), "m_ParamAggr", 1196u32),
+        (folio.FluxAggrVarId(), "m_FluxAggr", 285u32),
+        (folio.SpeciesAggrVarId(), "m_SpeciesAggr", 207u32),
+        (folio.SpeciesRateAggrVarId(), "m_SpeciesRateAggr", 207u32),
+    ];
+    for (aggrId, expectedName, expectedLen) in checks
+    {
+        let     attr = repos.VarAttrAt(aggrId);
+        jeeves_assert_eq!(ctx, attr.Name(), expectedName);
+        jeeves_assert!(ctx, attr.IsAggregate());
+        jeeves_assert!(ctx, attr.IsRootAggregate());
+        jeeves_assert_eq!(ctx, attr.Shape().Dim(0), expectedLen);
+        jeeves_assert_eq!(ctx, repos.FindVarExact(expectedName), aggrId);
+    }
+
+    // Spot-check sub-variables across all 4 aggregates and their dependent expressions.
+    let     pVecId = repos.SubVarLinear(folio.ParamAggrVarId(), 0).unwrap();
+    jeeves_assert_eq!(ctx, repos.VarNameAt(pVecId), "P.EC.VEC");
+    jeeves_assert_eq!(ctx, repos.VarAttrAt(pVecId).AggrIndex(), folio.ParamAggrVarId());
+    jeeves_assert!(ctx, repos.VarAttrAt(pVecId).HasDepExpr());
+
+    let     rAbl1Id = repos.SubVarLinear(folio.FluxAggrVarId(), 0).unwrap();
+    jeeves_assert_eq!(ctx, repos.VarNameAt(rAbl1Id), "R.TC_ABL1_Actn");
+    jeeves_assert_eq!(ctx, repos.VarAttrAt(rAbl1Id).AggrIndex(), folio.FluxAggrVarId());
+    jeeves_assert!(ctx, repos.VarAttrAt(rAbl1Id).HasDepExpr());
+
+    let     sAbl1Id = repos.SubVarLinear(folio.SpeciesAggrVarId(), 2).unwrap();
+    jeeves_assert_eq!(ctx, repos.VarNameAt(sAbl1Id), "S.TC_ABL1");
+    jeeves_assert_eq!(ctx, repos.VarAttrAt(sAbl1Id).AggrIndex(), folio.SpeciesAggrVarId());
+    jeeves_assert!(ctx, !repos.VarAttrAt(sAbl1Id).HasDepExpr());
+
+    let     sAbl1RateId = repos.SubVarLinear(folio.SpeciesRateAggrVarId(), 2).unwrap();
+    jeeves_assert_eq!(ctx, repos.VarNameAt(sAbl1RateId), "S.TC_ABL1!");
+    jeeves_assert_eq!(ctx, repos.VarAttrAt(sAbl1RateId).AggrIndex(), folio.SpeciesRateAggrVarId());
+    jeeves_assert!(ctx, repos.VarAttrAt(sAbl1RateId).HasDepExpr());
+});
+
+//-------------------------------------------------------------------------------------------------

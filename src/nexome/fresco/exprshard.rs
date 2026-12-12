@@ -64,6 +64,7 @@ pub enum StagedNode
 {
     Real( f64),
     Var( String),
+    VarDef( String, u32),
     Add( u32, u32),
     Diff( u32, u32),
     Mult( u32, u32),
@@ -157,6 +158,19 @@ impl< 'a> ExprParseCtx< 'a>
                 {
                     StagedNode::Real( val) => repos.RealCreate( *val),
                     StagedNode::Var( name) => repos.VarCreate( name.clone(), reuseVars),
+                    StagedNode::VarDef( name, body) =>
+                    {
+                        let  	exprId = repos.VarCreate( name.clone(), reuseVars);
+                        if let Some( varExpr) = repos.TryAt::< crate::fresco::VarExpr>( exprId)
+                        {
+                            let  	varId = varExpr.VarIndex();
+                            if repos.VarAttrAt( varId).DepExpr() == u32::MAX
+                            {
+                                let  	_ = repos.SetVarDepExpr( varId, finalIds[*body]);
+                            }
+                        }
+                        exprId
+                    }
                     StagedNode::Add( a, b) => repos.AddCreate( finalIds[*a], finalIds[*b]),
                     StagedNode::Diff( a, b) => repos.DiffCreate( finalIds[*a], finalIds[*b]),
                     StagedNode::Mult( a, b) => repos.MultCreate( finalIds[*a], finalIds[*b]),
@@ -269,6 +283,11 @@ impl< 'a> ExprParseCtx< 'a>
                     children = [*a, 0, 0];
                     childCount = 1;
                 }
+                StagedNode::VarDef( _, body) =>
+                {
+                    children = [*body, 0, 0];
+                    childCount = 1;
+                }
                 StagedNode::Func( _, a) =>
                 {
                     children = [*a, 0, 0];
@@ -317,6 +336,13 @@ impl< 'a> ExprParseCtx< 'a>
     {
         let  	idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Var( name));
+        idx
+    }
+
+    pub fn	VarDefCreate( &mut self, name: String, body: u32) -> u32
+    {
+        let  	idx = self._Staging.Size();
+        self._Staging.Push( StagedNode::VarDef( name, body));
         idx
     }
 
@@ -604,9 +630,18 @@ impl ExprGrammar
             return None;
         }
         let  	mut m = origMark + 1;
-        while m < size && Self::IsIdentChar( parser.GetAt( m))
+        while m < size
         {
-            m += 1;
+            let  	ch = parser.GetAt( m);
+            if Self::IsIdentChar( ch)
+                || ( ch == b'!' && ( m + 1 >= size || parser.GetAt( m + 1) != b'='))
+            {
+                m += 1;
+            }
+            else
+            {
+                break;
+            }
         }
         let  	s = {
             let  	bytes = parser.InStream().BytesAt( origMark, m - origMark);
@@ -691,6 +726,28 @@ impl ExprGrammar
                     return None;
                 }
                 return Some( ctx.FuncCreate( ident, argNode));
+            }
+            else if Self::MatchChar( parser, b'{')
+            {
+                Self::SkipWs( parser);
+                let  	bodyNode = match self.MatchExpr( parser, ctx, depth + 1)
+                {
+                    Some( node) => node,
+                    None =>
+                    {
+                        parser.SetCurrMark( origMark);
+                        ctx._Staging.Resize( origStaged, |_| StagedNode::Real( 0.0));
+                        return None;
+                    }
+                };
+                Self::SkipWs( parser);
+                if !Self::MatchChar( parser, b'}')
+                {
+                    parser.SetCurrMark( origMark);
+                    ctx._Staging.Resize( origStaged, |_| StagedNode::Real( 0.0));
+                    return None;
+                }
+                return Some( ctx.VarDefCreate( ident, bodyNode));
             }
             else
             {
