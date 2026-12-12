@@ -4,6 +4,7 @@
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fascia::tabs::TabId;
+use crate::fascia::waveform::DaddaRecording;
 use crate::silo::Arr;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
@@ -16,6 +17,8 @@ use std::time::Instant;
 /// Stable identifier for a workbench job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct JobId(pub u64);
+
+pub(super) const WAVEFORM_JOB_LINK_PREFIX: &str = "waveform://job/";
 
 impl core::fmt::Display for JobId
 {
@@ -64,12 +67,21 @@ pub(super) enum MathJobSource
     ExampleRun(u64),
 }
 
+/// Identifies the run that requested a recording, if one exists.
+#[derive(Debug, Clone)]
+pub(super) struct DaddaJob
+{
+    pub run_id:    Option<u64>,
+    pub recording: Option<Arc<DaddaRecording>>,
+}
+
 /// Record tracking a background job's lifecycle and emitted output.
 #[derive(Debug, Clone)]
 pub struct JobRecord
 {
     pub id:           JobId,
     pub(super) math:  Option<(MathJobSource, MathJobKind)>,
+    pub(super) dadda: Option<DaddaJob>,
     pub title:        String,
     pub uri:          Option<String>,
     pub status:       JobStatus,
@@ -77,6 +89,12 @@ pub struct JobRecord
     pub started_at:   Instant,
     pub ended_at:     Option<Instant>,
     pub waveform:     Option<String>,
+    _Cancellable:    bool,
+}
+
+impl JobRecord
+{
+    pub(super) fn CanCancel(&self) -> bool { return self._Cancellable && !self.status.IsTerminal(); }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -203,16 +221,29 @@ impl OutputStore
 
     pub fn StartJob(&mut self, title: impl Into<String>, uri: Option<String>) -> JobId
     {
-        return self.StartJobRecord(title.into(), uri, None);
+        return self.StartJobRecord(title.into(), uri, None, None);
+    }
+
+    pub(super) fn StartFileSave(&mut self, title: String) -> JobId
+    {
+        let     id = self.StartJob(title, None);
+        self._Jobs.last_mut().expect("The save job was just registered")._Cancellable = false;
+        return id;
     }
 
     pub(super) fn StartMathJob(&mut self, title: String, source: MathJobSource, kind: MathJobKind) -> JobId
     {
-        return self.StartJobRecord(title, None, Some((source, kind)));
+        return self.StartJobRecord(title, None, Some((source, kind)), None);
+    }
+
+    pub(super) fn StartDaddaJob(&mut self, title: &str, runId: Option<u64>) -> JobId
+    {
+        return self.StartJobRecord(title.into(), Some(crate::fenst::rube_resource::DADDA_EXAMPLE_URI.into()),
+                                    None, Some(DaddaJob { run_id: runId, recording: None }));
     }
 
     fn StartJobRecord(&mut self, title_str: String, uri: Option<String>,
-                      math: Option<(MathJobSource, MathJobKind)>) -> JobId
+                      math: Option<(MathJobSource, MathJobKind)>, dadda: Option<DaddaJob>) -> JobId
     {
         let id = JobId(self._NextJobId);
         self._NextJobId += 1;
@@ -220,6 +251,7 @@ impl OutputStore
         self._Jobs.push(JobRecord {
             id,
             math,
+            dadda,
             title: title_str,
             uri,
             status: JobStatus::Pending,
@@ -227,6 +259,7 @@ impl OutputStore
             started_at: Instant::now(),
             ended_at: None,
             waveform: None,
+            _Cancellable: true,
         });
         return id;
     }
@@ -273,11 +306,19 @@ impl OutputStore
         }
     }
 
+    pub(super) fn CompleteDaddaJob(&mut self, id: JobId, waveform: String, recording: Arc<DaddaRecording>)
+    {
+        let Some(job) = self.PendingJobMut(id) else { return; };
+        let Some(dadda) = job.dadda.as_mut() else { return; };
+        dadda.recording = Some(recording);
+        self.CompleteWaveform(id, waveform);
+    }
+
     pub fn CompleteWaveform(&mut self, id: JobId, waveform: String)
     {
         let Some(job) = self.PendingJobMut(id) else { return; };
         job.waveform = Some(waveform);
-        self.CompleteJob(id, "Recorded Rube waveform", Some(format!("waveform://job/{}", id.0)));
+        self.CompleteJob(id, "Recorded Rube waveform", Some(format!("{WAVEFORM_JOB_LINK_PREFIX}{}", id.0)));
     }
 
     fn PendingJobMut(&mut self, id: JobId) -> Option<&mut JobRecord>
@@ -297,7 +338,7 @@ impl OutputStore
 
     pub fn CancelJob(&mut self, id: JobId)
     {
-        let Some(job) = self.PendingJobMut(id) else { return; };
+        let Some(job) = self.PendingJobMut(id).filter(|job| job.CanCancel()) else { return; };
         let message = format!("Cancelled job {}: {}", id, job.title);
         job.cancellation.store(true, Ordering::Release);
         job.status = JobStatus::Cancelled;
@@ -310,13 +351,13 @@ impl OutputStore
         return self._Jobs.iter().find(|job| {
             !job.status.IsTerminal()
                 && !job.cancellation.load(Ordering::Acquire)
-                && (job.math.is_some() || job.uri.as_deref() == Some(crate::fenst::rube_resource::DADDA_EXAMPLE_URI))
+                && (job.math.is_some() || job.dadda.is_some())
         }).map(|job| job.id);
     }
 
     pub fn RequestCancellation(&mut self, id: JobId)
     {
-        let Some(job) = self.PendingJobMut(id) else { return; };
+        let Some(job) = self.PendingJobMut(id).filter(|job| job.CanCancel()) else { return; };
         job.cancellation.store(true, Ordering::Release);
         self.Log(DiagnosticSeverity::Info, "Jobs", format!("Stop requested for {id}"));
     }
@@ -384,7 +425,7 @@ pub fn view_output_with_cancel<'a, Message: 'static + Clone>(
             ]
             .spacing(6)
             .align_y(Alignment::Center);
-            if let Some(cancel_cb) = on_cancel {
+            if let Some(cancel_cb) = on_cancel.filter(|_| job.CanCancel()) {
                 let id = job.id;
                 job_row = job_row.push(
                     button(

@@ -476,22 +476,30 @@ jeeves_test!( Heist, HeistConsoleReport, Console, |ctx| {
     }
     jeeves_assert_eq!( ctx, maestros.Len(), 4);
 });
-jeeves_test!( Heist, HeistDAGExecutionExample, Example, |ctx| {
-    let  	flag = Arc::new( AtomicBool::new( false));
-    let  	flag_clone = flag.clone();
-    let  	a = Chore::FromClosure( "Step1", move |_w| {});
-    let  	b = Chore::FromClosure( "Step2", move |_w| {
-        flag_clone.store( true, Ordering::SeqCst);
+jeeves_test!( Heist, HeistDAGExecutionExample, XplrExample, |ctx| {
+    let     stage = Arc::new( AtomicU32::new( 0));
+    let     first = stage.clone();
+    let     second = stage.clone();
+    let     a = Chore::FromClosure( "Step1", move |_worker| {
+        first.store( 1, Ordering::Release);
     });
-    let  	tree = a >> b;
-    let  	atelier = Atelier::Reset( 2);
+    let     b = Chore::FromClosure( "Step2", move |_worker| {
+        let _ = second.compare_exchange( 1, 2, Ordering::AcqRel, Ordering::Acquire);
+    });
+    let     tree = a >> b;
+    let     atelier = Atelier::New( 2);
     atelier.MainMaestro().PostChoreTree(tree);
     atelier.DoLaunch();
     jeeves_println!(
         ctx,
         "         [Example] Heist DAG sequential chore tree executed successfully"
     );
-    jeeves_assert!( ctx, flag.load( Ordering::SeqCst));
+    let     completed = stage.load( Ordering::Acquire);
+    jeeves_assert_eq!( ctx, completed, 2);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Run dependent Heist chores", "example://Heist/HeistDAGExecutionExample", "txt",
+        format!( "Posted Step1 -> Step2 to a two-worker pool. Observed final stage: {completed}."),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------

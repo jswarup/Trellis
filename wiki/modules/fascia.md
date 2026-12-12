@@ -20,6 +20,12 @@ In Explorer, open **Examples > Rube > FullAdderExample**, or press **Ctrl+P** an
 
 Open **Output** with **Ctrl+Shift+U** and use **Open Result** on the completed job. You can also find the result by its run number in Quick Open. Both paths restore the same run and schematic level. The result tree owns the circuit, and the schematic borrows it whenever you change levels. [Examples workflow roadmap](../plans/remaining-implementation-roadmap.md#simplify-examples-and-workbench-chrome)
 
+### Record a Dadda multiplication
+
+Open **Examples > Rube > DaddaMultiplier4x4** in Explorer and choose **Run example** to open the circuit. Choose **Record waveform**, then select **3 × 5 = 15** above the waveform. The active cursor moves to the cycle where the simulated output settled. Select **Schematic** and click `p0`, the lowest output bit. **Properties** shows `1` at that cycle because `15` in binary ends in `1`.
+
+Open **Output** and choose **Open Result** on the recording job. You can also search for its recording number in **Quick Open**. Both routes open the original trace in the example run that requested it. If you stop a recording, you can still inspect the circuit and reopen earlier recordings. [Dadda fixture](../../src/parvis/fenst/rube_resource.rs) · [Recording workflow test](../../src/parvis/fascia/_tests.rs)
+
 **Path:** [`src/parvis/fascia/`](../../src/parvis/fascia/)\
 **Crate Member:** `trellis::fascia`  
 **Status:** Desktop GUI & Visualization Subsystem

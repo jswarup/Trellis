@@ -12,6 +12,12 @@ The `VectorAdd` example needs three buffers, or blocks of storage. The first two
 
 From the repository root, run `cargo run -- -t Swarm::CpuDeviceVectorAddOp`. Expect one passing case that compares output values with the sums of its input pairs. `SwarmEngine::Auto()` selects the CPU. An application or test can explicitly request a wgpu compute device when a compatible adapter is available. [Vector addition tests](../../src/salvus/swarm/_tests.rs) · [Backend selection](../../src/salvus/swarm/engine.rs)
 
+### Inspect a VectorAdd run
+
+Open **Examples > Swarm > SwarmVectorAddExample** and choose **Run example**. In **Compute review**, look for two active elements. One input contains four numbers and the other contains two, so only the first two positions have both operands. Each number occupies four bytes, so the review shows bytes `0..8` for each buffer, with byte 8 marking the end of the range. The first two buffers are read and the output buffer is written.
+
+The output starts as `[-1, -1, -1, -1]`. After the CPU workers join, it reads `[11, 22, -1, -1]`. Open the result from **Output** to return to the same completed run. To compare the command-line result, run `cargo run --offline -- -t SwarmVectorAddExample` from the repository root with the pinned Rust toolchain and cached dependencies. The command prints the same ranges and output and reports one passing test. [Example fixture](../../src/salvus/swarm/_tests.rs) · [Retained workbench view](../../src/parvis/fascia/examples_workspace.rs)
+
 **Path:** [`src/salvus/swarm/`](../../src/salvus/swarm/)\
 **Crate Member:** `trellis::swarm`  
 **Status:** Unified Compute & GPU Acceleration Subsystem

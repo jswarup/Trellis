@@ -343,6 +343,18 @@ impl SketchChangeSet
 //-------------------------------------------------------------------------------------------------
 // Bounded Undo / Redo History Engine (Non-Record)
 
+#[derive(Clone, Copy)]
+pub(crate) struct SketchSavePoint
+{
+    _Revision: u64,
+    _State:    Option<u64>,
+}
+
+impl SketchSavePoint
+{
+    pub(crate) fn Revision(&self) -> u64 { return self._Revision; }
+}
+
 /// Bounded undo/redo history manager tracking document revisions and dirty status.
 pub struct SketchHistory
 {
@@ -353,7 +365,7 @@ pub struct SketchHistory
     _UndoStates:       Stash<(u64, u64)>,
     _RedoStates:       Stash<(u64, u64)>,
     _State:            u64,
-    _SavedState:       u64,
+    _SavedState:       Option<u64>,
     _NextState:        u64,
     _ObservedRevision: u64,
 }
@@ -370,7 +382,7 @@ impl SketchHistory
         Self { _UndoStack:     Stash::New(),
                _RedoStack:     Stash::New(),
                _SavedRevision: 0,
-               _MaxDepth:      max_depth.max(1), _UndoStates: Stash::New(), _RedoStates: Stash::New(), _State: 0, _SavedState: 0, _NextState: 1, _ObservedRevision: 0, }
+               _MaxDepth:      max_depth.max(1), _UndoStates: Stash::New(), _RedoStates: Stash::New(), _State: 0, _SavedState: Some(0), _NextState: 1, _ObservedRevision: 0, }
     }
 
     pub fn CanUndo(&self) -> bool { !self._UndoStack.IsEmpty() }
@@ -384,13 +396,31 @@ impl SketchHistory
     pub fn MarkSaved(&mut self, current_revision: u64)
     {
         self._SavedRevision = current_revision;
-        self._SavedState = self._State;
+        self._SavedState = Some(self._State);
         self._ObservedRevision = current_revision;
+    }
+
+    pub(crate) fn CaptureSavePoint(&self, revision: u64) -> SketchSavePoint
+    {
+        return SketchSavePoint {
+            _Revision: revision,
+            _State:    (self._ObservedRevision == revision).then_some(self._State),
+        };
+    }
+
+    pub(crate) fn MarkSavePoint(&mut self, point: SketchSavePoint, currentRevision: u64)
+    {
+        if point._Revision == currentRevision {
+            self.MarkSaved(currentRevision);
+        } else {
+            self._SavedRevision = point._Revision;
+            self._SavedState = point._State;
+        }
     }
 
     pub fn IsDirty(&self, current_revision: u64) -> bool
     {
-        self._SavedState != self._State || self._ObservedRevision != current_revision
+        return self._SavedState != Some(self._State) || self._ObservedRevision != current_revision;
     }
 
     /// Applies a validated forward patch to the document and records it on the undo stack.

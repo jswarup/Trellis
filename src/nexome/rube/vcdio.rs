@@ -471,8 +471,8 @@ pub fn	ParseVcd( input: &str) -> Result< VcdModel, String>
         .ParseStr( input, &mut ctx)
         .map_err( |_| "Failed to parse VCD stream".to_string())?;
     ctx.DrainScopeStack();
-    // Flush last time step
-    if ctx._CurrentValues.Size() > 0 {
+    // An explicit final timestamp sets the trace duration even when every signal is stable.
+    if ctx._CurrentValues.Size() > 0 || ctx._CurrentTime > 0 {
         let  	ts = VcdTimeStep {
             _Time: ctx._CurrentTime,
             _Values: ctx._CurrentValues.TakeBuff(),

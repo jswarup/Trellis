@@ -95,6 +95,7 @@ Choose **File > New Math View** to explore the built-in formulas. Choose one, en
 - The desktop workbench includes GPU-backed 3D geometry viewing, digital waveform inspection, and interactive 2D/3D circuit schematic capture.
 - General compute uses the CPU by default. The explicit wgpu compute backend
   can run supported GPU kernels on a compatible adapter. [Swarm compute guide](wiki/modules/swarm.md)
+- Labyrinth runs affine operations on CPU, WGPU, and CUDA, including a Rube controller co-simulation through Heist. Its CPU decoder trains on a byte corpus and saves resumable Flux checkpoints. [Labyrinth implementation plan](wiki/plans/labyrinth-implementation-plan.md)
 - Rube provides circuit and VCD model infrastructure; Karst provides a
   cycle-stepped interconnect and memory-fabric model.
 - Karst transport includes bounded backpressure handling, non-aliasing striped
@@ -102,10 +103,10 @@ Choose **File > New Math View** to explore the built-in formulas. Choose one, en
 - Guest execution has library and Renode runtime paths. The hypervisor flavor
   remains planned.
 
-Hardware and emulator verification are opt-in. GPU tests require a compatible
-adapter and `TRELLIS_GPU_TEST=1`; Renode tests require its emulator, guest ELF,
-and `TRELLIS_RUN_RENODE_TESTS=1`. Passing ordinary tests does not validate those
-external integrations.
+Enable the hardware checks for your setup with `TRELLIS_GPU_TEST=1` for WGPU,
+`TRELLIS_CUDA_TEST=1` for CUDA, and `TRELLIS_NVRTC_TEST=1` for the CUDA runtime
+compiler. Renode tests need the emulator, matching guest ELF, and
+`TRELLIS_RUN_RENODE_TESTS=1`.
 
 ## Further reading
 

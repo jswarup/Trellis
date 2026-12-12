@@ -10,14 +10,16 @@ use crate::fascia::examples_workspace::{
 use crate::fascia::explorer::{default_initial_dir, is_text_file};
 use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState, ViewGeometry};
 use crate::fascia::menubar::ViewMenubarWithContext;
-use crate::fascia::output::{JobId, MathJobKind, MathJobSource};
+use crate::fascia::output::{JobId, MathJobKind, MathJobSource, WAVEFORM_JOB_LINK_PREFIX};
 use crate::fascia::plot2d::SampleFrescoPlot2dUntilCancelled;
 use crate::fascia::plot3d::SampleFrescoSurface3dUntilCancelled;
 use crate::fascia::popups::{
     CollectPaletteEntries, PALETTE_QUERY_ID, PALETTE_RESULT_LIMIT, QuickOpenEntry, ViewPopupEntries,
 };
 use crate::fascia::python_console::ConsoleExecutionResult;
+use crate::fascia::sketch_view::SketchViewAction;
 use crate::fascia::theme::default_code_font;
+use crate::fascia::waveform::DaddaRecording;
 use crate::fascia::{
     ActiveToolContext, ActivityTab, Cask2dAction, Cask2dViewerState, CommandContext, CommandId,
     CommandRegistry, ExplorerAction, ExplorerState, FasciaStyle, FasciaTheme, HeistUiEvent,
@@ -32,14 +34,16 @@ use crate::fascia::{
 use crate::fenst::fresco_document::FrescoDocument;
 use crate::fenst::fresco_resource::{FRESCO_EXAMPLE_TITLE, FRESCO_EXAMPLE_URI, OpenFrescoExample};
 use crate::fenst::geometry::GeometryAsset;
-use crate::fenst::rube_resource::{DADDA_EXAMPLE_URI, DADDA_STIMULUS, DaddaRunError, RunDadda};
+use crate::fenst::rube_resource::{DADDA_EXAMPLE_URI, DADDA_SETTLE_CYCLES, DADDA_STIMULUS, DaddaRunError, RecordDadda};
 use crate::fenst::waveform::ParseWaveform;
-use crate::silo::{Arr, IArr, Stash};
+use crate::fleck::sketch_edit::SketchSavePoint;
+use crate::silo::{Arr, Buff, IArr, Stash};
 use iced::widget::{
     Space, button, column, container, row, scrollable, text, text_editor, text_input,
 };
 use iced::{Alignment, Element, Length, Point, Size, Task, mouse};
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 //-----------------------------------------------------------------------------------------------------------------------------
@@ -94,7 +98,6 @@ pub enum AppMessage
     OpenOutputLink(String),
     RunExample(String),
     JobFinished(crate::fascia::output::JobId, Result<(String, Option<String>, Option<String>), String>),
-    DaddaFinished(crate::fascia::output::JobId, Result<String, DaddaRunError>),
     ToggleBottomTray,
     SelectBottomTab(crate::fascia::bottom_tray::BottomTab),
     BottomTray(crate::fascia::bottom_tray::BottomTrayAction),
@@ -128,6 +131,14 @@ enum MathPlot
 {
     Curves,
     Surface(u32),
+}
+
+struct PendingSketchSave
+{
+    _Tab:    TabId,
+    _Path:   PathBuf,
+    _Target: PathBuf,
+    _Point:  SketchSavePoint,
 }
 
 impl MathPlot
@@ -172,8 +183,10 @@ pub struct AppState
     _SearchJobId:            Option<crate::fascia::output::JobId>,
     pub cursor_pos:          Point,
     pub heist:               HeistUiRuntime,
+    _SketchSaves:            BTreeMap<JobId, PendingSketchSave>,
     _CloseQueue:             Stash<TabId>,
     _ClosePrompt:            Option<TabId>,
+    _CloseAfterSave:         Option<TabId>,
     _ExitAfterClose:         bool,
 }
 
@@ -212,7 +225,8 @@ impl Default for AppState
                _SearchJobId: None,
                cursor_pos: Point::ORIGIN,
                heist: HeistUiRuntime::New(),
-               _CloseQueue: Stash::New(), _ClosePrompt: None, _ExitAfterClose: false }
+               _SketchSaves: BTreeMap::new(), _CloseQueue: Stash::New(), _ClosePrompt: None,
+               _CloseAfterSave: None, _ExitAfterClose: false }
     }
 }
 
@@ -329,7 +343,7 @@ impl AppState
             CommandId::FILE_SAVE => return self.update(AppMessage::SaveCurrentFile),
             CommandId::TAB_CLOSE => return self.update(AppMessage::CloseActiveTab),
             CommandId::TAB_CLOSE_ALL => {
-                return self.BeginClosing(None, false);
+                return self.BeginClosing(|_| true, false);
             }
             CommandId::APP_EXIT => {
                 return self.update(AppMessage::RequestExit);
@@ -453,13 +467,12 @@ impl AppState
                 }
             }
             CommandId::RUN_STOP => {
-                if let Some(id) = self.output.StoppableJob() {
-                    if self.output.GetJob(id).is_some_and(|job| job.math.is_some()) {
-                        self.CancelWorkbenchJob(id);
-                    } else {
-                        self.heist.Cancel(id);
-                        self.output.RequestCancellation(id);
-                    }
+                let visibleRecording = self.tab_manager.active_tab()
+                    .filter(|tab| tab.kind == TabKind::ExamplesWorkspace)
+                    .and_then(|_| self.examples_ws.VisibleRun())
+                    .and_then(|run| run.PendingRecording());
+                if let Some(id) = visibleRecording.or_else(|| self.output.StoppableJob()) {
+                    self.CancelWorkbenchJob(id);
                     self.status_info.message = format!("Stop requested for {id}");
                 }
             }
@@ -578,6 +591,17 @@ impl AppState
                     title,
                     uri: format!("{EXAMPLE_RUN_LINK_PREFIX}{}", run.run_id),
                 });
+            })
+            .take(PALETTE_RESULT_LIMIT - entries.len())
+            .for_each(|entry| entries.push(entry));
+        let     jobs: &[_] = self.output.Jobs().into();
+        jobs.iter().rev()
+            .filter(|job| job.dadda.as_ref().is_some_and(|dadda| dadda.recording.is_some()))
+            .filter_map(|job| {
+                let     title = format!("Recording {} · Dadda multiplier", job.id.0);
+                let     uri = format!("{WAVEFORM_JOB_LINK_PREFIX}{}", job.id.0);
+                return (title.to_lowercase().contains(&needle) || uri.contains(&needle))
+                    .then_some(QuickOpenEntry::Resource { title, uri });
             })
             .take(PALETTE_RESULT_LIMIT - entries.len())
             .for_each(|entry| entries.push(entry));
@@ -823,9 +847,15 @@ impl AppState
 
     fn CancelWorkbenchJob(&mut self, jobId: crate::fascia::output::JobId)
     {
+        let Some(job) = self.output.GetJob(jobId).filter(|job| job.CanCancel()) else { return; };
+        let     recording = job.dadda.is_some();
         self.RetireMathJob(jobId);
         self.heist.Cancel(jobId);
-        self.output.CancelJob(jobId);
+        if recording {
+            self.CompleteDaddaRecording(jobId, Err(DaddaRunError::Cancelled));
+        } else {
+            self.output.CancelJob(jobId);
+        }
     }
 
     fn ExportMathTab(&mut self, tab_id: TabId, is_svg: bool) -> Task<AppMessage>
@@ -922,6 +952,57 @@ impl AppState
         self.SubmitMathPlot(MathJobSource::ExampleRun(runId), plot, title, move || Ok(doc));
     }
 
+    pub(super) fn LaunchDaddaRecording(&mut self, runId: Option<u64>, stimulus: Arr<'_, (u8, u8)>) -> Option<JobId>
+    {
+        if let Some(runId) = runId
+            && !self.examples_ws.runs.get(&runId).is_some_and(|run| run.CanRecordDadda())
+        {
+            return None;
+        }
+        let     title = "Simulate Dadda multiplier";
+        let     jobId = self.output.StartDaddaJob(title, runId);
+        if let Some(runId) = runId {
+            self.examples_ws.runs.get_mut(&runId).unwrap().BeginRecording(jobId);
+        }
+        self.output.UpdateJobProgress(jobId, 0.0, "Recording simulation");
+        let     stimulus = Buff::FromArr(stimulus);
+        self.heist.Submit(jobId, crate::heist::scheduler::JobPriority::Normal, title, move |token, reporter| {
+            let     result = RecordDadda(stimulus.Arr(), DADDA_SETTLE_CYCLES, || token.IsCancelled())
+                .and_then(DaddaRecording::Prepare);
+            reporter.Emit(HeistUiEvent::DaddaRecorded { job_id: jobId, result });
+        });
+        return Some(jobId);
+    }
+
+    fn CompleteDaddaRecording(&mut self, jobId: JobId, result: Result<(String, Arc<DaddaRecording>), DaddaRunError>)
+    {
+        let Some(dadda) = self.output.GetJob(jobId).filter(|job| !job.status.IsTerminal())
+            .and_then(|job| job.dadda.as_ref()) else { return; };
+        if let Some(runId) = dadda.run_id {
+            let     clearProperties = result.is_ok() && self.ActiveSchematicRun() == Some(runId);
+            let Some(run) = self.examples_ws.runs.get_mut(&runId) else { return; };
+            let     error = match &result {
+                Ok(_) => None,
+                Err(DaddaRunError::Cancelled) => Some("Recording cancelled".into()),
+                Err(DaddaRunError::Failed(error)) => Some(error.clone()),
+            };
+            if !run.FinishRecording(jobId, error) {
+                return;
+            }
+            if let Ok((_, recording)) = &result {
+                run.ShowRecording(jobId, recording.clone());
+                if clearProperties {
+                    self.properties.Clear();
+                }
+            }
+        }
+        match result {
+            Ok((vcd, recording)) => self.output.CompleteDaddaJob(jobId, vcd, recording),
+            Err(DaddaRunError::Cancelled) => self.output.CancelJob(jobId),
+            Err(DaddaRunError::Failed(error)) => self.output.FailJob(jobId, error),
+        }
+    }
+
     fn LaunchBuiltinPlot(&mut self, uri: &'static str, plot: MathPlot, title: &str)
     {
         self.SubmitMathPlot(MathJobSource::BuiltinExample(uri), plot, title.to_string(), move || {
@@ -1015,9 +1096,7 @@ impl AppState
     }
     pub fn close_all_tabs_internal(&mut self)
     {
-        self._CloseQueue.Clear();
-        self._ClosePrompt = None;
-        self._ExitAfterClose = false;
+        self.CancelClosing();
         self.CancelMathJobs(None, None);
         self._Documents.Clear();
         self.tab_manager.close_all();
@@ -1100,8 +1179,7 @@ impl AppState
                         | AppMessage::PythonConsoleExecuted(..)
                         | AppMessage::TrayPythonConsoleExecuted(..)
                         | AppMessage::HeistEvent(..)
-                        | AppMessage::JobFinished(..)
-                        | AppMessage::DaddaFinished(..))
+                        | AppMessage::JobFinished(..))
         {
             return Task::none();
         }
@@ -1120,13 +1198,21 @@ impl AppState
                         self.output.Log(severity, channel, message);
                     }
                     HeistUiEvent::Finished { job_id } => {
-                        if self.output.GetJob(job_id).is_some_and(|job| job.math.is_some() && !job.status.IsTerminal()) {
+                        if self._SketchSaves.contains_key(&job_id) {
+                            return self.CompleteSketchSave(job_id, Err("Save worker finished without a result".into()));
+                        } else if self.output.GetJob(job_id).is_some_and(|job| job.math.is_some() && !job.status.IsTerminal()) {
                             self.RetireMathJob(job_id);
                             self.output.FailJob(job_id, "Math worker finished without a result");
+                        } else if self.output.GetJob(job_id).is_some_and(|job| job.dadda.is_some()) {
+                            self.CompleteDaddaRecording(job_id,
+                                Err(DaddaRunError::Failed("Dadda worker finished without a recording".into())));
                         } else {
                             self.output.CompleteJob(job_id, "Done", None);
                         }
                         self.popups.PruneExpiredToasts();
+                    }
+                    HeistUiEvent::SketchSaved { job_id, result } => {
+                        return self.CompleteSketchSave(job_id, result);
                     }
                     HeistUiEvent::SketchCompleted {
                         tab_id,
@@ -1181,17 +1267,8 @@ impl AppState
                             }
                         }
                     }
-                    HeistUiEvent::ExampleWaveformCompleted { run_id, job_id, result } => {
-                        match result {
-                            Ok(vcd) => {
-                                self.output.CompleteJob(job_id, "Dadda waveform ready", None);
-                                self.examples_ws.CompleteWaveform(run_id, Ok(vcd));
-                            }
-                            Err(err) => {
-                                self.output.FailJob(job_id, err.clone());
-                                self.examples_ws.CompleteWaveform(run_id, Err(err));
-                            }
-                        }
+                    HeistUiEvent::DaddaRecorded { job_id, result } => {
+                        self.CompleteDaddaRecording(job_id, result);
                     }
                     HeistUiEvent::FrescoEvalCompleted { tab_id, job_id, response } => {
                         let outcome = self._Documents.FrescoMut(tab_id)
@@ -1393,25 +1470,7 @@ impl AppState
                             ContextAction::CloseTab(idx) => return self.update(AppMessage::CloseTab(idx)),
                             ContextAction::CloseOtherTabs(idx) => {
                                 if let Some(keep_id) = self.tab_manager.tabs().Get(idx as u32).map(|t| t.id) {
-                                    let mut to_close = Vec::new();
-                                    self.tab_manager.tabs().Traverse(|t| {
-                                        if t.id != keep_id {
-                                            to_close.push(t.id);
-                                        }
-                                    });
-                                    for id in to_close {
-                                        let tabs = self.tab_manager.tabs();
-                                        let mut found = None;
-                                        for i in 0..tabs.Len() {
-                                            if tabs.Get(i).is_some_and(|t| t.id == id) {
-                                                found = Some(i as usize);
-                                                break;
-                                            }
-                                        }
-                                        if let Some(pos) = found {
-                                            self.close_tab_internal(pos);
-                                        }
-                                    }
+                                    return self.BeginClosing(|id| id != keep_id, false);
                                 }
                             }
                             ContextAction::CloseAllTabs => return self.update(AppMessage::Command(CommandId::TAB_CLOSE_ALL)),
@@ -1538,28 +1597,7 @@ impl AppState
                         self.active_bottom_tab = crate::fascia::bottom_tray::BottomTab::Output;
                     }
                     ExamplesWorkspaceAction::RecordDaddaWaveform(run_id) => {
-                        let Some(rec) = self.examples_ws.runs.get_mut(&run_id) else {
-                            return Task::none();
-                        };
-                        if rec.waveform_busy {
-                            return Task::none();
-                        }
-                        rec.waveform_busy = true;
-                        let job_id = self.output.StartJob("Simulate Dadda multiplier", Some(DADDA_EXAMPLE_URI.to_string()));
-                        self.heist.Submit(
-                            job_id,
-                            crate::heist::scheduler::JobPriority::Normal,
-                            "Simulate Dadda multiplier",
-                            move |token, reporter| {
-                                let res = RunDadda(DADDA_STIMULUS.as_slice().into(), || token.IsCancelled())
-                                    .map_err(|e| format!("{:?}", e));
-                                reporter.Emit(HeistUiEvent::ExampleWaveformCompleted {
-                                    run_id,
-                                    job_id,
-                                    result: res,
-                                });
-                            },
-                        );
+                        self.LaunchDaddaRecording(Some(run_id), DADDA_STIMULUS.as_slice().into());
                     }
                     ExamplesWorkspaceAction::Schematic(run_id, act) => {
                         let     inspect = matches!(&act, Cask2dAction::SelectNode(_) | Cask2dAction::SelectPin(_)
@@ -1712,20 +1750,16 @@ impl AppState
                 self.handle_sketch_job_outcome(tab_id, snapshot_rev, outcome);
                 return Task::none();
             }
-            AppMessage::RequestExit => { return self.BeginClosing(None, true); }
+            AppMessage::RequestExit => { return self.BeginClosing(|_| true, true); }
             AppMessage::ResolveSketchClose(decision) => {
                 let Some(id) = self._ClosePrompt.take() else { return Task::none(); };
                 if matches!(decision, SketchCloseDecision::Cancel) {
-                    self._CloseQueue.Clear(); self._ExitAfterClose = false; return Task::none();
+                    self.CancelClosing();
+                    return Task::none();
                 }
-                if matches!(decision, SketchCloseDecision::Save)
-                    && let Some(viewer) = self._Documents.SketchMut(id) {
-                        viewer.ProcessAction(crate::fascia::sketch_view::SketchViewAction::Save);
-                        if viewer.IsDirty() {
-                            self._CloseQueue.Clear(); self._ExitAfterClose = false;
-                            self.status_info.message = "Sketch remains open: finish saving or resolve the file error".into();
-                            return Task::none();
-                        }
+                if matches!(decision, SketchCloseDecision::Save) {
+                    self._CloseAfterSave = Some(id);
+                    return self.update(AppMessage::Sketch(id, SketchViewAction::Save));
                 }
                 let mut index = None;
                 let mut i = 0;
@@ -1810,7 +1844,8 @@ impl AppState
                         self.properties.InspectPath(&path);
                         if let Some(uri) = path.to_str()
                             && let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == uri)
-                            && (uri == FULL_ADDER_EXAMPLE_URI || !matches!(item.suite, "Rube" | "Karst"))
+                            && (matches!(uri, FULL_ADDER_EXAMPLE_URI | DADDA_EXAMPLE_URI)
+                                || !matches!(item.suite, "Rube" | "Karst"))
                         {
                             return self.update(AppMessage::ExamplesWorkspace(
                                 ExamplesWorkspaceAction::OpenDetail(item.catalog_index)));
@@ -1876,7 +1911,7 @@ impl AppState
                     TabBarAction::CloseTab(idx) => return self.update(AppMessage::CloseTab(idx)),
                     TabBarAction::NewTab => return self.update(AppMessage::NewFile),
                     TabBarAction::CloseAll => {
-                        return self.BeginClosing(None, false);
+                        return self.BeginClosing(|_| true, false);
                     }
                 }
             }
@@ -2001,6 +2036,16 @@ impl AppState
                 }
             }
             AppMessage::Sketch(id, action) => {
+                if matches!(action, SketchViewAction::Restore | SketchViewAction::ConfirmRestore)
+                    && self.SketchSaveInFlight(id)
+                {
+                    self.status_info.message = "Wait for the current save before restoring the sketch".into();
+                    return Task::none();
+                }
+                if matches!(action, SketchViewAction::CancelOverwrite) && self._CloseAfterSave == Some(id) {
+                    self.CancelClosing();
+                    self.status_info.message = "Save cancelled. Sketch remains open.".into();
+                }
                 if matches!(action, crate::fascia::sketch_view::SketchViewAction::OpenPath)
                     && let Some(viewer) = self._Documents.Sketch(id) {
                         return self.update(AppMessage::OpenFile(viewer.RequestedPath()));
@@ -2056,7 +2101,7 @@ impl AppState
                 if let Some(viewer) = self._Documents.SketchMut(id) {
                     viewer.ProcessAction(action);
                     if let Some(save_path) = viewer.TakePendingSave() {
-                        self.launch_sketch_job_on_heist(id, crate::fascia::sketch_job::SketchJobKind::Save(save_path));
+                        self.LaunchSketchSave(id, save_path);
                         return Task::none();
                     }
                     let is_dirty = viewer.IsDirty();
@@ -2079,8 +2124,8 @@ impl AppState
             AppMessage::OpenFile(path) => {
                 let path_str = path.to_string_lossy();
                 match path_str.as_ref() {
-                    FULL_ADDER_EXAMPLE_URI => {
-                        if let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == FULL_ADDER_EXAMPLE_URI)
+                    FULL_ADDER_EXAMPLE_URI | DADDA_EXAMPLE_URI => {
+                        if let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == path_str.as_ref())
                         {
                             return self.update(AppMessage::ExamplesWorkspace(
                                 ExamplesWorkspaceAction::OpenDetail(item.catalog_index)));
@@ -2261,7 +2306,8 @@ impl AppState
             }
             AppMessage::CloseTab(idx) => {
                 if let Some(tab) = self.tab_manager.tabs().Get(idx as u32) {
-                    return self.BeginClosing(Some(tab.id), false);
+                    let     id = tab.id;
+                    return self.BeginClosing(|tabId| tabId == id, false);
                 }
             }
             AppMessage::SelectTab(idx) => {
@@ -2372,10 +2418,27 @@ impl AppState
                 }
                 let path = PathBuf::from(&uri);
                 if uri.starts_with("waveform://") {
-                    let vcd = uri.strip_prefix("waveform://job/")
+                    let job = uri.strip_prefix(WAVEFORM_JOB_LINK_PREFIX)
                         .and_then(|id| id.parse().ok())
-                        .and_then(|id| self.output.GetJob(crate::fascia::output::JobId(id)))
-                        .and_then(|job| job.waveform.as_deref())
+                        .and_then(|id| self.output.GetJob(JobId(id)));
+                    let recording = job.and_then(|job| {
+                        let     dadda = job.dadda.as_ref()?;
+                        return Some((job.id, dadda.run_id, dadda.recording.as_ref()?.clone()));
+                    });
+                    if let Some((jobId, runId, recording)) = recording {
+                        if let Some(runId) = runId {
+                            if let Some(run) = self.examples_ws.runs.get_mut(&runId) {
+                                run.ShowRecording(jobId, recording);
+                                self.properties.Clear();
+                                return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SelectRun(runId)));
+                            }
+                            self.status_info.message = "Recording's example run is unavailable".into();
+                        } else {
+                            self.OpenWaveformDocumentWithPath(format!("Waveform · job/{}", jobId.0), Some(path), recording.View());
+                        }
+                        return Task::none();
+                    }
+                    let vcd = job.and_then(|job| job.waveform.as_deref())
                         .or_else(|| self.waveform_results.get(&uri).map(String::as_str));
                     let Some(vcd) = vcd else {
                         self.status_info.message = "Waveform result is unavailable".into();
@@ -2460,14 +2523,8 @@ impl AppState
                     return Task::none();
                 }
                 if uri == DADDA_EXAMPLE_URI {
-                    let id = self.output.StartJob("Simulate Dadda multiplier", Some(uri));
-                    self.output.UpdateJobProgress(id, 0.0, "Recording simulation");
-                    let token = self.output.JobCancellation(id).expect("New job has a token");
-                    return Task::perform(
-                        async move { RunDadda(DADDA_STIMULUS.as_slice().into(),
-                                             || token.load(std::sync::atomic::Ordering::Acquire)) },
-                        move |result| AppMessage::DaddaFinished(id, result),
-                    );
+                    self.LaunchDaddaRecording(None, DADDA_STIMULUS.as_slice().into());
+                    return Task::none();
                 }
                 let Some(ex) = crate::fenst::example::XplrExample::FindByUri(&uri) else {
                     self.status_info.message = format!("Runnable example not found: {uri}");
@@ -2524,21 +2581,6 @@ impl AppState
                             self.output.FailJob(job_id, &error);
                             self.status_info.message = format!("Job failed: {}", error);
                         }
-                    }
-                }
-                return Task::none();
-            }
-            AppMessage::DaddaFinished(id, result) => {
-                let Some(job) = self.output.GetJob(id).filter(|job| !job.status.IsTerminal()) else {
-                    return Task::none();
-                };
-                if job.cancellation.load(std::sync::atomic::Ordering::Acquire) {
-                    self.output.CancelJob(id);
-                } else {
-                    match result {
-                        Ok(waveform) => self.output.CompleteWaveform(id, waveform),
-                        Err(DaddaRunError::Cancelled) => self.output.CancelJob(id),
-                        Err(DaddaRunError::Failed(error)) => self.output.FailJob(id, error),
                     }
                 }
                 return Task::none();
@@ -2908,17 +2950,23 @@ impl AppState
         }
     }
 
-    fn BeginClosing(&mut self, only: Option<TabId>, exit: bool) -> Task<AppMessage>
+    fn CancelClosing(&mut self)
     {
         self._CloseQueue.Clear();
+        self._ClosePrompt = None;
+        self._CloseAfterSave = None;
+        self._ExitAfterClose = false;
+    }
+
+    fn BeginClosing(&mut self, select: impl Fn(TabId) -> bool, exit: bool) -> Task<AppMessage>
+    {
+        self.CancelClosing();
         self._ExitAfterClose = exit;
-        if let Some(id) = only {
-            self._CloseQueue.Push(id);
-        } else {
-            self.tab_manager
-                .tabs()
-                .Traverse(|tab| self._CloseQueue.Push(tab.id));
-        }
+        self.tab_manager.tabs().Traverse(|tab| {
+            if select(tab.id) {
+                self._CloseQueue.Push(tab.id);
+            }
+        });
         return self.ContinueClosing();
     }
 
@@ -2935,6 +2983,10 @@ impl AppState
                                        i += 1;
                                    });
             if let Some(index) = index {
+                if self.SketchSaveInFlight(id) {
+                    self._CloseAfterSave = Some(id);
+                    return Task::none();
+                }
                 if self._Documents.Get(id)
                        .is_some_and(IWorkbenchDocument::RequiresCloseConfirmation)
                 {
@@ -2955,6 +3007,60 @@ impl AppState
                 self.console.RequestInterrupt();
             }
             return iced::exit();
+        }
+        return Task::none();
+    }
+
+    fn SketchSaveInFlight(&self, tabId: TabId) -> bool
+    {
+        return self._SketchSaves.values().any(|save| save._Tab == tabId);
+    }
+
+    fn LaunchSketchSave(&mut self, tabId: TabId, path: PathBuf)
+    {
+        if self.SketchSaveInFlight(tabId) {
+            self.status_info.message = "A save is already in progress for this sketch".into();
+            return;
+        }
+        let     target = SketchSaveTarget(&path);
+        if self._SketchSaves.values().any(|save| SameSaveTarget(&save._Target, &target)) {
+            self.status_info.message = format!("A save is already in progress for {}", path.display());
+            if self._CloseAfterSave == Some(tabId) {
+                self.CancelClosing();
+            }
+            return;
+        }
+        let Some(viewer) = self._Documents.SketchMut(tabId) else { return; };
+        let     snapshot = viewer.Snapshot();
+        let     point = viewer.history.CaptureSavePoint(snapshot.revision);
+        let     title = format!("Save sketch revision {}", snapshot.revision);
+        let     jobId = self.output.StartFileSave(title.clone());
+        let     message = format!("Saving revision {} to {}", snapshot.revision, path.display());
+        viewer.status_message = Some(message.clone());
+        self.status_info.message = message;
+        self._SketchSaves.insert(jobId, PendingSketchSave { _Tab: tabId, _Path: path, _Target: target.clone(), _Point: point });
+        self.heist.Submit(jobId, crate::heist::scheduler::JobPriority::High, title, move |_, reporter| {
+            reporter.ReportProgress(0.0, "Writing sketch snapshot");
+            let     result = crate::fascia::sketch_job::SaveSketchSnapshot(&snapshot, &target);
+            reporter.Emit(HeistUiEvent::SketchSaved { job_id: jobId, result });
+        });
+    }
+
+    fn CompleteSketchSave(&mut self, jobId: JobId, result: Result<crate::flux::FluxValue, String>) -> Task<AppMessage>
+    {
+        let Some(save) = self._SketchSaves.remove(&jobId) else { return Task::none(); };
+        let     succeeded = result.is_ok();
+        match &result {
+            Ok(_) => self.output.CompleteJob(jobId, format!("Saved revision {} to {}", save._Point.Revision(), save._Path.display()), None),
+            Err(error) => self.output.FailJob(jobId, error),
+        }
+        self.handle_sketch_save_outcome(save._Tab, save._Point, save._Path, result);
+        if self._CloseAfterSave == Some(save._Tab) {
+            self._CloseAfterSave = None;
+            if succeeded {
+                return self.ContinueClosing();
+            }
+            self.CancelClosing();
         }
         return Task::none();
     }
@@ -3000,7 +3106,10 @@ impl AppState
                 self.handle_sketch_svg_outcome(tab_id, res);
             }
             crate::fascia::sketch_job::SketchJobOutcome::Save { path, metadata } => {
-                self.handle_sketch_save_outcome(tab_id, snapshot_rev, path, metadata);
+                if let Some(viewer) = self._Documents.Sketch(tab_id) {
+                    let     point = viewer.history.CaptureSavePoint(snapshot_rev);
+                    self.handle_sketch_save_outcome(tab_id, point, path, metadata);
+                }
             }
             crate::fascia::sketch_job::SketchJobOutcome::Cancelled => {}
         }
@@ -3092,7 +3201,7 @@ impl AppState
         }
     }
 
-    fn handle_sketch_save_outcome(&mut self, tab_id: TabId, snapshot_rev: u64, path: PathBuf,
+    fn handle_sketch_save_outcome(&mut self, tab_id: TabId, point: SketchSavePoint, path: PathBuf,
                                   metadata: Result<crate::flux::FluxValue, String>)
     {
         let Some(viewer) = self._Documents.SketchMut(tab_id) else {
@@ -3100,7 +3209,7 @@ impl AppState
         };
         match metadata {
             Ok(meta) => {
-                viewer.ApplySavedOutcome(path.clone(), snapshot_rev, meta);
+                viewer.ApplySavedSnapshot(path.clone(), point, meta);
                 let is_dirty = viewer.IsDirty();
                 let mut found_idx = None;
                 let mut idx = 0u32;
@@ -3112,12 +3221,9 @@ impl AppState
                 });
                 if let Some(i) = found_idx {
                     self.tab_manager.mark_dirty(i as usize, is_dirty);
-                    if let Some(tab) = self.tab_manager.active_tab_mut() && tab.id == tab_id {
-                        tab.path = viewer.path.clone();
-                        tab.title = viewer.title.clone();
-                    }
+                    self.tab_manager.SetFileIdentity(i as usize, path, viewer.title.clone());
                 }
-                self.status_info.message = format!("Saved {}", path.display());
+                self.status_info.message = viewer.status_message.clone().unwrap_or_default();
             }
             Err(e) => {
                 let msg = format!("Error saving sketch: {}", e);
@@ -3126,6 +3232,25 @@ impl AppState
             }
         }
     }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+fn SketchSaveTarget(path: &Path) -> PathBuf
+{
+    let Some(name) = path.file_name() else { return path.to_path_buf(); };
+    let     parent = path.parent().filter(|part| !part.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    return parent.canonicalize().map(|root| root.join(name))
+        .or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf());
+}
+
+fn SameSaveTarget(left: &Path, right: &Path) -> bool
+{
+    return if cfg!(windows) {
+        left.as_os_str().eq_ignore_ascii_case(right.as_os_str())
+    } else {
+        left == right
+    };
 }
 
 //-------------------------------------------------------------------------------------------------

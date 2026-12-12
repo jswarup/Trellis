@@ -1025,8 +1025,11 @@ impl FluxFile
                                                              expected: expectedPc,
                                                              actual:   actualPc, });
             }
-            let metadata = ValueParser::BinaryWithLimits(&bytes[64..split], limits, 64)?;
-            let payload = ValueParser::BinaryWithLimits(&bytes[split..], limits, split)?;
+            let mut metadataParser = ValueParser::New(&bytes[64..split], limits, 64);
+            let metadata = metadataParser.BinaryRoot()?;
+            let mut payloadParser = ValueParser::New(&bytes[split..], limits, split);
+            payloadParser._Allocated = metadataParser._Allocated;
+            let payload = payloadParser.BinaryRoot()?;
             let mut file = Self::FromParts(metadata, payload)?;
             file._IntegrityVerified = true;
             return Ok(file);
@@ -1654,6 +1657,7 @@ struct ValueParser<'a>
     _Bytes:      &'a [u8],
     _Pos:        usize,
     _Count:      u32,
+    _Allocated:  usize,
     _Limits:     FluxReadLimits,
     _BaseOffset: usize,
 }
@@ -1665,12 +1669,27 @@ impl<'a> ValueParser<'a>
         return Self { _Bytes:      bytes,
                       _Pos:        0,
                       _Count:      0,
+                      _Allocated:  0,
                       _Limits:     limits,
                       _BaseOffset: baseOffset, };
     }
 
     fn GlobalOffset(&self) -> usize { return self._BaseOffset + self._Pos; }
     fn Remaining(&self) -> &'a [u8] { return &self._Bytes[self._Pos..]; }
+
+    fn ChargeAllocation(&mut self, bytes: usize) -> Result<(), FluxFileError>
+    {
+        let     total = self._Allocated.saturating_add(bytes);
+        if total > self._Limits._MaxAllocationBytes
+        {
+            return Err(FluxFileError::LimitExceeded {
+                limit: "decoded allocation bytes", actual: total as u64,
+                max: self._Limits._MaxAllocationBytes as u64, offset: self.GlobalOffset(),
+            });
+        }
+        self._Allocated = total;
+        return Ok(());
+    }
 
     fn Error(&self, text: &str) -> FluxFileError
     {
@@ -1717,10 +1736,14 @@ impl<'a> ValueParser<'a>
     fn BinaryWithLimits(bytes: &'a [u8], limits: FluxReadLimits, baseOffset: usize)
                         -> Result<FluxValue, FluxFileError>
     {
-        let mut parser = Self::New(bytes, limits, baseOffset);
-        let value = parser.BinaryValue(0)?;
-        if parser._Pos != bytes.len() {
-            return Err(FluxFileError::TrailingContent { offset: parser.GlobalOffset(), });
+        return Self::New(bytes, limits, baseOffset).BinaryRoot();
+    }
+
+    fn BinaryRoot(&mut self) -> Result<FluxValue, FluxFileError>
+    {
+        let value = self.BinaryValue(0)?;
+        if !self.Remaining().is_empty() {
+            return Err(FluxFileError::TrailingContent { offset: self.GlobalOffset(), });
         }
         return Ok(value);
     }
@@ -1728,6 +1751,7 @@ impl<'a> ValueParser<'a>
     fn BinaryValue(&mut self, depth: u32) -> Result<FluxValue, FluxFileError>
     {
         FluxValue::Budget(depth, &mut self._Count, self._Limits)?;
+        self.ChargeAllocation(size_of::<FluxValue>())?;
         return Ok(match self.Take(1)?[0] {
             0 => FluxValue::Null,
             1 => FluxValue::Bool(false),
@@ -1747,6 +1771,7 @@ impl<'a> ValueParser<'a>
                                                                       as u64,
                                                               offset: self.GlobalOffset(), });
                 }
+                self.ChargeAllocation(length as usize)?;
                 FluxValue::String(std::str::from_utf8(self.Take(length as usize)?).map_err(|_| {
                                                                                       self.Error("Invalid UTF-8 string")
                                                                                   })?.into())
@@ -1768,7 +1793,11 @@ impl<'a> ValueParser<'a>
                     if tag == 6 {
                         values.Push(self.BinaryValue(depth + 1)?);
                     } else {
-                        let key = self.BinaryValue(depth + 1)?.Text()?.to_string();
+                        let key = self.BinaryValue(depth + 1)?;
+                        let FluxValue::String(key) = key else {
+                            return Err(self.Error("Expected object key"));
+                        };
+                        self.ChargeAllocation(size_of::<String>() + key.len())?;
                         if !keys.insert(key.clone()) {
                             return Err(FluxFileError::DuplicateKey { key,
                                                                      offset: self.GlobalOffset(), });
@@ -1852,6 +1881,7 @@ impl<'a> ValueParser<'a>
                                                                                 "Invalid UTF-8 string"
                                                                                     .into(), }
                                                 })?;
+                self.ChargeAllocation(s.len())?;
                 return field.TryPostString(s.to_string())
                             .map_err(FluxFileError::from);
             }
@@ -1899,6 +1929,10 @@ impl<'a> ValueParser<'a>
                                                                             .into(), });
                         }
                         let keyLen = self.Varint()?;
+                        if keyLen > u64::from(self._Limits._MaxStringBytes) {
+                            return Err(FluxFileError::LimitExceeded { limit: "string length", actual: keyLen,
+                                max: u64::from(self._Limits._MaxStringBytes), offset: self.GlobalOffset() });
+                        }
                         let keyRaw = self.Take(keyLen as usize)?;
                         let key = std::str::from_utf8(keyRaw).map_err(|_| {
                                                                  FluxFileError::Syntax { offset:
@@ -1907,6 +1941,7 @@ impl<'a> ValueParser<'a>
                                                                                              "Invalid UTF-8 object key"
                                                                                                  .into(), }
                                                              })?;
+                        self.ChargeAllocation(size_of::<String>() + key.len())?;
                         if !keys.insert(key.to_string()) {
                             return Err(FluxFileError::DuplicateKey { key:    key.to_string(),
                                                                      offset: self.GlobalOffset(), });
@@ -1970,18 +2005,18 @@ impl<'a> ValueParser<'a>
         let mut out = String::new();
         loop {
             let b = self.Take(1)?[0];
-            match b {
+            let character = match b {
                 b'"' => return Ok(out),
                 b'\\' => {
                     match self.Take(1)?[0] {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'b' => out.push('\u{8}'),
-                        b'f' => out.push('\u{c}'),
+                        b'"' => '"',
+                        b'\\' => '\\',
+                        b'/' => '/',
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
                         b'u' => {
                             let text = std::str::from_utf8(self.Take(4)?).map_err(|_| {
                                                                              self.Error("Invalid escape")
@@ -1999,15 +2034,13 @@ impl<'a> ValueParser<'a>
                                 }
                                 code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
                             }
-                            out.push(char::from_u32(code).ok_or_else(|| {
-                                                             self.Error("Invalid Unicode scalar")
-                                                         })?);
+                            char::from_u32(code).ok_or_else(|| self.Error("Invalid Unicode scalar"))?
                         }
                         _ => return Err(self.Error("Invalid escape")),
                     }
                 }
                 0..=31 => return Err(self.Error("Unescaped control character")),
-                32..=127 => out.push(char::from(b)),
+                32..=127 => char::from(b),
                 _ => {
                     self._Pos -= 1;
                     let length = if b < 0xe0 {
@@ -2020,18 +2053,24 @@ impl<'a> ValueParser<'a>
                     let s = std::str::from_utf8(self.Take(length)?).map_err(|_| {
                                                                        self.Error("Invalid UTF-8")
                                                                    })?;
-                    let c = s.chars()
-                             .next()
-                             .ok_or_else(|| self.Error("Unexpected EOF"))?;
-                    out.push(c);
+                    s.chars().next().ok_or_else(|| self.Error("Unexpected EOF"))?
                 }
+            };
+            let bytes = character.len_utf8();
+            let length = out.len() + bytes;
+            if length > self._Limits._MaxStringBytes as usize {
+                return Err(FluxFileError::LimitExceeded { limit: "string length", actual: length as u64,
+                    max: self._Limits._MaxStringBytes as u64, offset: self.GlobalOffset() });
             }
+            self.ChargeAllocation(bytes)?;
+            out.push(character);
         }
     }
 
     fn Value(&mut self, depth: u32) -> Result<FluxValue, FluxFileError>
     {
         FluxValue::Budget(depth, &mut self._Count, self._Limits)?;
+        self.ChargeAllocation(size_of::<FluxValue>())?;
         self.Space();
         let first = *self.Remaining()
                          .first()
@@ -2059,7 +2098,8 @@ impl<'a> ValueParser<'a>
                 }
                 if object {
                     let key = self.Quoted()?;
-                    self._Count += 1;
+                    FluxValue::Budget(depth + 1, &mut self._Count, self._Limits)?;
+                    self.ChargeAllocation(2 * size_of::<String>() + key.len())?;
                     if !keys.insert(key.clone()) {
                         return Err(FluxFileError::DuplicateKey { key,
                                                                  offset: self.GlobalOffset(), });

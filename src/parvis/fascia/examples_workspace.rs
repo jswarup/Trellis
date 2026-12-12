@@ -11,12 +11,13 @@ use crate::fascia::output::JobId;
 use crate::fascia::plot2d::{Plot2dAction, Plot2dState, ViewPlot2d};
 use crate::fascia::properties::PropertiesState;
 use crate::fascia::theme::{FasciaStyle, ThemePalette, default_code_font};
-use crate::fascia::waveform::{WaveformAction, WaveformState, view_waveform};
+use crate::fascia::waveform::{DaddaRecording, WaveformAction, WaveformState, view_waveform};
 use crate::fenst::Xplr;
-use crate::fenst::example::XplrExample;
+use crate::fenst::example::{ExampleOperationReview, XplrExample};
 use crate::fenst::rube_resource::DADDA_EXAMPLE_URI;
-use crate::fenst::waveform::ParseWaveform;
-use crate::silo::Buff;
+use crate::fenst::waveform::{CursorMarker, ParseWaveform, WaveformSignal};
+use crate::silo::{Buff, IArr};
+use crate::swarm::ops::StandardOpCompletion;
 use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Element, Length};
 use std::collections::HashMap;
@@ -49,20 +50,6 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
         title: "Function plotting in 2D and 3D",
         summary: "Explore curves and 3D heightfield surfaces",
         featured_rank: Some(2),
-    },
-    CatalogDescriptor {
-        suite: "Fresco",
-        name: "Plot2dCurves",
-        title: "2D curves",
-        summary: "Compare sampled curves on the same horizontal axis",
-        featured_rank: None,
-    },
-    CatalogDescriptor {
-        suite: "Fresco",
-        name: "Plot3dSurface",
-        title: "3D surface",
-        summary: "Inspect a sampled surface in three dimensions",
-        featured_rank: None,
     },
     CatalogDescriptor {
         suite: "Fleck",
@@ -104,13 +91,6 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
         name: "Adder8Example",
         title: "8-bit ripple adder",
         summary: "Multi-bit adder schematic with hierarchy drill-down",
-        featured_rank: None,
-    },
-    CatalogDescriptor {
-        suite: "Fresco",
-        name: "ExpressionExplorerExample",
-        title: "Expression explorer",
-        summary: "Scalar calculus, matrix algebra, and evaluated values",
         featured_rank: None,
     },
     CatalogDescriptor {
@@ -171,16 +151,240 @@ static DESCRIPTORS: &[CatalogDescriptor] = &[
     },
     CatalogDescriptor {
         suite: "Fenst",
-        name: "TraverseDepthFullOrder",
-        title: "Depth traversal order",
-        summary: "Mock hierarchy verifying depth-first tree traversal",
+        name: "XplrExampleProtocolDemo",
+        title: "Protocol demo",
+        summary: "Subsystem hierarchy and inspectable result leaves",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Cove",
+        name: "BasicUsageExample",
+        title: "Run a Cove assertion",
+        summary: "Check a simple result with Cove",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Drove",
+        name: "DroveDoubleArtifact",
+        title: "Built-in doubling shader",
+        summary: "Inspect a compiled SPIR-V artifact and its exported entry point",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fascia",
+        name: "VcdWaveformViewer",
+        title: "Navigate a waveform",
+        summary: "Step between clock transitions and inspect their times",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "GeometryGpuPreparation",
+        title: "Import a PTS point cloud",
+        summary: "Inspect points with position, intensity, and color",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "LoftBetweenProfiles",
+        title: "Loft between profiles",
+        summary: "Join two sections to form a capped solid",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "Sketch3dSolidRevolveWatertightAsset",
+        title: "Revolve a profile",
+        summary: "Inspect a half-turn solid and its planar caps",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "SweepAlongPath",
+        title: "Sweep along a guide",
+        summary: "Carry a closed sketch around a bend to make a solid",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fleck",
+        name: "WaveObjBasicCube",
+        title: "Import an OBJ cube",
+        summary: "Turn six quadrilaterals into twelve rendered triangles",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Flock",
+        name: "CpuOutputPartitionExecutesInScopedHeistWorkers",
+        title: "Partition writable output",
+        summary: "Give three Heist workers disjoint ranges and join their writes",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Flux",
+        name: "NativeFileGoldenAndTypedParity",
+        title: "Round-trip a typed Flux file",
+        summary: "Compare the same values in binary and text",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Flux",
+        name: "StreamCompressionAndChunkedStreaming",
+        title: "Compress a chunked stream",
+        summary: "Restore a compressed stream in smaller reads",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Heist",
+        name: "HeistDAGExecutionExample",
+        title: "Run dependent chores",
+        summary: "Wait for two scheduled steps to complete in order",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Karst",
+        name: "FabricAddressInterleavingAndRouting",
+        title: "Route a memory read across dies",
+        summary: "Follow a striped address and confirm the returned word",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Labyrinth",
+        name: "AffineRubeReplayAndPublicationBudget",
+        title: "Replay affine inference through Rube",
+        summary: "Inspect the waveform for command acceptance, execution, and publication",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Labyrinth",
+        name: "AffineStepWalkthrough",
+        title: "Train an affine model",
+        summary: "Follow predictions, gradients, and loss across two steps",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Labyrinth",
+        name: "DecoderTrainsBelowUniformAndCheckpointsReplay",
+        title: "Train and resume a byte decoder",
+        summary: "Compare validation loss, replay a Flux checkpoint, and generate a continuation",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Python",
+        name: "SessionGoldenWorkflowsParity",
+        title: "Run a workbench session from Python",
+        summary: "Open and inspect a document, submit a circuit job, and read its result",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Rube",
+        name: "SdcParserCreateClockAndWaveform",
+        title: "Inspect clock constraints",
+        summary: "Parse physical and virtual clocks from SDC",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Shard",
+        name: "JsonParsingStruct",
+        title: "Decode JSON into typed fields",
+        summary: "Populate a Rust record through Flux field descriptors",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Shard",
+        name: "JsonShardTest",
+        title: "Parse nested JSON",
+        summary: "Read arrays and records through the JSON grammar",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "CastUsageExample",
+        title: "Cast a borrowed byte view",
+        summary: "Reinterpret contiguous values while retaining the same storage",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "DsetUsageExample",
+        title: "Join disjoint sets",
+        summary: "Join several items and query which share a group",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "FifoUsageExample",
+        title: "Drain a FIFO queue",
+        summary: "Inspect enqueue and dequeue order",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "StashBuildBuffExample",
+        title: "Build an owned buffer",
+        summary: "Move values from a growable stash into a buffer and borrow its contents",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Silo",
+        name: "StkUsageExample",
+        title: "Push and pop an atomic stack",
+        summary: "Inspect last-in-first-out order",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Stalks",
+        name: "WorkerSeedExample",
+        title: "Post a worker function",
+        summary: "Send a function to the worker interface and inspect the execution count",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Swarm",
+        name: "SwarmVectorAddExample",
+        title: "Dispatch a vector addition",
+        summary: "Validate bindings, check the active range, and read completed CPU output",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Symph",
+        name: "SymphPipelineExample",
+        title: "Evaluate shared shader math",
+        summary: "Project a point and inspect deterministic compute functions",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Zephyr",
+        name: "DualVmExchange",
+        title: "Exchange messages between library guests",
+        summary: "Send a message and reply through the in-process guest runtime",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Fresco",
+        name: "ExprReposFluxRoundTripHeterogeneousAst",
+        title: "Restore a symbolic repository",
+        summary: "Compare evaluations before and after serialization",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Zephyr",
+        name: "CosimHarnessLockstepAndMmio",
+        title: "Step a guest and a circuit in lockstep",
+        summary: "Send an MMIO write and match simulated cycles to guest instructions",
+        featured_rank: None,
+    },
+    CatalogDescriptor {
+        suite: "Crew",
+        name: "FullRxQueueRejectsDelivery",
+        title: "Observe receiver backpressure",
+        summary: "Fill a receive queue and verify that a rejected send changes no counters",
         featured_rank: None,
     },
     CatalogDescriptor {
         suite: "Fenst",
-        name: "XplrExampleProtocolDemo",
-        title: "Protocol demo",
-        summary: "Subsystem hierarchy and inspectable result leaves",
+        name: "SketchConstraintSolverIterativeRelaxationAndDocumentIntegration",
+        title: "Solve sketch constraints",
+        summary: "Inspect the line after applying a horizontal constraint",
         featured_rank: None,
     },
 ];
@@ -247,6 +451,7 @@ pub enum DetailViewMode
     Plot3d,
     ResultTree,
     Waveform,
+    OperationReview,
 }
 
 /// Lifecycle state of an example run.
@@ -285,8 +490,69 @@ pub struct ExampleRunRecord
     pub plot_2d:         Option<Plot2dState>,
     pub plot_3d:         Option<GeometryViewerState>,
     pub waveform:        Option<WaveformState>,
-    pub waveform_busy:   bool,
-    pub waveform_error:  Option<String>,
+    _PendingRecording:  Option<JobId>,
+    _Recording:         Option<(JobId, Arc<DaddaRecording>)>,
+    _RecordingError:    Option<String>,
+}
+
+impl ExampleRunRecord
+{
+    pub(super) fn OperationReview(&self) -> Option<&ExampleOperationReview>
+    {
+        return self.nodes.first()?.xplr.AsAny()?.downcast_ref();
+    }
+
+    pub(super) fn CanRecordDadda(&self) -> bool
+    {
+        return self.uri == DADDA_EXAMPLE_URI && matches!(self.status, ExampleRunStatus::Passed)
+            && self.schematic.is_some() && self._PendingRecording.is_none();
+    }
+
+    pub(super) fn PendingRecording(&self) -> Option<JobId> { return self._PendingRecording; }
+
+    pub(super) fn BeginRecording(&mut self, jobId: JobId)
+    {
+        self._PendingRecording = Some(jobId);
+        self._RecordingError = None;
+    }
+
+    pub(super) fn FinishRecording(&mut self, jobId: JobId, error: Option<String>) -> bool
+    {
+        if self._PendingRecording != Some(jobId) {
+            return false;
+        }
+        self._PendingRecording = None;
+        self._RecordingError = error;
+        return true;
+    }
+
+    pub(super) fn ShowRecording(&mut self, jobId: JobId, recording: Arc<DaddaRecording>)
+    {
+        if self._Recording.as_ref().is_none_or(|(current, _)| *current != jobId) {
+            self.waveform = Some(recording.View());
+            self._Recording = Some((jobId, recording));
+        }
+        self.view_mode = DetailViewMode::Waveform;
+    }
+
+    fn RecordedSignal(&self, module: &str, port: &str) -> Option<(&dyn WaveformSignal, u64)>
+    {
+        self._Recording.as_ref()?;
+        let     root = self.nodes.first()?.xplr.Circuit()?;
+        let     path = &self.schematic.as_ref()?.Viewer().uri;
+        let     waveform = self.waveform.as_ref()?;
+        let     relative = path.strip_prefix(root.Path())?;
+        let     mut scope = format!("{}{}", root.Name(), relative.replace('/', "."));
+        let     visibleModule = relative.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(root.Name());
+        if module != visibleModule {
+            scope.push('.');
+            scope.push_str(module);
+        }
+        let     name = format!("{scope}.{port}");
+        let     model = waveform.Model();
+        let     signal = model.Signal(model.FindSignal(&name)).filter(|signal| signal.FullName() == name)?;
+        return Some((signal, waveform.CursorTime()));
+    }
 }
 
 /// Actions emitted by the Examples Workspace UI.
@@ -391,8 +657,9 @@ impl ExamplesWorkspaceState
             plot_2d: None,
             plot_3d: None,
             waveform: None,
-            waveform_busy: false,
-            waveform_error: None,
+            _PendingRecording: None,
+            _Recording: None,
+            _RecordingError: None,
         };
         self.runs.insert(run_id, record);
         self.latest_by_uri.insert(item.uri.clone(), run_id);
@@ -432,6 +699,17 @@ impl ExamplesWorkspaceState
                     geometry.Complete(Ok(Arc::new(asset)));
                     rec.plot_3d = Some(geometry);
                     rec.view_mode = DetailViewMode::Plot3d;
+                } else if let Some( leaf) = root_dyn.Leaf()
+                    && leaf.Extension() == "vcd"
+                    && leaf.Size() <= 1024 * 1024
+                {
+                    let     waveform = leaf.ReadChunk( 0, leaf.Size() as u32).and_then( |chunk| {
+                        return ParseWaveform( "vcd", chunk.Content());
+                    }).map( |model| WaveformState::New( model.into()));
+                    rec.waveform = Some( waveform.unwrap_or_else( WaveformState::FromError));
+                    rec.view_mode = DetailViewMode::Waveform;
+                } else if root_dyn.AsAny().is_some_and(|node| node.is::<ExampleOperationReview>()) {
+                    rec.view_mode = DetailViewMode::OperationReview;
                 } else {
                     rec.view_mode = DetailViewMode::ResultTree;
                 }
@@ -450,27 +728,6 @@ impl ExamplesWorkspaceState
             }
         }
         return true;
-    }
-
-    pub fn CompleteWaveform(&mut self, run_id: u64, result: Result<String, String>)
-    {
-        let Some(rec) = self.runs.get_mut(&run_id) else {
-            return;
-        };
-        rec.waveform_busy = false;
-        match result {
-            Ok(vcd) => {
-                let wf = ParseWaveform("vcd", &vcd)
-                    .map(|m| WaveformState::New(m.into()))
-                    .unwrap_or_else(WaveformState::FromError);
-                rec.waveform = Some(wf);
-                rec.waveform_error = None;
-                rec.view_mode = DetailViewMode::Waveform;
-            }
-            Err(err) => {
-                rec.waveform_error = Some(err);
-            }
-        }
     }
 
     pub fn LatestRunFor(&self, catalog_idx: usize) -> Option<&ExampleRunRecord>
@@ -538,16 +795,26 @@ impl ExamplesWorkspaceState
         let     source = format!("Run {runId} · {}", viewer.uri);
         if let Some(pin) = viewer.SelectedPin()
         {
-            properties.InspectCustom("Circuit Pin", source, vec![
+            let     mut fields = vec![
                 ("Module".into(),    pin.ModuleName().into()),
                 ("Port".into(),      pin.PortName().into()),
                 ("Direction".into(), format!("{:?}", pin.Direction())),
                 ("Net".into(),       pin.NetName().into()),
-            ]);
+            ];
+            if let Some((signal, cycle)) = run.RecordedSignal(pin.ModuleName(), pin.PortName()) {
+                fields.push((format!("Cycle {cycle}"), signal.ValueAt(cycle).into()));
+            }
+            properties.InspectCustom("Circuit Pin", source, fields);
         }
         else if let Some(net) = viewer.SelectedNet()
         {
-            properties.InspectCustom("Circuit Net", source, vec![("Net".into(), net.into())]);
+            let     mut fields = vec![("Net".into(), net.into())];
+            if let Some(wire) = viewer.layout.as_ref().and_then(|layout| layout.Wires().iter().find(|wire| wire.NetName() == net))
+                && let Some((signal, cycle)) = run.RecordedSignal(wire.DriverModule(), wire.DriverPort())
+            {
+                fields.push((format!("Cycle {cycle}"), signal.ValueAt(cycle).into()));
+            }
+            properties.InspectCustom("Circuit Net", source, fields);
         }
         else if let Some(circuit) = run.nodes.first().and_then(|node| node.xplr.Circuit())
         {
@@ -1107,16 +1374,19 @@ fn view_detail<'a, Message: 'static + Clone>(
     if rec.waveform.is_some() {
         tabs_row = tabs_row.push(mode_tab("Waveform", DetailViewMode::Waveform, rec.view_mode, rid, palette, on_action));
     }
+    if rec.OperationReview().is_some() {
+        tabs_row = tabs_row.push(mode_tab("Compute review", DetailViewMode::OperationReview, rec.view_mode, rid, palette, on_action));
+    }
     tabs_row = tabs_row.push(mode_tab("Result tree", DetailViewMode::ResultTree, rec.view_mode, rid, palette, on_action));
     tabs_row = tabs_row.push(Space::new().width(Length::Fill));
 
     if item.uri == DADDA_EXAMPLE_URI && matches!(rec.status, ExampleRunStatus::Passed) {
-        let wf_label = if rec.waveform_busy { "Recording…" } else { "Record waveform" };
+        let wf_label = if rec.PendingRecording().is_some() { "Recording…" } else { "Record waveform" };
         tabs_row = tabs_row.push(
             button(text(wf_label).size(11))
                 .padding([4, 10])
                 .style(move |_, st| FasciaStyle::toolbar_button(palette, st))
-                .on_press_maybe((!rec.waveform_busy).then(|| on_action(ExamplesWorkspaceAction::RecordDaddaWaveform(rid)))),
+                .on_press_maybe(rec.CanRecordDadda().then(|| on_action(ExamplesWorkspaceAction::RecordDaddaWaveform(rid)))),
         );
     }
 
@@ -1178,12 +1448,37 @@ fn view_detail<'a, Message: 'static + Clone>(
             }
             DetailViewMode::Waveform => {
                 if let Some(ref wf) = rec.waveform {
-                    view_waveform(wf, palette, move |a| on_action(ExamplesWorkspaceAction::Waveform(rid, a)))
+                    let     waveform = view_waveform(wf, palette, move |a| on_action(ExamplesWorkspaceAction::Waveform(rid, a)));
+                    if let Some((jobId, recording)) = &rec._Recording {
+                        let     mut samples = row![text(format!("Recording {}", jobId.0)).size(11)]
+                            .spacing(6).align_y(Alignment::Center);
+                        for sample in recording.Samples() {
+                            let     action = match wf.ActiveMarker() {
+                                CursorMarker::MarkerA => WaveformAction::SetCursorA(sample.cycle),
+                                CursorMarker::MarkerB => WaveformAction::SetCursorB(sample.cycle),
+                            };
+                            samples = samples.push(button(text(format!("{} × {} = {}", sample.a, sample.b, sample.product)).size(11))
+                                .padding([4, 8])
+                                .style(move |_, state| FasciaStyle::toolbar_button(palette, state))
+                                .on_press(on_action(ExamplesWorkspaceAction::Waveform(rid, action))));
+                        }
+                        column![scrollable(samples).direction(scrollable::Direction::Horizontal(Default::default())), waveform]
+                            .spacing(4).width(Length::Fill).height(Length::Fill).into()
+                    } else {
+                        waveform
+                    }
                 } else {
                     view_result_tree(rec, palette, on_action)
                 }
             }
             DetailViewMode::ResultTree => view_result_tree(rec, palette, on_action),
+            DetailViewMode::OperationReview => {
+                if let Some(result) = rec.OperationReview() {
+                    ViewOperationReview(result)
+                } else {
+                    view_result_tree(rec, palette, on_action)
+                }
+            }
         },
     };
 
@@ -1272,16 +1567,12 @@ fn view_detail<'a, Message: 'static + Clone>(
             .on_press(on_action(ExamplesWorkspaceAction::SelectRun(passed.run_id))));
     }
 
+    let     mut detail = column![header, Space::new().height(10), tabs_row];
+    if let Some(error) = &rec._RecordingError {
+        detail = detail.push(text(error.as_str()).size(12).style(move |_| text::Style { color: Some(palette.status_error()) }));
+    }
     return container(
-        column![
-            header,
-            Space::new().height(10),
-            tabs_row,
-            Space::new().height(8),
-            content_row,
-            Space::new().height(8),
-            footer,
-        ]
+        detail.push(Space::new().height(8)).push(content_row).push(Space::new().height(8)).push(footer)
         .padding(16)
         .width(Length::Fill)
         .height(Length::Fill),
@@ -1319,6 +1610,29 @@ fn mode_tab<'a, Message: 'static + Clone>(
     .style(move |_, st| FasciaStyle::tree_row_button(palette, is_active, st))
     .on_press(on_action(ExamplesWorkspaceAction::SwitchView(run_id, mode)))
     .into();
+}
+
+fn ViewOperationReview<Message: 'static>(result: &ExampleOperationReview) -> Element<'_, Message>
+{
+    let     review = result.Review();
+    let     completion = match review.Completion() {
+        StandardOpCompletion::BackendSynchronization => "Writes available after backend synchronization",
+    };
+    let     ranges = review.Bindings();
+    let     mut rows = vec![text("Buffer access and byte ranges").size(14).into()];
+    ranges.Traverse(|range| {
+        let     end = range.byte_offset + range.byte_len;
+        rows.push(text(format!("{}  ·  {:?}  ·  {} × {:?}  ·  bytes {}..{}",
+            range.name, range.access, range.element_count, range.element, range.byte_offset, end)).size(13).into());
+    });
+    return scrollable(column![
+        text(review.label).size(18),
+        text(format!("{} · {} active elements in {} invocation slots", review.backend.Str(),
+            review.ActiveItems(), review.Invocations())).size(13),
+        column(rows).spacing(6),
+        text(completion).size(13),
+        text(result.Summary()).size(13),
+    ].spacing(14).padding(16)).width(Length::Fill).height(Length::Fill).into();
 }
 
 fn view_result_tree<'a, Message: 'static + Clone>(

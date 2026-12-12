@@ -5,6 +5,8 @@ use crate::fascia::output::{DiagnosticSeverity, JobId};
 use crate::fascia::python_console::ConsoleExecutionResult;
 use crate::fascia::sketch_job::SketchJobOutcome;
 use crate::fascia::tabs::TabId;
+use crate::fascia::waveform::DaddaRecording;
+use crate::fenst::rube_resource::DaddaRunError;
 use crate::heist::scheduler::{JobPriority, PriorityJob, PriorityScheduler};
 use crate::heist::token::CancellationToken;
 use crate::stalks::work::SpinMutex;
@@ -62,6 +64,11 @@ pub enum HeistUiEvent
         cancellation: Arc<AtomicBool>,
         outcome:      SketchJobOutcome,
     },
+    SketchSaved
+    {
+        job_id: JobId,
+        result: Result<crate::flux::FluxValue, String>,
+    },
     PythonCompleted
     {
         tab_id: Option<TabId>,
@@ -79,11 +86,10 @@ pub enum HeistUiEvent
         job_id:     JobId,
         completion: crate::fascia::examples::ExampleCompletion,
     },
-    ExampleWaveformCompleted
+    DaddaRecorded
     {
-        run_id: u64,
         job_id: JobId,
-        result: Result<String, String>,
+        result: Result<(String, Arc<DaddaRecording>), DaddaRunError>,
     },
     FrescoEvalCompleted
     {

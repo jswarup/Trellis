@@ -46,6 +46,31 @@ impl WgpuKernel
 }
 
 //--------------------------------------------------------------------------------------------------
+/// A pipeline and validated bindings tied to the engine that submits them.
+pub(crate) struct WgpuPreparedDispatch< 'a>
+{
+    _Engine:    &'a WgpuComputeEngine,
+    _Pipeline:  wgpu::ComputePipeline,
+    _BindGroup: wgpu::BindGroup,
+    _Dim:       WorkgroupDim,
+}
+
+impl WgpuPreparedDispatch< '_>
+{
+    pub(crate) fn  Engine( &self) -> &WgpuComputeEngine
+    {
+        return self._Engine;
+    }
+
+    pub(crate) fn  Submit( &self)
+    {
+        self._Engine.DispatchCompute(
+            &self._Pipeline, &self._BindGroup, ( self._Dim.X(), self._Dim.Y(), self._Dim.Z()),
+        );
+    }
+}
+
+//--------------------------------------------------------------------------------------------------
 /// GPU compute engine executing compute shaders via native WebGPU (wgpu).
 pub struct WgpuComputeEngine
 {
@@ -163,6 +188,37 @@ impl WgpuComputeEngine
             _Op:       Some( op),
             _Label:    desc.label.to_string(),
         })
+    }
+
+    /// Prepare whole-buffer bindings. Custom kernels validate their shape-specific bindings first.
+    pub(crate) fn  PrepareDispatch(
+        &self, kernel: &WgpuKernel, buffers: Arr< '_, &wgpu::Buffer>, dim: WorkgroupDim,
+    ) -> Result< WgpuPreparedDispatch< '_>, SwarmError>
+    {
+        let     maxGroups = self._Device.limits().max_compute_workgroups_per_dimension;
+        if dim.X().max( dim.Y()).max( dim.Z()) > maxGroups
+        {
+            return Err( SwarmError::ExecutionError( "Dispatch exceeds device workgroup limits"));
+        }
+        if let Some( op) = kernel.Op()
+        {
+            StandardOpDescriptor::ForOp( op).ValidateAndPlan( buffers, dim, BackendKind::RustGpu)?;
+        }
+        let     entries = Buff::FromDispenser( buffers.Len(), |idx| wgpu::BindGroupEntry {
+            binding:  idx,
+            resource: buffers[idx].as_entire_binding(),
+        });
+        let     bindGroup = self._Device.create_bind_group( &wgpu::BindGroupDescriptor {
+            label:   Some( kernel.Label()),
+            layout:  &kernel.Pipeline().get_bind_group_layout( 0),
+            entries: entries.Arr().into(),
+        });
+        return Ok( WgpuPreparedDispatch {
+            _Engine:    self,
+            _Pipeline:  kernel.Pipeline().clone(),
+            _BindGroup: bindGroup,
+            _Dim:       dim,
+        });
     }
 
     /// Dispatches a compute pass with the given pipeline, bind group, and workgroups.
@@ -412,22 +468,7 @@ impl IComputeBackend for WgpuComputeEngine
         &self, kernel: &Self::Kernel, buffers: Arr< '_, &Self::Buffer>, dim: WorkgroupDim,
     ) -> Result< (), SwarmError>
     {
-        if let Some( op) = kernel._Op {
-            let  	desc = StandardOpDescriptor::ForOp( op);
-            let  	_review = desc.ValidateAndPlan( buffers, dim, BackendKind::RustGpu)?;
-        }
-        let  	entries: Vec< wgpu::BindGroupEntry> = ( 0..buffers.Len())
-            .map( |i| wgpu::BindGroupEntry {
-                binding:  i,
-                resource: buffers[i].as_entire_binding(),
-            })
-            .collect();
-        let  	bind_group = self._Device.create_bind_group( &wgpu::BindGroupDescriptor {
-            label:   Some( "WGPU dispatch bind group"),
-            layout:  &kernel._Pipeline.get_bind_group_layout( 0),
-            entries: &entries,
-        });
-        self.DispatchCompute( &kernel._Pipeline, &bind_group, ( dim.X(), dim.Y(), dim.Z()));
+        self.PrepareDispatch( kernel, buffers, dim)?.Submit();
         Ok( ())
     }
 

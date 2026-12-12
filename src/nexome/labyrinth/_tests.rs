@@ -1,0 +1,1300 @@
+// _tests.rs --------------------------------------------------------------------------------------
+use crate::flock::CpuOutputPartition;
+use crate::fresco::{ CompileLimits, CompiledProgram, ExprRepos, TensorShape };
+use	crate::flux::FluxReadLimits;
+use	crate::heist::token::CancellationToken;
+use	crate::labyrinth::affine::{
+    AffineConfig, AffineStopReason, ForwardIntoPartition, PreparedAffineModel,
+};
+use	crate::labyrinth::checkpoint::{
+    BuildTrainingCheckpointFile, DecodeTrainingCheckpoint, K_TRAINING_CHECKPOINT_SCHEMA,
+    LoadModelArtifact, LoadTrainingCheckpoint, SaveModelArtifact, SaveTrainingCheckpoint,
+};
+use	crate::labyrinth::corpus::{
+    ByteCorpus, DecodeByteTokens, EncodeFramedDocument, K_BOS_TOKEN, K_BYTE_VOCAB_SIZE,
+    K_EOS_TOKEN, K_IGNORE_TARGET,
+};
+use	crate::labyrinth::cosim::{
+    AffineCommand, AffineCommandId, AffineController, AffineExecution, AffineOutcome, ControllerDrive, DeviceReply,
+};
+use	crate::labyrinth::decoder::{
+    DecoderConfig, DecoderStopReason, GenerationRequest, GenerationStopReason, PreparedDecoderModel,
+};
+use crate::labyrinth::error::LabyrinthErrorKind;
+use crate::labyrinth::gpu::{ CudaAffineSession, K_AFFINE_RELU_WGSL, WgpuAffineSession };
+use crate::labyrinth::tensor::TensorDesc;
+use crate::silo::{ Arr, Buff, IArr, USeg };
+use crate::swarm::cuda_engine::CudaOxideEngine;
+use crate::swarm::wgpu_engine::WgpuComputeEngine;
+use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
+use std::time::Duration;
+
+//-------------------------------------------------------------------------------------------------
+
+fn  ControllerCommand( attempt: u32) -> AffineCommand
+{
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size: 1, in_dim: 2, out_dim: 1, learning_rate: 0.1,
+    }).unwrap();
+    return AffineCommand::Prepare(
+        AffineCommandId { run: 7, revision: 3, step: 0, attempt }, &model,
+        Arr::from( &[2.0, 1.0]), Arr::from( &[1.0, -1.0]), Arr::from( &[0.0]),
+    ).unwrap();
+}
+
+jeeves_test!( Labyrinth, AffineRubeReplayAndPublicationBudget, XplrExample, |ctx| {
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 5);
+    let     cpu = ControllerCommand( 11).Run( AffineExecution::Cpu, 0, budget, &token);
+    let     replay = ControllerCommand( 11).Run( AffineExecution::RubeCpu, 5, budget, &token);
+    let     (AffineOutcome::Completed( reference), AffineOutcome::Completed( output)) = (&cpu.outcome, &replay.outcome) else
+    {
+        panic!( "direct CPU and Rube replay must complete");
+    };
+    jeeves_assert_eq!( ctx, output[0], reference[0]);
+    jeeves_assert_eq!( ctx, output[0], 1.0);
+    jeeves_assert_eq!( ctx, replay.command, cpu.command);
+    jeeves_assert_eq!( ctx, replay.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, replay.device_submissions, 0);
+    jeeves_assert_eq!( ctx, replay.matched_completions, 1);
+    jeeves_assert_eq!( ctx, replay.published_results, 1);
+    jeeves_assert_eq!( ctx, replay.simulated_ticks, 5);
+    jeeves_assert!( ctx, replay.waveform.contains( "result_transfer"));
+    let     retraced = ControllerCommand( 11).Run( AffineExecution::RubeCpu, 5, budget, &token);
+    jeeves_assert_eq!( ctx, replay.waveform.as_str(), retraced.waveform.as_str());
+
+    let     stopped = ControllerCommand( 12).Run( AffineExecution::RubeCpu, 4, budget, &token);
+    jeeves_assert!( ctx, matches!( stopped.outcome, AffineOutcome::BudgetReached));
+    jeeves_assert_eq!( ctx, stopped.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, stopped.published_results, 0);
+    token.Cancel();
+    let     cancelled = ControllerCommand( 13).Run( AffineExecution::RubeCpu, 5, budget, &token);
+    jeeves_assert!( ctx, matches!( cancelled.outcome, AffineOutcome::Cancelled));
+    jeeves_assert_eq!( ctx, cancelled.accepted_commands, 0);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Replay an affine command through Rube",
+        "example://Labyrinth/AffineRubeReplayAndPublicationBudget", "vcd", replay.waveform,
+    )));
+});
+
+jeeves_test!( Labyrinth, AffineRubeResetAndBackpressure, |ctx| {
+    let     mut controller = AffineController::New( 10);
+    let     offer = |tag| ControllerDrive { command: tag, slot_available: true, ..ControllerDrive::default() };
+    let     complete = |tag| ControllerDrive { completion: tag, completion_ok: true, ..ControllerDrive::default() };
+    let     blocked = controller.Tick( ControllerDrive { command: 4, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert!( ctx, !blocked.command_ready);
+    jeeves_assert_eq!( ctx, blocked.accepted, u32::MAX);
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 4)).unwrap().accepted, 4);
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, u32::MAX);
+    controller.Tick( ControllerDrive { reset: true, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert_eq!( ctx, controller.Tick( offer( 5)).unwrap().accepted, 5);
+    controller.Tick( complete( 4)).unwrap();
+    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, u32::MAX);
+    let     held = controller.Tick( complete( 5)).unwrap();
+    jeeves_assert_eq!( ctx, held.result, 5);
+    jeeves_assert!( ctx, !held.transferred);
+    let     transferred = controller.Tick( ControllerDrive { result_ready: true, ..ControllerDrive::default() }).unwrap();
+    jeeves_assert_eq!( ctx, transferred.result, 5);
+    jeeves_assert!( ctx, transferred.transferred);
+    jeeves_assert_eq!( ctx, controller.Tick( complete( 5)).unwrap().result, u32::MAX);
+});
+
+jeeves_test!( Labyrinth, AffineHeistDrainsRejectedCompletion, |ctx| {
+    let     token = CancellationToken::New();
+    let     (drained, observed) = std::sync::mpsc::sync_channel( 1);
+    let     report = ControllerCommand( 14).RunWith(
+        AffineExecution::RubeCpu, 5, Duration::from_secs( 5), &token,
+        move |command, _, cancel| {
+            // The responder owns an admitted submission while cancellation requests a reset.
+            cancel.Cancel();
+            drained.send(()).unwrap();
+            return DeviceReply::Inject( command, Ok( Buff::FromArr( Arr::from( &[1.0]))));
+        },
+    );
+    jeeves_assert!( ctx, matches!( report.outcome, AffineOutcome::Cancelled));
+    jeeves_assert_eq!( ctx, report.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, report.device_submissions, 1);
+    jeeves_assert_eq!( ctx, report.published_results, 0);
+    jeeves_assert!( ctx, observed.try_recv().is_ok());
+});
+
+jeeves_test!( Labyrinth, AffineRubeFailureTimeoutAndConcurrentJob, |ctx| {
+    let     token = CancellationToken::New();
+    let     failed = ControllerCommand( 15).RunWith(
+        AffineExecution::RubeCpu, 5, Duration::from_secs( 5), &token,
+        move |command, _, _| {
+            return DeviceReply::Inject(
+                command,
+                Err( crate::labyrinth::error::LabyrinthError::New(
+                    LabyrinthErrorKind::BackendExecution,
+                    "injected device failure",
+                )),
+            );
+        },
+    );
+    jeeves_assert!( ctx, matches!( failed.outcome, AffineOutcome::Failed( _)));
+    jeeves_assert_eq!( ctx, failed.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, failed.device_submissions, 1);
+    jeeves_assert_eq!( ctx, failed.matched_completions, 1);
+    jeeves_assert_eq!( ctx, failed.published_results, 0);
+
+    // Short wall budget expires while responder is busy, yet still joins/drains responder.
+    let     (doneTx, doneRx) = std::sync::mpsc::sync_channel( 1);
+    let     timedOut = ControllerCommand( 16).RunWith(
+        AffineExecution::RubeCpu, 8, Duration::from_millis( 50), &token,
+        move |command, _, _| {
+            std::thread::sleep( Duration::from_millis( 120));
+            let _ = doneTx.send( ());
+            return DeviceReply::Inject( command, Ok( Buff::FromArr( Arr::from( &[1.0]))));
+        },
+    );
+    jeeves_assert!( ctx, matches!( timedOut.outcome, AffineOutcome::BudgetReached));
+    jeeves_assert_eq!( ctx, timedOut.published_results, 0);
+    jeeves_assert!( ctx, doneRx.try_recv().is_ok());
+
+    // Independent Heist job runs concurrently on an Atelier alongside an affine command.
+    let     atelier = crate::heist::Atelier::New( 2);
+    let     (sideTx, sideRx) = std::sync::mpsc::sync_channel( 1);
+    atelier.MainMaestro().PostWithPlacement( crate::heist::ChorePlacement::Any, move |_| {
+        let _ = sideTx.send( true);
+    });
+    let     mut concurrentOut = AffineOutcome::BudgetReached;
+    std::thread::scope( |scope| {
+        scope.spawn( || atelier.DoLaunch());
+        let     res = ControllerCommand( 17).Run(
+            AffineExecution::RubeCpu, 5, Duration::from_secs( 5), &token,
+        );
+        concurrentOut = res.outcome;
+    });
+    jeeves_assert_eq!( ctx, sideRx.try_recv(), Ok( true));
+    jeeves_assert!( ctx, matches!( concurrentOut, AffineOutcome::Completed( _)));
+});
+
+jeeves_test!( Labyrinth, AffineHeistCudaAndRubeParity, |ctx| {
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        return;
+    }
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 15);
+    let     modes = [AffineExecution::HeistCuda, AffineExecution::RubeCuda];
+    Arr::from( &modes).USeg().Traverse( |idx| {
+        let     execution = modes[idx as usize];
+        let     report = ControllerCommand( idx).Run( execution, 5, budget, &token);
+        let     output = match report.outcome
+        {
+            AffineOutcome::Completed( output) => output,
+            AffineOutcome::Failed( err) => panic!( "Heist CUDA affine job failed: {err}"),
+            _ => panic!( "Heist CUDA affine job stopped before publication"),
+        };
+        jeeves_assert!( ctx, ApproxEq( output[0], 1.0, 1e-6, 1e-6));
+        jeeves_assert_eq!( ctx, report.accepted_commands, 1);
+        jeeves_assert_eq!( ctx, report.device_submissions, 1);
+        jeeves_assert_eq!( ctx, report.matched_completions, 1);
+        jeeves_assert_eq!( ctx, report.published_results, 1);
+    });
+    let     engine = CudaOxideEngine::New().unwrap();
+    jeeves_println!( ctx, "Heist and Rube CUDA affine parity on '{}' (driver API {})",
+        engine.DeviceName(), engine.DriverVersion().unwrap());
+});
+
+//-------------------------------------------------------------------------------------------------
+
+fn  ApproxEq( a: f32, b: f32, absTol: f32, relTol: f32) -> bool
+{
+    let     diff = ( a - b).abs();
+    let     scale = a.abs().max( b.abs());
+    return diff <= absTol + relTol * scale;
+}
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, AffineStepWalkthrough, XplrExample, |ctx| {
+    let     config = AffineConfig {
+        batch_size:    1,
+        in_dim:        2,
+        out_dim:       1,
+        learning_rate: 0.1,
+    };
+    let     model = PreparedAffineModel::Prepare( config).expect( "prepare affine model");
+    let     mut run = model
+        .AllocRun( Arr::from( &[1.0f32, -1.0f32]), Arr::from( &[0.0f32]))
+        .expect( "allocate affine run");
+
+    let     inputs = [2.0f32, 1.0f32];
+    let     targets = [0.0f32];
+    let     report1 = run
+        .Step( Arr::from( &inputs), Arr::from( &targets), 1, None)
+        .expect( "step 1");
+
+    jeeves_assert_eq!( ctx, report1.stop_reason, AffineStopReason::Completed);
+    jeeves_assert_eq!( ctx, report1.step, 1);
+    jeeves_assert_eq!( ctx, report1.revision, 1);
+    jeeves_assert!( ctx, ApproxEq( report1.loss, 0.5, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.GradWeights()[0], 2.0, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.GradWeights()[1], 1.0, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.GradBias()[0], 1.0, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.Weights()[0], 0.8, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.Weights()[1], -1.1, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.Bias()[0], -0.1, 1e-6, 1e-6));
+
+    let     nextOutVal = run.ForwardCpu( Arr::from( &inputs), 1).expect( "forward after step 1")[0];
+    jeeves_assert!( ctx, ApproxEq( nextOutVal, 0.4, 1e-6, 1e-6));
+
+    let     report2 = run
+        .Step( Arr::from( &inputs), Arr::from( &targets), 1, None)
+        .expect( "step 2");
+    jeeves_assert!( ctx, ApproxEq( report2.loss, 0.08, 1e-6, 1e-6));
+
+    jeeves_println!(
+        ctx,
+        "Labyrinth affine walkthrough: step1 loss={:.4}, post-update out={:.4}, step2 loss={:.4}",
+        report1.loss,
+        nextOutVal,
+        report2.loss
+    );
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Train a one-output affine model", "example://Labyrinth/AffineStepWalkthrough", "txt",
+        format!( "Step 1 loss: {:.4}\nPrediction after the update: {:.4}\nStep 2 loss: {:.4}",
+            report1.loss, nextOutVal, report2.loss),
+    )));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, FrescoScalarGradientAndFiniteDiffParity, |ctx| {
+    // Compare Milestone 1 gradients against Fresco ReverseVjp on the active ReLU branch.
+    let     mut repos = ExprRepos::New();
+    let     lossExpr = repos
+        .ParseExpr( "0.5 * (x0 * w0 + x1 * w1 + b - t)^2")
+        .expect( "parse scalar loss");
+    let     prog = CompiledProgram::Compile(
+        &repos,
+        Arr::from( &[lossExpr]),
+        &CompileLimits::default(),
+    )
+    .expect( "compile Fresco program");
+
+    let     mut ws = prog.AllocWorkspace();
+    let     x0Id = repos.FindVar( "x0");
+    let     x1Id = repos.FindVar( "x1");
+    let     w0Id = repos.FindVar( "w0");
+    let     w1Id = repos.FindVar( "w1");
+    let     bId = repos.FindVar( "b");
+    let     tId = repos.FindVar( "t");
+
+    ws.SetInput( x0Id, 2.0).unwrap();
+    ws.SetInput( x1Id, 1.0).unwrap();
+    ws.SetInput( w0Id, 1.0).unwrap();
+    ws.SetInput( w1Id, -1.0).unwrap();
+    ws.SetInput( bId, 0.0).unwrap();
+    ws.SetInput( tId, 0.0).unwrap();
+
+    let     evalOut = ws.Evaluate( &prog).expect( "evaluate Fresco loss");
+    let     frescoLoss = evalOut[0];
+    let     mut vjp = Buff::FromDispenser( prog.VarCount(), |_| 0.0f64);
+    let     mut vjpMut = vjp.MutArr();
+    ws.ReverseVjp( &prog, Arr::from( &[1.0f64]), &mut vjpMut).expect( "reverse VJP");
+
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    1,
+        in_dim:        2,
+        out_dim:       1,
+        learning_rate: 0.1,
+    })
+    .unwrap();
+    let     mut run = model
+        .AllocRun( Arr::from( &[1.0f32, -1.0f32]), Arr::from( &[0.0f32]))
+        .unwrap();
+    let     report = run
+        .Step( Arr::from( &[2.0f32, 1.0f32]), Arr::from( &[0.0f32]), 1, None)
+        .unwrap();
+
+    jeeves_assert!( ctx, ApproxEq( report.loss, frescoLoss as f32, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.GradWeights()[0], vjp[w0Id] as f32, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.GradWeights()[1], vjp[w1Id] as f32, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.GradBias()[0], vjp[bId] as f32, 1e-6, 1e-6));
+
+    // Check central finite differences away from the ReLU corner on a 2x2x2 fixture
+    // (one active output and one inactive output).
+    let     fdModel = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    2,
+        in_dim:        2,
+        out_dim:       2,
+        learning_rate: 0.05,
+    })
+    .unwrap();
+    let     baseW = [0.6f32, -0.3f32, -1.2f32, -0.8f32];
+    let     baseB = [0.25f32, -0.5f32];
+    let     fdX = [1.5f32, 0.5f32, 2.0f32, -1.0f32];
+    let     fdT = [0.2f32, 0.7f32, 1.1f32, 0.4f32];
+
+    let     mut fdRun = fdModel
+        .AllocRun( Arr::from( &baseW), Arr::from( &baseB))
+        .unwrap();
+    fdRun.StageStep( Arr::from( &fdX), Arr::from( &fdT), 2, None).unwrap();
+
+    let     eps = 1e-3f32;
+    USeg::FromLen( 4).Traverse( |wIdx| {
+        let     mut wPlus = baseW;
+        let     mut wMinus = baseW;
+        wPlus[wIdx as usize] += eps;
+        wMinus[wIdx as usize] -= eps;
+
+        let     mut rPlus = fdModel.AllocRun( Arr::from( &wPlus), Arr::from( &baseB)).unwrap();
+        let     mut rMinus = fdModel.AllocRun( Arr::from( &wMinus), Arr::from( &baseB)).unwrap();
+        let     repPlus = rPlus.Step( Arr::from( &fdX), Arr::from( &fdT), 1, None).unwrap();
+        let     repMinus = rMinus.Step( Arr::from( &fdX), Arr::from( &fdT), 1, None).unwrap();
+        let     fdGrad = ( repPlus.loss - repMinus.loss) / ( 2.0 * eps);
+        jeeves_assert!( ctx, ApproxEq( fdRun.GradWeights()[wIdx], fdGrad, 1e-3, 1e-3));
+    });
+
+    USeg::FromLen( 2).Traverse( |bIdx| {
+        let     mut bPlus = baseB;
+        let     mut bMinus = baseB;
+        bPlus[bIdx as usize] += eps;
+        bMinus[bIdx as usize] -= eps;
+
+        let     mut rPlus = fdModel.AllocRun( Arr::from( &baseW), Arr::from( &bPlus)).unwrap();
+        let     mut rMinus = fdModel.AllocRun( Arr::from( &baseW), Arr::from( &bMinus)).unwrap();
+        let     repPlus = rPlus.Step( Arr::from( &fdX), Arr::from( &fdT), 1, None).unwrap();
+        let     repMinus = rMinus.Step( Arr::from( &fdX), Arr::from( &fdT), 1, None).unwrap();
+        let     fdGrad = ( repPlus.loss - repMinus.loss) / ( 2.0 * eps);
+        jeeves_assert!( ctx, ApproxEq( fdRun.GradBias()[bIdx], fdGrad, 1e-3, 1e-3));
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, RejectInvalidDimensionsOverflowAndNonFinite, |ctx| {
+    let     mut shape = TensorShape::Matrix( 2, 3).unwrap();
+    shape.SetDim( 0, 0);
+    jeeves_assert_eq!( ctx, TensorDesc::FromShape( shape).unwrap_err().Kind(), LabyrinthErrorKind::InvalidDimension);
+    shape.SetDim( 0, u32::MAX);
+    jeeves_assert_eq!( ctx, TensorDesc::FromShape( shape).unwrap_err().Kind(), LabyrinthErrorKind::ShapeOverflow);
+
+    let     zeroBatch = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    0,
+        in_dim:        2,
+        out_dim:       1,
+        learning_rate: 0.1,
+    });
+    jeeves_assert_eq!( ctx, zeroBatch.unwrap_err().Kind(), LabyrinthErrorKind::InvalidDimension);
+
+    let     negLr = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    1,
+        in_dim:        2,
+        out_dim:       1,
+        learning_rate: -0.1,
+    });
+    jeeves_assert_eq!( ctx, negLr.unwrap_err().Kind(), LabyrinthErrorKind::NonFiniteValue);
+
+    let     nanLr = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    1,
+        in_dim:        2,
+        out_dim:       1,
+        learning_rate: f32::NAN,
+    });
+    jeeves_assert_eq!( ctx, nanLr.unwrap_err().Kind(), LabyrinthErrorKind::NonFiniteValue);
+
+    // Elements fit in u32 (2^30), but elements * 4 overflows u32 bytes.
+    let     byteOverflow = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    65_536,
+        in_dim:        1,
+        out_dim:       16_384,
+        learning_rate: 0.1,
+    });
+    jeeves_assert_eq!( ctx, byteOverflow.unwrap_err().Kind(), LabyrinthErrorKind::ByteSizeOverflow);
+
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    1,
+        in_dim:        2,
+        out_dim:       1,
+        learning_rate: 1.0,
+    })
+    .unwrap();
+    let     mut run = model
+        .AllocRun( Arr::from( &[3.0e38f32, 1.0f32]), Arr::from( &[0.0f32]))
+        .unwrap();
+
+    // Nonfinite input rejected before altering weights.
+    let     nanErr = run.Step( Arr::from( &[f32::NAN, 1.0]), Arr::from( &[0.0]), 1, None);
+    jeeves_assert_eq!( ctx, nanErr.unwrap_err().Kind(), LabyrinthErrorKind::NonFiniteValue);
+    jeeves_assert_eq!( ctx, run.StepCount(), 0);
+    jeeves_assert_eq!( ctx, run.Weights()[0], 3.0e38f32);
+
+    // Negative pre-activation overflow must be rejected before ReLU can hide it.
+    let     overflowErr = run.Step( Arr::from( &[-2.0f32, 0.0]), Arr::from( &[0.0]), 1, None);
+    jeeves_assert_eq!( ctx, overflowErr.unwrap_err().Kind(), LabyrinthErrorKind::NonFiniteValue);
+    jeeves_assert_eq!( ctx, run.StepCount(), 0);
+    jeeves_assert_eq!( ctx, run.Revision(), 0);
+    jeeves_assert_eq!( ctx, run.Weights()[0], 3.0e38f32);
+    jeeves_assert_eq!( ctx, run.Weights()[1], 1.0f32);
+
+    // The loss and gradient are finite here. Only the candidate update overflows.
+    let     updateModel = PreparedAffineModel::Prepare( AffineConfig { learning_rate: f32::MAX, ..*model.Config() }).unwrap();
+    let     mut updateRun = updateModel.AllocRun( Arr::from( &[2.0, 1.0]), Arr::from( &[0.0])).unwrap();
+    let     updateErr = updateRun.Step( Arr::from( &[1.0, 0.0]), Arr::from( &[0.0]), 1, None).unwrap_err();
+    jeeves_assert_eq!( ctx, updateErr.Kind(), LabyrinthErrorKind::NonFiniteValue);
+    jeeves_assert!( ctx, updateErr.Message().contains( "candidate_weights"));
+    jeeves_assert_eq!( ctx, updateRun.StepCount(), 0);
+    jeeves_assert_eq!( ctx, updateRun.Weights()[0], 2.0);
+    jeeves_assert_eq!( ctx, updateRun.Bias()[0], 0.0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DisjointPartitionGuardsAndUnevenWorkers, |ctx| {
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    1,
+        in_dim:        3,
+        out_dim:       7,
+        learning_rate: 0.1,
+    })
+    .unwrap();
+
+    let     inputs = [1.0f32, -2.0f32, 0.5f32];
+    let     weights = [
+        1.0f32, 0.0f32, 0.0f32,
+        0.0f32, 1.0f32, 0.0f32,
+        0.0f32, 0.0f32, 1.0f32,
+        1.0f32, 1.0f32, 1.0f32,
+        -1.0f32, -1.0f32, 2.0f32,
+        2.0f32, -0.5f32, 4.0f32,
+        0.5f32, 0.5f32, -1.0f32,
+    ];
+    let     bias = [0.5f32, 0.0f32, 1.0f32, -0.5f32, 0.0f32, 0.0f32, 2.0f32];
+
+    let     mut refRun = model.AllocRun( Arr::from( &weights), Arr::from( &bias)).unwrap();
+    let     refOut = refRun.ForwardCpu( Arr::from( &inputs), 1).unwrap();
+
+    // Carve out a 7-element active view surrounded by 2-element guard sentinels on each side.
+    let     guardVal = -999.0f32;
+    let     mut padded = Buff::FromDispenser( 11, |_| guardVal);
+    {
+        let     ( _leftGuard, rest) = padded.MutArr().SplitAt( 2);
+        let     ( active, _rightGuard) = rest.SplitAt( 7);
+        let     partition = CpuOutputPartition::New( 0, active);
+        // 3 workers on 7 elements => uneven split (3, 2, 2).
+        ForwardIntoPartition(
+            &model,
+            Arr::from( &inputs),
+            Arr::from( &weights),
+            Arr::from( &bias),
+            partition,
+            3,
+        )
+        .expect( "uneven scoped partition forward");
+    }
+
+    jeeves_assert_eq!( ctx, padded[0], guardVal);
+    jeeves_assert_eq!( ctx, padded[1], guardVal);
+    jeeves_assert_eq!( ctx, padded[9], guardVal);
+    jeeves_assert_eq!( ctx, padded[10], guardVal);
+    USeg::FromLen( 7).Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( padded[2 + i], refOut[i], 1e-6, 1e-6));
+    });
+
+    // Reject insufficient or out-of-range partition before writing.
+    let     mut shortBuf = Buff::FromDispenser( 4, |_| guardVal);
+    let     badPart = CpuOutputPartition::New( 5, shortBuf.MutArr());
+    let     rangeErr = ForwardIntoPartition(
+        &model,
+        Arr::from( &inputs),
+        Arr::from( &weights),
+        Arr::from( &bias),
+        badPart,
+        2,
+    );
+    jeeves_assert_eq!( ctx, rangeErr.unwrap_err().Kind(), LabyrinthErrorKind::BufferTooSmall);
+    USeg::FromLen( 4).Traverse( |i| {
+        jeeves_assert_eq!( ctx, shortBuf[i], guardVal);
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, CancelBeforePublicationAndRetry, |ctx| {
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    1,
+        in_dim:        2,
+        out_dim:       1,
+        learning_rate: 0.1,
+    })
+    .unwrap();
+    let     mut run = model
+        .AllocRun( Arr::from( &[1.0f32, -1.0f32]), Arr::from( &[0.0f32]))
+        .unwrap();
+    let     inputs = [2.0f32, 1.0f32];
+    let     targets = [0.0f32];
+
+    let     token = CancellationToken::New();
+    let     stageStatus = run
+        .StageStep( Arr::from( &inputs), Arr::from( &targets), 2, Some( &token))
+        .unwrap();
+    jeeves_assert_eq!( ctx, stageStatus, AffineStopReason::Completed);
+
+    // Cancel after staging but before publication: accepted state must remain intact.
+    token.Cancel();
+    let     cancelReport = run.CommitStaged( Some( &token)).unwrap();
+    jeeves_assert_eq!( ctx, cancelReport.stop_reason, AffineStopReason::Cancelled);
+    jeeves_assert_eq!( ctx, cancelReport.step, 0);
+    jeeves_assert_eq!( ctx, cancelReport.revision, 0);
+    jeeves_assert_eq!( ctx, run.StepCount(), 0);
+    jeeves_assert_eq!( ctx, run.Revision(), 0);
+    jeeves_assert_eq!( ctx, run.Weights()[0], 1.0f32);
+    jeeves_assert_eq!( ctx, run.Weights()[1], -1.0f32);
+    jeeves_assert_eq!( ctx, run.Bias()[0], 0.0f32);
+
+    // Retry from the exact same accepted state with a fresh token.
+    let     retryToken = CancellationToken::New();
+    let     retryReport = run
+        .Step( Arr::from( &inputs), Arr::from( &targets), 2, Some( &retryToken))
+        .unwrap();
+    jeeves_assert_eq!( ctx, retryReport.stop_reason, AffineStopReason::Completed);
+    jeeves_assert_eq!( ctx, retryReport.step, 1);
+    jeeves_assert_eq!( ctx, retryReport.revision, 1);
+    jeeves_assert_eq!( ctx, retryReport.adapter_name.as_str(), "CPU (workers=2)");
+    jeeves_assert!( ctx, ApproxEq( retryReport.loss, 0.5, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.Weights()[0], 0.8, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.Weights()[1], -1.1, 1e-6, 1e-6));
+    jeeves_assert!( ctx, ApproxEq( run.Bias()[0], -0.1, 1e-6, 1e-6));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, AffineWgslValidationAndGpuParity, |ctx| {
+    let     module = wgpu::naga::front::wgsl::parse_str( K_AFFINE_RELU_WGSL)
+        .unwrap_or_else( |err| panic!( "{}", err.emit_to_string( K_AFFINE_RELU_WGSL)));
+    let     valid = wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::all(),
+        wgpu::naga::valid::Capabilities::all(),
+    )
+    .validate( &module);
+    jeeves_assert!( ctx, valid.is_ok());
+
+    if std::env::var( "TRELLIS_GPU_TEST").as_deref() != Ok( "1")
+    {
+        jeeves_println!(
+            ctx,
+            "Labyrinth GPU parity skipped; set TRELLIS_GPU_TEST=1 to exercise an adapter."
+        );
+        return;
+    }
+
+    let     engine = WgpuComputeEngine::New().expect( "WGPU adapter required when TRELLIS_GPU_TEST=1");
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    2,
+        in_dim:        3,
+        out_dim:       4,
+        learning_rate: 0.1,
+    })
+    .unwrap();
+    let     inputs = [
+        2.0f32, 1.0f32, -0.5f32,
+        -1.0f32, 0.5f32, 3.0f32,
+    ];
+    let     weights = [
+        1.0f32, -1.0f32, 0.5f32,
+        -2.0f32, 1.0f32, 0.0f32,
+        0.25f32, 0.75f32, -1.5f32,
+        0.0f32, -1.0f32, 2.0f32,
+    ];
+    let     bias = [0.0f32, 0.5f32, -0.25f32, 1.0f32];
+
+    let     mut cpuRun = model.AllocRun( Arr::from( &weights), Arr::from( &bias)).unwrap();
+    let     cpuOut = cpuRun.ForwardCpu( Arr::from( &inputs), 2).unwrap();
+
+    let     wrongWeights = WgpuAffineSession::Prepare( &engine, &model, Arr::from( &[0.0]), Arr::from( &bias));
+    jeeves_assert_eq!( ctx, wrongWeights.err().unwrap().Kind(), LabyrinthErrorKind::ElementCountMismatch);
+
+    let     mut session = WgpuAffineSession::Prepare(
+        &engine,
+        &model,
+        Arr::from( &weights),
+        Arr::from( &bias),
+    )
+    .expect( "prepare GPU affine session");
+    let     mut gpuOut = Buff::FromDispenser( 8, |_| 0.0f32);
+    let     gpuReport = session
+        .Forward( Arr::from( &inputs), gpuOut.MutArr(), None)
+        .expect( "GPU affine forward");
+
+    jeeves_assert_eq!( ctx, gpuReport.stop_reason, AffineStopReason::Completed);
+    jeeves_assert!( ctx, !gpuReport.adapter_name.is_empty());
+    USeg::FromLen( 8).Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( gpuOut[i], cpuOut[i], 1e-5, 1e-5));
+    });
+
+    let     overflow = [f32::MAX, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let     firstOutput = gpuOut[0];
+    let     gpuError = session.Forward( Arr::from( &overflow), gpuOut.MutArr(), None).unwrap_err();
+    jeeves_assert_eq!( ctx, gpuError.Kind(), LabyrinthErrorKind::NonFiniteValue);
+    jeeves_assert_eq!( ctx, gpuOut[0], firstOutput);
+
+    let     zeros = [0.0; 6];
+    session.Forward( Arr::from( &zeros), gpuOut.MutArr(), None).unwrap();
+    gpuOut.USeg().Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( gpuOut[i], bias[( i % 4) as usize].max( 0.0), 1e-5, 1e-5));
+    });
+
+    let     cancel = CancellationToken::New();
+    cancel.Cancel();
+    let     cancelled = session.Forward( Arr::from( &inputs), gpuOut.MutArr(), Some( &cancel)).unwrap();
+    jeeves_assert_eq!( ctx, cancelled.stop_reason, AffineStopReason::Cancelled);
+    gpuOut.USeg().Traverse( |i| {
+        jeeves_assert_eq!( ctx, gpuOut[i], bias[( i % 4) as usize].max( 0.0));
+    });
+
+    jeeves_println!(
+        ctx,
+        "Labyrinth GPU parity passed on adapter '{}'",
+        gpuReport.adapter_name
+    );
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, AffineCudaOxideParity, |ctx| {
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        jeeves_println!(
+            ctx,
+            "Labyrinth CudaOxide parity skipped; set TRELLIS_CUDA_TEST=1 to exercise an NVIDIA adapter."
+        );
+        return;
+    }
+
+    let     engine = CudaOxideEngine::New().expect( "CUDA adapter required when TRELLIS_CUDA_TEST=1");
+    let     model = PreparedAffineModel::Prepare( AffineConfig {
+        batch_size:    2,
+        in_dim:        3,
+        out_dim:       4,
+        learning_rate: 0.1,
+    })
+    .unwrap();
+    let     inputs = [
+        2.0f32, 1.0f32, -0.5f32,
+        -1.0f32, 0.5f32, 3.0f32,
+    ];
+    let     weights = [
+        1.0f32, -1.0f32, 0.5f32,
+        -2.0f32, 1.0f32, 0.0f32,
+        0.25f32, 0.75f32, -1.5f32,
+        0.0f32, -1.0f32, 2.0f32,
+    ];
+    let     bias = [0.0f32, 0.5f32, -0.25f32, 1.0f32];
+
+    let     mut cpuRun = model.AllocRun( Arr::from( &weights), Arr::from( &bias)).unwrap();
+    let     cpuOut = cpuRun.ForwardCpu( Arr::from( &inputs), 2).unwrap();
+
+    let     wrongWeights = CudaAffineSession::Prepare( &engine, &model, Arr::from( &[0.0]), Arr::from( &bias));
+    jeeves_assert_eq!( ctx, wrongWeights.err().unwrap().Kind(), LabyrinthErrorKind::ElementCountMismatch);
+
+    let     mut session = CudaAffineSession::Prepare(
+        &engine,
+        &model,
+        Arr::from( &weights),
+        Arr::from( &bias),
+    )
+    .expect( "prepare CudaOxide affine session");
+    let     mut cudaOut = Buff::FromDispenser( 8, |_| 0.0f32);
+    let     cudaReport = session
+        .Forward( Arr::from( &inputs), cudaOut.MutArr(), None)
+        .expect( "CudaOxide affine forward");
+
+    jeeves_assert_eq!( ctx, cudaReport.stop_reason, AffineStopReason::Completed);
+    jeeves_assert_eq!( ctx, cudaReport.backend_label, "CudaOxide");
+    jeeves_assert!( ctx, !cudaReport.adapter_name.is_empty());
+    USeg::FromLen( 8).Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( cudaOut[i], cpuOut[i], 1e-5, 1e-5));
+    });
+
+    let     overflow = [f32::MAX, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let     firstOutput = cudaOut[0];
+    let     cudaError = session.Forward( Arr::from( &overflow), cudaOut.MutArr(), None).unwrap_err();
+    jeeves_assert_eq!( ctx, cudaError.Kind(), LabyrinthErrorKind::NonFiniteValue);
+    jeeves_assert_eq!( ctx, cudaOut[0], firstOutput);
+
+    let     zeros = [0.0; 6];
+    session.Forward( Arr::from( &zeros), cudaOut.MutArr(), None).unwrap();
+    cudaOut.USeg().Traverse( |i| {
+        jeeves_assert!( ctx, ApproxEq( cudaOut[i], bias[( i % 4) as usize].max( 0.0), 1e-5, 1e-5));
+    });
+
+    let     cancel = CancellationToken::New();
+    cancel.Cancel();
+    let     cancelled = session.Forward( Arr::from( &inputs), cudaOut.MutArr(), Some( &cancel)).unwrap();
+    jeeves_assert_eq!( ctx, cancelled.stop_reason, AffineStopReason::Cancelled);
+    cudaOut.USeg().Traverse( |i| {
+        jeeves_assert_eq!( ctx, cudaOut[i], bias[( i % 4) as usize].max( 0.0));
+    });
+
+    jeeves_println!(
+        ctx,
+        "Labyrinth CudaOxide parity passed on adapter '{}'",
+        cudaReport.adapter_name
+    );
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderCorpusWindowsStayInDocument, |ctx| {
+    let  	shortTrain = [Arr::from( b"short" as &[u8])];
+    let  	shortVal = [Arr::from( b"tiny" as &[u8])];
+    let  	shortErr = ByteCorpus::FromDocuments( Arr::from( &shortTrain), Arr::from( &shortVal), 32);
+    jeeves_assert_eq!( ctx, shortErr.err().unwrap().Kind(), LabyrinthErrorKind::InvalidDimension);
+
+    let  	corpus = ByteCorpus::DefaultFixture( 32).expect( "default byte corpus");
+    jeeves_assert!( ctx, corpus.TrainDocCount() >= 8);
+    jeeves_assert!( ctx, corpus.ValDocCount() >= 2);
+    jeeves_assert!( ctx, corpus.TrainWindowCount() > 0);
+    jeeves_assert!( ctx, corpus.ValWindowCount() > 0);
+
+    let  	mut winIn = Buff::FromDispenser( 32, |_| 0u32);
+    let  	mut winTgt = Buff::FromDispenser( 32, |_| 0u32);
+    corpus.ReadWindow( false, 0, winIn.MutArr(), winTgt.MutArr()).unwrap();
+    jeeves_assert_eq!( ctx, winIn[0], K_BOS_TOKEN);
+    USeg::FromLen( 31).Traverse( |pos| {
+        jeeves_assert_eq!( ctx, winTgt[pos], winIn[pos + 1]);
+    });
+
+    let  	framed = EncodeFramedDocument( Arr::from( b"abc" as &[u8]));
+    jeeves_assert_eq!( ctx, framed.Len(), 5);
+    jeeves_assert_eq!( ctx, framed[0], K_BOS_TOKEN);
+    jeeves_assert_eq!( ctx, framed[4], K_EOS_TOKEN);
+    let  	decoded = DecodeByteTokens( framed.Arr()).unwrap();
+    jeeves_assert_eq!( ctx, <&[u8]>::from( decoded.Arr()), b"abc" as &[u8]);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderCausalMaskAndFiniteDiffGradients, |ctx| {
+    let  	badHeads = PreparedDecoderModel::Prepare( DecoderConfig {
+        vocab_size:     16,
+        context_len:    4,
+        model_width:    5,
+        num_heads:      2,
+        num_layers:     1,
+        ffn_width:      8,
+        batch_size:     1,
+        learning_rate:  0.1,
+        layer_norm_eps: 1e-5,
+    });
+    jeeves_assert_eq!( ctx, badHeads.unwrap_err().Kind(), LabyrinthErrorKind::InvalidDimension);
+
+    let  	cfg = DecoderConfig {
+        vocab_size:     6,
+        context_len:    4,
+        model_width:    4,
+        num_heads:      2,
+        num_layers:     1,
+        ffn_width:      8,
+        batch_size:     2,
+        learning_rate:  0.05,
+        layer_norm_eps: 1e-5,
+    };
+    let  	model = PreparedDecoderModel::Prepare( cfg).expect( "prepare tiny decoder");
+    let  	mut run = model.AllocInit( 42).expect( "init tiny decoder");
+
+    let  	seqA = [0u32, 1, 2, 3];
+    let  	seqB = [0u32, 1, 5, 4];
+    let  	logitsA = Buff::FromArr( run.ForwardLogits( Arr::from( &seqA), 1, 4).unwrap());
+    let  	logitsB = Buff::FromArr( run.ForwardLogits( Arr::from( &seqB), 1, 4).unwrap());
+
+    // Mutating token index 2 must leave logits for positions 0 and 1 identical.
+    USeg::FromLen( 2 * cfg.vocab_size).Traverse( |i| {
+        jeeves_assert_eq!( ctx, logitsA[i], logitsB[i]);
+    });
+    let  	mut changedFuture = false;
+    USeg::FromLen( cfg.vocab_size).Traverse( |v| {
+        if logitsA[2 * cfg.vocab_size + v] != logitsB[2 * cfg.vocab_size + v]
+        {
+            changedFuture = true;
+        }
+    });
+    jeeves_assert!( ctx, changedFuture);
+
+    // Central finite difference check across representative indices in every parameter tensor.
+    let  	batchIn = [0u32, 1, 2, 3, 4, 2, 1, 5];
+    let  	batchTgt = [1u32, 2, 3, 4, 2, 1, 5, K_IGNORE_TARGET];
+    run.StageStep( Arr::from( &batchIn), Arr::from( &batchTgt), 1, None).unwrap();
+
+    let  	baseParams = Buff::FromArr( run.Params());
+    let  	analyticGrad = Buff::FromArr( run.Grad());
+    let  	eps = 5e-4f32;
+    let  	regions = model.ParamRegions();
+
+    USeg::FromLen( regions.Len()).Traverse( |rIdx| {
+        let  	region = &regions[rIdx];
+        let  	sampleIdx = if region.name == "tok_emb" || region.name == "vocab.w"
+        {
+            region.offset + 2 * cfg.model_width + 1
+        }
+        else
+        {
+            region.offset + ( region.len / 2)
+        };
+
+        let  	mut pPlus = Buff::FromArr( baseParams.Arr());
+        let  	mut pMinus = Buff::FromArr( baseParams.Arr());
+        pPlus[sampleIdx] += eps;
+        pMinus[sampleIdx] -= eps;
+
+        let  	mut rPlus = model.AllocWithParams( pPlus.Arr(), 0, 0, 0, 1).unwrap();
+        let  	mut rMinus = model.AllocWithParams( pMinus.Arr(), 0, 0, 0, 1).unwrap();
+        let  	( lPlus, validPlus) = rPlus.EvaluateLoss( Arr::from( &batchIn), Arr::from( &batchTgt), 2, 4).unwrap();
+        let  	( lMinus, validMinus) = rMinus.EvaluateLoss( Arr::from( &batchIn), Arr::from( &batchTgt), 2, 4).unwrap();
+        jeeves_assert_eq!( ctx, validPlus, 7);
+        jeeves_assert_eq!( ctx, validMinus, 7);
+
+        let  	fd = ( lPlus - lMinus) / ( 2.0 * eps);
+        jeeves_assert!( ctx, ApproxEq( analyticGrad[sampleIdx], fd, 5e-3, 5e-2));
+    });
+
+    // Cancellation before commit leaves live parameters and step count untouched.
+    let  	cancel = CancellationToken::New();
+    cancel.Cancel();
+    let  	cancelRep = run.CommitStaged( Some( &cancel)).unwrap();
+    jeeves_assert_eq!( ctx, cancelRep.stop_reason, DecoderStopReason::Cancelled);
+    jeeves_assert_eq!( ctx, run.StepCount(), 0);
+    jeeves_assert_eq!( ctx, <&[f32]>::from( run.Params()), <&[f32]>::from( baseParams.Arr()));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderNumericAndAllocationBoundaries, |ctx| {
+    let     mut gradient = [0.0; 2];
+    let     (loss, _) = crate::labyrinth::decoder::CrossEntropyLossAndGrad(
+        Arr::from( &[1e20, 1e20]), Arr::from( &[0]), (&mut gradient).into(), 1, 2,
+    ).unwrap();
+    jeeves_assert!( ctx, ApproxEq( loss, 2.0f32.ln(), 1e-6, 1e-6));
+    jeeves_assert_eq!( ctx, gradient, [-0.5, 0.5]);
+    jeeves_assert!( ctx, DecodeByteTokens( Arr::from( &[65, u32::MAX, 66])).is_err());
+
+    let     config = DecoderConfig {
+        context_len: 2, model_width: 2, num_heads: 1, ffn_width: 2, ..DecoderConfig::FixtureDefault( 1, 0.1)
+    };
+    let     overBudget = DecoderConfig { context_len: 16_384, model_width: 1, ..config };
+    let     tooLarge = PreparedDecoderModel::Prepare( overBudget).err().unwrap();
+    jeeves_assert!( ctx, tooLarge.Message().contains( "working storage"));
+    let     tooManyLayers = PreparedDecoderModel::Prepare( DecoderConfig { num_layers: u32::MAX, ..config });
+    jeeves_assert_eq!( ctx, tooManyLayers.err().unwrap().Kind(), LabyrinthErrorKind::ShapeOverflow);
+
+    let     model = PreparedDecoderModel::Prepare( config).unwrap();
+    let     initial = model.AllocInit( 42).unwrap();
+    let     exhausted = model.AllocWithParams( initial.Params(), 0, u64::MAX, 0, 42).unwrap();
+    let     checkpoint = crate::labyrinth::checkpoint::EncodeTrainingCheckpoint( &exhausted, "fixture").unwrap();
+    let     mut restored = DecodeTrainingCheckpoint( checkpoint.Arr(), Some( "fixture"), FluxReadLimits::default()).unwrap();
+    let     update = restored.StepBatch( Arr::from( &[65, 66]), Arr::from( &[66, 67]), 1, None).unwrap_err();
+    jeeves_assert_eq!( ctx, update.Kind(), LabyrinthErrorKind::ShapeOverflow);
+    jeeves_assert_eq!( ctx, restored.Revision(), u64::MAX);
+    jeeves_assert_eq!( ctx, restored.StepCount(), 0);
+    jeeves_assert_eq!( ctx, restored.Cursor(), 0);
+    jeeves_assert_eq!( ctx, <&[f32]>::from( restored.Params()), <&[f32]>::from( initial.Params()));
+});
+
+jeeves_test!( Labyrinth, DecoderTrainsBelowUniformAndCheckpointsReplay, XplrExample, |ctx| {
+    let  	corpus = ByteCorpus::DefaultFixture( 32).expect( "fixture corpus");
+    let  	config = DecoderConfig::FixtureDefault( 4, 0.25);
+    let  	model = PreparedDecoderModel::Prepare( config).expect( "prepare fixture decoder");
+
+    let  	uniformLoss = ( K_BYTE_VOCAB_SIZE as f32).ln();
+    let  	mut fullRun = model.AllocInit( 1337).expect( "init full run");
+    let  	initialValLoss = fullRun.EvaluateCorpus( &corpus, true).unwrap();
+    jeeves_assert!( ctx, initialValLoss.is_finite());
+
+    let  	halfReport = fullRun.TrainCorpus( &corpus, 60, None).unwrap();
+    jeeves_assert_eq!( ctx, halfReport.stop_reason, DecoderStopReason::BudgetReached);
+    jeeves_assert_eq!( ctx, fullRun.StepCount(), 60);
+
+    // Save both model artifact and training checkpoint at step 60.
+    let  	tempDir = std::env::temp_dir();
+    let  	nonce = std::process::id();
+    let  	modelPath = tempDir.join( format!( "labyrinth_m2_model_{}.flx", nonce));
+    let  	ckptPath = tempDir.join( format!( "labyrinth_m2_ckpt_{}.flx", nonce));
+    SaveModelArtifact( &fullRun, &modelPath).expect( "save Flux model artifact");
+    SaveTrainingCheckpoint( &fullRun, "byte_fixture_v1", &ckptPath).expect( "save Flux checkpoint");
+
+    // Verify model artifact load (from both artifact and checkpoint) matches logits.
+    let  	mut loadedModel = LoadModelArtifact( &modelPath).expect( "load model artifact");
+    let  	mut loadedWeightsFromCkpt = LoadModelArtifact( &ckptPath).expect( "load weights from checkpoint");
+    let  	probe = [crate::labyrinth::corpus::K_BOS_TOKEN, b't' as u32, b'r' as u32, b'e' as u32];
+    let  	logitsA = Buff::FromArr( fullRun.ForwardLogits( Arr::from( &probe), 1, 4).unwrap());
+    let  	logitsB = Buff::FromArr( loadedModel.ForwardLogits( Arr::from( &probe), 1, 4).unwrap());
+    let  	logitsC = Buff::FromArr( loadedWeightsFromCkpt.ForwardLogits( Arr::from( &probe), 1, 4).unwrap());
+    jeeves_assert_eq!( ctx, <&[f32]>::from( logitsA.Arr()), <&[f32]>::from( logitsB.Arr()));
+    jeeves_assert_eq!( ctx, <&[f32]>::from( logitsA.Arr()), <&[f32]>::from( logitsC.Arr()));
+
+    let     mut live = fullRun.AllocInference( 16).unwrap();
+    let     mut saved = crate::labyrinth::LoadDecoderInference( &modelPath, 16).unwrap();
+    let     mut checkpoint = crate::labyrinth::LoadDecoderInference( &ckptPath, 16).unwrap();
+    let     request = GenerationRequest { request_id: 60, max_new_tokens: 8, context_limit: 16 };
+    live.Prefill( Arr::from( &probe), None).unwrap();
+    saved.Prefill( Arr::from( &probe), None).unwrap();
+    checkpoint.Prefill( Arr::from( &probe), None).unwrap();
+    let     generated = live.Generate( request, None).unwrap();
+    let     savedReport = saved.Generate( request, None).unwrap();
+    let     checkpointReport = checkpoint.Generate( request, None).unwrap();
+    jeeves_assert_eq!( ctx, generated.revision, 60);
+    jeeves_assert_eq!( ctx, savedReport.revision, generated.revision);
+    jeeves_assert_eq!( ctx, checkpointReport.revision, generated.revision);
+    jeeves_assert_eq!( ctx, savedReport.stop_reason, generated.stop_reason);
+    jeeves_assert_eq!( ctx, checkpointReport.stop_reason, generated.stop_reason);
+    jeeves_assert!( ctx, !live.GeneratedTokens().IsEmpty());
+    jeeves_assert_eq!( ctx, <&[u32]>::from( live.GeneratedTokens()), <&[u32]>::from( saved.GeneratedTokens()));
+    jeeves_assert_eq!( ctx, <&[u32]>::from( live.GeneratedTokens()), <&[u32]>::from( checkpoint.GeneratedTokens()));
+    let     continuation = DecodeByteTokens( live.GeneratedTokens()).unwrap();
+    let     continuation = String::from_utf8_lossy( continuation.Arr().into());
+
+    // Continue full run for another 60 steps and compare bit-for-bit against resumed checkpoint.
+    let  	finalReport = fullRun.TrainCorpus( &corpus, 60, None).unwrap();
+    let  	finalValLoss = fullRun.EvaluateCorpus( &corpus, true).unwrap();
+    jeeves_assert_eq!( ctx, finalReport.step, 120);
+    jeeves_assert!( ctx, finalValLoss < uniformLoss - 0.5);
+
+    let  	mut resumedRun = LoadTrainingCheckpoint( &ckptPath, Some( "byte_fixture_v1"))
+        .expect( "load training checkpoint");
+    jeeves_assert_eq!( ctx, resumedRun.StepCount(), 60);
+    let     different = Arr::from( &b"This is another corpus with a matching context length"[..]);
+    let     differentCorpus = ByteCorpus::FromDocuments(
+        Arr::from( &[different]), Arr::from( &[different]), 32,
+    ).unwrap();
+    let     mismatch = resumedRun.TrainCorpus( &differentCorpus, 1, None).unwrap_err();
+    jeeves_assert_eq!( ctx, mismatch.Kind(), LabyrinthErrorKind::InvalidDimension);
+    jeeves_assert_eq!( ctx, resumedRun.StepCount(), 60);
+    let  	resumedReport = resumedRun.TrainCorpus( &corpus, 60, None).unwrap();
+    jeeves_assert_eq!( ctx, resumedReport.step, 120);
+    jeeves_assert_eq!( ctx, resumedRun.StepCount(), fullRun.StepCount());
+    jeeves_assert_eq!( ctx, resumedRun.Revision(), fullRun.Revision());
+    jeeves_assert_eq!( ctx, resumedRun.Cursor(), fullRun.Cursor());
+    jeeves_assert_eq!( ctx, resumedRun.RngState(), fullRun.RngState());
+    jeeves_assert_eq!( ctx, resumedRun.LastLoss(), fullRun.LastLoss());
+    jeeves_assert_eq!( ctx, <&[f32]>::from( resumedRun.Params()), <&[f32]>::from( fullRun.Params()));
+
+    // Reject malformed Flux checkpoint without corrupting existing run.
+    let  	wrongDataset = LoadTrainingCheckpoint( &ckptPath, Some( "wrong_corpus"));
+    jeeves_assert_eq!( ctx, wrongDataset.err().unwrap().Kind(), LabyrinthErrorKind::InvalidDimension);
+
+    let  	goodFlux = BuildTrainingCheckpointFile( &resumedRun, "byte_fixture_v1").unwrap();
+    let  	mut badPayload = goodFlux.Payload().clone();
+    if let crate::flux::FluxValue::Object( ref mut fields) = badPayload
+    {
+        USeg::FromLen( fields.Len()).Traverse( |i| {
+            if fields[i].0 == "Tensors"
+                && let crate::flux::FluxValue::Array( ref mut tensors) = fields[i].1
+                && let crate::flux::FluxValue::Object( ref mut tFields) = tensors[0]
+            {
+                USeg::FromLen( tFields.Len()).Traverse( |j| {
+                    if tFields[j].0 == "Values"
+                        && let crate::flux::FluxValue::Array( ref mut vals) = tFields[j].1
+                    {
+                        vals[0] = crate::flux::FluxValue::F64( f64::NAN);
+                    }
+                });
+            }
+        });
+    }
+    let  	badFlux = crate::flux::FluxFile::New(
+        K_TRAINING_CHECKPOINT_SCHEMA,
+        1,
+        badPayload,
+    )
+    .unwrap();
+    let  	badBytes = badFlux.Encode( crate::flux::FluxFileFormat::Binary).unwrap();
+    let  	badRestore = DecodeTrainingCheckpoint( badBytes.Arr(), Some( "byte_fixture_v1"), FluxReadLimits::default());
+    jeeves_assert_eq!( ctx, badRestore.err().unwrap().Kind(), LabyrinthErrorKind::NonFiniteValue);
+
+    let _ = std::fs::remove_file( &modelPath);
+    let _ = std::fs::remove_file( &ckptPath);
+
+    jeeves_println!(
+        ctx,
+        "Labyrinth Milestone 2 decoder: init_val_loss={:.4}, final_val_loss={:.4} (uniform={:.4}), replay exact=true",
+        initialValLoss,
+        finalValLoss,
+        uniformLoss
+    );
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Train and resume a byte decoder", "example://Labyrinth/DecoderTrainsBelowUniformAndCheckpointsReplay", "txt",
+        format!( "Initial validation loss: {initialValLoss:.4}\nFinal validation loss: {finalValLoss:.4}\nUniform baseline: {uniformLoss:.4}\nRestored at step 60 and replayed to step {} with identical parameters.\nPrompt: tre\nGenerated bytes as text: {continuation:?}\nGeneration stopped at {:?}",
+            resumedRun.StepCount(), generated.stop_reason),
+    )));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, CachedDecoderMatchesFullPrefixes, |ctx| {
+    use crate::labyrinth::checkpoint::{ DecodeDecoderInference, EncodeModelArtifact };
+
+    let     config = DecoderConfig {
+        context_len: 6, model_width: 6, num_heads: 3, num_layers: 2, ffn_width: 9,
+        ..DecoderConfig::FixtureDefault( 2, 0.1)
+    };
+    let     model = PreparedDecoderModel::Prepare( config).unwrap();
+    let     initial = model.AllocInit( 123).unwrap();
+    let     mut params = Buff::FromArr( initial.Params());
+    model.ParamRegions().Traverse( |region| {
+        if region.name == "vocab.b"
+        {
+            params[region.offset + crate::labyrinth::K_EOS_TOKEN] = -100.0;
+        }
+    });
+    let     mut reference = model.AllocWithParams( params.Arr(), 0, 27, 0, 0).unwrap();
+    let     artifact = EncodeModelArtifact( &reference).unwrap();
+    let     limits = FluxReadLimits::default();
+    let     mut session = DecodeDecoderInference( artifact.Arr(), config.context_len, limits).unwrap();
+    let     prompt = [K_BOS_TOKEN, u32::from( b'a'), u32::from( b'b')];
+    session.Prefill( Arr::from( &prompt), None).unwrap();
+    let     request = GenerationRequest { request_id: 8, max_new_tokens: 1, context_limit: config.context_len };
+    let     mut position = prompt.len() as u32;
+    while position <= config.context_len
+    {
+        jeeves_assert_eq!( ctx, session.Position(), position);
+        let     logits = reference.ForwardLogits( session.Tokens(), 1, position).unwrap();
+        let     full = logits.Slice( (position - 1) * config.vocab_size, config.vocab_size);
+        let     cached = session.Scores();
+        let     mut best = 0;
+        full.USeg().Traverse( |index| {
+            jeeves_assert!( ctx, ApproxEq( full[index], cached[index], 1e-6, 1e-5));
+            if full[index] > full[best]
+            {
+                best = index;
+            }
+        });
+        let     report = session.Generate( request, None).unwrap();
+        jeeves_assert_eq!( ctx, report.request_id, request.request_id);
+        jeeves_assert_eq!( ctx, report.revision, 27);
+        jeeves_assert_eq!( ctx, report.backend_label, "cpu");
+        if position < config.context_len
+        {
+            jeeves_assert_eq!( ctx, report.generated, 1);
+            jeeves_assert_eq!( ctx, session.Tokens()[position], best);
+        }
+        else
+        {
+            jeeves_assert_eq!( ctx, report.generated, 0);
+            jeeves_assert_eq!( ctx, report.stop_reason, GenerationStopReason::ContextLimit);
+        }
+        position += 1;
+    }
+
+    let     mut snapshot = reference.AllocInference( 6).unwrap();
+    let     training = [K_BOS_TOKEN; 12];
+    let     targets = [10; 12];
+    reference.StepBatch( Arr::from( &training), Arr::from( &targets), 0, None).unwrap();
+    snapshot.Prefill( Arr::from( &prompt), None).unwrap();
+    let     report = snapshot.Generate( GenerationRequest { max_new_tokens: 6, ..request }, None).unwrap();
+    jeeves_assert_eq!( ctx, report.revision, 27);
+    jeeves_assert_eq!( ctx, reference.Revision(), 28);
+    jeeves_assert_eq!( ctx, <&[u32]>::from( snapshot.Tokens()), <&[u32]>::from( session.Tokens()));
+    jeeves_assert_eq!( ctx, <&[f32]>::from( snapshot.Scores()), <&[f32]>::from( session.Scores()));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, CachedDecoderPublishesOnlyAcceptedTokens, |ctx| {
+    use crate::labyrinth::K_EOS_TOKEN;
+
+    let     config = DecoderConfig {
+        context_len: 3, model_width: 2, num_heads: 1, ffn_width: 2,
+        ..DecoderConfig::FixtureDefault( 1, 0.1)
+    };
+    let     model = PreparedDecoderModel::Prepare( config).unwrap();
+    let     mut params = Buff::FromDispenser( model.TotalParams(), |_| 0.0);
+    let     run = model.AllocWithParams( params.Arr(), 0, 0, 0, 0).unwrap();
+    jeeves_assert!( ctx, run.AllocInference( 0).is_err());
+    jeeves_assert!( ctx, run.AllocInference( 4).is_err());
+    let     mut session = run.AllocInference( 3).unwrap();
+    let     request = GenerationRequest { request_id: 1, max_new_tokens: 1, context_limit: 3 };
+    let     cancelled = CancellationToken::New();
+    cancelled.Cancel();
+    jeeves_assert!( ctx, session.Generate( request, None).is_err());
+    jeeves_assert!( ctx, session.Prefill( Arr::from( &[K_BOS_TOKEN; 4]), None).is_err());
+    jeeves_assert!( ctx, session.Prefill( Arr::from( &[u32::MAX]), None).is_err());
+    let     error = session.Prefill( Arr::default(), Some( &cancelled)).unwrap_err();
+    jeeves_assert_eq!( ctx, error.Kind(), LabyrinthErrorKind::Cancelled);
+    jeeves_assert!( ctx, session.Tokens().IsEmpty());
+    jeeves_assert!( ctx, session.Scores().IsEmpty());
+
+    session.Prefill( Arr::default(), None).unwrap();
+    jeeves_assert_eq!( ctx, <&[u32]>::from( session.Tokens()), &[K_BOS_TOKEN]);
+    jeeves_assert!( ctx, session.Prefill( Arr::default(), None).is_err());
+    let     noWork = session.Generate( GenerationRequest { max_new_tokens: 0, ..request }, None).unwrap();
+    jeeves_assert_eq!( ctx, noWork.stop_reason, GenerationStopReason::BudgetReached);
+    let     stopped = session.Generate( request, Some( &cancelled)).unwrap();
+    jeeves_assert_eq!( ctx, stopped.stop_reason, GenerationStopReason::Cancelled);
+    jeeves_assert_eq!( ctx, stopped.generated, 0);
+    let     retried = session.Generate( request, None).unwrap();
+    jeeves_assert_eq!( ctx, retried.stop_reason, GenerationStopReason::BudgetReached);
+    jeeves_assert_eq!( ctx, <&[u32]>::from( session.GeneratedTokens()), &[0]);
+    jeeves_assert!( ctx, session.Generate( GenerationRequest { context_limit: 1, ..request }, None).is_err());
+    let     last = session.Generate( request, None).unwrap();
+    jeeves_assert_eq!( ctx, last.generated, 1);
+    jeeves_assert_eq!( ctx, last.stop_reason, GenerationStopReason::ContextLimit);
+
+    model.ParamRegions().Traverse( |region| {
+        if region.name == "vocab.b"
+        {
+            params[region.offset + K_EOS_TOKEN] = 1.0;
+        }
+    });
+    let     run = model.AllocWithParams( params.Arr(), 0, 4, 0, 0).unwrap();
+    let     mut session = run.AllocInference( 2).unwrap();
+    session.Prefill( Arr::default(), None).unwrap();
+    let     request = GenerationRequest { context_limit: 2, ..request };
+    let     eos = session.Generate( request, None).unwrap();
+    jeeves_assert_eq!( ctx, eos.stop_reason, GenerationStopReason::EndMarker);
+    jeeves_assert_eq!( ctx, eos.generated, 1);
+    jeeves_assert_eq!( ctx, <&[u32]>::from( session.GeneratedTokens()), &[K_EOS_TOKEN]);
+    jeeves_assert_eq!( ctx, session.Generate( request, None).unwrap().generated, 0);
+
+    model.ParamRegions().Traverse( |region| {
+        match region.name.as_str()
+        {
+            "vocab.b" => params[region.offset + K_EOS_TOKEN] = 0.0,
+            "tok_emb" => params[region.offset] = f32::MAX,
+            "pos_emb" => params[region.offset + config.model_width] = f32::MAX,
+            _ => {}
+        }
+    });
+    let     run = model.AllocWithParams( params.Arr(), 0, 0, 0, 0).unwrap();
+    let     mut session = run.AllocInference( 2).unwrap();
+    let     error = session.Prefill( Arr::from( &[K_BOS_TOKEN, 0]), None).unwrap_err();
+    jeeves_assert_eq!( ctx, error.Kind(), LabyrinthErrorKind::NonFiniteValue);
+    jeeves_assert!( ctx, session.Tokens().IsEmpty());
+    jeeves_assert!( ctx, session.Scores().IsEmpty());
+    session.Prefill( Arr::default(), None).unwrap();
+    let     accepted = Buff::FromArr( session.Scores());
+    USeg::FromLen( 2).Traverse( |_| {
+        let     error = session.Generate( request, None).unwrap_err();
+        jeeves_assert_eq!( ctx, error.Kind(), LabyrinthErrorKind::NonFiniteValue);
+        jeeves_assert_eq!( ctx, <&[u32]>::from( session.Tokens()), &[K_BOS_TOKEN]);
+        jeeves_assert_eq!( ctx, <&[f32]>::from( session.Scores()), <&[f32]>::from( accepted.Arr()));
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
+fn  DecoderProjectionCommand( attempt: u32, budget: u32) -> crate::labyrinth::DecoderCommand
+{
+    use crate::labyrinth::{ CommandId, DecoderCommand };
+
+    let     config = DecoderConfig::FixtureDefault( 1, 0.1);
+    let     model = PreparedDecoderModel::Prepare( config).unwrap();
+    let     base = model.AllocInit( 1729).unwrap();
+    let     mut params = Buff::FromArr( base.Params());
+    model.ParamRegions().Traverse( |region| {
+        if region.name == "vocab.b"
+        {
+            // Keep the fixture going for the complete request budget.
+            params[region.offset + crate::labyrinth::K_EOS_TOKEN] = -10.0;
+        }
+    });
+    let     run = model.AllocWithParams( params.Arr(), 0, 3, 0, 0).unwrap();
+    let     id = CommandId { run: 18, revision: 3, step: 0, attempt };
+    let     request = GenerationRequest { request_id: 29, max_new_tokens: budget, context_limit: 12 };
+    return DecoderCommand::Prepare(
+        id, run.AllocInference( 12).unwrap(), Arr::from( &[K_BOS_TOKEN, u32::from( b't')]), request,
+    ).unwrap();
+}
+
+jeeves_test!( Labyrinth, DecoderProjectionRubeReplay, |ctx| {
+    use crate::labyrinth::{ CommandExecution, CommandOutcome };
+
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 10);
+    let     cpu = DecoderProjectionCommand( 1, 3).Run( CommandExecution::Cpu, 0, budget, &token);
+    let     replay = DecoderProjectionCommand( 1, 3).Run( CommandExecution::RubeCpu, 5, budget, &token);
+    let     (CommandOutcome::Completed( reference), CommandOutcome::Completed( simulated)) = (&cpu.outcome, &replay.outcome)
+    else
+    {
+        panic!( "CPU decoder and Rube replay must publish scores");
+    };
+    jeeves_assert_eq!( ctx, replay.command, cpu.command);
+    jeeves_assert_eq!( ctx, replay.accepted_commands, 1);
+    jeeves_assert_eq!( ctx, replay.device_submissions, 0);
+    jeeves_assert_eq!( ctx, replay.matched_completions, 1);
+    jeeves_assert_eq!( ctx, replay.published_results, 1);
+    jeeves_assert_eq!( ctx, replay.simulated_ticks, 5);
+    jeeves_assert!( ctx, replay.waveform.contains( "result_transfer"));
+    jeeves_assert_eq!( ctx, simulated.generation.request_id, 29);
+    jeeves_assert_eq!( ctx, simulated.generation.revision, 3);
+    jeeves_assert_eq!( ctx, <&[u32]>::from( reference.generated_tokens.Arr()), <&[u32]>::from( simulated.generated_tokens.Arr()));
+    jeeves_assert_eq!( ctx, <&[f32]>::from( reference.scores.Arr()), <&[f32]>::from( simulated.scores.Arr()));
+
+    let     blocked = DecoderProjectionCommand( 2, 3).Run( CommandExecution::RubeCpu, 4, budget, &token);
+    jeeves_assert!( ctx, matches!( blocked.outcome, CommandOutcome::BudgetReached));
+    jeeves_assert_eq!( ctx, blocked.matched_completions, 1);
+    jeeves_assert_eq!( ctx, blocked.published_results, 0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Labyrinth, DecoderVocabularyProjectionCudaParity, |ctx| {
+    use crate::labyrinth::{ CommandExecution, CommandOutcome };
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        jeeves_println!( ctx, "Set TRELLIS_CUDA_TEST=1 to check the CUDA decoder projection.");
+        return;
+    }
+
+    let     token = CancellationToken::New();
+    let     budget = Duration::from_secs( 10);
+    let     cpu = DecoderProjectionCommand( 10, 3).Run( CommandExecution::Cpu, 0, budget, &token);
+    let     CommandOutcome::Completed( reference) = cpu.outcome else { panic!( "CPU decoder command failed"); };
+    jeeves_assert_eq!( ctx, reference.generation.generated, 3);
+    jeeves_assert!( ctx, !reference.scores.Arr().USeg().Span( |index| reference.scores[index] >= 0.0));
+    [CommandExecution::HeistCuda, CommandExecution::RubeCuda].iter().copied().for_each( |execution| {
+        let     report = DecoderProjectionCommand( 10, 3).Run( execution, 5, budget, &token);
+        let     output = match report.outcome {
+            CommandOutcome::Completed( output) => output,
+            CommandOutcome::Failed( error) => panic!( "CUDA decoder command failed: {error}"),
+            _ => panic!( "CUDA decoder command stopped before publication"),
+        };
+        jeeves_assert_eq!( ctx, report.command, cpu.command);
+        jeeves_assert_eq!( ctx, report.accepted_commands, 1);
+        jeeves_assert_eq!( ctx, report.device_submissions, 1);
+        jeeves_assert_eq!( ctx, report.matched_completions, 1);
+        jeeves_assert_eq!( ctx, report.published_results, 1);
+        if execution == CommandExecution::RubeCuda
+        {
+            jeeves_assert_eq!( ctx, report.simulated_ticks, 5);
+            jeeves_assert!( ctx, report.waveform.contains( "result_transfer"));
+        }
+        jeeves_assert_eq!( ctx, output.generation.backend_label, "cuda-vocab-projection");
+        jeeves_assert_eq!( ctx, output.generation.stop_reason, reference.generation.stop_reason);
+        jeeves_assert_eq!( ctx, <&[u32]>::from( output.generated_tokens.Arr()), <&[u32]>::from( reference.generated_tokens.Arr()));
+        jeeves_assert_eq!( ctx, output.scores.Len(), reference.scores.Len());
+        output.scores.Arr().USeg().Traverse( |index| {
+            jeeves_assert!( ctx, ApproxEq( output.scores[index], reference.scores[index], 1e-6, 1e-5));
+        });
+        let     metrics = output.projection.unwrap();
+        let     rowBytes = 32 * 4;
+        let     scoreBytes = u64::from( K_BYTE_VOCAB_SIZE) * 4;
+        jeeves_assert_eq!( ctx, metrics.launches, 5);
+        jeeves_assert_eq!( ctx, metrics.weight_upload_bytes, scoreBytes * 33);
+        jeeves_assert_eq!( ctx, metrics.input_upload_bytes, rowBytes * 5);
+        jeeves_assert_eq!( ctx, metrics.score_readback_bytes, scoreBytes * 5);
+        jeeves_assert_eq!( ctx, metrics.device_buffer_bytes, metrics.weight_upload_bytes + rowBytes + scoreBytes);
+        jeeves_assert_eq!( ctx, metrics.pinned_host_bytes, rowBytes + scoreBytes);
+        jeeves_println!( ctx, "Decoder {execution:?}: CPU {:?}, CUDA command {:?}, preparation {:?}, {metrics:?}",
+            cpu.elapsed, report.elapsed, metrics.preparation_elapsed);
+    });
+
+    let     cancelled = CancellationToken::New();
+    let     stopped = DecoderProjectionCommand( 11, 3).RunAndCancelAfterSubmit( &cancelled);
+    jeeves_assert!( ctx, matches!( stopped.outcome, CommandOutcome::Cancelled));
+    jeeves_assert_eq!( ctx, stopped.device_submissions, 1);
+    jeeves_assert_eq!( ctx, stopped.published_results, 0);
+    let     retry = DecoderProjectionCommand( 12, 3).Run( CommandExecution::RubeCuda, 5, budget, &token);
+    jeeves_assert!( ctx, matches!( retry.outcome, CommandOutcome::Completed( _)));
+    let     blocked = DecoderProjectionCommand( 13, 3).Run( CommandExecution::RubeCuda, 4, budget, &token);
+    jeeves_assert!( ctx, matches!( blocked.outcome, CommandOutcome::BudgetReached));
+    jeeves_assert_eq!( ctx, blocked.device_submissions, 1);
+    jeeves_assert_eq!( ctx, blocked.matched_completions, 1);
+    jeeves_assert_eq!( ctx, blocked.published_results, 0);
+});
+
+//-------------------------------------------------------------------------------------------------

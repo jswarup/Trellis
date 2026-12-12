@@ -18,7 +18,7 @@ jeeves_test!( Flock, CpuOutputPartitionSplitsDisjointRanges, |ctx| {
     jeeves_assert_eq!( ctx, values, [10, 11, 12, 13, 14, 15]);
 });
 
-jeeves_test!( Flock, CpuOutputPartitionExecutesInScopedHeistWorkers, |ctx| {
+jeeves_test!( Flock, CpuOutputPartitionExecutesInScopedHeistWorkers, XplrExample, |ctx| {
     let executor = ScopedExecutor::New(3);
     let  	mut values = [0u32; 96];
     let  	workers = AtomicU32::new( 0);
@@ -30,6 +30,11 @@ jeeves_test!( Flock, CpuOutputPartitionExecutesInScopedHeistWorkers, |ctx| {
     crate::silo::USeg::FromLen(96).Traverse(|index| {
         jeeves_assert_eq!(ctx, values[index as usize], index + 10 + (index / 32) * 1000);
     });
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Partition output among scoped workers", "example://Flock/CpuOutputPartitionExecutesInScopedHeistWorkers", "txt",
+        format!( "Three workers each write 32 elements into a disjoint range.\nWorker 0: {:?}\nWorker 1: {:?}\nWorker 2: {:?}",
+            &values[..4], &values[32..36], &values[64..68]),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------

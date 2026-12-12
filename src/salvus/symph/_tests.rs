@@ -120,7 +120,7 @@ jeeves_test!( Symph, SymphConsoleReport, Console, |ctx| {
     );
     jeeves_assert!( ctx, c > 0);
 });
-jeeves_test!( Symph, SymphPipelineExample, Example, |ctx| {
+jeeves_test!( Symph, SymphPipelineExample, XplrExample, |ctx| {
     let  	cam = CameraUniforms::default();
     let  	p = Vec3 {
         x: 10.0,
@@ -137,4 +137,9 @@ jeeves_test!( Symph, SymphPipelineExample, Example, |ctx| {
         res.ptSize
     );
     jeeves_assert!( ctx, res.ptSize > 0.0);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Evaluate shared shader math", "example://Symph/SymphPipelineExample", "txt",
+        format!( "Point (10, 5, 20) -> clip ({:.3}, {:.3}, {:.3}) with size {:.2}\nCollatz(27): {} steps\nWangHash(42): {:#010x}",
+            res.clipPos.x, res.clipPos.y, res.clipPos.z, res.ptSize, Collatz( 27), WangHash( 42)),
+    )));
 });

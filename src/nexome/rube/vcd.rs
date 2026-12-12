@@ -90,7 +90,15 @@ impl VcdWriter {
     //---------------------------------------------------------------------------------------------
     /// Emits a simulation cycle timestamp and all signals that experienced an edge event.
     pub fn DumpCycle(&self, engine: &SimEngine, out: &mut String) {
-        out.push_str(&format!("#{}\n", engine.CycleCount()));
+        Self::DumpTimestamp(engine.CycleCount(), out);
+        self.DumpEdges(engine, out);
+    }
+
+    pub(crate) fn DumpTimestamp(cycle: usize, out: &mut String) {
+        writeln!(out, "#{cycle}").unwrap();
+    }
+
+    pub(crate) fn DumpEdges(&self, engine: &SimEngine, out: &mut String) {
         USeg::FromLen(engine.Triggers().Size()).Traverse(|i| {
             if engine.Triggers().IsEdge(i) {
                 let val = engine.GetTrigger(i);

@@ -1,6 +1,8 @@
 //-- waveform.rs ----------------------------------------------------------------------------------------------------
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
-use crate::fenst::waveform::{CursorMarker, WaveformModel, WaveformRadix, WaveformSignal};
+use crate::fenst::rube_resource::{DaddaRunError, DaddaSample, DaddaTrace};
+use crate::fenst::waveform::{CursorMarker, ParseWaveform, WaveformModel, WaveformRadix, WaveformSignal};
+use crate::silo::Buff;
 use iced::widget::{Space, button, canvas, column, container, row, scrollable, text};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, mouse};
 use std::sync::Arc;
@@ -36,6 +38,37 @@ pub enum WaveformAction
     ToggleActiveMarker,
     CycleRadix,
     SetRadix(WaveformRadix),
+}
+
+//---------------------------------------------------------------------------------------------------------------------------------
+
+/// The parsed trace and settled samples from one completed Dadda job.
+pub struct DaddaRecording
+{
+    _Model:   Arc<dyn WaveformModel>,
+    _Samples: Buff<DaddaSample>,
+}
+
+impl DaddaRecording
+{
+    pub(super) fn Prepare(trace: DaddaTrace) -> Result<(String, Arc<Self>), DaddaRunError>
+    {
+        let     model = ParseWaveform("vcd", &trace.vcd).map_err(DaddaRunError::Failed)?;
+        let     recording = Self { _Model: model.into(), _Samples: trace.samples };
+        return Ok((trace.vcd, Arc::new(recording)));
+    }
+
+    pub(super) fn View(&self) -> WaveformState { return WaveformState::New(self._Model.clone()); }
+
+    pub(super) fn Samples(&self) -> &[DaddaSample] { return self._Samples.Arr().into(); }
+}
+
+impl std::fmt::Debug for DaddaRecording
+{
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        return formatter.debug_struct("DaddaRecording").field("samples", &self._Samples).finish();
+    }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------

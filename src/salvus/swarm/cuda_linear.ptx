@@ -1,0 +1,68 @@
+// One invocation per output element. Bindings are x[batch,input],
+// w[output,input], b[output], and y[batch,output].
+.version 9.3
+.target sm_75
+.address_size 64
+
+.visible .entry linear_kernel(
+    .param .u64 x_param,
+    .param .u64 w_param,
+    .param .u64 b_param,
+    .param .u64 y_param,
+    .param .u32 batch_param,
+    .param .u32 input_param,
+    .param .u32 output_param
+)
+{
+    .reg .pred %p;
+    .reg .u32 %r<14>;
+    .reg .u64 %rd<8>;
+    .reg .f32 %f<4>;
+
+    ld.param.u64 %rd0, [x_param];
+    ld.param.u64 %rd1, [w_param];
+    ld.param.u64 %rd2, [b_param];
+    ld.param.u64 %rd3, [y_param];
+    ld.param.u32 %r0, [batch_param];
+    ld.param.u32 %r1, [input_param];
+    ld.param.u32 %r2, [output_param];
+
+    mov.u32 %r3, %ctaid.x;
+    mov.u32 %r4, %ntid.x;
+    mov.u32 %r5, %tid.x;
+    mad.lo.u32 %r6, %r3, %r4, %r5;
+    mul.lo.u32 %r7, %r0, %r2;
+    setp.ge.u32 %p, %r6, %r7;
+    @%p bra DONE;
+
+    div.u32 %r8, %r6, %r2;
+    rem.u32 %r9, %r6, %r2;
+    mul.lo.u32 %r10, %r8, %r1;
+    mul.lo.u32 %r11, %r9, %r1;
+    mul.wide.u32 %rd4, %r9, 4;
+    add.u64 %rd4, %rd2, %rd4;
+    ld.global.f32 %f0, [%rd4];
+    mov.u32 %r12, 0;
+
+ACCUMULATE:
+    add.u32 %r13, %r10, %r12;
+    mul.wide.u32 %rd5, %r13, 4;
+    add.u64 %rd5, %rd0, %rd5;
+    ld.global.f32 %f1, [%rd5];
+    add.u32 %r13, %r11, %r12;
+    mul.wide.u32 %rd6, %r13, 4;
+    add.u64 %rd6, %rd1, %rd6;
+    ld.global.f32 %f2, [%rd6];
+    // Match the CPU accumulation order and rounding.
+    mul.rn.f32 %f3, %f1, %f2;
+    add.rn.f32 %f0, %f0, %f3;
+    add.u32 %r12, %r12, 1;
+    setp.lt.u32 %p, %r12, %r1;
+    @%p bra ACCUMULATE;
+
+    mul.wide.u32 %rd7, %r6, 4;
+    add.u64 %rd7, %rd3, %rd7;
+    st.global.f32 [%rd7], %f0;
+DONE:
+    ret;
+}

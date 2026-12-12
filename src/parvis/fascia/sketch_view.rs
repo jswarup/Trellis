@@ -11,6 +11,7 @@ use crate::fenst::sketch::{
     SketchPlane, SketchPoint, SketchPrimitive,
 };
 use crate::fenst::sketch_edit::{SketchHistory, SketchPatchBuilder};
+use crate::fleck::sketch_edit::SketchSavePoint;
 use crate::fleck::sketch_flux::SketchFlux;
 use crate::fleck::sketch_io::SketchIo;
 use crate::flux::{FluxFile, FluxFileFormat, FluxValue};
@@ -1079,6 +1080,13 @@ impl SketchViewerState
     pub fn ApplySavedOutcome(&mut self, saved_path: PathBuf, saved_revision: u64,
                              metadata: FluxValue)
     {
+        let     point = self.history.CaptureSavePoint(saved_revision);
+        self.ApplySavedSnapshot(saved_path, point, metadata);
+    }
+
+    pub(super) fn ApplySavedSnapshot(&mut self, saved_path: PathBuf, point: SketchSavePoint,
+                                     metadata: FluxValue)
+    {
         self._FileMetadata = Some(metadata);
         self.path = Some(saved_path.clone());
         self._PathInput = saved_path.to_string_lossy().into_owned();
@@ -1086,10 +1094,8 @@ impl SketchViewerState
                                .unwrap_or_default()
                                .to_string_lossy()
                                .into_owned();
-        if self.doc.Revision() == saved_revision {
-            self.history.MarkSaved(saved_revision);
-        }
-        self.status_message = Some(format!("Saved {}", saved_path.display()));
+        self.history.MarkSavePoint(point, self.doc.Revision());
+        self.status_message = Some(format!("Saved revision {} to {}", point.Revision(), saved_path.display()));
     }
 
     fn ApplyArc(&mut self) -> Result<(), String>

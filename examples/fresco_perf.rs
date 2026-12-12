@@ -928,10 +928,8 @@ fn main()
                 assert_eq!(outcome._Result, Ok(10.0));
             });
 
-        let curvesUri  = "example://Fresco/Plot2dCurves";
-        let surfaceUri = "example://Fresco/Plot3dSurface";
-        let curves     = OpenFrescoExample(curvesUri).expect("2D plot fixture");
-        let surface    = OpenFrescoExample(surfaceUri).expect("3D plot fixture");
+        let plotUri = trellis::fenst::fresco_resource::FRESCO_PLOTTING_URI;
+        let plotting = OpenFrescoExample(plotUri).expect("plotting fixture");
         let sampleCurves = |doc| {
             let result = SampleFrescoPlot2d(&doc, -5.0, 5.0, 240).expect("sample 2D curves");
             assert!(!result.is_empty());
@@ -940,11 +938,11 @@ fn main()
             std::hint::black_box(SampleFrescoSurface3d(&doc, 0, (-3.0, 3.0), (-3.0, 3.0), 40)
                 .expect("sample 3D surface"));
         };
-        MeasureWorkbenchJob(&heist, "2D Plot command", || curves.clone(), std::convert::identity, sampleCurves);
-        MeasureWorkbenchJob(&heist, "2D Plot example link", || curvesUri,
+        MeasureWorkbenchJob(&heist, "2D Plot command", || plotting.clone(), std::convert::identity, sampleCurves);
+        MeasureWorkbenchJob(&heist, "2D Plot example link", || plotUri,
             |uri| OpenFrescoExample(uri).expect("prepare built-in curves"), sampleCurves);
-        MeasureWorkbenchJob(&heist, "3D Surface command", || surface.clone(), std::convert::identity, sampleSurface);
-        MeasureWorkbenchJob(&heist, "3D Surface example link", || surfaceUri,
+        MeasureWorkbenchJob(&heist, "3D Surface command", || plotting.clone(), std::convert::identity, sampleSurface);
+        MeasureWorkbenchJob(&heist, "3D Surface example link", || plotUri,
             |uri| OpenFrescoExample(uri).expect("prepare built-in surface"), sampleSurface);
         println!();
     }

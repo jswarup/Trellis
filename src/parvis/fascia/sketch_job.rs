@@ -216,24 +216,31 @@ fn RunJobInternal(
             SketchJobOutcome::ExportSvg(res)
         }
         SketchJobKind::Save(target_path) => {
-            let file_res = crate::fleck::SketchFlux::File(
+            let file = crate::fleck::SketchFlux::File(
                 &snapshot.doc,
                 snapshot.metadata.as_ref(),
             );
             if cancelled.load(Ordering::Acquire) {
                 return SketchJobOutcome::Cancelled;
             }
-            let outcome_meta = match file_res {
-                Ok(file) => match file.Save(&target_path) {
-                    Ok(()) => Ok(file.Metadata().clone()),
-                    Err(e) => Err(e.to_string()),
-                },
-                Err(e) => Err(e),
-            };
+            let outcome_meta = file.and_then(|file| PublishSketchFile(file, &target_path));
             SketchJobOutcome::Save {
                 path: target_path,
                 metadata: outcome_meta,
             }
         }
     }
+}
+
+pub(super) fn SaveSketchSnapshot(snapshot: &SketchDocumentSnapshot, path: &std::path::Path)
+                               -> Result<FluxValue, String>
+{
+    let     file = crate::fleck::SketchFlux::File(&snapshot.doc, snapshot.metadata.as_ref())?;
+    return PublishSketchFile(file, path);
+}
+
+fn PublishSketchFile(file: crate::flux::FluxFile, path: &std::path::Path) -> Result<FluxValue, String>
+{
+    file.Save(path).map_err(|error| error.to_string())?;
+    return Ok(file.Metadata().clone());
 }

@@ -850,7 +850,7 @@ jeeves_test!(Swarm, SwarmExplicitBackendContract, |ctx| {
     jeeves_assert_eq!(ctx, result[3], 8.0);
 });
 
-jeeves_test!(Swarm, DroveDoubleArtifact, |ctx| {
+jeeves_test!(Drove, DroveDoubleArtifact, XplrExample, |ctx| {
     let   source = StandardOpKernelSource( StandardOp::Double, BackendKind::RustGpu)
         .expect( "Drove Double SPIR-V source missing");
     jeeves_assert_eq!(ctx, source.Kind(), KernelSourceKind::SpirV);
@@ -862,6 +862,11 @@ jeeves_test!(Swarm, DroveDoubleArtifact, |ctx| {
         Err(error) => jeeves_assert_eq!(ctx, error.Kind(), SwarmErrorKind::CompilationError),
         Ok(_) => jeeves_assert!(ctx, false),
     }
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Inspect the bundled doubling shader", "example://Drove/DroveDoubleArtifact", "txt",
+        format!( "SPIR-V export: {}\nSize: {} bytes\nVectorAdd has no bundled SPIR-V artifact.",
+            StandardOpEntryPoint( StandardOp::Double, BackendKind::RustGpu), source.ByteCode().Size()),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -874,7 +879,8 @@ jeeves_test!(Swarm, SwarmConsoleReport, Console, |ctx| {
                     engine.Device().WorkerCount());
     jeeves_assert_eq!(ctx, engine.Backend(), BackendKind::Cpu);
 });
-jeeves_test!(Swarm, SwarmVectorAddExample, Example, |ctx| {
+jeeves_test!(Swarm, SwarmVectorAddExample, XplrExample, |ctx| {
+    use crate::fenst::example::{ExampleOperationReview, ExampleText};
     use crate::silo::{Arr, IArr};
     use crate::swarm::StandardOpDescriptor;
 
@@ -916,6 +922,11 @@ jeeves_test!(Swarm, SwarmVectorAddExample, Example, |ctx| {
     let     values = <&[f32]>::from( bytes.CastArrFrom::<f32>());
     jeeves_println!(ctx, "  Observed after the scoped CPU dispatch joined: {values:?}");
     jeeves_assert_eq!(ctx, values, &[11.0, 22.0, -1.0, -1.0]);
+    let     summary = ExampleText::New(
+        "Dispatch a bounded vector addition", "example://Swarm/SwarmVectorAddExample", "txt",
+        format!( "Inputs {aData:?} and {bData:?}\n\nInitial output {initial:?}\n\nOutput after the CPU workers join {values:?}"),
+    );
+    return Ok(Box::new(ExampleOperationReview::New(summary, review)));
 });
 jeeves_test!(Swarm, ViewportGpuTransparency, |ctx| {
     if std::env::var("TRELLIS_GPU_TEST").as_deref() != Ok("1") {
@@ -1455,6 +1466,163 @@ jeeves_test!( Swarm, WgpuComputeBackendInterfaceAndParity, |ctx| {
     );
     jeeves_assert!( ctx, gpu_alias_err.is_err());
     jeeves_assert_eq!( ctx, gpu_alias_err.unwrap_err().Kind(), SwarmErrorKind::BufferError);
+    let cloned_input = gpu_a.clone();
+    let cloned_alias_err = engine.ExecuteWith(
+        &wgpu_engine, StandardOp::VectorAdd,
+        (&[&gpu_a, &gpu_b, &cloned_input]).into(), WorkgroupDim::Linear( 1),
+    ).unwrap_err();
+    jeeves_assert_eq!( ctx, cloned_alias_err.Kind(), SwarmErrorKind::BufferError);
+});
+
+jeeves_test!(Swarm, CudaOxideStandardOpParity, |ctx| {
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        jeeves_println!(
+            ctx,
+            "CudaOxide parity skipped; set TRELLIS_CUDA_TEST=1 to exercise an NVIDIA adapter."
+        );
+        return;
+    }
+
+    use crate::swarm::backend::IComputeBackend;
+    use crate::swarm::cuda_engine::CudaOxideEngine;
+    use crate::silo::USeg;
+
+    let  	cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required when TRELLIS_CUDA_TEST=1");
+    let  	engine = SwarmEngine::Auto();
+
+    // 1. VectorAdd via StandardOpPtx + SwarmEngine::ExecuteWith
+    let  	a_vals = [1.0_f32, 2.5, 3.75, 4.25];
+    let  	b_vals = [10.0_f32, 20.0, 30.0, 40.0];
+    let  	d_a = IComputeBackend::CreateBufferInit( &cuda, "a", bytemuck::cast_slice( &a_vals).into(), BufferUsage::Storage()).unwrap();
+    let  	d_b = IComputeBackend::CreateBufferInit( &cuda, "b", bytemuck::cast_slice( &b_vals).into(), BufferUsage::Storage()).unwrap();
+    let  	d_out = IComputeBackend::CreateBufferInit( &cuda, "out", bytemuck::cast_slice( &[0.0_f32; 4]).into(), BufferUsage::Storage()).unwrap();
+
+    engine.ExecuteWith(
+        &cuda,
+        StandardOp::VectorAdd,
+        (&[&d_a, &d_b, &d_out]).into(),
+        WorkgroupDim::Linear( 1),
+    )
+    .expect( "CudaOxide VectorAdd");
+    let  	vec_res = cuda.ReadbackF32( &d_out, 4).unwrap();
+    USeg::FromLen( 4).Traverse( |i| {
+        let  	expected = a_vals[i as usize] + b_vals[i as usize];
+        jeeves_assert!( ctx, ( vec_res[i] - expected).abs() < 1e-5);
+    });
+
+    // 2. Double in-place via StandardOpPtx
+    engine.ExecuteWith(
+        &cuda,
+        StandardOp::Double,
+        (&[&d_out]).into(),
+        WorkgroupDim::Linear( 1),
+    )
+    .expect( "CudaOxide Double");
+    let  	dbl_res = cuda.ReadbackF32( &d_out, 4).unwrap();
+    USeg::FromLen( 4).Traverse( |i| {
+        let  	expected = ( a_vals[i as usize] + b_vals[i as usize]) * 2.0;
+        jeeves_assert!( ctx, ( dbl_res[i] - expected).abs() < 1e-5);
+    });
+
+    // 3. Collatz via StandardOpPtx
+    let  	collatz_vals = [0_u32, 1, 5, 27, u32::MAX];
+    let  	c_in = IComputeBackend::CreateBufferInit( &cuda, "cin", bytemuck::cast_slice( &collatz_vals).into(), BufferUsage::Storage()).unwrap();
+    let  	c_out = IComputeBackend::CreateBufferInit( &cuda, "cout", bytemuck::cast_slice( &[0_u32; 5]).into(), BufferUsage::Storage()).unwrap();
+    engine.ExecuteWith(
+        &cuda,
+        StandardOp::Collatz,
+        (&[&c_in, &c_out]).into(),
+        WorkgroupDim::Linear( 1),
+    )
+    .expect( "CudaOxide Collatz");
+    let  	collatz_res = cuda.ReadbackU32( &c_out, 5).unwrap();
+    USeg::FromLen( 5).Traverse( |i| {
+        jeeves_assert_eq!( ctx, collatz_res[i], Collatz( collatz_vals[i as usize]));
+    });
+
+    // 5. Distinct-buffer validation parity
+    let  	alias_err = engine.ExecuteWith(
+        &cuda,
+        StandardOp::VectorAdd,
+        (&[&d_a, &d_a, &d_out]).into(),
+        WorkgroupDim::Linear( 1),
+    );
+    jeeves_assert_eq!( ctx, alias_err.unwrap_err().Kind(), SwarmErrorKind::BufferError);
+
+    jeeves_println!(
+        ctx,
+        "Swarm CudaOxide standard operation parity passed on '{}'",
+        cuda.DeviceName()
+    );
+});
+
+jeeves_test!( Swarm, CudaNvrtcParity, |ctx| {
+    if std::env::var( "TRELLIS_NVRTC_TEST").as_deref() != Ok( "1")
+    {
+        return;
+    }
+    use crate::swarm::backend::IComputeBackend;
+    use crate::swarm::CudaOxideEngine;
+    use crate::silo::USeg;
+
+    let     cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required for NVRTC");
+    let     a_vals = [1.0_f32, 2.5, 3.75, 4.25];
+    let     d_a = cuda.CreateBufferInit( "a", bytemuck::cast_slice( &a_vals).into(), BufferUsage::Storage()).unwrap();
+    // 4. Runtime NVRTC CUDA C++ -> PTX compilation & dispatch
+    let  	nvrtc_src = r#"
+    extern "C" __global__ void scale_add(const float* src, float* dst) {
+        unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
+        if (i < 4u) {
+            dst[i] = src[i] * 3.0f + 1.0f;
+        }
+    }
+    "#;
+    let  	nvrtc_kernel = cuda.CompileCuda( "scale_add", "scale_add", nvrtc_src).expect( "NVRTC compile");
+    let  	nvrtc_out = IComputeBackend::CreateBuffer( &cuda, "nvrtc_out", 16, BufferUsage::Storage()).unwrap();
+    let error = cuda.Dispatch( &nvrtc_kernel, (&[&d_a, &nvrtc_out]).into(), WorkgroupDim::Linear( 1)).unwrap_err();
+    jeeves_assert_eq!( ctx, error.Kind(), SwarmErrorKind::InvalidKernelSource);
+    let     mut src = d_a.DevicePtr();
+    let     mut dst = nvrtc_out.DevicePtr();
+    let     mut params = [(&mut src as *mut u64).cast(), (&mut dst as *mut u64).cast()];
+    // The fixture's source declares two pointers and touches exactly four floats per buffer.
+    unsafe { cuda.LaunchRaw( &nvrtc_kernel, (1, 1, 1), (64, 1, 1), (&mut params).into()) }.unwrap();
+    IComputeBackend::Synchronize( &cuda).unwrap();
+    let  	nvrtc_res = cuda.ReadbackF32( &nvrtc_out, 4).unwrap();
+    USeg::FromLen( 4).Traverse( |i| {
+        let  	expected = a_vals[i as usize] * 3.0 + 1.0;
+        jeeves_assert!( ctx, ( nvrtc_res[i] - expected).abs() < 1e-5);
+    });
+
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Swarm, CudaPreparedLinearKeepsSignedRows, |ctx| {
+    use crate::swarm::cuda_engine::{ CudaOxideEngine, CudaPreparedAffine };
+
+    if std::env::var( "TRELLIS_CUDA_TEST").as_deref() != Ok( "1")
+    {
+        return;
+    }
+    let     engine = CudaOxideEngine::New().expect( "CUDA adapter required when TRELLIS_CUDA_TEST=1");
+    let     weights = [1.0, -2.0, 3.0, 0.0, 1.0, 2.0, 2.0, 0.0, -1.0];
+    let     bias = [-1.0, 2.0, 0.5];
+    let     mut linear = CudaPreparedAffine::PrepareLinear(
+        &engine, [2, 3, 3], (&weights).into(), (&bias).into(),
+    ).unwrap();
+
+    let     input = [1.0, 2.0, 3.0, -1.0, 2.0, -3.0];
+    jeeves_assert!( ctx, linear.Submit( (&input[..3]).into()).is_err());
+    linear.Submit( (&input).into()).unwrap();
+    jeeves_assert!( ctx, linear.TakeOutput().is_err());
+    linear.Wait().unwrap();
+    jeeves_assert_eq!( ctx, <&[f32]>::from( linear.TakeOutput().unwrap()), &[5.0, 10.0, -0.5, -15.0, -2.0, 1.5]);
+
+    let     zero = [0.0; 6];
+    linear.Submit( (&zero).into()).unwrap();
+    linear.Wait().unwrap();
+    jeeves_assert_eq!( ctx, <&[f32]>::from( linear.TakeOutput().unwrap()), &[-1.0, 2.0, 0.5, -1.0, 2.0, 0.5]);
 });
 
 //-------------------------------------------------------------------------------------------------

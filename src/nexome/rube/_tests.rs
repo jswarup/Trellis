@@ -1497,11 +1497,20 @@ jeeves_test!( Rube, FullAdderExample, XplrExample, |_ctx| {
     Ok(Box::new(layout.IntoCircuitWithPath(adder.Id(), "example://Rube/FullAdderExample")) as Box<dyn Xplr + Send>)
 });
 
-jeeves_test!( Rube, Adder8Example, XplrExample, |_ctx| {
+jeeves_test!( Rube, Adder8Example, XplrExample, |ctx| {
     use crate::fenst::Xplr;
     let mut layout = Layout::New();
     let adder = Adder::<8>::New(&mut layout, "Adder8");
-    Ok(Box::new(layout.IntoCircuitWithPath(adder.Id(), "example://Rube/Adder8Example")) as Box<dyn Xplr + Send>)
+    layout.Freeze();
+    let     mut engine = SimEngine::Create( &layout);
+    adder.SetA( &mut engine, 255);
+    adder.SetB( &mut engine, 1);
+    adder.SetCarryIn( &mut engine, false);
+    engine.Settle( 32);
+    jeeves_assert_eq!( ctx, adder.GetSum( &engine), 0);
+    jeeves_assert!( ctx, engine.GetBool( adder.Carry()));
+    let     id = layout.FindModule( "Adder8").ok_or_else( || "Frozen adder is missing".to_string())?;
+    return Ok( Box::new( layout.IntoCircuitWithPath( id, "example://Rube/Adder8Example")) as Box<dyn Xplr + Send>);
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -1516,17 +1525,13 @@ jeeves_test!( Rube, Adder8Example, XplrExample, |_ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, DaddaMultiplier4x4, XplrExample, |ctx| {
+    use crate::fenst::rube_resource::{BuildDadda, DADDA_EXAMPLE_URI};
     use crate::fenst::Xplr;
     use crate::silo::USeg;
 
-    let     mut layout = Layout::New();
-    let     mult = DaddaMult4x4::New( &mut layout, "Dadda4x4");
+    let     (layout, mult) = BuildDadda();
 
     // 1. Structural Checks: 28 submodule instances (16 AND + 4 HA + 8 FA)
-    jeeves_assert_eq!( ctx, layout.Children( mult.Id()).Size(), 28);
-
-    layout.Freeze();
-
     let     multId = layout.Port( mult.InA( 0)).Owner();
     jeeves_assert_eq!( ctx, layout.Children( multId).Size(), 28);
 
@@ -1575,7 +1580,7 @@ jeeves_test!( Rube, DaddaMultiplier4x4, XplrExample, |ctx| {
         });
     });
 
-    Ok( Box::new( layout.IntoCircuitWithPath( multId, "example://Rube/DaddaMultiplier4x4")) as Box< dyn Xplr + Send>)
+    Ok( Box::new( layout.IntoCircuitWithPath( multId, DADDA_EXAMPLE_URI)) as Box< dyn Xplr + Send>)
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -1878,7 +1883,7 @@ jeeves_test!( Rube, AigMiterAndCecEquivalence, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Rube, SdcParserCreateClockAndWaveform, |ctx| {
+jeeves_test!( Rube, SdcParserCreateClockAndWaveform, XplrExample, |ctx| {
     use crate::rube::ParseSdc;
 
     let sdc_text = r#"
@@ -1900,6 +1905,11 @@ create_clock -name clk_virt -period 5.0
     jeeves_assert_eq!(ctx, clk2.Period(), 5.0);
     jeeves_assert_eq!(ctx, clk2.WaveformFall(), 2.5);
     jeeves_assert_eq!(ctx, clk2.PortName(), "");
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Inspect SDC clock constraints", "example://Rube/SdcParserCreateClockAndWaveform", "txt",
+        format!( "{sdc_text}\nPort {} has a {} ns clock period and a falling edge at {} ns.",
+            clk1.PortName(), clk1.Period(), clk1.WaveformFall()),
+    )));
 });
 
 //-------------------------------------------------------------------------------------------------

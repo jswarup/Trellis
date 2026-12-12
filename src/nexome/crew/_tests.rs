@@ -96,7 +96,7 @@ jeeves_test!( Crew, NodeOperations, |ctx| {
 
 //--------------------------------------------------------------------------------------------------
 
-jeeves_test!( Crew, FullRxQueueRejectsDelivery, |ctx| {
+jeeves_test!( Crew, FullRxQueueRejectsDelivery, XplrExample, |ctx| {
     let  	hub = CrewHub::New();
     hub.AddNode( 0);
     hub.AddNode( 1);
@@ -117,6 +117,10 @@ jeeves_test!( Crew, FullRxQueueRejectsDelivery, |ctx| {
     jeeves_assert_eq!( ctx, response.Action(), CoSimAction::Error);
     jeeves_assert_eq!( ctx, node1.RxCount(), 256);
     jeeves_assert_eq!( ctx, node0.GetStats()._BytesSent, 0);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Observe receiver backpressure", "example://Crew/FullRxQueueRejectsDelivery", "txt",
+        format!( "Receiver queued bytes: {}\nWrite to the full queue: {:?}\nSender bytes accepted: {}", node1.RxCount(), response.Action(), node0.GetStats()._BytesSent),
+    )));
 });
 
 //--------------------------------------------------------------------------------------------------

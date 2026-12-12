@@ -248,7 +248,7 @@ Initial default reader limits, configurable by a trusted caller:
 - Header: 64 KiB; encoded metadata: 1 MiB; total input file: 1 GiB.
 - Decoded string/key: 16 MiB; nesting depth: 128 containers.
 - Per-container children/members: 1,000,000; total decoded values, including object keys and metadata: 10,000,000.
-- Aggregate decoded allocation budget: 512 MiB, including text escape buffers, field-name indexes, staging values, and schema objects. Bound temporary scratch independently; do not promise the input-size limit guarantees allocation success.
+- Decoded storage budget: 512 MiB by default. The generic reader charges decoded values, string bytes, and object keys across a file. The binary streaming reader charges the strings and duplicate-key tracking it allocates during payload import. A schema that uses parsed fields to size additional buffers needs its own pre-allocation bounds. [Reader implementation](../../src/pedestel/flux/file.rs)
 
 These are implementation defaults, not representational limits. Binary readers check magic, bounded header size, header CRC, version/features, reserved fields, checked sizes, and configured budgets before allocation. Check metadata checksum and schema metadata before processing payload. Validate both region checksums and exact consumption before success. Text readers validate the version and Features first, then metadata/schema, payload, integrity declaration, End, and EOF. An iterative parser tracks container kind and whether an object expects a key or value; errors include byte offset, field path, and text line/column when applicable.
 

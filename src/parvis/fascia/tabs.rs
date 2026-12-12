@@ -589,6 +589,14 @@ impl TabManager
             tab.is_dirty = dirty;
         }
     }
+
+    pub(super) fn SetFileIdentity(&mut self, index: usize, path: PathBuf, title: String)
+    {
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.path = Some(path);
+            tab.title = title;
+        }
+    }
     pub fn mark_active_dirty(&mut self, dirty: bool)
     {
         if let Some(idx) = self.active_index {

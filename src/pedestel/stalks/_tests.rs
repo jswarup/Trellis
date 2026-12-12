@@ -54,7 +54,7 @@ jeeves_test!( Stalks, WorkPtrExecution, |ctx| {
     jeeves_assert_eq!( ctx, ran.load( Ordering::SeqCst), 42);
     jeeves_assert_eq!( ctx, worker.executed, 1);
 });
-jeeves_test!( Stalks, WorkerSeedExample, Example, |ctx| {
+jeeves_test!( Stalks, WorkerSeedExample, XplrExample, |ctx| {
     jeeves_println!( ctx, "         [Example] Stalks worker scaffold operational");
     let  	mut worker = MockWorker {
         index: 1,
@@ -65,4 +65,8 @@ jeeves_test!( Stalks, WorkerSeedExample, Example, |ctx| {
     });
     worker.PostJob( job);
     jeeves_assert_eq!( ctx, worker.executed, 1);
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Post work to a worker", "example://Stalks/WorkerSeedExample", "txt",
+        format!( "Worker {} executed {} posted function.", worker.index, worker.executed),
+    )));
 });
