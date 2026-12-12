@@ -20,6 +20,41 @@ pub struct DiffConstraint
     pub _Lit:   Lit,
 }
 
+impl DiffConstraint
+{
+    pub fn  ComplementBound( bound: i128) -> i128
+    {
+        // -1 - bound is representable even when bound is i128::MIN.
+        return -1i128 - bound;
+    }
+
+    pub fn  StrictBound( bound: i128) -> Option< i128>
+    {
+        return bound.checked_sub( 1);
+    }
+
+    pub(crate) fn  Validate( &self, ints: u32, bools: u32) -> Result< (), crate::metron::SmtPrepError>
+    {
+        use crate::metron::{ SatPrepError, SmtPrepError };
+
+        let     check = |var| {
+            if var != K_ZERO_INT_VAR && var >= ints
+            {
+                return Err( SmtPrepError::InvalidIntVar { var, num_vars: ints });
+            }
+            return Ok( ());
+        };
+        check( self._X)?;
+        check( self._Y)?;
+        let     var = self._Lit.Var().Index();
+        if var >= bools || !self._Lit.Var().IsValid()
+        {
+            return Err( SatPrepError::InvalidVar { var, num_vars: bools }.into());
+        }
+        return Ok( ());
+    }
+}
+
 #[derive( Copy, Clone)]
 struct ActiveEdge
 {
@@ -36,6 +71,7 @@ pub enum ArithResult
     Conflict( Buff< Lit>),
     Unknown( UnknownReason),
     Overflow,
+    InvalidInput( crate::metron::SmtPrepError),
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -88,6 +124,10 @@ impl ArithWorkspace
         {
             return ArithResult::Unknown( reason);
         }
+        if numIntVars > crate::metron::SmtProblem::K_MAX_INT_VARS
+        {
+            return ArithResult::InvalidInput( crate::metron::SmtPrepError::IntVarLimitExceeded);
+        }
         let     cCount = constraints.Size();
         let     mut i = 0u32;
         while i < cCount
@@ -97,6 +137,10 @@ impl ArithWorkspace
                 return ArithResult::Unknown( reason);
             }
             let     c = constraints[i];
+            if let Err( error) = c.Validate( numIntVars, boolModel.Size())
+            {
+                return ArithResult::InvalidInput( error);
+            }
             let     varVal = boolModel[c._Lit.Var().Index()];
             let     litTrue = if c._Lit.IsNeg() { !varVal } else { varVal };
             let     nx = Self::NodeIndex( c._X);
@@ -114,11 +158,7 @@ impl ArithWorkspace
             else
             {
                 // !(x - y <= bound)  <=>  y - x <= -bound - 1  =>  edge x -> y
-                let     Some( negBound) = c._Bound.checked_neg().and_then( |b| b.checked_sub( 1))
-                else
-                {
-                    return ArithResult::Overflow;
-                };
+                let     negBound = DiffConstraint::ComplementBound( c._Bound);
                 self._Edges.Push( ActiveEdge {
                     _From: nx,
                     _To:   ny,

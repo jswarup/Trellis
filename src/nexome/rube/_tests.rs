@@ -1881,6 +1881,38 @@ jeeves_test!( Rube, AigMiterAndCecEquivalence, |ctx| {
     }
 });
 
+jeeves_test!( Rube, AigSparseMiterValidation, |ctx| {
+    use crate::rube::aiger::{ AigSatAdapter, CheckEquivalenceWithLimits };
+    use crate::silo::{ Arr, IArr };
+
+    let     sparse = ParseAiger( "aag 2 1 0 1 0\n4\n4\n").unwrap();
+    let     dense = ParseAiger( "aag 1 1 0 1 0\n2\n2\n").unwrap();
+    let     zero = ParseAiger( "aag 1 1 0 1 0\n2\n0\n").unwrap();
+    Arr::from( &[ ( &sparse, &zero), ( &zero, &sparse)]).Traverse( |&( a, b)| {
+        let     miter = CreateMiter( a, b).unwrap();
+        jeeves_assert!( ctx, EvaluateAig( &miter, &[true])[0]);
+        let     CecResult::Counterexample( bits) = CheckEquivalence( a, b).unwrap() else {
+            panic!( "Identity and zero must differ");
+        };
+        jeeves_assert_eq!( ctx, bits.Size(), 1);
+        jeeves_assert!( ctx, bits[0]);
+    });
+    jeeves_assert_eq!( ctx, CheckEquivalence( &sparse, &dense).unwrap(), CecResult::Equivalent);
+    jeeves_assert_eq!( ctx, CheckEquivalence( &dense, &sparse).unwrap(), CecResult::Equivalent);
+    let     reordered = ParseAiger( "aag 9 2 0 2 1\n8\n2\n19\n3\n18 8 2\n").unwrap();
+    let     normal = ParseAiger( "aag 3 2 0 2 1\n2\n4\n7\n5\n6 2 4\n").unwrap();
+    jeeves_assert_eq!( ctx, CheckEquivalence( &reordered, &normal).unwrap(), CecResult::Equivalent);
+    Arr::from( &["aag 2 1 0 1 0\n2\n4\n", "aag 2 1 1 1 0\n2\n4 2\n4\n"]).Traverse( |&source| {
+        let     bad = ParseAiger( source).unwrap();
+        jeeves_assert!( ctx, CreateMiter( &bad, &zero).is_err());
+        jeeves_assert!( ctx, CheckEquivalence( &zero, &bad).is_err());
+        jeeves_assert!( ctx, CheckEquivalenceWithLimits( &bad, &zero, &Default::default()).is_err());
+        jeeves_assert!( ctx, AigSatAdapter::PrepareOutput( &bad, 0).is_err());
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!( Rube, AigSatRejectsInvalidDefinitions, |ctx| {
     use crate::silo::{ Arr, IArr };
     use crate::rube::{ ParseAiger, aiger::AigSatAdapter };

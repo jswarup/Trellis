@@ -24,4 +24,6 @@ cargo test --offline MetronBooleanAndIntegerConstraints
 cargo test --offline Aig
 ```
 
-See [Metron implementation plan](../plans/metron-implementation-plan.md) for the full phase breakdown (Phases 0–4 implemented; Phases 5–6 planned).
+The [original implementation plan](../plans/metron-implementation-plan.md) defines the phase requirements. The [integration review and enhancement plan](../plans/metron-integrated-enhancement-plan.md) documents open checks for phases 0–4 and follow-on work for phases 5–6.
+
+**Known issue at `88cebaf` (2026-12-12).** Rube's equivalence check can return an incorrect verdict for sparse input IDs. It can also accept latches and undefined references that the direct SAT adapter rejects. See the [reproduction cases](../plans/metron-integrated-enhancement-plan.md#start-with-a-wrong-equivalence-verdict).

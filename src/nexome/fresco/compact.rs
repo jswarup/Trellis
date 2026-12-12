@@ -244,24 +244,7 @@ impl CompactExprStore
         maxNodes: u32,
     ) -> Result<(Self, Buff<u32>), ReachableCompactError>
     {
-        let total = repos.Size();
-        let mut ctx = ReachableCollectCtx {
-            _MaxDepth:   maxDepth,
-            _MaxNodes:   maxNodes,
-            _Height:     Buff::FromDispenser(total, |_| 0),
-            _Remap:      Buff::FromDispenser(total, |_| u32::MAX),
-            _Order:      Stash::<u32>::New(),
-        };
-
-        let mut r = 0u32;
-        while r < roots.Size()
-        {
-            Self::CollectReachablePostOrder(repos, roots[r], 0, &mut ctx)?;
-            r += 1;
-        }
-
-        let order = ctx._Order;
-        let remap = ctx._Remap;
+        let (order, remap) = Self::ReachableOrder( repos, roots, maxDepth, maxNodes)?;
 
         let mut store = Self {
             _Nodes:       Stash::WithCapacity(order.Size()),
@@ -364,8 +347,33 @@ impl CompactExprStore
         return Ok((store, newRoots.IntoBuff()));
     }
 
+    /// Shared eager validation for compact snapshots and constraint preparation.
+    pub(super) fn  ReachableOrder(
+        repos:    &dyn crate::fresco::eval::IExprRead,
+        roots:    Arr< '_, u32>,
+        maxDepth: u32,
+        maxNodes: u32,
+    ) -> Result< ( Stash< u32>, Buff< u32>), ReachableCompactError>
+    {
+        let     total = repos.Size();
+        let     mut ctx = ReachableCollectCtx {
+            _MaxDepth:   maxDepth,
+            _MaxNodes:   maxNodes,
+            _Height:     Buff::FromDispenser( total, |_| 0),
+            _Remap:      Buff::FromDispenser( total, |_| u32::MAX),
+            _Order:      Stash::New(),
+        };
+        let     mut r = 0;
+        while r < roots.Size()
+        {
+            Self::CollectReachablePostOrder( repos, roots[r], 0, &mut ctx)?;
+            r += 1;
+        }
+        return Ok( ( ctx._Order, ctx._Remap));
+    }
+
     fn CollectReachablePostOrder(
-        repos: &ExprRepos,
+        repos: &dyn crate::fresco::eval::IExprRead,
         id: u32,
         depth: u32,
         ctx: &mut ReachableCollectCtx,
@@ -375,7 +383,7 @@ impl CompactExprStore
         {
             return Err(ReachableCompactError::DepthExceeded(ctx._MaxDepth));
         }
-        if !repos.IsValidExprId(id)
+        if id >= ctx._Remap.Size() || !repos.IsValidExprId( id)
         {
             return Err(ReachableCompactError::InvalidId(id));
         }

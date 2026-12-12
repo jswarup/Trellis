@@ -1,4 +1,5 @@
 // aiger.rs ---------------------------------------------------------------------------------------------------
+use crate::metron::{ Lit, SatLimits, SatProblem };
 use crate::rube::layout::Layout;
 use crate::rube::module::{KernelKind, KernelOp};
 use crate::rube::port::{ModuleId, PortId};
@@ -1011,104 +1012,142 @@ pub fn ParseAigerBinary(bytes: &[u8]) -> Result<Aig, String>
 
 //-------------------------------------------------------------------------------------------------
 
-/// Unites two combinational AIG models into a single miter AIG.
-///
-/// The miter evaluates both circuits with the same primary inputs and computes:
-/// `miter_out = OR_k ( out1_k XOR out2_k )`
-/// If both circuits are functionally equivalent, `miter_out == 0` for all inputs.
-pub fn CreateMiter(aig1: &Aig, aig2: &Aig) -> Result<Aig, String>
+fn  CheckRequest( limits: &SatLimits< '_>) -> Result< (), String>
 {
-    if aig1.InputCount() != aig2.InputCount() {
-        return Err(format!("Miter input count mismatch: {} vs {}",
-                           aig1.InputCount(),
-                           aig2.InputCount()));
+    if let Some( reason) = limits.CheckInterrupt()
+    {
+        return Err( format!( "Equivalence request interrupted: {reason:?}"));
     }
-    if aig1.OutputCount() != aig2.OutputCount() {
-        return Err(format!("Miter output count mismatch: {} vs {}",
-                           aig1.OutputCount(),
-                           aig2.OutputCount()));
+    return Ok( ());
+}
+
+/// Assign slots by declaration order. Storage depends on definitions, never on a sparse header.
+fn  CombinationalAig( source: &Aig, limits: &SatLimits< '_>) -> Result< Aig, String>
+{
+    CheckRequest( limits)?;
+    if source.LatchCount() != 0
+    {
+        return Err( "AIG latches are outside the combinational SAT contract".into());
+    }
+    let     inputs = source.InputCount();
+    let     count = inputs.checked_add( source.Ands().Size())
+        .filter( |&n| n <= u32::MAX >> 1).ok_or( "AIG definition count overflow")?;
+    let     mut slots = Buff::FromDispenser( count, |i| {
+        let     lit = if i < inputs { source.Inputs()[i] } else { source.Ands()[i - inputs].Lhs() };
+        ( lit, i + 1)
+    });
+    slots.MutArr().QSort( |a, b| a.0 < b.0);
+    let     mut i = 0;
+    while i < count
+    {
+        let     lit = slots[i].0;
+        if lit == 0 || lit & 1 != 0 || lit >> 1 > source.MaxVar()
+            || ( i > 0 && slots[i - 1].0 == lit)
+        {
+            return Err( format!( "Invalid or duplicate AIG definition {lit}"));
+        }
+        i += 1;
     }
 
-    let numInputs = aig1.InputCount();
-    let numOutputs = aig1.OutputCount();
-    let mut builder = AigBuilder::New();
-
-    // 1. Create shared inputs
-    USeg::FromLen(numInputs).Traverse(|i| {
-                                let mut symName = String::new();
-                                aig1.Symbols().Traverse(|s| {
-                                                  if s.Kind() == 'i' && s.Index() == i {
-                                                      symName = s.Name().to_string();
-                                                  }
-                                              });
-                                builder.AddInput(&symName);
-                            });
-
-    // 2. Map gates of aig1
-    // Lit mapping: 0 -> 0, 1 -> 1, 2*i -> 2*i for inputs.
-    let maxVar1 = aig1.MaxVar() as usize;
-    let mut map1 = vec![0u32; maxVar1 + 1];
-    USeg::FromLen(numInputs).Traverse(|i| {
-                                let v = (i + 1) as usize;
-                                map1[v] = (v as u32) * 2;
-                            });
-
-    let remap1 = |lit: u32, map: &[u32]| -> u32 {
-        let v = (lit / 2) as usize;
-        let inv = (lit & 1) != 0;
-        let mappedVarLit = if v < map.len() { map[v] } else { 0 };
-        if inv { mappedVarLit ^ 1 } else { mappedVarLit }
+    let     resolve = |lit: u32, available: u32| -> Result< u32, String> {
+        if lit < 2
+        {
+            return Ok( lit);
+        }
+        let     key = lit & !1;
+        if let Ok( idx) = USeg::FromLen( count).BinarySearch( |k| slots[k].0.cmp( &key))
+            && slots[idx].1 <= available
+        {
+            return Ok( ( slots[idx].1 << 1) | ( lit & 1));
+        }
+        return Err( format!( "Undefined or forward AIG reference {lit}"));
     };
 
-    aig1.Ands().Traverse(|gate| {
-                   let v = (gate.Lhs() / 2) as usize;
-                   let r0 = remap1(gate.Rhs0(), &map1);
-                   let r1 = remap1(gate.Rhs1(), &map1);
-                   let newLhs = builder.AddAnd(r0, r1);
-                   if v < map1.len() {
-                       map1[v] = newLhs;
-                   }
-               });
+    let     mut gates = Stash::WithCapacity( source.Ands().Size());
+    while gates.Size() < source.Ands().Size()
+    {
+        CheckRequest( limits)?;
+        let     gate = source.Ands()[gates.Size()];
+        let     available = inputs + gates.Size();
+        gates.Push( AigGate::New( ( available + 1) << 1,
+            resolve( gate.Rhs0(), available)?, resolve( gate.Rhs1(), available)?));
+    }
+    let     mut outputs = Stash::WithCapacity( source.OutputCount());
+    while outputs.Size() < source.OutputCount()
+    {
+        CheckRequest( limits)?;
+        outputs.Push( resolve( source.Outputs()[outputs.Size()], count)?);
+    }
+    return Ok( Aig::New( count, Buff::FromDispenser( inputs, |j| ( j + 1) << 1),
+        Buff::New(), outputs.IntoBuff(), gates.IntoBuff(), Buff::New(), Buff::New()));
+}
 
-    // 3. Map gates of aig2
-    let maxVar2 = aig2.MaxVar() as usize;
-    let mut map2 = vec![0u32; maxVar2 + 1];
-    USeg::FromLen(numInputs).Traverse(|i| {
-                                let v = (i + 1) as usize;
-                                map2[v] = (v as u32) * 2;
-                            });
+fn  AppendCircuit( aig: &Aig, builder: &mut AigBuilder, limits: &SatLimits< '_>)
+    -> Result< Buff< u32>, String>
+{
+    let     mut wires = Buff::FromDispenser( aig.MaxVar() + 1, |i| i << 1);
+    let     mut i = 0;
+    while i < aig.Ands().Size()
+    {
+        CheckRequest( limits)?;
+        let     gate = aig.Ands()[i];
+        let     read = |lit: u32| wires[lit >> 1] ^ ( lit & 1);
+        wires[gate.Lhs() >> 1] = builder.AddAnd( read( gate.Rhs0()), read( gate.Rhs1()));
+        i += 1;
+    }
+    return Ok( Buff::FromDispenser( aig.OutputCount(), |j| {
+        let     lit = aig.Outputs()[j];
+        wires[lit >> 1] ^ ( lit & 1)
+    }));
+}
 
-    let remap2 = |lit: u32, map: &[u32]| -> u32 {
-        let v = (lit / 2) as usize;
-        let inv = (lit & 1) != 0;
-        let mappedVarLit = if v < map.len() { map[v] } else { 0 };
-        if inv { mappedVarLit ^ 1 } else { mappedVarLit }
-    };
+/// Build a comparison circuit from two validated, independently numbered originals.
+fn  BuildMiter( a: &Aig, b: &Aig, names: &Aig, limits: &SatLimits< '_>) -> Result< Aig, String>
+{
+    if a.InputCount() != b.InputCount() || a.OutputCount() != b.OutputCount()
+    {
+        return Err( "Miter input or output count mismatch".into());
+    }
+    let     upper = u64::from( a.MaxVar()) + u64::from( b.Ands().Size()) + 4 * u64::from( a.OutputCount());
+    if upper > u64::from( u32::MAX >> 1)
+    {
+        return Err( "Miter variable count overflow".into());
+    }
+    let     mut builder = AigBuilder::New();
+    let     mut symbols = Buff::FromDispenser( a.InputCount(), |_| u32::MAX);
+    USeg::FromLen( names.Symbols().Size()).Traverse( |i| {
+        let     symbol = &names.Symbols()[i];
+        if symbol.Kind() == 'i' && symbol.Index() < symbols.Size()
+        {
+            symbols[symbol.Index()] = i;
+        }
+    });
+    USeg::FromLen( a.InputCount()).Traverse( |i| {
+        let     idx = symbols[i];
+        builder.AddInput( if idx == u32::MAX { "" } else { names.Symbols()[idx].Name() });
+    });
+    let     left = AppendCircuit( a, &mut builder, limits)?;
+    let     right = AppendCircuit( b, &mut builder, limits)?;
+    let     mut output = 0;
+    let     mut i = 0;
+    while i < a.OutputCount()
+    {
+        CheckRequest( limits)?;
+        let     diff = builder.AddXor( left[i], right[i]);
+        output = builder.AddOr( output, diff);
+        i += 1;
+    }
+    builder.AddOutput( output, "miter_out");
+    builder.AddComment( "Equivalence checking miter");
+    return Ok( builder.Build());
+}
 
-    aig2.Ands().Traverse(|gate| {
-                   let v = (gate.Lhs() / 2) as usize;
-                   let r0 = remap2(gate.Rhs0(), &map2);
-                   let r1 = remap2(gate.Rhs1(), &map2);
-                   let newLhs = builder.AddAnd(r0, r1);
-                   if v < map2.len() {
-                       map2[v] = newLhs;
-                   }
-               });
-
-    // 4. XOR corresponding outputs and OR-reduce them
-    let mut miterOut = 0u32;
-    USeg::FromLen(numOutputs).Traverse(|o| {
-                                 let out1Lit = aig1.Outputs()[o];
-                                 let out2Lit = aig2.Outputs()[o];
-                                 let m1 = remap1(out1Lit, &map1);
-                                 let m2 = remap2(out2Lit, &map2);
-                                 let diff = builder.AddXor(m1, m2);
-                                 miterOut = builder.AddOr(miterOut, diff);
-                             });
-
-    builder.AddOutput(miterOut, "miter_out");
-    builder.AddComment("Equivalence checking miter");
-    Ok(builder.Build())
+pub fn  CreateMiter( aig1: &Aig, aig2: &Aig) -> Result< Aig, String>
+{
+    let     limits = SatLimits::default();
+    let     a = CombinationalAig( aig1, &limits)?;
+    let     b = CombinationalAig( aig2, &limits)?;
+    return BuildMiter( &a, &b, aig1, &limits);
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1231,100 +1270,61 @@ impl AigSatProblem
 {
     pub fn Problem(&self) -> &crate::metron::SatProblem { return &self._Problem; }
 
-    pub fn DecodeInputs(&self, model: crate::silo::Arr<'_, bool>) -> Buff<bool>
+    pub fn  TryDecodeInputs( &self, model: crate::silo::Arr< '_, bool>) -> Result< Buff< bool>, String>
     {
-        let mut out = Stash::WithCapacity(self._InputVars.Size());
-        USeg::FromLen(self._InputVars.Size()).Traverse(|i| {
-                                                 let v = self._InputVars[i];
-                                                 out.Push(model[v.Index()]);
-                                             });
-        return out.IntoBuff();
+        if model.Size() != self._Problem.VarCount()
+        {
+            return Err( "AIG model length does not match the prepared problem".into());
+        }
+        return Ok( Buff::FromDispenser( self._InputVars.Size(), |i| model[self._InputVars[i].Index()]));
+    }
+
+    /// For a model returned by this problem. Use TryDecodeInputs for external data.
+    pub fn  DecodeInputs( &self, model: crate::silo::Arr< '_, bool>) -> Buff< bool>
+    {
+        return self.TryDecodeInputs( model).expect( "Mismatched AIG model");
     }
 }
 
-/// Combinational AIG-to-SAT adapter backed by `metron::SatProblem`.
 pub struct AigSatAdapter;
 
 impl AigSatAdapter
 {
-    pub fn PrepareOutput(aig: &Aig, outputIdx: u32) -> Result<AigSatProblem, String>
+    pub fn  PrepareOutput( aig: &Aig, outputIdx: u32) -> Result< AigSatProblem, String>
     {
-        use crate::metron::{Lit, SatProblem, SatVar};
-        use crate::silo::Arr;
+        let     limits = SatLimits::default();
+        let     checked = CombinationalAig( aig, &limits)?;
+        return Self::Encode( &checked, outputIdx, &limits);
+    }
 
-        if aig.LatchCount() > 0 {
-            return Err("AIG latches are outside the combinational SAT contract".to_string());
+    fn  Encode( aig: &Aig, outputIdx: u32, limits: &SatLimits< '_>) -> Result< AigSatProblem, String>
+    {
+        if outputIdx >= aig.OutputCount()
+        {
+            return Err( format!( "Invalid AIG output index {outputIdx}"));
         }
-        if outputIdx >= aig.Outputs().Size() {
-            return Err(format!("AIG output index {} out of bounds ({} outputs)",
-                               outputIdx,
-                               aig.Outputs().Size()));
-        }
-
-        let maxVar = aig.MaxVar();
-        let varCount = maxVar.checked_add(1).ok_or("AIG variable count overflow")?;
-        let mut prob = SatProblem::WithVars(varCount).map_err(|e| {
-                                                           format!("AIG SAT preparation failed: {}",
-                                                                   e)
-                                                       })?;
-
-        // Variable 0 represents AIG constant 0 (false); literal 1 is !Var(0) (true).
-        prob.AddClause(Arr::from(&[Lit::Neg(SatVar(0))]))
-            .map_err(|e| format!("AIG constant clause failed: {}", e))?;
-
-        let mut defined = Buff::FromDispenser(varCount, |_| false);
-        defined[0] = true;
-        let toSatLit = |aigLit: u32, defined: Arr<'_, bool>| -> Result<Lit, String> {
-            let varIdx = aigLit >> 1;
-            if varIdx > maxVar || !defined[varIdx] {
-                return Err(format!("AIG literal {} references undefined variable {}",
-                                   aigLit, varIdx));
-            }
-            return Ok(Lit::FromVar(SatVar(varIdx), (aigLit & 1) != 0));
+        let     mut problem = SatProblem::WithVars( aig.MaxVar() + 1).map_err( |e| e.to_string())?;
+        let     literal = |p: &SatProblem, wire: u32| {
+            p.Var( wire >> 1).map( |v| Lit::FromVar( v, wire & 1 != 0)).map_err( |e| e.to_string())
         };
-
-        let inputs = aig.Inputs();
-        let mut inputVars = Stash::WithCapacity(inputs.Size());
-        let mut i = 0u32;
-        while i < inputs.Size() {
-            let inLit = inputs[i];
-            let varIdx = inLit >> 1;
-            if varIdx == 0 || varIdx > maxVar || inLit & 1 != 0 || defined[varIdx] {
-                return Err(format!("Invalid AIG input literal {}", inLit));
-            }
-            inputVars.Push(SatVar(varIdx));
-            defined[varIdx] = true;
+        problem.Assert( literal( &problem, 1)?).map_err( |e| e.to_string())?;
+        let     mut i = 0;
+        while i < aig.Ands().Size()
+        {
+            CheckRequest( limits)?;
+            let     gate = aig.Ands()[i];
+            let     z = literal( &problem, gate.Lhs())?;
+            let     a = literal( &problem, gate.Rhs0())?;
+            let     b = literal( &problem, gate.Rhs1())?;
+            problem.EncodeAnd( z, a, b).map_err( |e| format!( "AIG gate {i}: {e}"))?;
             i += 1;
         }
-
-        let ands = aig.Ands();
-        let mut g = 0u32;
-        while g < ands.Size() {
-            let gate = &ands[g];
-            let lhs = gate.Lhs();
-            let varIdx = lhs >> 1;
-            if varIdx == 0 || varIdx > maxVar || lhs & 1 != 0 || defined[varIdx] {
-                return Err(format!("Invalid or duplicate AIG gate definition {}", lhs));
-            }
-            let z = Lit::Pos(SatVar(varIdx));
-            let x = toSatLit(gate.Rhs0(), defined.Arr())?;
-            let y = toSatLit(gate.Rhs1(), defined.Arr())?;
-            prob.AddClause(Arr::from(&[x.Negated(), y.Negated(), z]))
-                .map_err(|e| format!("AIG gate clause failed: {}", e))?;
-            prob.AddClause(Arr::from(&[x, z.Negated()]))
-                .map_err(|e| format!("AIG gate clause failed: {}", e))?;
-            prob.AddClause(Arr::from(&[y, z.Negated()]))
-                .map_err(|e| format!("AIG gate clause failed: {}", e))?;
-            defined[varIdx] = true;
-            g += 1;
-        }
-
-        let outLit = toSatLit(aig.Outputs()[outputIdx], defined.Arr())?;
-        prob.AddClause(Arr::from(&[outLit]))
-            .map_err(|e| format!("AIG output clause failed: {}", e))?;
-
-        return Ok(AigSatProblem { _Problem:   prob,
-                                  _InputVars: inputVars.IntoBuff(), });
+        let     output = literal( &problem, aig.Outputs()[outputIdx])?;
+        problem.Assert( output).map_err( |e| e.to_string())?;
+        let     inputs = Buff::FromDispenser( aig.InputCount(), |j| {
+            problem.Var( aig.Inputs()[j] >> 1).expect( "Validated input")
+        });
+        return Ok( AigSatProblem { _Problem: problem, _InputVars: inputs });
     }
 }
 
@@ -1343,69 +1343,84 @@ pub fn CheckEquivalence(aig1: &Aig, aig2: &Aig) -> Result<CecResult, String>
 pub fn CheckEquivalenceWithLimits(aig1: &Aig, aig2: &Aig, limits: &crate::metron::SatLimits<'_>)
                                   -> Result<CecResult, String>
 {
-    let miter = CreateMiter(aig1, aig2)?;
-    let numInputs = miter.InputCount() as usize;
-    let miterOutLit = miter.Outputs()[0];
+    return CheckPair( aig1, aig2, limits, &SatLimits::default());
+}
 
-    // Constant 0 output -> provably equivalent
-    if miterOutLit == 0 {
-        return Ok(CecResult::Equivalent);
-    }
-    // Constant 1 output -> provably counterexample on all inputs
-    if miterOutLit == 1 {
-        let zeros = Buff::FromDispenser(numInputs as u32, |_| false);
-        return Ok(CecResult::Counterexample(zeros));
-    }
+/// Apply cancellation and deadline to preparation, simulation, search and witness replay.
+pub fn  CheckEquivalenceRequest( a: &Aig, b: &Aig, limits: &SatLimits< '_>) -> Result< CecResult, String>
+{
+    return CheckPair( a, b, limits, limits);
+}
 
-    // Step 1: 64-bit Random simulation filtering (16 waves of 64 vectors = 1024 tests)
-    let mut rng = 0x123456789ABCDEF0u64;
-    let waves = 16u32;
-    for _ in 0..waves {
-        let mut inputWords = vec![0u64; numInputs];
-        USeg::FromLen(numInputs as u32).Traverse(|i| {
-                                           inputWords[i as usize] = LcgNext(&mut rng);
-                                       });
-
-        let outWord = EvaluateAig64(&miter, &inputWords);
-        if outWord != 0 {
-            // Find first failing bit
-            let bitIdx = outWord.trailing_zeros();
-            let mut ceInput = Stash::WithCapacity(numInputs as u32);
-            USeg::FromLen(numInputs as u32).Traverse(|i| {
-                                               let bitVal =
-                                                   ((inputWords[i as usize] >> bitIdx) & 1) != 0;
-                                               ceInput.Push(bitVal);
-                                           });
-            return Ok(CecResult::Counterexample(ceInput.IntoBuff()));
+fn  CheckPair( aig1: &Aig, aig2: &Aig, search: &SatLimits< '_>, request: &SatLimits< '_>)
+    -> Result< CecResult, String>
+{
+    let     a = CombinationalAig( aig1, request)?;
+    let     b = CombinationalAig( aig2, request)?;
+    let     miter = BuildMiter( &a, &b, aig1, request)?;
+    let     count = miter.InputCount();
+    let     witness = |bits: Buff< bool>| -> Result< CecResult, String> {
+        CheckRequest( request)?;
+        let     left = EvaluateAig( &a, bits.Arr().into());
+        let     right = EvaluateAig( &b, bits.Arr().into());
+        CheckRequest( request)?;
+        if bits.Size() != count || left == right
+        {
+            return Err( "Counterexample failed replay on the original circuits".into());
         }
+        return Ok( CecResult::Counterexample( bits));
+    };
+
+    CheckRequest( request)?;
+    if miter.Outputs()[0] == 0
+    {
+        return Ok( CecResult::Equivalent);
+    }
+    if miter.Outputs()[0] == 1
+    {
+        return witness( Buff::FromDispenser( count, |_| false));
     }
 
-    // Step 2: Exhaustive simulation for small circuits (<= 16 inputs)
-    if numInputs <= 16 {
-        let totalPatterns = 1u64 << numInputs;
-        for p in 0..totalPatterns {
-            let mut inputVals = vec![false; numInputs];
-            USeg::FromLen(numInputs as u32).Traverse(|i| {
-                                               inputVals[i as usize] = ((p >> i) & 1) != 0;
-                                           });
-            let res = EvaluateAig(&miter, &inputVals);
-            if res[0] {
-                let mut ceInput = Stash::WithCapacity(numInputs as u32);
-                USeg::FromLen(numInputs as u32).Traverse(|i| {
-                                                   ceInput.Push(inputVals[i as usize]);
-                                               });
-                return Ok(CecResult::Counterexample(ceInput.IntoBuff()));
+    let     mut rng = 0x123456789ABCDEF0u64;
+    let     mut words = Buff::FromDispenser( count, |_| 0u64);
+    let     mut wave = 0;
+    while wave < 16
+    {
+        CheckRequest( request)?;
+        USeg::FromLen( count).Traverse( |i| words[i] = LcgNext( &mut rng));
+        let     out = EvaluateAig64( &miter, words.Arr().into());
+        if out != 0
+        {
+            let     bit = out.trailing_zeros();
+            return witness( Buff::FromDispenser( count, |i| ( words[i] >> bit) & 1 != 0));
+        }
+        wave += 1;
+    }
+
+    if count <= 16
+    {
+        let     mut pattern = 0u32;
+        let     mut bits = Buff::FromDispenser( count, |_| false);
+        while pattern < 1 << count
+        {
+            CheckRequest( request)?;
+            USeg::FromLen( count).Traverse( |i| bits[i] = ( pattern >> i) & 1 != 0);
+            if EvaluateAig( &miter, bits.Arr().into())[0]
+            {
+                return witness( bits);
             }
+            pattern += 1;
         }
-        return Ok(CecResult::Equivalent);
+        CheckRequest( request)?;
+        return Ok( CecResult::Equivalent);
     }
 
     // Step 3: Formal Tseitin CNF encoding + Metron SAT solver for general circuits
-    let satProb = AigSatAdapter::PrepareOutput(&miter, 0)?;
+    let satProb = AigSatAdapter::Encode( &miter, 0, request)?;
     let mut ws = crate::metron::SatWorkspace::New();
-    match ws.Solve(satProb.Problem(), limits) {
+    match ws.Solve( satProb.Problem(), search) {
         crate::metron::SatResult::Sat(model) => {
-            return Ok(CecResult::Counterexample(satProb.DecodeInputs(model.Arr())));
+            return witness( satProb.TryDecodeInputs( model.Arr())?);
         }
         crate::metron::SatResult::Unsat => {
             return Ok(CecResult::Equivalent);

@@ -15,7 +15,7 @@ impl SatVar
     pub const K_INVALID: u32 = u32::MAX;
 
     pub fn  Invalid() -> Self { return Self( Self::K_INVALID); }
-    pub fn  IsValid( self) -> bool { return self.0 != Self::K_INVALID; }
+    pub fn  IsValid( self) -> bool { return self.0 < SatProblem::K_DEFAULT_MAX_VARS; }
     pub fn  Index( self) -> u32 { return self.0; }
 }
 
@@ -29,17 +29,19 @@ impl Lit
 {
     pub fn  Pos( var: SatVar) -> Self
     {
-        return Self( var.0 << 1);
+        return Self::FromVar( var, false);
     }
 
     pub fn  Neg( var: SatVar) -> Self
     {
-        return Self( ( var.0 << 1) | 1);
+        return Self::FromVar( var, true);
     }
 
     pub fn  FromVar( var: SatVar, negated: bool) -> Self
     {
-        return Self( ( var.0 << 1) | if negated { 1 } else { 0 });
+        // Never let the sign-bit shift turn an invalid ID into an existing variable.
+        let     index = var.0.min( u32::MAX >> 1);
+        return Self( ( index << 1) | u32::from( negated));
     }
 
     pub fn  Raw( self) -> u32 { return self.0; }
@@ -59,7 +61,7 @@ pub struct ClauseRange
 
 //-------------------------------------------------------------------------------------------------
 
-#[derive( Clone, Debug, PartialEq, Eq)]
+#[derive( Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SatPrepError
 {
     VarLimitExceeded,
@@ -94,6 +96,9 @@ pub enum UnknownReason
     PropagationBudgetExceeded,
     Cancelled,
     DeadlineExceeded,
+    ArithmeticOverflow,
+    ClauseInsertion( SatPrepError),
+    InvalidTheoryInput,
 }
 
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -232,6 +237,41 @@ impl SatProblem
         let     v = SatVar( self._NumVars);
         self._NumVars += 1;
         return Ok( v);
+    }
+
+    pub fn  Var( &self, index: u32) -> Result< SatVar, SatPrepError>
+    {
+        if index >= self._NumVars
+        {
+            return Err( SatPrepError::InvalidVar { var: index, num_vars: self._NumVars });
+        }
+        return Ok( SatVar( index));
+    }
+
+    pub fn  Assert( &mut self, lit: Lit) -> Result< (), SatPrepError>
+    {
+        return self.AddClause( Arr::from( &[lit]));
+    }
+
+    /// Encode the complete gate or roll back all its clauses. The caller owns z.
+    pub fn  EncodeAnd( &mut self, z: Lit, a: Lit, b: Lit) -> Result< (), SatPrepError>
+    {
+        let     clauses = self.ClauseCount();
+        let     literals = self.LiteralCount();
+        let     result = self.AddClause( Arr::from( &[z.Negated(), a]))
+            .and_then( |()| self.AddClause( Arr::from( &[z.Negated(), b])))
+            .and_then( |()| self.AddClause( Arr::from( &[a.Negated(), b.Negated(), z])));
+        if result.is_err()
+        {
+            self._Clauses.Resize( clauses, |_| unreachable!());
+            self._Literals.Resize( literals, |_| unreachable!());
+        }
+        return result;
+    }
+
+    pub fn  EncodeOr( &mut self, z: Lit, a: Lit, b: Lit) -> Result< (), SatPrepError>
+    {
+        return self.EncodeAnd( z.Negated(), a.Negated(), b.Negated());
     }
 
     /// Appends a clause (`or` of `lits`). Validates all variables and limits before mutating.
@@ -431,7 +471,14 @@ impl SatWorkspace
         {
             return SatResult::Unknown { _Reason: reason, _Stats: self._Stats };
         }
-        self._Assignments = Buff::FromDispenser( numVars, |_| 0i8);
+        if self._Assignments.Size() < numVars
+        {
+            self._Assignments = Buff::FromDispenser( numVars, |_| 0i8);
+        }
+        else
+        {
+            USeg::FromLen( numVars).Traverse( |i| self._Assignments[i] = 0);
+        }
 
         if problem.HasEmptyClause()
         {
@@ -445,6 +492,7 @@ impl SatWorkspace
 
         let     clauseCount = problem.ClauseCount();
         let     mut iterTicks = 0u32;
+        let     mut scanned = 0u32;
 
         loop
         {
@@ -475,6 +523,11 @@ impl SatWorkspace
                     let     mut k = 0u32;
                     while k < len
                     {
+                        scanned = scanned.wrapping_add( 1);
+                        if scanned & 1023 == 0 && let Some( reason) = limits.CheckInterrupt()
+                        {
+                            return SatResult::Unknown { _Reason: reason, _Stats: self._Stats };
+                        }
                         let     lit = lits[k];
                         let     val = self.LitVal( lit);
                         if val == 1
@@ -552,6 +605,10 @@ impl SatWorkspace
             let     mut v = 0u32;
             while v < numVars
             {
+                if v & 1023 == 0 && let Some( reason) = limits.CheckInterrupt()
+                {
+                    return SatResult::Unknown { _Reason: reason, _Stats: self._Stats };
+                }
                 if self._Assignments[v] == 0
                 {
                     nextVar = v;

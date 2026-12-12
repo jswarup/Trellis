@@ -1,6 +1,6 @@
 # Metron SAT and arithmetic constraint framework
 
-**Proposal drafted 2026-12-12.** **Status (2026-12-12):** Phases 0–4 are implemented and verified (`src/nexome/metron/`, `rube/aiger.rs`, `fresco/constraints.rs`; see [Metron module guide](../modules/metron.md)). Phases 5–6 remain future work.
+**Original proposal, 2026-12-12.** The [module guide](../modules/metron.md) describes the implementation of phases 0–4. The [integration review and enhancement plan](metron-integrated-enhancement-plan.md) records open acceptance checks, including incorrect Rube equivalence verdicts. Phases 5–6 remain future work.
 
 ## Start with a formula that needs both engines
 
@@ -14,7 +14,9 @@ In this hand-worked example, a Boolean satisfiability solver, or **SAT solver**,
 
 Metron's first release should solve Boolean formulas and exact integer bounds and differences through Fresco. Rube's existing circuit equivalence check will call the same SAT core. The Rust library and Cove tests provide the initial entry points.
 
-## Starting point and ownership
+## Original starting point and intended ownership
+
+This section describes the code before Metron. Rube now uses Metron for formal search.
 
 Rube's `AigBuilder` constructs an AND-inverter graph (AIG), a circuit graph built from AND gates and negation. `CheckEquivalence` builds a miter whose output is true when the circuits differ, tries simulation, and encodes the miter as clauses for a private recursive `Dpll` solver when it needs formal search. The existing equivalence test uses three inputs, within the exhaustive simulation path's 16-input threshold. Fresco already parses logical connectives and comparisons. Its `IExprRead` interface lets a caller inspect both live and compact expression stores. [Rube equivalence pipeline](../../src/nexome/rube/aiger.rs) · [Rube tests](../../src/nexome/rube/_tests.rs) · [Fresco expression reads](../../src/nexome/fresco/eval.rs) · [Fresco syntax and values](../modules/fresco.md)
 
@@ -50,7 +52,7 @@ Use Trellis `Arr` and `MutArr` for read and write views, `Stash` for growing sto
 ## Phase 2. Complete the Rube circuit adapter
 
 1. Extract the combinational AIG-to-clause adapter. Validate gate references and report latches as outside the combinational contract. Map actual input literals by declared input position, including sparse IDs accepted by the ASCII parser. Encode both directions of each gate equation, so asserting an output has the same meaning in the circuit and in the clauses. Handle AIG constant literals explicitly. Use the miter's single output as the asserted condition.
-2. Use the adapter in the formal phase of `CheckEquivalence`. Preserve the simulation fast paths and the meanings of `Equivalent` and `Counterexample`. Fix the constant-true miter path as part of migration. It currently reserves capacity for a vector of false inputs and returns it with zero elements. Return one bit per declared input and replay the witness. Use the existing `Result` to report interruption if a bounded formal solve stops. [Equivalence implementation](../../src/nexome/rube/aiger.rs) · [Stash allocation and extraction](../../src/pedestel/silo/stash.rs)
+2. Use the adapter in the formal phase of `CheckEquivalence`. Preserve the simulation fast paths and the meanings of `Equivalent` and `Counterexample`. For a constant-true miter, return one bit per declared input and replay the witness. Use the existing `Result` to report interruption if a bounded formal solve stops. [Equivalence implementation](../../src/nexome/rube/aiger.rs) · [Stash allocation and extraction](../../src/pedestel/silo/stash.rs)
 3. Add direct adapter cases for constant outputs, both literal polarities, sparse input IDs, and invalid references. Add a case with more than 16 inputs and a nonconstant miter that always evaluates to false, forcing the normal equivalence entry point into formal search. One fixture can compare `a` with `(a and b) or (a and not b)`, leave the other shared inputs unused, and assert that the builder keeps the miter output nonconstant. Re-simulate any returned counterexample on the original circuits.
 
 **Exit check.** The Metron SAT tests and existing Rube AIG tests pass. The large equivalent fixture reaches formal search and yields `Equivalent`. A direct formal satisfiable case yields a witness that makes the asserted output true. Constant and interrupted cases preserve the contract.
