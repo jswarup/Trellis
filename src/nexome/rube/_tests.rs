@@ -1935,6 +1935,87 @@ jeeves_test!( Rube, AigSatRejectsInvalidDefinitions, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Rube, Adder4FixedWidthEquivalenceAndFaultDetection, |ctx| {
+    use crate::rube::{ Aig, AigBuilder, CecResult, CheckEquivalence, EvaluateAig, Layout, adder::Adder };
+    use crate::silo::USeg;
+
+    // 1. Build Adder<4> from Layout -> AIG, and an independent 4-bit ripple-carry AIG with cin=0
+    let     mut layout = Layout::New();
+    let     adder4 = Adder::< 4>::New( &mut layout, "adder4");
+    let     layoutAig = Aig::FromLayout( &layout, adder4.Id()).unwrap();
+
+    // Verify all 256 operand pairs (a in 0..16, b in 0..16, cin = false) match (a + b) % 16
+    USeg::FromLen( 16).Traverse( |a| {
+        USeg::FromLen( 16).Traverse( |b| {
+            let     inputs = [
+                ( a & 1) != 0, ( a & 2) != 0, ( a & 4) != 0, ( a & 8) != 0,
+                ( b & 1) != 0, ( b & 2) != 0, ( b & 4) != 0, ( b & 8) != 0,
+                false,
+            ];
+            let     outs = EvaluateAig( &layoutAig, &inputs);
+            let     got = ( outs[0] as u32)
+                | ( ( outs[1] as u32) << 1)
+                | ( ( outs[2] as u32) << 2)
+                | ( ( outs[3] as u32) << 3);
+            jeeves_assert_eq!( ctx, got, ( a + b) & 0xF);
+        });
+    });
+
+    // 2. Build an independent 4-bit ripple-carry AIG (with explicit cin input to match layoutAig's 9 inputs,
+    //    plus a faulty copy where bit-1 carry is dropped) and verify CEC.
+    let     buildRipple = |faultyCarry: bool| -> Aig {
+        let     mut b = AigBuilder::New();
+        let     a0 = b.AddInput( "a0");
+        let     a1 = b.AddInput( "a1");
+        let     a2 = b.AddInput( "a2");
+        let     a3 = b.AddInput( "a3");
+        let     b0 = b.AddInput( "b0");
+        let     b1 = b.AddInput( "b1");
+        let     b2 = b.AddInput( "b2");
+        let     b3 = b.AddInput( "b3");
+        let     cin = b.AddInput( "cin");
+
+        let     fullAdd = |builder: &mut AigBuilder, x: u32, y: u32, c: u32| -> ( u32, u32) {
+            let     s1 = builder.AddXor( x, y);
+            let     sum = builder.AddXor( s1, c);
+            let     c1 = builder.AddAnd( x, y);
+            let     c2 = builder.AddAnd( s1, c);
+            let     cout = builder.AddOr( c1, c2);
+            return ( sum, cout);
+        };
+
+        let     ( s0, c0) = fullAdd( &mut b, a0, b0, cin);
+        let     ( s1, c1_raw) = fullAdd( &mut b, a1, b1, c0);
+        let     c1 = if faultyCarry { 0 } else { c1_raw };
+        let     ( s2, c2) = fullAdd( &mut b, a2, b2, c1);
+        let     ( s3, c3) = fullAdd( &mut b, a3, b3, c2);
+        b.AddOutput( s0, "sum0");
+        b.AddOutput( s1, "sum1");
+        b.AddOutput( s2, "sum2");
+        b.AddOutput( s3, "sum3");
+        b.AddOutput( c3, "carry");
+        return b.Build();
+    };
+
+    let     refAig = buildRipple( false);
+    jeeves_assert_eq!( ctx, CheckEquivalence( &layoutAig, &refAig).unwrap(), CecResult::Equivalent);
+
+    let     faultyAig = buildRipple( true);
+    match CheckEquivalence( &layoutAig, &faultyAig).unwrap()
+    {
+        CecResult::Counterexample( ce) =>
+        {
+            jeeves_assert_eq!( ctx, ce.Size(), 9);
+            let     o1 = EvaluateAig( &layoutAig, ce.Arr().into());
+            let     o2 = EvaluateAig( &faultyAig, ce.Arr().into());
+            jeeves_assert!( ctx, o1[0] != o2[0] || o1[1] != o2[1] || o1[2] != o2[2] || o1[3] != o2[3] || o1[4] != o2[4]);
+        }
+        CecResult::Equivalent => panic!( "Faulty 4-bit adder must produce a counterexample"),
+    }
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!( Rube, AigSatAdapterAndLargeEquivalence, |ctx| {
     use crate::metron::{ SatLimits, SatResult, SatWorkspace };
     use crate::rube::{

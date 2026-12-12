@@ -28,8 +28,8 @@ pub use	compact::{ CompactCheckpoint, CompactExprStore, ReachableCompactError };
 pub use	compiled::{ AdError, CompileError, CompileLimits, CompiledFuncKind, CompiledOp, CompiledProgram, CompiledWorkspace };
 pub use	condexpr::CondExpr;
 pub use	constraints::{
-    ConstraintDiagnostic, FrescoConstraintSolution, FrescoDomain, PrepareFrescoConstraints,
-    PreparedFrescoProblem, SolveFrescoConstraints, VarDecl,
+    ConstraintDiagnostic, FrescoConstraintSession, FrescoConstraintSolution, FrescoDomain,
+    PrepareFrescoConstraints, PreparedFrescoProblem, SolveFrescoConstraints, VarDecl,
 };
 pub use	diff::{ DiffLimits, Differentiate, DifferentiateManyWithLimits, DifferentiateVector, DifferentiateWithLimits, Jacobian };
 pub use	eval::{ EvalCounters, EvalError, EvalLimits, EvalMemoOutcome, EvalMemoStats, EvalOutcome, EvalWorkspace };

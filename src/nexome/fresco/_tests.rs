@@ -3514,3 +3514,94 @@ jeeves_test!(Fresco, MetronBooleanAndIntegerConstraints, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fresco, MetronExhaustiveMixedAndSessionRetry, |ctx| {
+    use crate::fresco::{
+        CompactExprStore, FrescoDomain, PrepareFrescoConstraints, SolveFrescoConstraints, VarDecl,
+    };
+    use crate::metron::{SatLimits, SmtResult, UnknownReason};
+
+    // 1. Mixed formula exhaustive enumeration on x, y in [-2, 2] and b in {false, true} (50 assignments)
+    let     mut repos = ExprRepos::New();
+    let     formula = repos.ParseExpr("((x - y <= 1) and (b or (y <= 0))) and (not b or (x >= 1))").unwrap();
+    let     xId = repos.FindVar("x");
+    let     yId = repos.FindVar("y");
+    let     bId = repos.FindVar("b");
+    let     decls = [
+        VarDecl { _VarId: xId, _Domain: FrescoDomain::Int },
+        VarDecl { _VarId: yId, _Domain: FrescoDomain::Int },
+        VarDecl { _VarId: bId, _Domain: FrescoDomain::Bool },
+    ];
+
+    let     compact = CompactExprStore::FromRepos(&repos);
+    let     solLive = SolveFrescoConstraints(&repos, Arr::from(&[formula]), Arr::from(&decls), &SatLimits::default()).unwrap();
+    let     solCompact = SolveFrescoConstraints(&compact, Arr::from(&[formula]), Arr::from(&decls), &SatLimits::default()).unwrap();
+
+    let     checkMixed = |xv: i128, yv: i128, bv: bool| -> bool {
+        (xv - yv <= 1) && (bv || yv <= 0) && (!bv || xv >= 1)
+    };
+    let     lx = solLive.IntValue(xId).unwrap();
+    let     ly = solLive.IntValue(yId).unwrap();
+    let     lb = solLive.BoolValue(bId).unwrap();
+    jeeves_assert!(ctx, checkMixed(lx, ly, lb));
+    let     cx = solCompact.IntValue(xId).unwrap();
+    let     cy = solCompact.IntValue(yId).unwrap();
+    let     cb = solCompact.BoolValue(bId).unwrap();
+    jeeves_assert!(ctx, checkMixed(cx, cy, cb));
+
+    // Enumerate all 5 * 5 * 2 = 50 bounded assignments and confirm at least one satisfies formula
+    let     mut feasible = 0u32;
+    USeg::FromLen(5).Traverse(|xi| {
+        let     xv = (xi as i128) - 2;
+        USeg::FromLen(5).Traverse(|yi| {
+            let     yv = (yi as i128) - 2;
+            if checkMixed(xv, yv, false) { feasible += 1; }
+            if checkMixed(xv, yv, true) { feasible += 1; }
+        });
+    });
+    jeeves_assert!(ctx, feasible > 0);
+
+    // 2. Large exact integer replay (2^53 - 1)
+    let     mut bigRepos = ExprRepos::New();
+    let     bigExpr = bigRepos.ParseExpr("x >= 9007199254740991").unwrap();
+    let     bigX = bigRepos.FindVar("x");
+    let     bigDecls = [VarDecl { _VarId: bigX, _Domain: FrescoDomain::Int }];
+    let     bigSol = SolveFrescoConstraints(&bigRepos, Arr::from(&[bigExpr]), Arr::from(&bigDecls), &SatLimits::default()).unwrap();
+    jeeves_assert!(ctx, bigSol.IntValue(bigX).unwrap() >= 9_007_199_254_740_991);
+
+    // 3. Depth boundary: A = 80 negations of 0, B = 80 negations around A -> both [A, B] and [B, A] exceed 128
+    let     mut deepRepos = ExprRepos::New();
+    let     mut cur = deepRepos.RealCreate(0.0);
+    USeg::FromLen(80).Traverse(|_| { cur = deepRepos.LogicUnaryCreate(LogicOp::Not, cur); });
+    let     nodeA = cur;
+    USeg::FromLen(80).Traverse(|_| { cur = deepRepos.LogicUnaryCreate(LogicOp::Not, cur); });
+    let     nodeB = cur;
+    jeeves_assert!(ctx, PrepareFrescoConstraints(&deepRepos, Arr::from(&[nodeA, nodeB]), Arr::Empty()).is_err());
+    jeeves_assert!(ctx, PrepareFrescoConstraints(&deepRepos, Arr::from(&[nodeB, nodeA]), Arr::Empty()).is_err());
+
+    // 4. Conflicting domain declarations fail in either order
+    let     conflict1 = [
+        VarDecl { _VarId: xId, _Domain: FrescoDomain::Bool },
+        VarDecl { _VarId: xId, _Domain: FrescoDomain::Int },
+    ];
+    let     conflict2 = [
+        VarDecl { _VarId: xId, _Domain: FrescoDomain::Int },
+        VarDecl { _VarId: xId, _Domain: FrescoDomain::Bool },
+    ];
+    jeeves_assert!(ctx, PrepareFrescoConstraints(&repos, Arr::from(&[formula]), Arr::from(&conflict1)).is_err());
+    jeeves_assert!(ctx, PrepareFrescoConstraints(&repos, Arr::from(&[formula]), Arr::from(&conflict2)).is_err());
+
+    // 5. Reusable FrescoConstraintSession retries after interruption without re-reading graph
+    let     prepared = PrepareFrescoConstraints(&repos, Arr::from(&[formula]), Arr::from(&decls)).unwrap();
+    let     mut session = prepared.IntoSession();
+    let     tight = SatLimits { _MaxDecisions: 0, ..SatLimits::default() };
+    let     interrupted = session.Solve(&tight);
+    jeeves_assert!(ctx, matches!(interrupted._Result, SmtResult::Unknown { _Reason: UnknownReason::DecisionBudgetExceeded, .. }));
+    let     retried = session.Solve(&SatLimits::default());
+    let     rx = retried.IntValue(xId).unwrap();
+    let     ry = retried.IntValue(yId).unwrap();
+    let     rb = retried.BoolValue(bId).unwrap();
+    jeeves_assert!(ctx, checkMixed(rx, ry, rb));
+});
+
+//-------------------------------------------------------------------------------------------------

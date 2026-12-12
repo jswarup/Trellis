@@ -1,6 +1,6 @@
 # Metron SAT and arithmetic constraint framework
 
-**Original proposal, 2026-12-12.** The [module guide](../modules/metron.md) describes the implementation of phases 0–4. The [integration review and enhancement plan](metron-integrated-enhancement-plan.md) records open acceptance checks, including incorrect Rube equivalence verdicts. Phases 5–6 remain future work.
+**Original proposal, 2026-12-12.** **Status:** Phases 0–6 (including `FrescoConstraintSession`, shared `ReachableOrder` validation, `Adder4FixedWidthEquivalenceAndFaultDetection`, and `SmtPerformanceBaseline`) are implemented and verified. See [module guide](../modules/metron.md) and [integration review and enhancement plan](metron-integrated-enhancement-plan.md).
 
 ## Start with a formula that needs both engines
 

@@ -367,3 +367,169 @@ jeeves_test!( Metron, SmtFeedbackLoopAndConflictLearning, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Metron, SatRawClauseEvaluationAndSentinelIds, |ctx| {
+    // 1. Sentinel & high unrepresentable variable IDs on both Pos/Neg/FromVar
+    let     mut p = SatProblem::WithVars( 1).unwrap();
+    let     v0 = SatVar( 0);
+    p.AddClause( Arr::from( &[Lit::Pos( v0)])).unwrap();
+    let     clausesBefore = p.ClauseCount();
+    let     litsBefore = p.LiteralCount();
+
+    let     badVars = [SatVar( 0x8000_0000), SatVar::Invalid()];
+    for bad in badVars
+    {
+        jeeves_assert!( ctx, p.AddClause( Arr::from( &[Lit::Pos( bad)])).is_err());
+        jeeves_assert!( ctx, p.AddClause( Arr::from( &[Lit::Neg( bad)])).is_err());
+        jeeves_assert!( ctx, p.AddClause( Arr::from( &[Lit::FromVar( bad, true)])).is_err());
+        jeeves_assert_eq!( ctx, p.ClauseCount(), clausesBefore);
+        jeeves_assert_eq!( ctx, p.LiteralCount(), litsBefore);
+    }
+
+    // 2. Evaluate raw un-normalized clauses (duplicates, tautologies) independently of VerifyModel
+    let     evalRaw = |rawClauses: &[&[Lit]], assign: &[bool; 4]| -> bool {
+        let     mut cIdx = 0usize;
+        while cIdx < rawClauses.len()
+        {
+            let     clause = rawClauses[cIdx];
+            let     mut sat = false;
+            let     mut k = 0usize;
+            while k < clause.len()
+            {
+                let     lit = clause[k];
+                let     v = assign[lit.Var().Index() as usize];
+                if ( !lit.IsNeg() && v) || ( lit.IsNeg() && !v)
+                {
+                    sat = true;
+                    break;
+                }
+                k += 1;
+            }
+            if !sat { return false; }
+            cIdx += 1;
+        }
+        return true;
+    };
+
+    let     a = SatVar( 0);
+    let     b = SatVar( 1);
+    let     c = SatVar( 2);
+    let     d = SatVar( 3);
+    let     raw0 = [Lit::Pos( a), Lit::Pos( a), Lit::Neg( b)];
+    let     raw1 = [Lit::Pos( c), Lit::Neg( c), Lit::Pos( d)];
+    let     raw2 = [Lit::Neg( a), Lit::Pos( d)];
+    let     rawClauses: [&[Lit]; 3] = [&raw0, &raw1, &raw2];
+
+    let     mut pRaw = SatProblem::WithVars( 4).unwrap();
+    pRaw.AddClause( Arr::from( &raw0)).unwrap();
+    pRaw.AddClause( Arr::from( &raw1)).unwrap();
+    pRaw.AddClause( Arr::from( &raw2)).unwrap();
+
+    let     mut ws = SatWorkspace::New();
+    match ws.Solve( &pRaw, &SatLimits::default())
+    {
+        SatResult::Sat( model) =>
+        {
+            let     assign = [model[0], model[1], model[2], model[3]];
+            jeeves_assert!( ctx, evalRaw( &rawClauses, &assign));
+        }
+        other => panic!( "Expected Sat, got {:?}", other),
+    }
+
+    // Adding an empty clause makes it Unsat, matching raw evaluation
+    let     rawEmpty: [&[Lit]; 4] = [&raw0, &raw1, &raw2, &[]];
+    let     mut anyOracle = false;
+    USeg::FromLen( 16).Traverse( |mask| {
+        let     assign = [
+            ( mask & 1) != 0,
+            ( mask & 2) != 0,
+            ( mask & 4) != 0,
+            ( mask & 8) != 0,
+        ];
+        if evalRaw( &rawEmpty, &assign) { anyOracle = true; }
+    });
+    jeeves_assert!( ctx, !anyOracle);
+    pRaw.AddClause( Arr::Empty()).unwrap();
+    jeeves_assert_eq!( ctx, ws.Solve( &pRaw, &SatLimits::default()), SatResult::Unsat);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Metron, ArithExtremeBoundsAndConflictVerification, |ctx| {
+    // 1. False guard on x <= i128::MIN -> ComplementBound(i128::MIN) == i128::MAX, x = 0 works
+    let     minC = DiffConstraint {
+        _X: 0, _Y: K_ZERO_INT_VAR, _Bound: i128::MIN, _Lit: Lit::Pos( SatVar( 0)),
+    };
+    let     mut arith = ArithWorkspace::New();
+    match arith.Check( 1, Arr::from( &[minC]), Arr::from( &[false]))
+    {
+        ArithResult::Sat( vals) => jeeves_assert!( ctx, vals[0] > i128::MIN),
+        other => panic!( "Expected Sat for !(x <= i128::MIN), got {:?}", other),
+    }
+
+    // 2. Genuine path overflow -> ArithResult::Overflow (distinct from budget/clause limit)
+    let     ov0 = DiffConstraint { _X: 0, _Y: 1, _Bound: i128::MIN, _Lit: Lit::Pos( SatVar( 0)) };
+    let     ov1 = DiffConstraint { _X: 1, _Y: K_ZERO_INT_VAR, _Bound: i128::MIN, _Lit: Lit::Pos( SatVar( 0)) };
+    jeeves_assert_eq!( ctx,
+        arith.Check( 2, Arr::from( &[ov0, ov1]), Arr::from( &[true])),
+        ArithResult::Overflow);
+
+    // 3. Clause append limit in SMT preserves UnknownReason::ClauseInsertion
+    let     mut prob = SmtProblem::New();
+    let     x = prob.NewIntVar();
+    let     y = prob.NewIntVar();
+    let     v0 = prob.NewBoolVar().unwrap();
+    let     v1 = prob.NewBoolVar().unwrap();
+    prob.AddDiffConstraint( x, y, 3, Lit::Pos( v0)).unwrap();
+    prob.AddDiffConstraint( y, x, -4, Lit::Pos( v1)).unwrap();
+    prob.AddClause( Arr::from( &[Lit::Pos( v0)])).unwrap();
+    prob.AddClause( Arr::from( &[Lit::Pos( v1)])).unwrap();
+    prob.SetSatLimits( 16, 2, 16); // No room for learned blocking clause
+    let     mut smt = SmtWorkspace::New();
+    match smt.Solve( &mut prob, &SatLimits::default())
+    {
+        SmtResult::Unknown { _Reason, .. } =>
+            jeeves_assert!( ctx, matches!( _Reason, UnknownReason::ClauseInsertion( _))),
+        other => panic!( "Expected ClauseInsertion, got {:?}", other),
+    }
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Metron, SmtPerformanceBaseline, |ctx| {
+    use std::time::Instant;
+
+    let     t0 = Instant::now();
+    let     mut prob = SmtProblem::New();
+    let     x = prob.NewIntVar();
+    let     y = prob.NewIntVar();
+    let     z = prob.NewIntVar();
+    let     g1 = prob.NewBoolVar().unwrap();
+    let     g2 = prob.NewBoolVar().unwrap();
+    let     g3 = prob.NewBoolVar().unwrap();
+    prob.AddDiffConstraint( x, y, 2, Lit::Pos( g1)).unwrap();
+    prob.AddDiffConstraint( y, z, 3, Lit::Pos( g2)).unwrap();
+    prob.AddDiffConstraint( z, x, -6, Lit::Pos( g3)).unwrap(); // sum = -1 if all 3 true
+    prob.AddClause( Arr::from( &[Lit::Pos( g1)])).unwrap();
+    prob.AddClause( Arr::from( &[Lit::Pos( g2)])).unwrap();
+    let     prepElapsed = t0.elapsed();
+
+    let     t1 = Instant::now();
+    let     mut ws = SmtWorkspace::New();
+    let     res = ws.Solve( &mut prob, &SatLimits::default());
+    let     solveElapsed = t1.elapsed();
+    match res
+    {
+        SmtResult::Sat( model) =>
+        {
+            jeeves_assert!( ctx, model._Ints[x] - model._Ints[y] <= 2);
+            jeeves_assert!( ctx, model._Ints[y] - model._Ints[z] <= 3);
+            jeeves_assert!( ctx, ws.LastTheoryChecks() >= 2);
+            jeeves_assert!( ctx, ws.LastLearnedClauses() >= 1);
+            let     _ = ( prepElapsed, solveElapsed, ws.LastStats());
+        }
+        other => panic!( "Expected Sat, got {:?}", other),
+    }
+});
+
+//-------------------------------------------------------------------------------------------------
