@@ -1,9 +1,9 @@
 // _tests.rs ------------------------------------------------------------------------------------------------------
 use crate::flux::{FieldImp, FixedStream, IFluxExportSource};
 use crate::fresco::{
-    CondExpr, DifferentiateVector, EvalError, ExprGrammar,
-    ExprParseCtx, ExprRepos, FuncExpr, ITermNode, Jacobian, LogicExpr, LogicOp, PowExpr,
-    ProdExpr, RealExpr, ShapeError, SumExpr, TensorExpr, TensorShape, VarAttrib, VarExpr, VarKind,
+    CondExpr, DifferentiateVector, EvalError, ExprGrammar, ExprParseCtx, ExprRepos, FuncExpr,
+    ITermNode, Jacobian, LogicExpr, LogicOp, PowExpr, ProdExpr, RealExpr, ShapeError, SumExpr,
+    TensorExpr, TensorShape, VarAttrib, VarExpr, VarKind,
 };
 use crate::shard::{JsonGrammar, JsonParseCtx, Parser};
 use crate::silo::{Arr, USeg};
@@ -484,7 +484,9 @@ jeeves_test!(Fresco, StagingRollbackAndComposedGrammarMatch, |ctx| {
     let mut stream = FixedStream::from("123.45 trailing");
     let mut parser = Parser::New(&mut stream);
     let mut parseCtx = ExprParseCtx::New(&mut repos);
-    jeeves_assert!(ctx, parser.ParseGrammar(&ExprGrammar, &mut parseCtx, 0).is_some());
+    jeeves_assert!(ctx,
+                   parser.ParseGrammar(&ExprGrammar, &mut parseCtx, 0)
+                         .is_some());
     jeeves_assert!(ctx, parseCtx.Publish().is_ok());
     jeeves_assert!(ctx, parseCtx.RootToken() != u32::MAX);
     jeeves_assert_eq!(ctx, repos.Size(), initialExprCount + 1);
@@ -496,7 +498,9 @@ jeeves_test!(Fresco, StagingRollbackAndComposedGrammarMatch, |ctx| {
     let prevExprCount = repos.Size();
     let prevVarCount = repos.SzVar();
     let mut badCtx = ExprParseCtx::New(&mut repos);
-    jeeves_assert!(ctx, badParser.ParseGrammar(&ExprGrammar, &mut badCtx, 0).is_none());
+    jeeves_assert!(ctx,
+                   badParser.ParseGrammar(&ExprGrammar, &mut badCtx, 0)
+                            .is_none());
     jeeves_assert_eq!(ctx, badCtx.RootToken(), u32::MAX);
     jeeves_assert_eq!(ctx, badCtx.StagedRoot(), u32::MAX);
     jeeves_assert_eq!(ctx, repos.Size(), prevExprCount);
@@ -560,15 +564,13 @@ jeeves_test!(Fresco, ReferenceEvaluatorBasicAndConditionals, |ctx| {
     // 1. Basic arithmetic: 2 * x + 3
     let expr1 = repos.ParseExpr("2 * x + 3").unwrap();
     let named1 = [("x", 4.5)];
-    let res1 = repos.EvaluateNamed(expr1, Arr::from(&named1))
-                    .unwrap();
+    let res1 = repos.EvaluateNamed(expr1, Arr::from(&named1)).unwrap();
     jeeves_assert_eq!(ctx, res1, 12.0);
 
     // 2. Multi-term sum & division: (a + b) / (c * d)
     let expr2 = repos.ParseExpr("(a + b) / (c * d)").unwrap();
     let named2 = [("a", 10.0), ("b", 20.0), ("c", 2.0), ("d", 3.0)];
-    let res2 = repos.EvaluateNamed(expr2, Arr::from(&named2))
-                    .unwrap();
+    let res2 = repos.EvaluateNamed(expr2, Arr::from(&named2)).unwrap();
     jeeves_assert_eq!(ctx, res2, 5.0);
 
     // 3. Division by zero in denominator
@@ -579,66 +581,61 @@ jeeves_test!(Fresco, ReferenceEvaluatorBasicAndConditionals, |ctx| {
     // 4. Strict laziness in conditionals: if (x == 0) 42 else (1 / x)
     let exprLazy = repos.ParseExpr("if (x == 0) 42 else (1 / x)").unwrap();
     let namedLazyZero = [("x", 0.0)];
-    let resLazy = repos.EvaluateNamed(exprLazy,
-                                      Arr::from(&namedLazyZero))
+    let resLazy = repos.EvaluateNamed(exprLazy, Arr::from(&namedLazyZero))
                        .unwrap();
     jeeves_assert_eq!(ctx, resLazy, 42.0);
 
     let namedLazyNonZero = [("x", 2.0)];
-    let resLazy2 = repos.EvaluateNamed(exprLazy,
-                                       Arr::from(&namedLazyNonZero))
+    let resLazy2 = repos.EvaluateNamed(exprLazy, Arr::from(&namedLazyNonZero))
                         .unwrap();
     jeeves_assert_eq!(ctx, resLazy2, 0.5);
 
     // 5. Short-circuit logic: (x != 0) and (1 / x > 0)
     let exprShortCircuit = repos.ParseExpr("(x != 0) and (1 / x > 0)").unwrap();
-    let resShort = repos.EvaluateNamed(exprShortCircuit,
-                                       Arr::from(&namedLazyZero))
+    let resShort = repos.EvaluateNamed(exprShortCircuit, Arr::from(&namedLazyZero))
                         .unwrap();
     jeeves_assert_eq!(ctx, resShort, 0.0);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!(Fresco, ReferenceEvaluatorFunctionsAndDomainAssumptions, |ctx| {
-    let mut repos = ExprRepos::New();
+jeeves_test!(Fresco,
+             ReferenceEvaluatorFunctionsAndDomainAssumptions,
+             |ctx| {
+                 let mut repos = ExprRepos::New();
 
-    // 1. Mathematical functions: sqrt, exp, log
-    let exprFunc = repos.ParseExpr("sqrt(a) + exp(b)").unwrap();
-    let namedFunc = [("a", 16.0), ("b", 0.0)];
-    let resFunc = repos.EvaluateNamed(exprFunc,
-                                      Arr::from(&namedFunc))
-                       .unwrap();
-    jeeves_assert_eq!(ctx, resFunc, 5.0);
+                 // 1. Mathematical functions: sqrt, exp, log
+                 let exprFunc = repos.ParseExpr("sqrt(a) + exp(b)").unwrap();
+                 let namedFunc = [("a", 16.0), ("b", 0.0)];
+                 let resFunc = repos.EvaluateNamed(exprFunc, Arr::from(&namedFunc))
+                                    .unwrap();
+                 jeeves_assert_eq!(ctx, resFunc, 5.0);
 
-    // Domain error on sqrt(-1)
-    let namedNegSqrt = [("a", -4.0), ("b", 0.0)];
-    let resNegSqrt = repos.EvaluateNamed(exprFunc,
-                                         Arr::from(&namedNegSqrt));
-    jeeves_assert!(ctx, matches!(resNegSqrt, Err(EvalError::DomainError(_))));
+                 // Domain error on sqrt(-1)
+                 let namedNegSqrt = [("a", -4.0), ("b", 0.0)];
+                 let resNegSqrt = repos.EvaluateNamed(exprFunc, Arr::from(&namedNegSqrt));
+                 jeeves_assert!(ctx, matches!(resNegSqrt, Err(EvalError::DomainError(_))));
 
-    // 2. NonZero variable assumption validation
-    let exprAssump = repos.ParseExpr("100 / y").unwrap();
-    let yId = repos.FindVar("y");
-    jeeves_assert!(ctx, yId != u32::MAX);
-    repos.SetVarKind(yId, VarKind::NonZero, true).unwrap();
+                 // 2. NonZero variable assumption validation
+                 let exprAssump = repos.ParseExpr("100 / y").unwrap();
+                 let yId = repos.FindVar("y");
+                 jeeves_assert!(ctx, yId != u32::MAX);
+                 repos.SetVarKind(yId, VarKind::NonZero, true).unwrap();
 
-    // Bound to 0.0 violates NonZero assumption
-    let namedYZero = [("y", 0.0)];
-    let resYZero = repos.EvaluateNamed(exprAssump,
-                                       Arr::from(&namedYZero));
-    jeeves_assert_eq!(ctx,
-                      resYZero,
-                      Err(EvalError::AssumptionViolated { var_id: yId,
-                                                          reason: "NonZero variable cannot be bound to zero", }));
+                 // Bound to 0.0 violates NonZero assumption
+                 let namedYZero = [("y", 0.0)];
+                 let resYZero = repos.EvaluateNamed(exprAssump, Arr::from(&namedYZero));
+                 jeeves_assert_eq!(ctx,
+                                   resYZero,
+                                   Err(EvalError::AssumptionViolated { var_id: yId,
+                                                                       reason: "NonZero variable cannot be bound to zero", }));
 
-    // Bound to 5.0 succeeds
-    let namedYValid = [("y", 5.0)];
-    let resYValid = repos.EvaluateNamed(exprAssump,
-                                        Arr::from(&namedYValid))
-                         .unwrap();
-    jeeves_assert_eq!(ctx, resYValid, 20.0);
-});
+                 // Bound to 5.0 succeeds
+                 let namedYValid = [("y", 5.0)];
+                 let resYValid = repos.EvaluateNamed(exprAssump, Arr::from(&namedYValid))
+                                      .unwrap();
+                 jeeves_assert_eq!(ctx, resYValid, 20.0);
+             });
 
 //-------------------------------------------------------------------------------------------------
 
@@ -665,8 +662,7 @@ jeeves_test!(Fresco, ExprReposCheckpointRollbackTransaction, |ctx| {
 
     // Original base expression remains completely valid and evaluatable
     let named = [("a", 10.0), ("b", 20.0)];
-    let res = repos.EvaluateNamed(baseExpr, Arr::from(&named))
-                   .unwrap();
+    let res = repos.EvaluateNamed(baseExpr, Arr::from(&named)).unwrap();
     jeeves_assert_eq!(ctx, res, 30.0);
 });
 
@@ -839,424 +835,454 @@ jeeves_test!(Fresco, ExprReposFluxRoundTripHeterogeneousAst, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, SymbolicDifferentiationAndPolynomialNormalization, |ctx| {
-    use	crate::fresco::{ CanonicalPolynomial, Differentiate, ExprRepos };
-    use	crate::silo::Arr;
+jeeves_test!(Fresco,
+             SymbolicDifferentiationAndPolynomialNormalization,
+             |ctx| {
+                 use crate::fresco::{CanonicalPolynomial, Differentiate, ExprRepos};
+                 use crate::silo::Arr;
 
-    let  	mut repos = ExprRepos::New();
-    let  	x = repos.VarCreate( "x".to_string(), true);
-    let  	xVarId = repos.FindVar( "x");
+                 let mut repos = ExprRepos::New();
+                 let x = repos.VarCreate("x".to_string(), true);
+                 let xVarId = repos.FindVar("x");
 
-    // 1. Differentiate f(x) = 3*x^2 + 5*x - 7
-    // f'(x) = 6*x + 5
-    let  	c3 = repos.RealCreate( 3.0);
-    let  	c2 = repos.RealCreate( 2.0);
-    let  	c5 = repos.RealCreate( 5.0);
-    let  	c7 = repos.RealCreate( 7.0);
+                 // 1. Differentiate f(x) = 3*x^2 + 5*x - 7
+                 // f'(x) = 6*x + 5
+                 let c3 = repos.RealCreate(3.0);
+                 let c2 = repos.RealCreate(2.0);
+                 let c5 = repos.RealCreate(5.0);
+                 let c7 = repos.RealCreate(7.0);
 
-    let  	xSquared = repos.PowerCreate( x, c2);
-    let  	term1 = repos.MultCreate( c3, xSquared);
-    let  	term2 = repos.MultCreate( c5, x);
-    let  	sum1 = repos.AddCreate( term1, term2);
-    let  	fx = repos.DiffCreate( sum1, c7);
+                 let xSquared = repos.PowerCreate(x, c2);
+                 let term1 = repos.MultCreate(c3, xSquared);
+                 let term2 = repos.MultCreate(c5, x);
+                 let sum1 = repos.AddCreate(term1, term2);
+                 let fx = repos.DiffCreate(sum1, c7);
 
-    let  	dfx = Differentiate( &mut repos, fx, xVarId).unwrap();
+                 let dfx = Differentiate(&mut repos, fx, xVarId).unwrap();
 
-    let  	bindVal = [( "x", 4.0)];
-    let  	bindArr = Arr::from( &bindVal);
+                 let bindVal = [("x", 4.0)];
+                 let bindArr = Arr::from(&bindVal);
 
-    // f'(4) = 6*4 + 5 = 29
-    let  	dfVal = repos.EvaluateNamed( dfx, bindArr).unwrap();
-    jeeves_assert!( ctx, ( dfVal - 29.0).abs() < 1e-6);
+                 // f'(4) = 6*4 + 5 = 29
+                 let dfVal = repos.EvaluateNamed(dfx, bindArr).unwrap();
+                 jeeves_assert!(ctx, (dfVal - 29.0).abs() < 1e-6);
 
-    // 2. Trigonometric differentiation: g(x) = sin(x) -> g'(x) = cos(x)
-    let  	sinX = repos.FuncCreate( "sin".to_string(), x);
-    let  	dSinX = Differentiate( &mut repos, sinX, xVarId).unwrap();
-    let  	bindZero = [( "x", 0.0)];
-    let  	cosZeroVal = repos.EvaluateNamed( dSinX, Arr::from( &bindZero)).unwrap();
-    jeeves_assert!( ctx, ( cosZeroVal - 1.0).abs() < 1e-6);
+                 // 2. Trigonometric differentiation: g(x) = sin(x) -> g'(x) = cos(x)
+                 let sinX = repos.FuncCreate("sin".to_string(), x);
+                 let dSinX = Differentiate(&mut repos, sinX, xVarId).unwrap();
+                 let bindZero = [("x", 0.0)];
+                 let cosZeroVal = repos.EvaluateNamed(dSinX, Arr::from(&bindZero)).unwrap();
+                 jeeves_assert!(ctx, (cosZeroVal - 1.0).abs() < 1e-6);
 
-    // 3. Polynomial Normalization: (x + 2) * (x - 3) = x^2 - x - 6
-    let  	cTwo = repos.RealCreate( 2.0);
-    let  	cThree = repos.RealCreate( 3.0);
-    let  	factor1 = repos.AddCreate( x, cTwo);
-    let  	factor2 = repos.DiffCreate( x, cThree);
-    let  	polyExpr = repos.MultCreate( factor1, factor2);
+                 // 3. Polynomial Normalization: (x + 2) * (x - 3) = x^2 - x - 6
+                 let cTwo = repos.RealCreate(2.0);
+                 let cThree = repos.RealCreate(3.0);
+                 let factor1 = repos.AddCreate(x, cTwo);
+                 let factor2 = repos.DiffCreate(x, cThree);
+                 let polyExpr = repos.MultCreate(factor1, factor2);
 
-    let  	canon = CanonicalPolynomial::FromExpr( &repos, polyExpr).unwrap();
-    jeeves_assert_eq!( ctx, canon.Degree(), 2);
-    jeeves_assert_eq!( ctx, canon.TermCount(), 3);
+                 let canon = CanonicalPolynomial::FromExpr(&repos, polyExpr).unwrap();
+                 jeeves_assert_eq!(ctx, canon.Degree(), 2);
+                 jeeves_assert_eq!(ctx, canon.TermCount(), 3);
 
-    // Reconstruct canonical polynomial in ExprRepos
-    let  	canonExpr = canon.ToExpr( &mut repos);
+                 // Reconstruct canonical polynomial in ExprRepos
+                 let canonExpr = canon.ToExpr(&mut repos);
 
-    // Evaluate both at x = 5: (5+2)*(5-3) = 14, 5^2 - 5 - 6 = 14
-    let  	bindFive = [( "x", 5.0)];
-    let  	bindFiveArr = Arr::from( &bindFive);
-    let  	origRes = repos.EvaluateNamed( polyExpr, bindFiveArr).unwrap();
-    let  	canonRes = repos.EvaluateNamed( canonExpr, bindFiveArr).unwrap();
-    jeeves_assert_eq!( ctx, origRes, 14.0);
-    jeeves_assert_eq!( ctx, canonRes, 14.0);
+                 // Evaluate both at x = 5: (5+2)*(5-3) = 14, 5^2 - 5 - 6 = 14
+                 let bindFive = [("x", 5.0)];
+                 let bindFiveArr = Arr::from(&bindFive);
+                 let origRes = repos.EvaluateNamed(polyExpr, bindFiveArr).unwrap();
+                 let canonRes = repos.EvaluateNamed(canonExpr, bindFiveArr).unwrap();
+                 jeeves_assert_eq!(ctx, origRes, 14.0);
+                 jeeves_assert_eq!(ctx, canonRes, 14.0);
+             });
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fresco, TensorShapeOperationsAndBroadcasting, |ctx| {
+    let vShape = TensorShape::Vector(4).unwrap();
+    jeeves_assert_eq!(ctx, vShape.Rank(), 1);
+    jeeves_assert_eq!(ctx, vShape.TotalElements(), 4);
+    jeeves_assert_eq!(ctx, vShape.SubShape().unwrap(), TensorShape::Scalar());
+
+    let mShape = TensorShape::Matrix(3, 4).unwrap();
+    jeeves_assert_eq!(ctx, mShape.Rank(), 2);
+    jeeves_assert_eq!(ctx, mShape.TotalElements(), 12);
+    jeeves_assert_eq!(ctx,
+                      mShape.SubShape().unwrap(),
+                      TensorShape::Vector(4).unwrap());
+    jeeves_assert_eq!(ctx,
+                      mShape.SliceShape(1).unwrap(),
+                      TensorShape::Vector(4).unwrap());
+    jeeves_assert_eq!(ctx, mShape.SliceShape(2).unwrap(), TensorShape::Scalar());
+    jeeves_assert_eq!(ctx, mShape.LeadingOffset(Arr::from(&[1])).unwrap(), 4);
+    jeeves_assert_eq!(ctx, mShape.LeadingOffset(Arr::from(&[2, 3])).unwrap(), 11);
+
+    let t3 = TensorShape::FromSlice(&[2, 3, 4]).unwrap();
+    jeeves_assert_eq!(ctx, t3.Rank(), 3);
+    jeeves_assert_eq!(ctx, t3.TotalElements(), 24);
+    jeeves_assert_eq!(ctx,
+                      t3.SubShape().unwrap(),
+                      TensorShape::Matrix(3, 4).unwrap());
+    jeeves_assert_eq!(ctx,
+                      t3.SliceShape(2).unwrap(),
+                      TensorShape::Vector(4).unwrap());
+
+    let bA = TensorShape::Matrix(3, 1).unwrap();
+    let bB = TensorShape::Matrix(1, 4).unwrap();
+    let bOut = bA.BroadcastWith(&bB).unwrap();
+    jeeves_assert_eq!(ctx, bOut, TensorShape::Matrix(3, 4).unwrap());
+
+    let bVec = TensorShape::Vector(4).unwrap();
+    let b3Out = t3.BroadcastWith(&bVec).unwrap();
+    jeeves_assert_eq!(ctx, b3Out, t3);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, TensorShapeOperationsAndBroadcasting, |ctx| {
-    let  	vShape = TensorShape::Vector( 4).unwrap();
-    jeeves_assert_eq!( ctx, vShape.Rank(), 1);
-    jeeves_assert_eq!( ctx, vShape.TotalElements(), 4);
-    jeeves_assert_eq!( ctx, vShape.SubShape().unwrap(), TensorShape::Scalar());
-
-    let  	mShape = TensorShape::Matrix( 3, 4).unwrap();
-    jeeves_assert_eq!( ctx, mShape.Rank(), 2);
-    jeeves_assert_eq!( ctx, mShape.TotalElements(), 12);
-    jeeves_assert_eq!( ctx, mShape.SubShape().unwrap(), TensorShape::Vector( 4).unwrap());
-    jeeves_assert_eq!( ctx, mShape.SliceShape( 1).unwrap(), TensorShape::Vector( 4).unwrap());
-    jeeves_assert_eq!( ctx, mShape.SliceShape( 2).unwrap(), TensorShape::Scalar());
-    jeeves_assert_eq!( ctx, mShape.LeadingOffset( Arr::from( &[1])).unwrap(), 4);
-    jeeves_assert_eq!( ctx, mShape.LeadingOffset( Arr::from( &[2, 3])).unwrap(), 11);
-
-    let  	t3 = TensorShape::FromSlice( &[2, 3, 4]).unwrap();
-    jeeves_assert_eq!( ctx, t3.Rank(), 3);
-    jeeves_assert_eq!( ctx, t3.TotalElements(), 24);
-    jeeves_assert_eq!( ctx, t3.SubShape().unwrap(), TensorShape::Matrix( 3, 4).unwrap());
-    jeeves_assert_eq!( ctx, t3.SliceShape( 2).unwrap(), TensorShape::Vector( 4).unwrap());
-
-    let  	bA = TensorShape::Matrix( 3, 1).unwrap();
-    let  	bB = TensorShape::Matrix( 1, 4).unwrap();
-    let  	bOut = bA.BroadcastWith( &bB).unwrap();
-    jeeves_assert_eq!( ctx, bOut, TensorShape::Matrix( 3, 4).unwrap());
-
-    let  	bVec = TensorShape::Vector( 4).unwrap();
-    let  	b3Out = t3.BroadcastWith( &bVec).unwrap();
-    jeeves_assert_eq!( ctx, b3Out, t3);
-});
-
-//-------------------------------------------------------------------------------------------------
-
-jeeves_test!( Fresco, TensorVariablesAndSubVarHierarchy, |ctx| {
-    let  	mut repos = ExprRepos::New();
+jeeves_test!(Fresco, TensorVariablesAndSubVarHierarchy, |ctx| {
+    let mut repos = ExprRepos::New();
 
     // 1. Vector Variable
-    let  	vId = repos.VectorVarCreate( "v", 3).unwrap();
-    jeeves_assert!( ctx, repos.VarAttrAt( vId).Shape().IsVector());
-    let  	v0 = repos.SubVar( vId, Arr::from( &[0])).unwrap();
-    let  	v1 = repos.SubVar( vId, Arr::from( &[1])).unwrap();
-    let  	v2 = repos.SubVar( vId, Arr::from( &[2])).unwrap();
-    jeeves_assert_eq!( ctx, repos.VarNameAt( v1), "v[1]");
-    jeeves_assert_eq!( ctx, repos.FindVar( "v[1]"), v1);
-    jeeves_assert!( ctx, repos.VarAttrAt( v0).IsLeafSubVar());
-    jeeves_assert!( ctx, repos.VarAttrAt( v2).IsLeafSubVar());
+    let vId = repos.VectorVarCreate("v", 3).unwrap();
+    jeeves_assert!(ctx, repos.VarAttrAt(vId).Shape().IsVector());
+    let v0 = repos.SubVar(vId, Arr::from(&[0])).unwrap();
+    let v1 = repos.SubVar(vId, Arr::from(&[1])).unwrap();
+    let v2 = repos.SubVar(vId, Arr::from(&[2])).unwrap();
+    jeeves_assert_eq!(ctx, repos.VarNameAt(v1), "v[1]");
+    jeeves_assert_eq!(ctx, repos.FindVar("v[1]"), v1);
+    jeeves_assert!(ctx, repos.VarAttrAt(v0).IsLeafSubVar());
+    jeeves_assert!(ctx, repos.VarAttrAt(v2).IsLeafSubVar());
 
     // 2. Matrix Variable: SubVar of lower shape (row of matrix)
-    let  	mId = repos.MatrixVarCreate( "M", 2, 3).unwrap();
-    jeeves_assert!( ctx, repos.VarAttrAt( mId).Shape().IsMatrix());
+    let mId = repos.MatrixVarCreate("M", 2, 3).unwrap();
+    jeeves_assert!(ctx, repos.VarAttrAt(mId).Shape().IsMatrix());
 
-    let  	row0 = repos.SubVar( mId, Arr::from( &[0])).unwrap();
-    let  	row1 = repos.SubVar( mId, Arr::from( &[1])).unwrap();
-    jeeves_assert_eq!( ctx, *repos.VarAttrAt( row0).Shape(), TensorShape::Vector( 3).unwrap());
-    jeeves_assert_eq!( ctx, *repos.VarAttrAt( row1).Shape(), TensorShape::Vector( 3).unwrap());
-    jeeves_assert!( ctx, repos.VarAttrAt( row0).IsSubTensor());
-    jeeves_assert_eq!( ctx, repos.VarNameAt( row0), "M[0]");
-    jeeves_assert_eq!( ctx, repos.FindVar( "M[0]"), row0);
-    jeeves_assert_eq!( ctx, repos.FindVar( "M[1]"), row1);
+    let row0 = repos.SubVar(mId, Arr::from(&[0])).unwrap();
+    let row1 = repos.SubVar(mId, Arr::from(&[1])).unwrap();
+    jeeves_assert_eq!(ctx,
+                      *repos.VarAttrAt(row0).Shape(),
+                      TensorShape::Vector(3).unwrap());
+    jeeves_assert_eq!(ctx,
+                      *repos.VarAttrAt(row1).Shape(),
+                      TensorShape::Vector(3).unwrap());
+    jeeves_assert!(ctx, repos.VarAttrAt(row0).IsSubTensor());
+    jeeves_assert_eq!(ctx, repos.VarNameAt(row0), "M[0]");
+    jeeves_assert_eq!(ctx, repos.FindVar("M[0]"), row0);
+    jeeves_assert_eq!(ctx, repos.FindVar("M[1]"), row1);
 
     // Leaf element via matrix index and via row index
-    let  	elem02FromMatrix = repos.SubVar( mId, Arr::from( &[0, 2])).unwrap();
-    let  	elem02FromRow = repos.SubVar( row0, Arr::from( &[2])).unwrap();
-    jeeves_assert_eq!( ctx, elem02FromMatrix, elem02FromRow);
-    jeeves_assert_eq!( ctx, repos.FindVar( "M[0,2]"), elem02FromMatrix);
-    jeeves_assert_eq!( ctx, repos.FindVar( "M[0][2]"), elem02FromMatrix);
+    let elem02FromMatrix = repos.SubVar(mId, Arr::from(&[0, 2])).unwrap();
+    let elem02FromRow = repos.SubVar(row0, Arr::from(&[2])).unwrap();
+    jeeves_assert_eq!(ctx, elem02FromMatrix, elem02FromRow);
+    jeeves_assert_eq!(ctx, repos.FindVar("M[0,2]"), elem02FromMatrix);
+    jeeves_assert_eq!(ctx, repos.FindVar("M[0][2]"), elem02FromMatrix);
 
     // 3. 3D Tensor Variable: SubVar of lower shape (matrix slice)
-    let  	tShape = TensorShape::FromSlice( &[2, 3, 4]).unwrap();
-    let  	tId = repos.TensorVarCreate( "T", tShape).unwrap();
-    let  	slice0 = repos.SubVar( tId, Arr::from( &[0])).unwrap();
-    jeeves_assert_eq!( ctx, *repos.VarAttrAt( slice0).Shape(), TensorShape::Matrix( 3, 4).unwrap());
-    let  	elem123 = repos.SubVar( tId, Arr::from( &[1, 2, 3])).unwrap();
-    jeeves_assert!( ctx, repos.VarAttrAt( elem123).IsLeafSubVar());
+    let tShape = TensorShape::FromSlice(&[2, 3, 4]).unwrap();
+    let tId = repos.TensorVarCreate("T", tShape).unwrap();
+    let slice0 = repos.SubVar(tId, Arr::from(&[0])).unwrap();
+    jeeves_assert_eq!(ctx,
+                      *repos.VarAttrAt(slice0).Shape(),
+                      TensorShape::Matrix(3, 4).unwrap());
+    let elem123 = repos.SubVar(tId, Arr::from(&[1, 2, 3])).unwrap();
+    jeeves_assert!(ctx, repos.VarAttrAt(elem123).IsLeafSubVar());
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, TensorExprAlgebraAndContractions, |ctx| {
-    let  	mut repos = ExprRepos::New();
+jeeves_test!(Fresco, TensorExprAlgebraAndContractions, |ctx| {
+    let mut repos = ExprRepos::New();
 
     // Matrix M (2x3) and Vector v (3)
-    let  	mVals = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
-    let  	m = TensorExpr::FromReals( &mut repos, TensorShape::Matrix( 2, 3).unwrap(), Arr::from( &mVals)).unwrap();
-    let  	vVals = [10.0, 20.0, 30.0];
-    let  	v = TensorExpr::FromReals( &mut repos, TensorShape::Vector( 3).unwrap(), Arr::from( &vVals)).unwrap();
+    let mVals = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let m = TensorExpr::FromReals(&mut repos,
+                                  TensorShape::Matrix(2, 3).unwrap(),
+                                  Arr::from(&mVals)).unwrap();
+    let vVals = [10.0, 20.0, 30.0];
+    let v = TensorExpr::FromReals(&mut repos,
+                                  TensorShape::Vector(3).unwrap(),
+                                  Arr::from(&vVals)).unwrap();
 
     // Row extraction yields lower shape (vector)
-    let  	r0 = m.Row( 0).unwrap();
-    jeeves_assert_eq!( ctx, *r0.Shape(), TensorShape::Vector( 3).unwrap());
-    let  	r1 = m.SubTensor( 1).unwrap();
-    jeeves_assert_eq!( ctx, *r1.Shape(), TensorShape::Vector( 3).unwrap());
+    let r0 = m.Row(0).unwrap();
+    jeeves_assert_eq!(ctx, *r0.Shape(), TensorShape::Vector(3).unwrap());
+    let r1 = m.SubTensor(1).unwrap();
+    jeeves_assert_eq!(ctx, *r1.Shape(), TensorShape::Vector(3).unwrap());
 
     // Column extraction yields vector
-    let  	c1 = m.Col( 1).unwrap();
-    jeeves_assert_eq!( ctx, *c1.Shape(), TensorShape::Vector( 2).unwrap());
+    let c1 = m.Col(1).unwrap();
+    jeeves_assert_eq!(ctx, *c1.Shape(), TensorShape::Vector(2).unwrap());
 
     // Dot product: r0 . v = 1*10 + 2*20 + 3*30 = 140
-    let  	dotExpr = TensorExpr::VectorDot( &mut repos, &r0, &v).unwrap();
-    let  	dotVal = repos.Evaluate( dotExpr, Arr::Empty()).unwrap();
-    jeeves_assert_eq!( ctx, dotVal, 140.0);
+    let dotExpr = TensorExpr::VectorDot(&mut repos, &r0, &v).unwrap();
+    let dotVal = repos.Evaluate(dotExpr, Arr::Empty()).unwrap();
+    jeeves_assert_eq!(ctx, dotVal, 140.0);
 
     // Matrix-vector multiply: M v = [140, 320]
-    let  	mv = TensorExpr::MatVecMul( &mut repos, &m, &v).unwrap();
-    let  	mvVals = repos.EvaluateTensor( &mv, Arr::Empty()).unwrap();
-    jeeves_assert_eq!( ctx, mvVals[0], 140.0);
-    jeeves_assert_eq!( ctx, mvVals[1], 320.0);
+    let mv = TensorExpr::MatVecMul(&mut repos, &m, &v).unwrap();
+    let mvVals = repos.EvaluateTensor(&mv, Arr::Empty()).unwrap();
+    jeeves_assert_eq!(ctx, mvVals[0], 140.0);
+    jeeves_assert_eq!(ctx, mvVals[1], 320.0);
 
     // Matrix-matrix multiply: A (2x2) * B (2x2)
-    let  	a = TensorExpr::FromReals( &mut repos, TensorShape::Matrix( 2, 2).unwrap(), Arr::from( &[1.0, 2.0, 3.0, 4.0])).unwrap();
-    let  	b = TensorExpr::FromReals( &mut repos, TensorShape::Matrix( 2, 2).unwrap(), Arr::from( &[5.0, 6.0, 7.0, 8.0])).unwrap();
-    let  	ab = TensorExpr::MatMul( &mut repos, &a, &b).unwrap();
-    let  	abVals = repos.EvaluateTensor( &ab, Arr::Empty()).unwrap();
-    jeeves_assert_eq!( ctx, abVals[0], 19.0);
-    jeeves_assert_eq!( ctx, abVals[1], 22.0);
-    jeeves_assert_eq!( ctx, abVals[2], 43.0);
-    jeeves_assert_eq!( ctx, abVals[3], 50.0);
+    let a = TensorExpr::FromReals(&mut repos,
+                                  TensorShape::Matrix(2, 2).unwrap(),
+                                  Arr::from(&[1.0, 2.0, 3.0, 4.0])).unwrap();
+    let b = TensorExpr::FromReals(&mut repos,
+                                  TensorShape::Matrix(2, 2).unwrap(),
+                                  Arr::from(&[5.0, 6.0, 7.0, 8.0])).unwrap();
+    let ab = TensorExpr::MatMul(&mut repos, &a, &b).unwrap();
+    let abVals = repos.EvaluateTensor(&ab, Arr::Empty()).unwrap();
+    jeeves_assert_eq!(ctx, abVals[0], 19.0);
+    jeeves_assert_eq!(ctx, abVals[1], 22.0);
+    jeeves_assert_eq!(ctx, abVals[2], 43.0);
+    jeeves_assert_eq!(ctx, abVals[3], 50.0);
 
     // Transpose
-    let  	aT = a.Transpose().unwrap();
-    let  	aTVals = repos.EvaluateTensor( &aT, Arr::Empty()).unwrap();
-    jeeves_assert_eq!( ctx, aTVals[0], 1.0);
-    jeeves_assert_eq!( ctx, aTVals[1], 3.0);
-    jeeves_assert_eq!( ctx, aTVals[2], 2.0);
-    jeeves_assert_eq!( ctx, aTVals[3], 4.0);
+    let aT = a.Transpose().unwrap();
+    let aTVals = repos.EvaluateTensor(&aT, Arr::Empty()).unwrap();
+    jeeves_assert_eq!(ctx, aTVals[0], 1.0);
+    jeeves_assert_eq!(ctx, aTVals[1], 3.0);
+    jeeves_assert_eq!(ctx, aTVals[2], 2.0);
+    jeeves_assert_eq!(ctx, aTVals[3], 4.0);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, TensorVectorCalculusAndJacobian, |ctx| {
-    let  	mut repos = ExprRepos::New();
+jeeves_test!(Fresco, TensorVectorCalculusAndJacobian, |ctx| {
+    let mut repos = ExprRepos::New();
 
     // 1. Vector Variable Gradient: f(x) = x0^2 + 2*x1^2 + 3*x2^2
-    let  	xVecId = repos.VectorVarCreate( "x", 3).unwrap();
-    let  	x0 = repos.SubVarLinearExpr( xVecId, 0).unwrap();
-    let  	x1 = repos.SubVarLinearExpr( xVecId, 1).unwrap();
-    let  	x2 = repos.SubVarLinearExpr( xVecId, 2).unwrap();
+    let xVecId = repos.VectorVarCreate("x", 3).unwrap();
+    let x0 = repos.SubVarLinearExpr(xVecId, 0).unwrap();
+    let x1 = repos.SubVarLinearExpr(xVecId, 1).unwrap();
+    let x2 = repos.SubVarLinearExpr(xVecId, 2).unwrap();
 
-    let  	c2 = repos.RealCreate( 2.0);
-    let  	c3 = repos.RealCreate( 3.0);
-    let  	x0Sq = repos.PowerCreate( x0, c2);
-    let  	x1Sq = repos.PowerCreate( x1, c2);
-    let  	x2Sq = repos.PowerCreate( x2, c2);
-    let  	t1 = repos.MultCreate( c2, x1Sq);
-    let  	t2 = repos.MultCreate( c3, x2Sq);
-    let  	sum1 = repos.AddCreate( x0Sq, t1);
-    let  	f = repos.AddCreate( sum1, t2);
+    let c2 = repos.RealCreate(2.0);
+    let c3 = repos.RealCreate(3.0);
+    let x0Sq = repos.PowerCreate(x0, c2);
+    let x1Sq = repos.PowerCreate(x1, c2);
+    let x2Sq = repos.PowerCreate(x2, c2);
+    let t1 = repos.MultCreate(c2, x1Sq);
+    let t2 = repos.MultCreate(c3, x2Sq);
+    let sum1 = repos.AddCreate(x0Sq, t1);
+    let f = repos.AddCreate(sum1, t2);
 
-    let  	grad = DifferentiateVector( &mut repos, f, xVecId).unwrap();
-    jeeves_assert_eq!( ctx, *grad.Shape(), TensorShape::Vector( 3).unwrap());
+    let grad = DifferentiateVector(&mut repos, f, xVecId).unwrap();
+    jeeves_assert_eq!(ctx, *grad.Shape(), TensorShape::Vector(3).unwrap());
 
-    let  	binds = [( "x[0]", 1.0), ( "x[1]", 2.0), ( "x[2]", 3.0)];
-    let  	gradVals = repos.EvaluateTensorNamed( &grad, Arr::from( &binds)).unwrap();
-    jeeves_assert!( ctx, ( gradVals[0] - 2.0).abs() < 1e-6);
-    jeeves_assert!( ctx, ( gradVals[1] - 8.0).abs() < 1e-6);
-    jeeves_assert!( ctx, ( gradVals[2] - 18.0).abs() < 1e-6);
+    let binds = [("x[0]", 1.0), ("x[1]", 2.0), ("x[2]", 3.0)];
+    let gradVals = repos.EvaluateTensorNamed(&grad, Arr::from(&binds)).unwrap();
+    jeeves_assert!(ctx, (gradVals[0] - 2.0).abs() < 1e-6);
+    jeeves_assert!(ctx, (gradVals[1] - 8.0).abs() < 1e-6);
+    jeeves_assert!(ctx, (gradVals[2] - 18.0).abs() < 1e-6);
 
     // 2. Differentiating with respect to a Row SubVar of a Matrix!
-    let  	mId = repos.MatrixVarCreate( "M", 2, 2).unwrap();
-    let  	row0Id = repos.SubVar( mId, Arr::from( &[0])).unwrap();
-    let  	m00 = repos.SubVarExpr( mId, Arr::from( &[0, 0])).unwrap();
-    let  	m01 = repos.SubVarExpr( mId, Arr::from( &[0, 1])).unwrap();
-    let  	m00Sq = repos.PowerCreate( m00, c2);
-    let  	m01Term = repos.MultCreate( c3, m01);
-    let  	g = repos.AddCreate( m00Sq, m01Term);
-    let  	rowGrad = DifferentiateVector( &mut repos, g, row0Id).unwrap();
-    jeeves_assert_eq!( ctx, *rowGrad.Shape(), TensorShape::Vector( 2).unwrap());
+    let mId = repos.MatrixVarCreate("M", 2, 2).unwrap();
+    let row0Id = repos.SubVar(mId, Arr::from(&[0])).unwrap();
+    let m00 = repos.SubVarExpr(mId, Arr::from(&[0, 0])).unwrap();
+    let m01 = repos.SubVarExpr(mId, Arr::from(&[0, 1])).unwrap();
+    let m00Sq = repos.PowerCreate(m00, c2);
+    let m01Term = repos.MultCreate(c3, m01);
+    let g = repos.AddCreate(m00Sq, m01Term);
+    let rowGrad = DifferentiateVector(&mut repos, g, row0Id).unwrap();
+    jeeves_assert_eq!(ctx, *rowGrad.Shape(), TensorShape::Vector(2).unwrap());
 
     // 3. Jacobian Matrix: r = [s0*s1 - 2, s0^2 + s1^2 - 5]
-    let  	sId = repos.VectorVarCreate( "s", 2).unwrap();
-    let  	s0 = repos.SubVarLinearExpr( sId, 0).unwrap();
-    let  	s1 = repos.SubVarLinearExpr( sId, 1).unwrap();
-    let  	sProd = repos.MultCreate( s0, s1);
-    let  	r0 = repos.DiffCreate( sProd, c2);
-    let  	c5 = repos.RealCreate( 5.0);
-    let  	s0Sq = repos.PowerCreate( s0, c2);
-    let  	s1Sq = repos.PowerCreate( s1, c2);
-    let  	sSum = repos.AddCreate( s0Sq, s1Sq);
-    let  	r1 = repos.DiffCreate( sSum, c5);
+    let sId = repos.VectorVarCreate("s", 2).unwrap();
+    let s0 = repos.SubVarLinearExpr(sId, 0).unwrap();
+    let s1 = repos.SubVarLinearExpr(sId, 1).unwrap();
+    let sProd = repos.MultCreate(s0, s1);
+    let r0 = repos.DiffCreate(sProd, c2);
+    let c5 = repos.RealCreate(5.0);
+    let s0Sq = repos.PowerCreate(s0, c2);
+    let s1Sq = repos.PowerCreate(s1, c2);
+    let sSum = repos.AddCreate(s0Sq, s1Sq);
+    let r1 = repos.DiffCreate(sSum, c5);
 
-    let  	rElems = crate::silo::Buff::FromArr( Arr::from( &[r0, r1]));
-    let  	resVec = TensorExpr::New( TensorShape::Vector( 2).unwrap(), rElems).unwrap();
-    let  	jac = Jacobian( &mut repos, &resVec, sId).unwrap();
-    jeeves_assert_eq!( ctx, *jac.Shape(), TensorShape::Matrix( 2, 2).unwrap());
+    let rElems = crate::silo::Buff::FromArr(Arr::from(&[r0, r1]));
+    let resVec = TensorExpr::New(TensorShape::Vector(2).unwrap(), rElems).unwrap();
+    let jac = Jacobian(&mut repos, &resVec, sId).unwrap();
+    jeeves_assert_eq!(ctx, *jac.Shape(), TensorShape::Matrix(2, 2).unwrap());
 
-    let  	sBinds = [( "s[0]", 1.0), ( "s[1]", 2.0)];
-    let  	jacVals = repos.EvaluateTensorNamed( &jac, Arr::from( &sBinds)).unwrap();
-    jeeves_assert!( ctx, ( jacVals[0] - 2.0).abs() < 1e-6);
-    jeeves_assert!( ctx, ( jacVals[1] - 1.0).abs() < 1e-6);
-    jeeves_assert!( ctx, ( jacVals[2] - 2.0).abs() < 1e-6);
-    jeeves_assert!( ctx, ( jacVals[3] - 4.0).abs() < 1e-6);
+    let sBinds = [("s[0]", 1.0), ("s[1]", 2.0)];
+    let jacVals = repos.EvaluateTensorNamed(&jac, Arr::from(&sBinds)).unwrap();
+    jeeves_assert!(ctx, (jacVals[0] - 2.0).abs() < 1e-6);
+    jeeves_assert!(ctx, (jacVals[1] - 1.0).abs() < 1e-6);
+    jeeves_assert!(ctx, (jacVals[2] - 2.0).abs() < 1e-6);
+    jeeves_assert!(ctx, (jacVals[3] - 4.0).abs() < 1e-6);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, TensorMultiLevelSubVarIndexing, |ctx| {
-    let  	mut repos = ExprRepos::New();
+jeeves_test!(Fresco, TensorMultiLevelSubVarIndexing, |ctx| {
+    let mut repos = ExprRepos::New();
 
     // Shape (2, 3, 4)
-    let  	tShape = TensorShape::FromSlice( &[2, 3, 4]).unwrap();
-    let  	tId = repos.TensorVarCreate( "T", tShape).unwrap();
+    let tShape = TensorShape::FromSlice(&[2, 3, 4]).unwrap();
+    let tId = repos.TensorVarCreate("T", tShape).unwrap();
 
     // SubVar at index &[1] should be a Matrix(3, 4)
-    let  	slice1 = repos.SubVar( tId, Arr::from( &[1])).unwrap();
-    jeeves_assert_eq!( ctx, *repos.VarAttrAt( slice1).Shape(), TensorShape::Matrix( 3, 4).unwrap());
-    jeeves_assert_eq!( ctx, repos.VarNameAt( slice1), "T[1]");
+    let slice1 = repos.SubVar(tId, Arr::from(&[1])).unwrap();
+    jeeves_assert_eq!(ctx,
+                      *repos.VarAttrAt(slice1).Shape(),
+                      TensorShape::Matrix(3, 4).unwrap());
+    jeeves_assert_eq!(ctx, repos.VarNameAt(slice1), "T[1]");
 
     // SubVar at index &[1, 2] should be a Vector(4) - P1 verification!
-    let  	row12 = repos.SubVar( tId, Arr::from( &[1, 2])).unwrap();
-    jeeves_assert_eq!( ctx, *repos.VarAttrAt( row12).Shape(), TensorShape::Vector( 4).unwrap());
-    jeeves_assert_eq!( ctx, repos.VarNameAt( row12), "T[1,2]");
-    jeeves_assert!( ctx, repos.VarAttrAt( row12).IsSubTensor());
+    let row12 = repos.SubVar(tId, Arr::from(&[1, 2])).unwrap();
+    jeeves_assert_eq!(ctx,
+                      *repos.VarAttrAt(row12).Shape(),
+                      TensorShape::Vector(4).unwrap());
+    jeeves_assert_eq!(ctx, repos.VarNameAt(row12), "T[1,2]");
+    jeeves_assert!(ctx, repos.VarAttrAt(row12).IsSubTensor());
 
     // SubVar at index &[1, 2, 3] should be a Leaf scalar
-    let  	leaf123 = repos.SubVar( tId, Arr::from( &[1, 2, 3])).unwrap();
-    jeeves_assert!( ctx, repos.VarAttrAt( leaf123).Shape().IsScalar());
-    jeeves_assert!( ctx, repos.VarAttrAt( leaf123).IsLeafSubVar());
-    jeeves_assert_eq!( ctx, repos.VarNameAt( leaf123), "T[1,2,3]");
+    let leaf123 = repos.SubVar(tId, Arr::from(&[1, 2, 3])).unwrap();
+    jeeves_assert!(ctx, repos.VarAttrAt(leaf123).Shape().IsScalar());
+    jeeves_assert!(ctx, repos.VarAttrAt(leaf123).IsLeafSubVar());
+    jeeves_assert_eq!(ctx, repos.VarNameAt(leaf123), "T[1,2,3]");
 
     // Traversal through intermediate node should yield the same leaf
-    let  	leafViaRow = repos.SubVar( row12, Arr::from( &[3])).unwrap();
-    jeeves_assert_eq!( ctx, leafViaRow, leaf123);
+    let leafViaRow = repos.SubVar(row12, Arr::from(&[3])).unwrap();
+    jeeves_assert_eq!(ctx, leafViaRow, leaf123);
 
     // Linear indexing from sub-tensor: row12 has 4 elements, offset corresponds to 1*12 + 2*4 = 20
-    let  	leaf0ViaRow = repos.SubVarLinear( row12, 0).unwrap();
-    let  	leaf3ViaRow = repos.SubVarLinear( row12, 3).unwrap();
-    jeeves_assert_eq!( ctx, leaf3ViaRow, leaf123);
-    jeeves_assert_eq!( ctx, repos.VarAttrAt( leaf0ViaRow).SubVarOffset(), 20);
+    let leaf0ViaRow = repos.SubVarLinear(row12, 0).unwrap();
+    let leaf3ViaRow = repos.SubVarLinear(row12, 3).unwrap();
+    jeeves_assert_eq!(ctx, leaf3ViaRow, leaf123);
+    jeeves_assert_eq!(ctx, repos.VarAttrAt(leaf0ViaRow).SubVarOffset(), 20);
 
     // Linear indexing on a root scalar variable returns the scalar itself
-    let scalarId = repos.ScalarVarCreate( "scalarRoot").unwrap();
-    jeeves_assert_eq!( ctx, repos.SubVarLinear( scalarId, 0).unwrap(), scalarId);
+    let scalarId = repos.ScalarVarCreate("scalarRoot").unwrap();
+    jeeves_assert_eq!(ctx, repos.SubVarLinear(scalarId, 0).unwrap(), scalarId);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, TensorShapeValidationAndOverflow, |ctx| {
+jeeves_test!(Fresco, TensorShapeValidationAndOverflow, |ctx| {
     // 1. Overflow element count
-    let  	overRes = TensorShape::FromSlice( &[2, 65536, 65536]);
-    jeeves_assert!( ctx, matches!( overRes, Err( ShapeError::Overflow)));
+    let overRes = TensorShape::FromSlice(&[2, 65536, 65536]);
+    jeeves_assert!(ctx, matches!(overRes, Err(ShapeError::Overflow)));
 
     // 2. Zero dimensions in Vector and Matrix
-    let  	vZero = TensorShape::Vector( 0);
-    jeeves_assert!( ctx, matches!( vZero, Err( ShapeError::ZeroDimension( 0))));
+    let vZero = TensorShape::Vector(0);
+    jeeves_assert!(ctx, matches!(vZero, Err(ShapeError::ZeroDimension(0))));
 
-    let  	mZero = TensorShape::Matrix( 0, 5);
-    jeeves_assert!( ctx, matches!( mZero, Err( ShapeError::ZeroDimension( 0))));
+    let mZero = TensorShape::Matrix(0, 5);
+    jeeves_assert!(ctx, matches!(mZero, Err(ShapeError::ZeroDimension(0))));
 
-    let  	mZeroCol = TensorShape::Matrix( 5, 0);
-    jeeves_assert!( ctx, matches!( mZeroCol, Err( ShapeError::ZeroDimension( 1))));
+    let mZeroCol = TensorShape::Matrix(5, 0);
+    jeeves_assert!(ctx, matches!(mZeroCol, Err(ShapeError::ZeroDimension(1))));
 
     // 3. Zero dimensions in FromSlice
-    let  	sZero = TensorShape::FromSlice( &[0]);
-    jeeves_assert!( ctx, matches!( sZero, Err( ShapeError::ZeroDimension( 0))));
+    let sZero = TensorShape::FromSlice(&[0]);
+    jeeves_assert!(ctx, matches!(sZero, Err(ShapeError::ZeroDimension(0))));
 
-    let  	sZeroMulti = TensorShape::FromSlice( &[2, 0, 4]);
-    jeeves_assert!( ctx, matches!( sZeroMulti, Err( ShapeError::ZeroDimension( 1))));
+    let sZeroMulti = TensorShape::FromSlice(&[2, 0, 4]);
+    jeeves_assert!(ctx, matches!(sZeroMulti, Err(ShapeError::ZeroDimension(1))));
 
     // 4. Valid constructors succeed
-    let  	vOk = TensorShape::Vector( 5).unwrap();
-    jeeves_assert_eq!( ctx, vOk.TotalElements(), 5);
+    let vOk = TensorShape::Vector(5).unwrap();
+    jeeves_assert_eq!(ctx, vOk.TotalElements(), 5);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, TensorSymbolCollisionAndExactNameLookup, |ctx| {
-    let  	mut repos = ExprRepos::New();
+jeeves_test!(Fresco, TensorSymbolCollisionAndExactNameLookup, |ctx| {
+    let mut repos = ExprRepos::New();
 
     // 1. Create vector "x"
-    let  	xId = repos.VectorVarCreate( "x", 3).unwrap();
-    jeeves_assert_eq!( ctx, repos.FindVar( "x"), xId);
+    let xId = repos.VectorVarCreate("x", 3).unwrap();
+    jeeves_assert_eq!(ctx, repos.FindVar("x"), xId);
 
     // Repeated creation of "x" must fail
-    let  	dupX = repos.VectorVarCreate( "x", 3);
-    jeeves_assert!( ctx, matches!( dupX, Err( ShapeError::DuplicateSymbol( _))));
+    let dupX = repos.VectorVarCreate("x", 3);
+    jeeves_assert!(ctx, matches!(dupX, Err(ShapeError::DuplicateSymbol(_))));
 
     // Creation of scalar "x" must fail
-    let  	dupScalarX = repos.ScalarVarCreate( "x");
-    jeeves_assert!( ctx, matches!( dupScalarX, Err( ShapeError::DuplicateSymbol( _))));
+    let dupScalarX = repos.ScalarVarCreate("x");
+    jeeves_assert!(ctx,
+                   matches!(dupScalarX, Err(ShapeError::DuplicateSymbol(_))));
 
     // Creation of another aggregate whose child collides must fail
-    let  	childCollision = repos.ScalarVarCreate( "x[1]");
-    jeeves_assert!( ctx, matches!( childCollision, Err( ShapeError::DuplicateSymbol( _))));
+    let childCollision = repos.ScalarVarCreate("x[1]");
+    jeeves_assert!(ctx,
+                   matches!(childCollision, Err(ShapeError::DuplicateSymbol(_))));
 
     // 2. Exact name lookup with brackets: registered scalar named "A[0][1]"
-    let  	exactId = repos.ScalarVarCreate( "A[0][1]").unwrap();
-    jeeves_assert_eq!( ctx, repos.FindVar( "A[0][1]"), exactId);
-    jeeves_assert_eq!( ctx, repos.FindVarExact( "A[0][1]"), exactId);
+    let exactId = repos.ScalarVarCreate("A[0][1]").unwrap();
+    jeeves_assert_eq!(ctx, repos.FindVar("A[0][1]"), exactId);
+    jeeves_assert_eq!(ctx, repos.FindVarExact("A[0][1]"), exactId);
 
     // Normalization doesn't break finding exact match first
-    let  	otherId = repos.ScalarVarCreate( "B[0,1]").unwrap();
-    jeeves_assert_eq!( ctx, repos.FindVar( "B[0][1]"), otherId);
+    let otherId = repos.ScalarVarCreate("B[0,1]").unwrap();
+    jeeves_assert_eq!(ctx, repos.FindVar("B[0][1]"), otherId);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, JacobianPrevalidationAndRollback, |ctx| {
-    let  	mut repos = ExprRepos::New();
+jeeves_test!(Fresco, JacobianPrevalidationAndRollback, |ctx| {
+    let mut repos = ExprRepos::New();
 
-    let  	xId = repos.VectorVarCreate( "x", 2).unwrap();
-    let  	x0 = repos.SubVarLinearExpr( xId, 0).unwrap();
-    let  	c1 = repos.RealCreate( 1.0);
-    let  	validRoot = repos.AddCreate( x0, c1);
-    let  	invalidRoot = 999999u32; // non-existent node
+    let xId = repos.VectorVarCreate("x", 2).unwrap();
+    let x0 = repos.SubVarLinearExpr(xId, 0).unwrap();
+    let c1 = repos.RealCreate(1.0);
+    let validRoot = repos.AddCreate(x0, c1);
+    let invalidRoot = 999999u32; // non-existent node
 
-    let  	initialSize = repos.Size();
+    let initialSize = repos.Size();
 
     // Residual vector containing a valid root followed by an invalid ID
-    let  	rElems = crate::silo::Buff::FromArr( Arr::from( &[validRoot, invalidRoot]));
-    let  	resVec = TensorExpr::New( TensorShape::Vector( 2).unwrap(), rElems).unwrap();
+    let rElems = crate::silo::Buff::FromArr(Arr::from(&[validRoot, invalidRoot]));
+    let resVec = TensorExpr::New(TensorShape::Vector(2).unwrap(), rElems).unwrap();
 
     // Calling Jacobian must fail
-    let  	jacRes = Jacobian( &mut repos, &resVec, xId);
-    jeeves_assert!( ctx, jacRes.is_err());
+    let jacRes = Jacobian(&mut repos, &resVec, xId);
+    jeeves_assert!(ctx, jacRes.is_err());
 
     // Repository size must be rolled back and exactly match initialSize
-    jeeves_assert_eq!( ctx, repos.Size(), initialSize);
+    jeeves_assert_eq!(ctx, repos.Size(), initialSize);
 });
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, TensorNumericalBroadcasting, |ctx| {
-    let  	mut repos = ExprRepos::New();
+jeeves_test!(Fresco, TensorNumericalBroadcasting, |ctx| {
+    let mut repos = ExprRepos::New();
 
     // Broadcast matrix (3, 1) and matrix (1, 4) -> (3, 4)
-    let  	colVals = [1.0, 2.0, 3.0];
-    let  	rowVals = [10.0, 20.0, 30.0, 40.0];
+    let colVals = [1.0, 2.0, 3.0];
+    let rowVals = [10.0, 20.0, 30.0, 40.0];
 
-    let  	colShape = TensorShape::Matrix( 3, 1).unwrap();
-    let  	rowShape = TensorShape::Matrix( 1, 4).unwrap();
-    let  	colExpr = TensorExpr::FromReals( &mut repos, colShape, Arr::from( &colVals)).unwrap();
-    let  	rowExpr = TensorExpr::FromReals( &mut repos, rowShape, Arr::from( &rowVals)).unwrap();
+    let colShape = TensorShape::Matrix(3, 1).unwrap();
+    let rowShape = TensorShape::Matrix(1, 4).unwrap();
+    let colExpr = TensorExpr::FromReals(&mut repos, colShape, Arr::from(&colVals)).unwrap();
+    let rowExpr = TensorExpr::FromReals(&mut repos, rowShape, Arr::from(&rowVals)).unwrap();
 
-    let  	sumExpr = TensorExpr::TensorAdd( &mut repos, &colExpr, &rowExpr).unwrap();
-    jeeves_assert_eq!( ctx, *sumExpr.Shape(), TensorShape::Matrix( 3, 4).unwrap());
+    let sumExpr = TensorExpr::TensorAdd(&mut repos, &colExpr, &rowExpr).unwrap();
+    jeeves_assert_eq!(ctx, *sumExpr.Shape(), TensorShape::Matrix(3, 4).unwrap());
 
-    let  	evalVals = repos.EvaluateTensor( &sumExpr, Arr::Empty()).unwrap();
-    jeeves_assert_eq!( ctx, evalVals.Len(), 12);
+    let evalVals = repos.EvaluateTensor(&sumExpr, Arr::Empty()).unwrap();
+    jeeves_assert_eq!(ctx, evalVals.Len(), 12);
 
     // Row 0: 1+10, 1+20, 1+30, 1+40 -> 11, 21, 31, 41
-    jeeves_assert_eq!( ctx, evalVals[0], 11.0);
-    jeeves_assert_eq!( ctx, evalVals[1], 21.0);
-    jeeves_assert_eq!( ctx, evalVals[2], 31.0);
-    jeeves_assert_eq!( ctx, evalVals[3], 41.0);
+    jeeves_assert_eq!(ctx, evalVals[0], 11.0);
+    jeeves_assert_eq!(ctx, evalVals[1], 21.0);
+    jeeves_assert_eq!(ctx, evalVals[2], 31.0);
+    jeeves_assert_eq!(ctx, evalVals[3], 41.0);
 
     // Row 1: 2+10, 2+20, 2+30, 2+40 -> 12, 22, 32, 42
-    jeeves_assert_eq!( ctx, evalVals[4], 12.0);
-    jeeves_assert_eq!( ctx, evalVals[5], 22.0);
-    jeeves_assert_eq!( ctx, evalVals[6], 32.0);
-    jeeves_assert_eq!( ctx, evalVals[7], 42.0);
+    jeeves_assert_eq!(ctx, evalVals[4], 12.0);
+    jeeves_assert_eq!(ctx, evalVals[5], 22.0);
+    jeeves_assert_eq!(ctx, evalVals[6], 32.0);
+    jeeves_assert_eq!(ctx, evalVals[7], 42.0);
 
     // Row 2: 3+10, 3+20, 3+30, 3+40 -> 13, 23, 33, 43
-    jeeves_assert_eq!( ctx, evalVals[8], 13.0);
-    jeeves_assert_eq!( ctx, evalVals[9], 23.0);
-    jeeves_assert_eq!( ctx, evalVals[10], 33.0);
-    jeeves_assert_eq!( ctx, evalVals[11], 43.0);
+    jeeves_assert_eq!(ctx, evalVals[8], 13.0);
+    jeeves_assert_eq!(ctx, evalVals[9], 23.0);
+    jeeves_assert_eq!(ctx, evalVals[10], 33.0);
+    jeeves_assert_eq!(ctx, evalVals[11], 43.0);
 });
 
 jeeves_test!(Fresco, ScalarCalculusAndMatrixEvaluation, |ctx| {
@@ -1277,10 +1303,12 @@ jeeves_test!(Fresco, ScalarCalculusAndMatrixEvaluation, |ctx| {
 
     // Evaluations at x = 3.0: f(3.0) = 5.0, f'(3.0) = 6.0
     let bindings = [("x", 3.0)];
-    let val_f = repos.EvaluateNamed(fx, Arr::from(&bindings)).expect("Evaluation of f(3.0)");
+    let val_f = repos.EvaluateNamed(fx, Arr::from(&bindings))
+                     .expect("Evaluation of f(3.0)");
     jeeves_assert_eq!(ctx, val_f, 5.0);
 
-    let val_df = repos.EvaluateNamed(dfx, Arr::from(&bindings)).expect("Evaluation of f'(3.0)");
+    let val_df = repos.EvaluateNamed(dfx, Arr::from(&bindings))
+                      .expect("Evaluation of f'(3.0)");
     jeeves_assert_eq!(ctx, val_df, 6.0);
 
     // B. Matrix: M = [[x, 1.0], [0.0, 2.0]]
@@ -1293,24 +1321,25 @@ jeeves_test!(Fresco, ScalarCalculusAndMatrixEvaluation, |ctx| {
     elem_stash.Push(one);
     elem_stash.Push(zero);
     elem_stash.Push(two);
-    let matrix_expr = TensorExpr::FromElements(m_shape, elem_stash.IntoBuff()).expect("matrix expr");
+    let matrix_expr =
+        TensorExpr::FromElements(m_shape, elem_stash.IntoBuff()).expect("matrix expr");
 
-    let eval_m = repos.EvaluateTensorNamed(&matrix_expr, Arr::from(&bindings)).expect("Matrix evaluation");
+    let eval_m = repos.EvaluateTensorNamed(&matrix_expr, Arr::from(&bindings))
+                      .expect("Matrix evaluation");
     jeeves_assert_eq!(ctx, eval_m[0], 3.0);
     jeeves_assert_eq!(ctx, eval_m[1], 1.0);
     jeeves_assert_eq!(ctx, eval_m[2], 0.0);
     jeeves_assert_eq!(ctx, eval_m[3], 2.0);
-
 });
 
 //-------------------------------------------------------------------------------------------------
 
 // 3. Work budgets, cancellation, lazy branch evaluation, and atomicity
 jeeves_test!(Fresco, EvaluatorWorkBudgetsAndCancellation, |ctx| {
-    use std::sync::atomic::AtomicBool;
-    use std::time::{Duration, Instant};
     use crate::fresco::{EvalError, EvalLimits, ExprRepos, LogicOp, TensorExpr, TensorShape};
     use crate::silo::Arr;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
 
     let mut repo = ExprRepos::New();
     let x = repo.VarCreate("x".to_string(), true);
@@ -1332,28 +1361,24 @@ jeeves_test!(Fresco, EvaluatorWorkBudgetsAndCancellation, |ctx| {
     let bindings = [5.0f64, 10.0f64];
     let bindArr = Arr::from(&bindings);
 
-    let depthLimits = EvalLimits {
-        _MaxDepth: 5,
-        ..EvalLimits::default()
-    };
+    let depthLimits = EvalLimits { _MaxDepth: 5,
+                                   ..EvalLimits::default() };
     let depthErr = repo.EvaluateWithLimits(deepChain, bindArr, &depthLimits);
     jeeves_assert_eq!(ctx, depthErr, Err(EvalError::RecursionLimitExceeded));
 
     // B. Node budget exceeded
-    let nodeLimits = EvalLimits {
-        _MaxNodes: 4,
-        ..EvalLimits::default()
-    };
+    let nodeLimits = EvalLimits { _MaxNodes: 4,
+                                  ..EvalLimits::default() };
     let nodeErr = repo.EvaluateWithLimits(deepChain, bindArr, &nodeLimits);
-    jeeves_assert!(ctx, matches!(nodeErr, Err(EvalError::NodeBudgetExceeded { limit: 4, .. })));
+    jeeves_assert!(ctx,
+                   matches!(nodeErr, Err(EvalError::NodeBudgetExceeded { limit: 4, .. })));
 
     // C. Edge budget exceeded
-    let edgeLimits = EvalLimits {
-        _MaxEdges: 3,
-        ..EvalLimits::default()
-    };
+    let edgeLimits = EvalLimits { _MaxEdges: 3,
+                                  ..EvalLimits::default() };
     let edgeErr = repo.EvaluateWithLimits(deepChain, bindArr, &edgeLimits);
-    jeeves_assert!(ctx, matches!(edgeErr, Err(EvalError::EdgeBudgetExceeded { limit: 3, .. })));
+    jeeves_assert!(ctx,
+                   matches!(edgeErr, Err(EvalError::EdgeBudgetExceeded { limit: 3, .. })));
 
     // D. Shared visit limit in DAG
     let x0 = repo.AddCreate(x, y);
@@ -1361,37 +1386,37 @@ jeeves_test!(Fresco, EvaluatorWorkBudgetsAndCancellation, |ctx| {
     let x2 = repo.AddCreate(x1, x1);
     let x3 = repo.MultCreate(x2, x2);
 
-    let sharedLimits = EvalLimits {
-        _MaxSharedVisits: 2,
-        ..EvalLimits::default()
-    };
+    let sharedLimits = EvalLimits { _MaxSharedVisits: 2,
+                                    ..EvalLimits::default() };
     let sharedErr = repo.EvaluateWithLimits(x3, bindArr, &sharedLimits);
-    jeeves_assert!(ctx, matches!(sharedErr, Err(EvalError::SharedVisitBudgetExceeded { limit: 2, .. })));
+    jeeves_assert!(ctx,
+                   matches!(sharedErr,
+                            Err(EvalError::SharedVisitBudgetExceeded { limit: 2, .. })));
 
     // E. Result budget exceeded in Tensor evaluation
     let vecShape = TensorShape::Vector(4).unwrap();
-    let tensorExpr = TensorExpr::FromRealsSlice(&mut repo, vecShape, &[1.0, 2.0, 3.0, 4.0]).unwrap();
-    let resultLimits = EvalLimits {
-        _MaxResults: 2,
-        ..EvalLimits::default()
-    };
+    let tensorExpr =
+        TensorExpr::FromRealsSlice(&mut repo, vecShape, &[1.0, 2.0, 3.0, 4.0]).unwrap();
+    let resultLimits = EvalLimits { _MaxResults: 2,
+                                    ..EvalLimits::default() };
     let resultErr = repo.EvaluateTensorWithLimits(&tensorExpr, Arr::Empty(), &resultLimits);
-    jeeves_assert!(ctx, matches!(resultErr, Err(EvalError::ResultBudgetExceeded { limit: 2, computed: 3 })));
+    jeeves_assert!(ctx,
+                   matches!(resultErr,
+                            Err(EvalError::ResultBudgetExceeded { limit:    2,
+                                                                  computed: 3, })));
 
     // F. Cooperative cancellation
     let cancelFlag = AtomicBool::new(true);
-    let cancelLimits = EvalLimits {
-        _CancelFlag: Some(&cancelFlag),
-        ..EvalLimits::default()
-    };
+    let cancelLimits = EvalLimits { _CancelFlag: Some(&cancelFlag),
+                                    ..EvalLimits::default() };
     let cancelErr = repo.EvaluateWithLimits(x0, bindArr, &cancelLimits);
     jeeves_assert_eq!(ctx, cancelErr, Err(EvalError::Cancelled));
 
     // G. Cooperative deadline expiration
-    let deadlineLimits = EvalLimits {
-        _Deadline: Some(Instant::now().checked_sub(Duration::from_millis(50)).unwrap()),
-        ..EvalLimits::default()
-    };
+    let deadlineLimits =
+        EvalLimits { _Deadline: Some(Instant::now().checked_sub(Duration::from_millis(50))
+                                                   .unwrap()),
+                     ..EvalLimits::default() };
     let deadlineErr = repo.EvaluateWithLimits(x0, bindArr, &deadlineLimits);
     jeeves_assert_eq!(ctx, deadlineErr, Err(EvalError::DeadlineExceeded));
 
@@ -1399,27 +1424,32 @@ jeeves_test!(Fresco, EvaluatorWorkBudgetsAndCancellation, |ctx| {
     // 1. Cond with division by zero in inactive false branch
     let divByZero = repo.DivCreate(one, zero);
     let condTrue = repo.CondCreate(one, two, divByZero);
-    let condOutcome = repo.EvaluateWithLimits(condTrue, bindArr, &EvalLimits::default()).unwrap();
+    let condOutcome = repo.EvaluateWithLimits(condTrue, bindArr, &EvalLimits::default())
+                          .unwrap();
     jeeves_assert_eq!(ctx, condOutcome._Value, 2.0);
 
     // 2. Cond with invalid node ID in inactive true branch
     let condFalse = repo.CondCreate(zero, 999999u32, two);
-    let condFalseOutcome = repo.EvaluateWithLimits(condFalse, bindArr, &EvalLimits::default()).unwrap();
+    let condFalseOutcome = repo.EvaluateWithLimits(condFalse, bindArr, &EvalLimits::default())
+                               .unwrap();
     jeeves_assert_eq!(ctx, condFalseOutcome._Value, 2.0);
 
     // 3. Logic And short-circuit
     let andShort = repo.LogicCreate(LogicOp::And, zero, divByZero);
-    let andOutcome = repo.EvaluateWithLimits(andShort, bindArr, &EvalLimits::default()).unwrap();
+    let andOutcome = repo.EvaluateWithLimits(andShort, bindArr, &EvalLimits::default())
+                         .unwrap();
     jeeves_assert_eq!(ctx, andOutcome._Value, 0.0);
 
     // 4. Logic Or short-circuit
     let orShort = repo.LogicCreate(LogicOp::Or, one, divByZero);
-    let orOutcome = repo.EvaluateWithLimits(orShort, bindArr, &EvalLimits::default()).unwrap();
+    let orOutcome = repo.EvaluateWithLimits(orShort, bindArr, &EvalLimits::default())
+                        .unwrap();
     jeeves_assert_eq!(ctx, orOutcome._Value, 1.0);
 
     // I. Atomicity: Evaluation failures never grow or corrupt the repository
     let postFailRepoSize = repo.Size();
-    let normalOutcome = repo.EvaluateWithLimits(x0, bindArr, &EvalLimits::default()).unwrap();
+    let normalOutcome = repo.EvaluateWithLimits(x0, bindArr, &EvalLimits::default())
+                            .unwrap();
     jeeves_assert_eq!(ctx, normalOutcome._Value, 15.0);
     jeeves_assert_eq!(ctx, repo.Size(), postFailRepoSize);
     jeeves_assert_eq!(ctx, normalOutcome._Counters._ResultsComputed, 1);
@@ -1429,7 +1459,9 @@ jeeves_test!(Fresco, EvaluatorWorkBudgetsAndCancellation, |ctx| {
 
 // 4. Baselines and telemetry for representative workloads
 jeeves_test!(Fresco, FrescoWorkloadBaselinesAndTelemetry, |ctx| {
-    use crate::fresco::{CanonicalPolynomial, Differentiate, EvalLimits, ExprRepos, TensorExpr, TensorShape};
+    use crate::fresco::{
+        CanonicalPolynomial, Differentiate, EvalLimits, ExprRepos, TensorExpr, TensorShape,
+    };
     use crate::silo::Arr;
 
     let mut repo = ExprRepos::New();
@@ -1445,11 +1477,13 @@ jeeves_test!(Fresco, FrescoWorkloadBaselinesAndTelemetry, |ctx| {
     let bindings = [3.0f64, 4.0f64];
     let bindArr = Arr::from(&bindings);
 
-    let outcome = repo.EvaluateWithLimits(parsed, bindArr, &EvalLimits::default()).unwrap();
+    let outcome = repo.EvaluateWithLimits(parsed, bindArr, &EvalLimits::default())
+                      .unwrap();
     jeeves_assert_eq!(ctx, outcome._Value, 16.0);
     jeeves_assert_eq!(ctx, outcome._Counters._ResultsComputed, 1);
 
-    let derivOutcome = repo.EvaluateWithLimits(deriv, bindArr, &EvalLimits::default()).unwrap();
+    let derivOutcome = repo.EvaluateWithLimits(deriv, bindArr, &EvalLimits::default())
+                           .unwrap();
     jeeves_assert_eq!(ctx, derivOutcome._Value, 8.0); // 2*3 + 2 = 8
 
     // Tensor matrix multiplication
@@ -1459,9 +1493,10 @@ jeeves_test!(Fresco, FrescoWorkloadBaselinesAndTelemetry, |ctx| {
     let vec = TensorExpr::FromRealsSlice(&mut repo, vecShape, &[2.0, 3.0]).unwrap();
     let mv = TensorExpr::MatVecMul(&mut repo, &mat, &vec).unwrap();
 
-    let tensorOutcome = repo.EvaluateTensorWithLimits(&mv, Arr::Empty(), &EvalLimits::default()).unwrap();
+    let tensorOutcome = repo.EvaluateTensorWithLimits(&mv, Arr::Empty(), &EvalLimits::default())
+                            .unwrap();
     jeeves_assert_eq!(ctx, tensorOutcome._Value.Size(), 2);
-    jeeves_assert_eq!(ctx, tensorOutcome._Value[0], 8.0);  // 1*2 + 2*3 = 8
+    jeeves_assert_eq!(ctx, tensorOutcome._Value[0], 8.0); // 1*2 + 2*3 = 8
     jeeves_assert_eq!(ctx, tensorOutcome._Value[1], 18.0); // 3*2 + 4*3 = 18
     jeeves_assert_eq!(ctx, tensorOutcome._Counters._ResultsComputed, 2);
 });
@@ -1480,14 +1515,14 @@ jeeves_test!(Fresco, ExactRepositoryTransactionsAndRollback, |ctx| {
 
     // Speculatively insert lexicographically earlier, middle, later, duplicate, and aggregate names.
     let res = repos.WithTransaction(|txRepos| -> Result<(), &'static str> {
-        let _ = txRepos.VarCreate("aaa_earlier".to_string(), true);
-        let _ = txRepos.VarCreate("mmm_middle".to_string(), true);
-        let _ = txRepos.VarCreate("zzz_later".to_string(), true);
-        let _ = txRepos.VarCreate("mmm".to_string(), false);
-        let _ = txRepos.VectorVarCreate("VecAgg", 3).unwrap();
-        jeeves_assert!(ctx, txRepos.FindVar("aaa_earlier") != u32::MAX);
-        Err("abort speculative names")
-    });
+                       let _ = txRepos.VarCreate("aaa_earlier".to_string(), true);
+                       let _ = txRepos.VarCreate("mmm_middle".to_string(), true);
+                       let _ = txRepos.VarCreate("zzz_later".to_string(), true);
+                       let _ = txRepos.VarCreate("mmm".to_string(), false);
+                       let _ = txRepos.VectorVarCreate("VecAgg", 3).unwrap();
+                       jeeves_assert!(ctx, txRepos.FindVar("aaa_earlier") != u32::MAX);
+                       Err("abort speculative names")
+                   });
     jeeves_assert!(ctx, res.is_err());
     jeeves_assert_eq!(ctx, repos.Size(), baseExprs);
     jeeves_assert_eq!(ctx, repos.SzVar(), baseVars);
@@ -1498,13 +1533,14 @@ jeeves_test!(Fresco, ExactRepositoryTransactionsAndRollback, |ctx| {
     jeeves_assert_eq!(ctx, repos.FindVar("VecAgg[0]"), u32::MAX);
 
     // Nested transaction: inner commits, outer rolls back
-    let outerRes: Result<(), &'static str> = repos.WithTransaction(|r| {
-        r.WithTransaction(|inner| -> Result<(), &'static str> {
-            let _ = inner.VarCreate("aaa_inner".to_string(), true);
-            Ok(())
-        })?;
-        Err("outer fails")
-    });
+    let outerRes: Result<(), &'static str> =
+        repos.WithTransaction(|r| {
+                 r.WithTransaction(|inner| -> Result<(), &'static str> {
+                      let _ = inner.VarCreate("aaa_inner".to_string(), true);
+                      Ok(())
+                  })?;
+                 Err("outer fails")
+             });
     jeeves_assert!(ctx, outerRes.is_err());
     jeeves_assert_eq!(ctx, repos.FindVar("aaa_inner"), u32::MAX);
     jeeves_assert_eq!(ctx, repos.FindVarExact("mmm"), mmmId);
@@ -1523,8 +1559,8 @@ jeeves_test!(Fresco, ExactRepositoryTransactionsAndRollback, |ctx| {
 
 // 6. Bounded, iterative, fallible staged publication
 jeeves_test!(Fresco, StagedPublicationBoundedAndFallible, |ctx| {
-    use crate::fresco::{ExprParseCtx, ExprRepos, PublishError, PublishLimits};
     use crate::fresco::exprshard::StagedNode;
+    use crate::fresco::{ExprParseCtx, ExprRepos, PublishError, PublishLimits};
 
     // A. Pure observation RootToken() does not implicitly publish
     let mut repos = ExprRepos::New();
@@ -1572,13 +1608,16 @@ jeeves_test!(Fresco, StagedPublicationBoundedAndFallible, |ctx| {
         let s1 = pctx.MultCreate(s0, s0);
         pctx._StagedRoot = s1;
 
-        let depthErr = pctx.PublishWithLimits(&PublishLimits { _MaxDepth: 1, ..PublishLimits::default() });
+        let depthErr = pctx.PublishWithLimits(&PublishLimits { _MaxDepth: 1,
+                                                               ..PublishLimits::default() });
         jeeves_assert_eq!(ctx, depthErr, Err(PublishError::DepthExceeded(1)));
 
-        let nodeErr = pctx.PublishWithLimits(&PublishLimits { _MaxNodes: 2, ..PublishLimits::default() });
+        let nodeErr = pctx.PublishWithLimits(&PublishLimits { _MaxNodes: 2,
+                                                              ..PublishLimits::default() });
         jeeves_assert_eq!(ctx, nodeErr, Err(PublishError::NodeBudgetExceeded(2)));
 
-        let edgeErr = pctx.PublishWithLimits(&PublishLimits { _MaxEdges: 2, ..PublishLimits::default() });
+        let edgeErr = pctx.PublishWithLimits(&PublishLimits { _MaxEdges: 2,
+                                                              ..PublishLimits::default() });
         jeeves_assert_eq!(ctx, edgeErr, Err(PublishError::EdgeBudgetExceeded(2)));
         jeeves_assert_eq!(ctx, pctx._Repos.Size(), sizeBefore);
 
@@ -1601,17 +1640,20 @@ jeeves_test!(Fresco, EvaluatorRetainsPartialCountersOnFailure, |ctx| {
     let sum = repos.AddCreate(x, div);
 
     let bindings = [4.0f64];
-    let outcome = repos.EvaluateOutcomeWithLimits(sum, Arr::from(&bindings), &EvalLimits::default());
+    let outcome =
+        repos.EvaluateOutcomeWithLimits(sum, Arr::from(&bindings), &EvalLimits::default());
     jeeves_assert_eq!(ctx, outcome._Value, Err(EvalError::DivisionByZero));
     jeeves_assert!(ctx, outcome._Counters._NodesVisited >= 4);
     jeeves_assert!(ctx, outcome._Counters._EdgesTraversed >= 3);
 
-    let budgetOutcome = repos.EvaluateOutcomeWithLimits(
-        sum,
-        Arr::from(&bindings),
-        &EvalLimits { _MaxNodes: 2, ..EvalLimits::default() },
-    );
-    jeeves_assert!(ctx, matches!(budgetOutcome._Value, Err(EvalError::NodeBudgetExceeded { limit: 2, visited: 3 })));
+    let budgetOutcome = repos.EvaluateOutcomeWithLimits(sum,
+                                                        Arr::from(&bindings),
+                                                        &EvalLimits { _MaxNodes: 2,
+                                                                      ..EvalLimits::default() });
+    jeeves_assert!(ctx,
+                   matches!(budgetOutcome._Value,
+                            Err(EvalError::NodeBudgetExceeded { limit:   2,
+                                                                visited: 3, })));
     jeeves_assert_eq!(ctx, budgetOutcome._Counters._NodesVisited, 3);
 });
 
@@ -1643,7 +1685,8 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
                 _Limits:         LeastSquaresLimits::default(),
             },
         );
-        jeeves_assert!(ctx, matches!(errEmpty, Err(LeastSquaresPrepError::EmptyResiduals)));
+        jeeves_assert!(ctx,
+                       matches!(errEmpty, Err(LeastSquaresPrepError::EmptyResiduals)));
         jeeves_assert_eq!(ctx, repos.Size(), repoSizeBefore);
 
         // Overlapping active & fixed variable rejected
@@ -1659,7 +1702,9 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
                 _Limits:         LeastSquaresLimits::default(),
             },
         );
-        jeeves_assert!(ctx, matches!(errOverlap, Err(LeastSquaresPrepError::OverlappingActiveAndFixed(_))));
+        jeeves_assert!(ctx,
+                       matches!(errOverlap,
+                                Err(LeastSquaresPrepError::OverlappingActiveAndFixed(_))));
         jeeves_assert_eq!(ctx, repos.Size(), repoSizeBefore);
 
         // Missing fixed binding for 'a' rejected
@@ -1675,7 +1720,8 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
                 _Limits:         LeastSquaresLimits::default(),
             },
         );
-        jeeves_assert!(ctx, matches!(errMissing, Err(LeastSquaresPrepError::MissingBinding(_))));
+        jeeves_assert!(ctx,
+                       matches!(errMissing, Err(LeastSquaresPrepError::MissingBinding(_))));
         jeeves_assert_eq!(ctx, repos.Size(), repoSizeBefore);
 
         // Unsupported operator in residual rejected cleanly
@@ -1691,7 +1737,8 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
                 _Limits:         LeastSquaresLimits::default(),
             },
         );
-        jeeves_assert!(ctx, matches!(errUnsup, Err(LeastSquaresPrepError::UnsupportedOperator(_))));
+        jeeves_assert!(ctx,
+                       matches!(errUnsup, Err(LeastSquaresPrepError::UnsupportedOperator(_))));
         jeeves_assert_eq!(ctx, repos.Size(), repoSizeBefore);
 
         // Valid preparation with scaling and x^0 evaluated at x = 0 (no artificial singularity)
@@ -1711,18 +1758,21 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
 
         // Evaluate at x = 0.0, y = 7.0 -> r0 = 3.0 * 1 + 0 = 3.0; q = 4.0 * 3.0 = 12.0; Phi = 72.0
         let sizeAfterPrep = repos.Size();
-        let (phi0, _) = prob.EvaluateResiduals(&repos, Arr::from(&[0.0, 7.0])).unwrap();
+        let (phi0, _) = prob.EvaluateResiduals(&repos, Arr::from(&[0.0, 7.0]))
+                            .unwrap();
         jeeves_assert_eq!(ctx, prob.RawResiduals()[0], 3.0);
         jeeves_assert_eq!(ctx, prob.ScaledResiduals()[0], 12.0);
         jeeves_assert_eq!(ctx, phi0, 72.0);
         // Evaluate Jacobian at x = 0.0, y = 7.0 (x^0 derivative specialized to 0 -> no 0^-1 error)
-        prob.EvaluateJacobian(&repos, Arr::from(&[0.0, 7.0])).unwrap();
+        prob.EvaluateJacobian(&repos, Arr::from(&[0.0, 7.0]))
+            .unwrap();
         jeeves_assert_eq!(ctx, prob.ScaledJacobian()[0], 0.0);
         jeeves_assert_eq!(ctx, prob.ScaledJacobian()[1], 0.0);
 
         // Evaluate at x = 2.0, y = 3.0 -> dr0/dx = 2*2*3 = 12 -> scaled = 4 * 12 * 2 = 96;
         // dr0/dy = 2^2 = 4 -> scaled = 4 * 4 * 5 = 80
-        prob.EvaluateJacobian(&repos, Arr::from(&[2.0, 3.0])).unwrap();
+        prob.EvaluateJacobian(&repos, Arr::from(&[2.0, 3.0]))
+            .unwrap();
         jeeves_assert_eq!(ctx, prob.ScaledJacobian()[0], 96.0);
         jeeves_assert_eq!(ctx, prob.ScaledJacobian()[1], 80.0);
         jeeves_assert_eq!(ctx, repos.Size(), sizeAfterPrep); // Repeated eval adds no nodes
@@ -1730,7 +1780,8 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
         // Check symbolic derivative matches Differentiate and finite difference
         let xId = repos.FindVar("x");
         let dx = Differentiate(&mut repos, r0, xId).unwrap();
-        let refVal = repos.EvaluateNamed(dx, Arr::from(&[("a", 3.0), ("x", 2.0), ("y", 3.0)])).unwrap();
+        let refVal = repos.EvaluateNamed(dx, Arr::from(&[("a", 3.0), ("x", 2.0), ("y", 3.0)]))
+                          .unwrap();
         jeeves_assert_eq!(ctx, refVal, 12.0);
     }
 
@@ -1843,7 +1894,8 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
         ).unwrap();
         let resUnder = probUnder.Solve(&repos, Arr::from(&[0.0, 0.0]));
         jeeves_assert_eq!(ctx, resUnder._Status, LeastSquaresStatus::ResidualSatisfied);
-        jeeves_assert!(ctx, ((resUnder._BestX[0] + resUnder._BestX[1]) - 3.0).abs() < 1e-8);
+        jeeves_assert!(ctx,
+                       ((resUnder._BestX[0] + resUnder._BestX[1]) - 3.0).abs() < 1e-8);
 
         // Exhausted budget on Rosenbrock with MaxIterations = 1
         let r0 = repos.ParseExpr("10 * (y - x^2)").unwrap();
@@ -1864,7 +1916,9 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
             },
         ).unwrap();
         let resBudget = probBudget.Solve(&repos, Arr::from(&[-1.2, 1.0]));
-        jeeves_assert_eq!(ctx, resBudget._Status, LeastSquaresStatus::AcceptedProgressBudgetExhausted);
+        jeeves_assert_eq!(ctx,
+                          resBudget._Status,
+                          LeastSquaresStatus::AcceptedProgressBudgetExhausted);
         jeeves_assert_eq!(ctx, resBudget._Counters._AcceptedIterations, 1);
 
         // Invalid-domain trial handling: ln(x) - 1 starting at x = 0.5 with large initial step
@@ -1888,182 +1942,167 @@ jeeves_test!(Fresco, LeastSquaresMvpLs1ThroughLs3Acceptance, |ctx| {
 });
 
 // 9. LS4 Compiled Multi-Root Evaluation & LS5 Forward/Reverse Automatic Differentiation
-jeeves_test!(Fresco, CompiledEvalAndAutomaticDifferentiationLs4Ls5, |ctx| {
-    use crate::fresco::{
-        AdError, CompileError, CompileLimits, CompiledProgram, DerivativeBackend, Differentiate,
-        ExprRepos, LeastSquaresLimits, LeastSquaresOptions, LeastSquaresProblem,
-        LeastSquaresSpec, LeastSquaresStatus,
-    };
-    use crate::silo::{Arr, Buff};
+jeeves_test!(
+             Fresco,
+             CompiledEvalAndAutomaticDifferentiationLs4Ls5,
+             |ctx| {
+                 use crate::fresco::{
+                     AdError, CompileError, CompileLimits, CompiledProgram, DerivativeBackend,
+                     Differentiate, ExprRepos, LeastSquaresLimits, LeastSquaresOptions,
+                     LeastSquaresProblem, LeastSquaresSpec, LeastSquaresStatus,
+                 };
+                 use crate::silo::{Arr, Buff};
 
-    // --- LS4: Compilation, Shared Execution, Root Order, Lazy Rejection, Rollback Isolation ---
-    {
-        let mut repos = ExprRepos::New();
-        let x = repos.VarCreate("x".to_string(), true);
-        let y = repos.VarCreate("y".to_string(), true);
-        let s = repos.AddCreate(x, y);
-        let sq = repos.MultCreate(s, s);
-        let prod = repos.MultCreate(sq, sq); // (x + y)^4 via shared DAG (5 unique nodes)
+                 // --- LS4: Compilation, Shared Execution, Root Order, Lazy Rejection, Rollback Isolation ---
+                 {
+                     let mut repos = ExprRepos::New();
+                     let x = repos.VarCreate("x".to_string(), true);
+                     let y = repos.VarCreate("y".to_string(), true);
+                     let s = repos.AddCreate(x, y);
+                     let sq = repos.MultCreate(s, s);
+                     let prod = repos.MultCreate(sq, sq); // (x + y)^4 via shared DAG (5 unique nodes)
 
-        let cp = repos.Checkpoint();
-        let r0 = prod;
-        let one = repos.RealCreate(1.0);
-        let r1 = repos.AddCreate(x, one);
-        // Repeated root and specific order: [r1, r0, r1]
-        let prog = CompiledProgram::Compile(
+                     let cp = repos.Checkpoint();
+                     let r0 = prod;
+                     let one = repos.RealCreate(1.0);
+                     let r1 = repos.AddCreate(x, one);
+                     // Repeated root and specific order: [r1, r0, r1]
+                     let prog = CompiledProgram::Compile(
             &repos,
             Arr::from(&[r1, r0, r1]),
             &CompileLimits::default(),
         )
         .expect("compile shared multi-root DAG");
 
-        // Shared nodes compiled once: r0 has 5 nodes (x, y, s, sq, prod) + r1 has 2 new (1.0, x+1) = 7 ops
-        jeeves_assert_eq!(ctx, prog.OpCount(), 7);
-        jeeves_assert_eq!(ctx, prog.RootCount(), 3);
+                     // Shared nodes compiled once: r0 has 5 nodes (x, y, s, sq, prod) + r1 has 2 new (1.0, x+1) = 7 ops
+                     jeeves_assert_eq!(ctx, prog.OpCount(), 7);
+                     jeeves_assert_eq!(ctx, prog.RootCount(), 3);
 
-        // Rollback source repository completely: owned CompiledProgram remains valid and accurate!
-        repos.Rollback(cp);
-        let mut ws = prog.AllocWorkspace();
-        ws.SetInputs(Arr::from(&[2.0, 3.0])).unwrap();
-        let out = ws.Evaluate(&prog).unwrap();
-        jeeves_assert_eq!(ctx, out[0], 3.0);   // r1 = 2 + 1
-        jeeves_assert_eq!(ctx, out[1], 625.0); // r0 = (2 + 3)^4
-        jeeves_assert_eq!(ctx, out[2], 3.0);   // r1 repeated
+                     // Rollback source repository completely: owned CompiledProgram remains valid and accurate!
+                     repos.Rollback(cp);
+                     let mut ws = prog.AllocWorkspace();
+                     ws.SetInputs(Arr::from(&[2.0, 3.0])).unwrap();
+                     let out = ws.Evaluate(&prog).unwrap();
+                     jeeves_assert_eq!(ctx, out[0], 3.0); // r1 = 2 + 1
+                     jeeves_assert_eq!(ctx, out[1], 625.0); // r0 = (2 + 3)^4
+                     jeeves_assert_eq!(ctx, out[2], 3.0); // r1 repeated
 
-        // Repeated evaluation with updated input
-        ws.SetInput(0, 1.0).unwrap();
-        let out2 = ws.Evaluate(&prog).unwrap();
-        jeeves_assert_eq!(ctx, out2[0], 2.0);
-        jeeves_assert_eq!(ctx, out2[1], 256.0); // (1 + 3)^4
+                     // Repeated evaluation with updated input
+                     ws.SetInput(0, 1.0).unwrap();
+                     let out2 = ws.Evaluate(&prog).unwrap();
+                     jeeves_assert_eq!(ctx, out2[0], 2.0);
+                     jeeves_assert_eq!(ctx, out2[1], 256.0); // (1 + 3)^4
 
-        // Lazy Cond node is rejected at compile time (retained in reference evaluator)
-        let mut lazyRepo = ExprRepos::New();
-        let condExpr = lazyRepo.ParseExpr("if (x > 0) x else 0").unwrap();
-        let lazyErr = CompiledProgram::Compile(
-            &lazyRepo,
-            Arr::from(&[condExpr]),
-            &CompileLimits::default(),
-        );
-        jeeves_assert!(ctx, matches!(lazyErr, Err(CompileError::UnsupportedLazyNode(_))));
-    }
+                     // Lazy Cond node is rejected at compile time (retained in reference evaluator)
+                     let mut lazyRepo = ExprRepos::New();
+                     let condExpr = lazyRepo.ParseExpr("if (x > 0) x else 0").unwrap();
+                     let lazyErr = CompiledProgram::Compile(&lazyRepo,
+                                                            Arr::from(&[condExpr]),
+                                                            &CompileLimits::default());
+                     jeeves_assert!(ctx,
+                                    matches!(lazyErr, Err(CompileError::UnsupportedLazyNode(_))));
+                 }
 
-    // --- LS5: Forward JVP, Reverse VJP, Adjoint Identity, Stale Primal, & Solver Parity ---
-    {
-        let mut repos = ExprRepos::New();
-        // Nonlinear shared expressions with repeated operands & roots:
-        // r0 = x * x + sin(x * y)
-        // r1 = exp(y) / (1 + x^2)
-        // r2 = r0 (repeated root!)
-        let r0 = repos.ParseExpr("x * x + sin(x * y)").unwrap();
-        let r1 = repos.ParseExpr("exp(y) / (1 + x^2)").unwrap();
-        let xId = repos.FindVar("x");
-        let yId = repos.FindVar("y");
+                 // --- LS5: Forward JVP, Reverse VJP, Adjoint Identity, Stale Primal, & Solver Parity ---
+                 {
+                     let mut repos = ExprRepos::New();
+                     // Nonlinear shared expressions with repeated operands & roots:
+                     // r0 = x * x + sin(x * y)
+                     // r1 = exp(y) / (1 + x^2)
+                     // r2 = r0 (repeated root!)
+                     let r0 = repos.ParseExpr("x * x + sin(x * y)").unwrap();
+                     let r1 = repos.ParseExpr("exp(y) / (1 + x^2)").unwrap();
+                     let xId = repos.FindVar("x");
+                     let yId = repos.FindVar("y");
 
-        let prog = CompiledProgram::Compile(
-            &repos,
-            Arr::from(&[r0, r1, r0]),
-            &CompileLimits::default(),
-        )
-        .unwrap();
-        let mut ws = prog.AllocWorkspace();
+                     let prog = CompiledProgram::Compile(&repos,
+                                                         Arr::from(&[r0, r1, r0]),
+                                                         &CompileLimits::default()).unwrap();
+                     let mut ws = prog.AllocWorkspace();
 
-        // Stale primal check before Evaluate()
-        let mut jvpOut = [0.0f64; 3];
-        let mut jvpOutArr = crate::silo::MutArr::from(&mut jvpOut[..]);
-        let staleErr = ws.ForwardJvp(
-            &prog,
-            Arr::from(&[1.0, 0.0]),
-            &mut jvpOutArr,
-        );
-        jeeves_assert!(ctx, matches!(staleErr, Err(AdError::StalePrimal { .. })));
+                     // Stale primal check before Evaluate()
+                     let mut jvpOut = [0.0f64; 3];
+                     let mut jvpOutArr = crate::silo::MutArr::from(&mut jvpOut[..]);
+                     let staleErr = ws.ForwardJvp(&prog, Arr::from(&[1.0, 0.0]), &mut jvpOutArr);
+                     jeeves_assert!(ctx, matches!(staleErr, Err(AdError::StalePrimal { .. })));
 
-        // Evaluate primal at (x = 1.5, y = -0.4)
-        let xVal = 1.5f64;
-        let yVal = -0.4f64;
-        ws.SetInputs(Arr::from(&[xVal, yVal])).unwrap();
-        let primals = ws.Evaluate(&prog).unwrap();
-        let ref0 = repos.Evaluate(r0, Arr::from(&[xVal, yVal])).unwrap();
-        let ref1 = repos.Evaluate(r1, Arr::from(&[xVal, yVal])).unwrap();
-        jeeves_assert!(ctx, (primals[0] - ref0).abs() < 1e-12);
-        jeeves_assert!(ctx, (primals[1] - ref1).abs() < 1e-12);
-        jeeves_assert!(ctx, (primals[2] - ref0).abs() < 1e-12);
+                     // Evaluate primal at (x = 1.5, y = -0.4)
+                     let xVal = 1.5f64;
+                     let yVal = -0.4f64;
+                     ws.SetInputs(Arr::from(&[xVal, yVal])).unwrap();
+                     let primals = ws.Evaluate(&prog).unwrap();
+                     let ref0 = repos.Evaluate(r0, Arr::from(&[xVal, yVal])).unwrap();
+                     let ref1 = repos.Evaluate(r1, Arr::from(&[xVal, yVal])).unwrap();
+                     jeeves_assert!(ctx, (primals[0] - ref0).abs() < 1e-12);
+                     jeeves_assert!(ctx, (primals[1] - ref1).abs() < 1e-12);
+                     jeeves_assert!(ctx, (primals[2] - ref0).abs() < 1e-12);
 
-        // Assemble dense 3x2 Jacobians via Forward AD and Reverse AD
-        let mut seedVar = [0.0f64; 2];
-        let mut seedRes = [0.0f64; 3];
-        let mut jvpBuf = [0.0f64; 3];
-        let mut vjpBuf = [0.0f64; 2];
-        let mut jacFwd = [0.0f64; 6];
-        let mut jacRev = [0.0f64; 6];
+                     // Assemble dense 3x2 Jacobians via Forward AD and Reverse AD
+                     let mut seedVar = [0.0f64; 2];
+                     let mut seedRes = [0.0f64; 3];
+                     let mut jvpBuf = [0.0f64; 3];
+                     let mut vjpBuf = [0.0f64; 2];
+                     let mut jacFwd = [0.0f64; 6];
+                     let mut jacRev = [0.0f64; 6];
 
-        ws.AssembleJacobianForward(
-            &prog,
-            Arr::from(&[xId, yId]),
-            crate::silo::MutArr::from(&mut seedVar[..]),
-            crate::silo::MutArr::from(&mut jvpBuf[..]),
-            crate::silo::MutArr::from(&mut jacFwd[..]),
-        )
-        .unwrap();
+                     ws.AssembleJacobianForward(&prog,
+                                                Arr::from(&[xId, yId]),
+                                                crate::silo::MutArr::from(&mut seedVar[..]),
+                                                crate::silo::MutArr::from(&mut jvpBuf[..]),
+                                                crate::silo::MutArr::from(&mut jacFwd[..]))
+                       .unwrap();
 
-        ws.AssembleJacobianReverse(
-            &prog,
-            Arr::from(&[xId, yId]),
-            crate::silo::MutArr::from(&mut seedRes[..]),
-            crate::silo::MutArr::from(&mut vjpBuf[..]),
-            crate::silo::MutArr::from(&mut jacRev[..]),
-        )
-        .unwrap();
+                     ws.AssembleJacobianReverse(&prog,
+                                                Arr::from(&[xId, yId]),
+                                                crate::silo::MutArr::from(&mut seedRes[..]),
+                                                crate::silo::MutArr::from(&mut vjpBuf[..]),
+                                                crate::silo::MutArr::from(&mut jacRev[..]))
+                       .unwrap();
 
-        // Compare Forward AD, Reverse AD, Symbolic, and Central Finite-Difference
-        let dr0_dx = Differentiate(&mut repos, r0, xId).unwrap();
-        let dr0_dy = Differentiate(&mut repos, r0, yId).unwrap();
-        let dr1_dx = Differentiate(&mut repos, r1, xId).unwrap();
-        let dr1_dy = Differentiate(&mut repos, r1, yId).unwrap();
-        let sym = [
-            repos.Evaluate(dr0_dx, Arr::from(&[xVal, yVal])).unwrap(),
-            repos.Evaluate(dr0_dy, Arr::from(&[xVal, yVal])).unwrap(),
-            repos.Evaluate(dr1_dx, Arr::from(&[xVal, yVal])).unwrap(),
-            repos.Evaluate(dr1_dy, Arr::from(&[xVal, yVal])).unwrap(),
-            repos.Evaluate(dr0_dx, Arr::from(&[xVal, yVal])).unwrap(),
-            repos.Evaluate(dr0_dy, Arr::from(&[xVal, yVal])).unwrap(),
-        ];
+                     // Compare Forward AD, Reverse AD, Symbolic, and Central Finite-Difference
+                     let dr0_dx = Differentiate(&mut repos, r0, xId).unwrap();
+                     let dr0_dy = Differentiate(&mut repos, r0, yId).unwrap();
+                     let dr1_dx = Differentiate(&mut repos, r1, xId).unwrap();
+                     let dr1_dy = Differentiate(&mut repos, r1, yId).unwrap();
+                     let sym = [repos.Evaluate(dr0_dx, Arr::from(&[xVal, yVal])).unwrap(),
+                                repos.Evaluate(dr0_dy, Arr::from(&[xVal, yVal])).unwrap(),
+                                repos.Evaluate(dr1_dx, Arr::from(&[xVal, yVal])).unwrap(),
+                                repos.Evaluate(dr1_dy, Arr::from(&[xVal, yVal])).unwrap(),
+                                repos.Evaluate(dr0_dx, Arr::from(&[xVal, yVal])).unwrap(),
+                                repos.Evaluate(dr0_dy, Arr::from(&[xVal, yVal])).unwrap()];
 
-        let mut k = 0usize;
-        while k < 6
-        {
-            jeeves_assert!(ctx, (jacFwd[k] - sym[k]).abs() < 1e-12);
-            jeeves_assert!(ctx, (jacRev[k] - sym[k]).abs() < 1e-12);
-            k += 1;
-        }
+                     let mut k = 0usize;
+                     while k < 6 {
+                         jeeves_assert!(ctx, (jacFwd[k] - sym[k]).abs() < 1e-12);
+                         jeeves_assert!(ctx, (jacRev[k] - sym[k]).abs() < 1e-12);
+                         k += 1;
+                     }
 
-        // Adjoint identity: dot(u, J*v) == dot(J^T * u, v)
-        let u = [0.7f64, -1.3, 2.1];
-        let v = [1.1f64, -0.8];
-        let mut jvpMut = crate::silo::MutArr::from(&mut jvpBuf[..]);
-        let mut vjpMut = crate::silo::MutArr::from(&mut vjpBuf[..]);
-        ws.ForwardJvp(&prog, Arr::from(&v), &mut jvpMut).unwrap();
-        ws.ReverseVjp(&prog, Arr::from(&u), &mut vjpMut).unwrap();
-        let dotUJv = u[0] * jvpMut[0] + u[1] * jvpMut[1] + u[2] * jvpMut[2];
-        let dotJtUV = vjpMut[0] * v[0] + vjpMut[1] * v[1];
-        jeeves_assert!(ctx, (dotUJv - dotJtUV).abs() < 1e-12);
+                     // Adjoint identity: dot(u, J*v) == dot(J^T * u, v)
+                     let u = [0.7f64, -1.3, 2.1];
+                     let v = [1.1f64, -0.8];
+                     let mut jvpMut = crate::silo::MutArr::from(&mut jvpBuf[..]);
+                     let mut vjpMut = crate::silo::MutArr::from(&mut vjpBuf[..]);
+                     ws.ForwardJvp(&prog, Arr::from(&v), &mut jvpMut).unwrap();
+                     ws.ReverseVjp(&prog, Arr::from(&u), &mut vjpMut).unwrap();
+                     let dotUJv = u[0] * jvpMut[0] + u[1] * jvpMut[1] + u[2] * jvpMut[2];
+                     let dotJtUV = vjpMut[0] * v[0] + vjpMut[1] * v[1];
+                     jeeves_assert!(ctx, (dotUJv - dotJtUV).abs() < 1e-12);
 
-        // ResetPrimal invalidates primal generation until Evaluate() is re-run
-        ws.ResetPrimal();
-        let afterReset = ws.ReverseVjp(&prog, Arr::from(&u), &mut vjpMut);
-        jeeves_assert!(ctx, matches!(afterReset, Err(AdError::StalePrimal { .. })));
+                     // ResetPrimal invalidates primal generation until Evaluate() is re-run
+                     ws.ResetPrimal();
+                     let afterReset = ws.ReverseVjp(&prog, Arr::from(&u), &mut vjpMut);
+                     jeeves_assert!(ctx, matches!(afterReset, Err(AdError::StalePrimal { .. })));
 
-        // Solver parity on Rosenbrock across Symbolic, ForwardAd, and ReverseAd
-        let rb0 = repos.ParseExpr("10 * (y - x^2)").unwrap();
-        let rb1 = repos.ParseExpr("1 - x").unwrap();
-        let backends = [
-            DerivativeBackend::Symbolic,
-            DerivativeBackend::ForwardAd,
-            DerivativeBackend::ReverseAd,
-        ];
-        let mut bIdx = 0usize;
-        while bIdx < backends.len()
-        {
-            let mut prob = LeastSquaresProblem::Prepare(
+                     // Solver parity on Rosenbrock across Symbolic, ForwardAd, and ReverseAd
+                     let rb0 = repos.ParseExpr("10 * (y - x^2)").unwrap();
+                     let rb1 = repos.ParseExpr("1 - x").unwrap();
+                     let backends = [DerivativeBackend::Symbolic,
+                                     DerivativeBackend::ForwardAd,
+                                     DerivativeBackend::ReverseAd];
+                     let mut bIdx = 0usize;
+                     while bIdx < backends.len() {
+                         let mut prob = LeastSquaresProblem::Prepare(
                 &mut repos,
                 LeastSquaresSpec {
                     _ResidualRoots:  Buff::FromArr(Arr::from(&[rb0, rb1])),
@@ -2079,14 +2118,15 @@ jeeves_test!(Fresco, CompiledEvalAndAutomaticDifferentiationLs4Ls5, |ctx| {
                 },
             )
             .unwrap();
-            let res = prob.Solve(&repos, Arr::from(&[-1.2, 1.0]));
-            jeeves_assert_eq!(ctx, res._Status, LeastSquaresStatus::ResidualSatisfied);
-            jeeves_assert!(ctx, (res._BestX[0] - 1.0).abs() < 1e-8);
-            jeeves_assert!(ctx, (res._BestX[1] - 1.0).abs() < 1e-8);
-            bIdx += 1;
-        }
-    }
-});
+                         let res = prob.Solve(&repos, Arr::from(&[-1.2, 1.0]));
+                         jeeves_assert_eq!(ctx, res._Status, LeastSquaresStatus::ResidualSatisfied);
+                         jeeves_assert!(ctx, (res._BestX[0] - 1.0).abs() < 1e-8);
+                         jeeves_assert!(ctx, (res._BestX[1] - 1.0).abs() < 1e-8);
+                         bIdx += 1;
+                     }
+                 }
+             }
+);
 
 //-------------------------------------------------------------------------------------------------
 // Interactive XplrExample Showcase Suite for Fascia
@@ -2126,17 +2166,16 @@ jeeves_test!(Fresco, SymbolicParsingAndDag, XplrExample, |ctx| {
     jeeves_assert!(ctx, repos.IsValidExprId(temp));
     repos.Rollback(checkpoint);
 
-    let eval_f = repos.EvaluateNamed(f, Arr::from(&[("x", 2.0)])).map_err(|e| format!("{:?}", e))?;
+    let eval_f = repos.EvaluateNamed(f, Arr::from(&[("x", 2.0)]))
+                      .map_err(|e| format!("{:?}", e))?;
     jeeves_assert!(ctx, (eval_f - 15.0).abs() < 1e-10);
     let doc = build_symbolic_parsing_doc()?;
     let flux_json = format!("{}", doc.Repos() as &dyn IFluxExportSource);
 
-    let summary = format!(
-        "Parsed {} shared DAG roots (polynomials, trig, piecewise conditionals) with checkpoint/rollback.\nEvaluated f(2.0) = {:.6} (expected 15.0)\nFlux JSON size: {} bytes",
-        doc.RootCount(),
-        eval_f,
-        flux_json.len(),
-    );
+    let summary = format!("Parsed {} shared DAG roots (polynomials, trig, piecewise conditionals) with checkpoint/rollback.\nEvaluated f(2.0) = {:.6} (expected 15.0)\nFlux JSON size: {} bytes",
+                          doc.RootCount(),
+                          eval_f,
+                          flux_json.len(),);
     return Ok(Box::new(FrescoExampleXplr::New(
         "Symbolic Parsing, DAG & Conditionals",
         "example://Fresco/SymbolicParsingAndDag",
@@ -2178,7 +2217,8 @@ fn build_polynomials_doc() -> Result<crate::fenst::FrescoDocument, String>
 jeeves_test!(Fresco, PolynomialsAndFunctions, |ctx| {
     let mut repos = ExprRepos::New();
     let trig = repos.ParseExpr("sin(x)^2 + cos(x)^2").unwrap();
-    let trig_val = repos.EvaluateNamed(trig, Arr::from(&[("x", 1.25)])).unwrap();
+    let trig_val = repos.EvaluateNamed(trig, Arr::from(&[("x", 1.25)]))
+                        .unwrap();
     jeeves_assert!(ctx, (trig_val - 1.0).abs() < 1e-12);
     let doc = build_polynomials_doc().unwrap();
     jeeves_assert_eq!(ctx, doc.RootCount(), 3);
@@ -2213,10 +2253,12 @@ jeeves_test!(Fresco, LogicAndConditionals, |ctx| {
     let cond = repos.LogicCreate(LogicOp::Gt, x, zero);
     let piecewise = repos.CondCreate(cond, sq_x, neg_x);
 
-    let v_neg = repos.EvaluateNamed(piecewise, Arr::from(&[("x", -3.0)])).unwrap();
+    let v_neg = repos.EvaluateNamed(piecewise, Arr::from(&[("x", -3.0)]))
+                     .unwrap();
     jeeves_assert!(ctx, (v_neg - 3.0).abs() < 1e-12);
 
-    let v_pos = repos.EvaluateNamed(piecewise, Arr::from(&[("x", 2.0)])).unwrap();
+    let v_pos = repos.EvaluateNamed(piecewise, Arr::from(&[("x", 2.0)]))
+                     .unwrap();
     jeeves_assert!(ctx, (v_pos - 5.0).abs() < 1e-12);
     let doc = build_logic_doc().unwrap();
     jeeves_assert_eq!(ctx, doc.RootCount(), 2);
@@ -2237,8 +2279,12 @@ fn build_tensors_doc() -> Result<crate::fenst::FrescoDocument, String>
     let m10 = repos.ParseExpr("sin(theta)")?;
     let m11 = repos.ParseExpr("cos(theta)")?;
     let mut roots = Stash::New();
-    roots.Push(FrescoRoot::Tensor("position_vec", vec_shape, Buff::FromArr(Arr::from(&[v0, v1, v2]))));
-    roots.Push(FrescoRoot::Tensor("rotation_2d", mat_shape, Buff::FromArr(Arr::from(&[m00, m01, m10, m11]))));
+    roots.Push(FrescoRoot::Tensor("position_vec",
+                                  vec_shape,
+                                  Buff::FromArr(Arr::from(&[v0, v1, v2]))));
+    roots.Push(FrescoRoot::Tensor("rotation_2d",
+                                  mat_shape,
+                                  Buff::FromArr(Arr::from(&[m00, m01, m10, m11]))));
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
@@ -2270,7 +2316,9 @@ fn build_diff_doc() -> Result<crate::fenst::FrescoDocument, String>
     roots.Push(FrescoRoot::Scalar("f0", f0));
     roots.Push(FrescoRoot::Scalar("df0_dx", df0_dx));
     roots.Push(FrescoRoot::Scalar("df0_dy", df0_dy));
-    roots.Push(FrescoRoot::Tensor("jacobian", jac_shape, Buff::FromArr(Arr::from(&[df0_dx, df0_dy, df1_dx, df1_dy]))));
+    roots.Push(FrescoRoot::Tensor("jacobian",
+                                  jac_shape,
+                                  Buff::FromArr(Arr::from(&[df0_dx, df0_dy, df1_dx, df1_dy]))));
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
 
@@ -2287,7 +2335,8 @@ jeeves_test!(Fresco, SymbolicDiffAndJacobian, |ctx| {
     let df1_dy = Differentiate(&mut repos, f1, y).unwrap();
     jeeves_assert!(ctx, repos.IsValidExprId(df1_dy));
 
-    let val_df0_dx = repos.EvaluateNamed(df0_dx, Arr::from(&[("x", 0.0), ("y", 1.0)])).unwrap();
+    let val_df0_dx = repos.EvaluateNamed(df0_dx, Arr::from(&[("x", 0.0), ("y", 1.0)]))
+                          .unwrap();
     jeeves_assert!(ctx, (val_df0_dx - 1.0).abs() < 1e-12);
     let doc = build_diff_doc().unwrap();
     jeeves_assert_eq!(ctx, doc.RootCount(), 4);
@@ -2312,7 +2361,8 @@ jeeves_test!(Fresco, CompiledProgramAndAd, |ctx| {
     let x = repos.VarCreate("x".into(), true);
     let y = repos.VarCreate("y".into(), true);
 
-    let prog = CompiledProgram::Compile(&repos, Arr::from(&[f]), &CompileLimits::default()).unwrap();
+    let prog =
+        CompiledProgram::Compile(&repos, Arr::from(&[f]), &CompileLimits::default()).unwrap();
     let mut ws = prog.AllocWorkspace();
     let mut inputs = vec![0.0; prog.VarCount() as usize];
     let x_idx = repos.TryAt::<VarExpr>(x).unwrap().VarIndex() as usize;
@@ -2349,10 +2399,14 @@ fn build_tensors_and_calculus_doc() -> Result<crate::fenst::FrescoDocument, Stri
     let compiled_target = repos.ParseExpr("(x^2 + y^2) * exp(-x)")?;
 
     let mut roots = Stash::New();
-    roots.Push(FrescoRoot::Tensor("position_vec", vec_shape, Buff::FromArr(Arr::from(&[v0, v1, v2]))));
+    roots.Push(FrescoRoot::Tensor("position_vec",
+                                  vec_shape,
+                                  Buff::FromArr(Arr::from(&[v0, v1, v2]))));
     roots.Push(FrescoRoot::Scalar("f0", f0));
     roots.Push(FrescoRoot::Scalar("f1", f1));
-    roots.Push(FrescoRoot::Tensor("jacobian_2x2", mat_shape, Buff::FromArr(Arr::from(&[df0_dx, df0_dy, df1_dx, df1_dy]))));
+    roots.Push(FrescoRoot::Tensor("jacobian_2x2",
+                                  mat_shape,
+                                  Buff::FromArr(Arr::from(&[df0_dx, df0_dy, df1_dx, df1_dy]))));
     roots.Push(FrescoRoot::Scalar("compiled_target", compiled_target));
     return FrescoDocument::New(repos, roots.IntoBuff()).map_err(|e| e.to_string());
 }
@@ -2365,7 +2419,8 @@ jeeves_test!(Fresco, TensorsAndDifferentialCalculus, XplrExample, |ctx| {
     let f0 = repos.ParseExpr("x^2 * y + sin(x)")?;
     let x = repos.FindVar("x");
     let df0_dx = Differentiate(&mut repos, f0, x).map_err(|e| format!("{:?}", e))?;
-    let val_df0_dx = repos.EvaluateNamed(df0_dx, Arr::from(&[("x", 0.0), ("y", 1.0)])).map_err(|e| format!("{:?}", e))?;
+    let val_df0_dx = repos.EvaluateNamed(df0_dx, Arr::from(&[("x", 0.0), ("y", 1.0)]))
+                          .map_err(|e| format!("{:?}", e))?;
     jeeves_assert!(ctx, (val_df0_dx - 1.0).abs() < 1e-12);
 
     let f_comp = repos.ParseExpr("(x^2 + y^2) * exp(-x)")?;
@@ -2377,7 +2432,8 @@ jeeves_test!(Fresco, TensorsAndDifferentialCalculus, XplrExample, |ctx| {
     let mut inputs = vec![0.0; prog.VarCount() as usize];
     inputs[repos.TryAt::<VarExpr>(x_var).unwrap().VarIndex() as usize] = 1.0;
     inputs[repos.TryAt::<VarExpr>(y_var).unwrap().VarIndex() as usize] = 2.0;
-    ws.SetInputs(Arr::from(inputs.as_slice())).map_err(|e| format!("{:?}", e))?;
+    ws.SetInputs(Arr::from(inputs.as_slice()))
+      .map_err(|e| format!("{:?}", e))?;
     let outs = ws.Evaluate(&prog).map_err(|e| format!("{:?}", e))?;
     let doc = build_tensors_and_calculus_doc()?;
 
@@ -2448,15 +2504,13 @@ jeeves_test!(Fresco, LeastSquaresOptimization, XplrExample, |ctx| {
     jeeves_assert!(ctx, (res._BestX[1] - 1.0).abs() < 1e-8);
     let doc = build_least_squares_doc()?;
 
-    let trace = format!(
-        "Status: {:?}\nBest x: [{:.8}, {:.8}]\nObjective: {:.3e}\nIterations: {}\nResidual Evals: {}",
-        res._Status,
-        res._BestX[0],
-        res._BestX[1],
-        res._Objective,
-        res._Counters._AcceptedIterations,
-        res._Counters._ResidualEvals,
-    );
+    let trace = format!("Status: {:?}\nBest x: [{:.8}, {:.8}]\nObjective: {:.3e}\nIterations: {}\nResidual Evals: {}",
+                        res._Status,
+                        res._BestX[0],
+                        res._BestX[1],
+                        res._Objective,
+                        res._Counters._AcceptedIterations,
+                        res._Counters._ResidualEvals,);
     return Ok(Box::new(FrescoExampleXplr::New(
         "Least Squares Optimization",
         "example://Fresco/LeastSquaresOptimization",
@@ -2476,12 +2530,12 @@ jeeves_test!(Fresco, LeastSquaresOptimization, XplrExample, |ctx| {
 
 fn BuildPlottingDocument() -> Result<crate::fenst::FrescoDocument, String>
 {
-    use crate::fenst::{ FrescoDocument, FrescoRoot };
+    use crate::fenst::{FrescoDocument, FrescoRoot};
 
-    let     mut repos = ExprRepos::New();
-    let     ripple = repos.ParseExpr( "cos(x) * sin(y) * exp(-0.1*(x^2 + y^2))")?;
-    let     sine = repos.ParseExpr( "sin(2*x) * exp(-0.15*x^2)")?;
-    let     cosine = repos.ParseExpr( "cos(x) / (1 + 0.2*x^2)")?;
+    let mut repos = ExprRepos::New();
+    let ripple = repos.ParseExpr("cos(x) * sin(y) * exp(-0.1*(x^2 + y^2))")?;
+    let sine = repos.ParseExpr("sin(2*x) * exp(-0.15*x^2)")?;
+    let cosine = repos.ParseExpr("cos(x) / (1 + 0.2*x^2)")?;
     return FrescoDocument::New( repos, crate::Buff![
         FrescoRoot::Scalar( "ripple_surface", ripple),
         FrescoRoot::Scalar( "damped_sine", sine),
@@ -2489,31 +2543,27 @@ fn BuildPlottingDocument() -> Result<crate::fenst::FrescoDocument, String>
     ]).map_err( |error| error.to_string());
 }
 
-jeeves_test!( Fresco, FunctionPlotting2dAnd3d, XplrExample, |ctx| {
+jeeves_test!(Fresco, FunctionPlotting2dAnd3d, XplrExample, |ctx| {
     use crate::fascia::plot2d::SampleFrescoPlot2d;
     use crate::fascia::plot3d::SampleFrescoSurface3d;
     use crate::fenst::fresco_resource::FRESCO_PLOTTING_URI;
-    use crate::fenst::{ FrescoExampleXplr, FrescoTextLeaf };
+    use crate::fenst::{FrescoExampleXplr, FrescoTextLeaf};
 
-    let     doc = BuildPlottingDocument()?;
-    let     curves = SampleFrescoPlot2d( &doc, -5.0, 5.0, 32)?;
-    let     surface = SampleFrescoSurface3d( &doc, 0, (-3.0, 3.0), (-3.0, 3.0), 8)?;
-    jeeves_assert_eq!( ctx, curves.len(), 3);
-    jeeves_assert!( ctx, surface.FaceCount() > 0);
+    let doc = BuildPlottingDocument()?;
+    let curves = SampleFrescoPlot2d(&doc, -5.0, 5.0, 32)?;
+    let surface = SampleFrescoSurface3d(&doc, 0, (-3.0, 3.0), (-3.0, 3.0), 8)?;
+    jeeves_assert_eq!(ctx, curves.len(), 3);
+    jeeves_assert!(ctx, surface.FaceCount() > 0);
 
-    return Ok( Box::new( FrescoExampleXplr::New(
-        "Function plotting in 2D and 3D",
-        FRESCO_PLOTTING_URI,
-        "Compare damped sine and cosine curves, then inspect the ripple surface.",
-        doc.RootCount(),
-        BuildPlottingDocument,
-        vec![FrescoTextLeaf::New(
-            "PlotInfo.txt",
-            format!( "{FRESCO_PLOTTING_URI}/PlotInfo.txt"),
-            "txt",
-            "Plot 2D compares the curves and the y=1 slice of the ripple. Select ripple_surface and choose Plot 3D to inspect its full surface.",
-        )],
-    )));
+    return Ok(Box::new(FrescoExampleXplr::New("Function plotting in 2D and 3D",
+                                              FRESCO_PLOTTING_URI,
+                                              "Compare damped sine and cosine curves, then inspect the ripple surface.",
+                                              doc.RootCount(),
+                                              BuildPlottingDocument,
+                                              vec![FrescoTextLeaf::New("PlotInfo.txt",
+                                                                       format!("{FRESCO_PLOTTING_URI}/PlotInfo.txt"),
+                                                                       "txt",
+                                                                       "Plot 2D compares the curves and the y=1 slice of the ripple. Select ripple_surface and choose Plot 3D to inspect its full surface.")])));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -2535,9 +2585,9 @@ jeeves_test!(Fresco, MemoizedEvaluatorAcceptance, |ctx| {
         let x4 = repos.AddCreate(x3, x3);
 
         let bindings = [2.0f64, 3.0f64];
-        let outcome = repos
-            .EvaluateMemoizedWithLimits(x4, Arr::from(&bindings), &EvalLimits::default())
-            .expect("memoized diamond eval");
+        let outcome =
+            repos.EvaluateMemoizedWithLimits(x4, Arr::from(&bindings), &EvalLimits::default())
+                 .expect("memoized diamond eval");
         jeeves_assert_eq!(ctx, outcome._Value, 5000.0);
         jeeves_assert_eq!(ctx, outcome._Memo._Computations, 7);
         jeeves_assert_eq!(ctx, outcome._Memo._MemoHits, 4);
@@ -2556,27 +2606,21 @@ jeeves_test!(Fresco, MemoizedEvaluatorAcceptance, |ctx| {
         let rootB = repos.MultCreate(t, y);
 
         let mut ws = EvalWorkspace::New();
-        let pass1 = ws
-            .EvaluateManyOutcomeWithLimits(
-                &repos,
-                Arr::from(&[rootA, rootB]),
-                Arr::from(&[3.0f64, 2.0f64]),
-                &EvalLimits::default(),
-            )
-            ._Value
-            .expect("many roots pass 1");
+        let pass1 = ws.EvaluateManyOutcomeWithLimits(&repos,
+                                                     Arr::from(&[rootA, rootB]),
+                                                     Arr::from(&[3.0f64, 2.0f64]),
+                                                     &EvalLimits::default())
+                      ._Value
+                      .expect("many roots pass 1");
         jeeves_assert_eq!(ctx, pass1[0], 12.0);
         jeeves_assert_eq!(ctx, pass1[1], 20.0);
 
-        let pass2 = ws
-            .EvaluateManyOutcomeWithLimits(
-                &repos,
-                Arr::from(&[rootA, rootB]),
-                Arr::from(&[4.0f64, 5.0f64]),
-                &EvalLimits::default(),
-            )
-            ._Value
-            .expect("many roots pass 2");
+        let pass2 = ws.EvaluateManyOutcomeWithLimits(&repos,
+                                                     Arr::from(&[rootA, rootB]),
+                                                     Arr::from(&[4.0f64, 5.0f64]),
+                                                     &EvalLimits::default())
+                      ._Value
+                      .expect("many roots pass 2");
         jeeves_assert_eq!(ctx, pass2[0], 22.0);
         jeeves_assert_eq!(ctx, pass2[1], 85.0);
     }
@@ -2592,15 +2636,12 @@ jeeves_test!(Fresco, MemoizedEvaluatorAcceptance, |ctx| {
         let dy = Differentiate(&mut repos, xy, y).expect("dy");
 
         let mut ws = EvalWorkspace::New();
-        let vals = ws
-            .EvaluateManyOutcomeWithLimits(
-                &repos,
-                Arr::from(&[dx, dy]),
-                Arr::from(&[3.0f64, 5.0f64]),
-                &EvalLimits::default(),
-            )
-            ._Value
-            .expect("diff many");
+        let vals = ws.EvaluateManyOutcomeWithLimits(&repos,
+                                                    Arr::from(&[dx, dy]),
+                                                    Arr::from(&[3.0f64, 5.0f64]),
+                                                    &EvalLimits::default())
+                     ._Value
+                     .expect("diff many");
         jeeves_assert_eq!(ctx, vals[0], 30.0);
         jeeves_assert_eq!(ctx, vals[1], 9.0);
     }
@@ -2628,14 +2669,10 @@ jeeves_test!(Fresco, MemoizedEvaluatorAcceptance, |ctx| {
         let d1 = repos.AddCreate(s2, one);
         let d2 = repos.AddCreate(d1, one);
         let root = repos.AddCreate(s2, d2);
-        let err = repos.EvaluateMemoizedWithLimits(
-            root,
-            Arr::Empty(),
-            &EvalLimits {
-                _MaxDepth: 5,
-                ..EvalLimits::default()
-            },
-        );
+        let err = repos.EvaluateMemoizedWithLimits(root,
+                                                   Arr::Empty(),
+                                                   &EvalLimits { _MaxDepth: 5,
+                                                                 ..EvalLimits::default() });
         jeeves_assert_eq!(ctx, err, Err(EvalError::RecursionLimitExceeded));
     }
 
@@ -2648,25 +2685,20 @@ jeeves_test!(Fresco, MemoizedEvaluatorAcceptance, |ctx| {
         let divZero = repos.DivCreate(one, zero);
         let cond = repos.CondCreate(x, one, divZero);
 
-        let val = repos
-            .EvaluateMemoized(cond, Arr::from(&[1.0f64]))
-            .expect("true branch avoids div by zero");
+        let val = repos.EvaluateMemoized(cond, Arr::from(&[1.0f64]))
+                       .expect("true branch avoids div by zero");
         jeeves_assert_eq!(ctx, val, 1.0);
 
         let cancel = AtomicBool::new(true);
-        let cancelErr = repos.EvaluateMemoizedWithLimits(
-            cond,
-            Arr::from(&[1.0f64]),
-            &EvalLimits {
-                _CancelFlag: Some(&cancel),
-                ..EvalLimits::default()
-            },
-        );
+        let cancelErr = repos.EvaluateMemoizedWithLimits(cond,
+                                                         Arr::from(&[1.0f64]),
+                                                         &EvalLimits { _CancelFlag:
+                                                                           Some(&cancel),
+                                                                       ..EvalLimits::default() });
         jeeves_assert_eq!(ctx, cancelErr, Err(EvalError::Cancelled));
         cancel.store(false, Ordering::Relaxed);
-        let afterCancel = repos
-            .EvaluateMemoized(cond, Arr::from(&[1.0f64]))
-            .expect("subsequent call after cancel succeeds");
+        let afterCancel = repos.EvaluateMemoized(cond, Arr::from(&[1.0f64]))
+                               .expect("subsequent call after cancel succeeds");
         jeeves_assert_eq!(ctx, afterCancel, 1.0);
     }
 });
@@ -2705,8 +2737,10 @@ jeeves_test!(Fresco, StructuralInterningAndDiffPilot, |ctx| {
         // Distinct same-name variables remain distinguishable
         let v1 = repos.VarCreate("dup".to_string(), false);
         let v2 = repos.VarCreate("dup".to_string(), false);
-        let iv1 = repos.InternVarRefCreate(repos.At::<crate::fresco::VarExpr>(v1).VarIndex()).unwrap();
-        let iv2 = repos.InternVarRefCreate(repos.At::<crate::fresco::VarExpr>(v2).VarIndex()).unwrap();
+        let iv1 = repos.InternVarRefCreate(repos.At::<crate::fresco::VarExpr>(v1).VarIndex())
+                       .unwrap();
+        let iv2 = repos.InternVarRefCreate(repos.At::<crate::fresco::VarExpr>(v2).VarIndex())
+                       .unwrap();
         jeeves_assert!(ctx, iv1 != iv2);
 
         // Reordered subtraction / division operands remain distinct
@@ -2725,7 +2759,8 @@ jeeves_test!(Fresco, StructuralInterningAndDiffPilot, |ctx| {
         let mut repos = ExprRepos::New();
         let c1 = repos.InternOrStoreWithHash(42u64, &ExprView::Real(1.0), |r| r.RealCreate(1.0));
         let c2 = repos.InternOrStoreWithHash(42u64, &ExprView::Real(2.0), |r| r.RealCreate(2.0));
-        let c1Again = repos.InternOrStoreWithHash(42u64, &ExprView::Real(1.0), |r| r.RealCreate(1.0));
+        let c1Again =
+            repos.InternOrStoreWithHash(42u64, &ExprView::Real(1.0), |r| r.RealCreate(1.0));
         jeeves_assert!(ctx, c1 != c2);
         jeeves_assert_eq!(ctx, c1, c1Again);
     }
@@ -2739,10 +2774,10 @@ jeeves_test!(Fresco, StructuralInterningAndDiffPilot, |ctx| {
         let idxBefore = repos.InternIndexSize();
 
         let txRes: Result<(), &'static str> = repos.WithTransaction(|r| {
-            let _mid1 = r.InternRealCreate(15.0);
-            let _mid2 = r.InternRealCreate(25.0);
-            Err("abort transaction")
-        });
+                                                       let _mid1 = r.InternRealCreate(15.0);
+                                                       let _mid2 = r.InternRealCreate(25.0);
+                                                       Err("abort transaction")
+                                                   });
         jeeves_assert!(ctx, txRes.is_err());
         jeeves_assert_eq!(ctx, repos.Size(), sizeBefore);
         jeeves_assert_eq!(ctx, repos.InternIndexSize(), idxBefore);
@@ -2750,9 +2785,8 @@ jeeves_test!(Fresco, StructuralInterningAndDiffPilot, |ctx| {
         jeeves_assert_eq!(ctx, repos.InternRealCreate(20.0), keepB);
 
         // Retry with discarded numeric IDs reused
-        let retried = repos
-            .WithTransaction(|r| Ok::<u32, &'static str>(r.InternRealCreate(15.0)))
-            .expect("retry succeeds");
+        let retried = repos.WithTransaction(|r| Ok::<u32, &'static str>(r.InternRealCreate(15.0)))
+                           .expect("retry succeeds");
         jeeves_assert_eq!(ctx, retried, sizeBefore);
         jeeves_assert_eq!(ctx, repos.InternRealCreate(15.0), retried);
     }
@@ -2761,38 +2795,37 @@ jeeves_test!(Fresco, StructuralInterningAndDiffPilot, |ctx| {
     {
         let mut repoOff = ExprRepos::New();
         let xOff = repoOff.VarCreate("x".to_string(), true);
-        let eOff = repoOff.ParseExpr("sin(x^2 + 1) * cos(x^2 + 1) + exp(x^2 + 1)").unwrap();
-        let dOff = DifferentiateWithLimits(
-            &mut repoOff,
-            eOff,
-            xOff,
-            &DiffLimits {
-                _Intern: false,
-                ..DiffLimits::default()
-            },
-        )
-        .expect("diff off");
+        let eOff = repoOff.ParseExpr("sin(x^2 + 1) * cos(x^2 + 1) + exp(x^2 + 1)")
+                          .unwrap();
+        let dOff =
+            DifferentiateWithLimits(&mut repoOff,
+                                    eOff,
+                                    xOff,
+                                    &DiffLimits { _Intern: false,
+                                                  ..DiffLimits::default() }).expect("diff off");
 
         let mut repoOn = ExprRepos::New();
         let xOn = repoOn.VarCreate("x".to_string(), true);
-        let eOn = repoOn.ParseExpr("sin(x^2 + 1) * cos(x^2 + 1) + exp(x^2 + 1)").unwrap();
-        let dOn = DifferentiateWithLimits(
-            &mut repoOn,
-            eOn,
-            xOn,
-            &DiffLimits {
-                _Intern: true,
-                ..DiffLimits::default()
-            },
-        )
-        .expect("diff on");
+        let eOn = repoOn.ParseExpr("sin(x^2 + 1) * cos(x^2 + 1) + exp(x^2 + 1)")
+                        .unwrap();
+        let dOn =
+            DifferentiateWithLimits(&mut repoOn,
+                                    eOn,
+                                    xOn,
+                                    &DiffLimits { _Intern: true,
+                                                  ..DiffLimits::default() }).expect("diff on");
 
         jeeves_assert!(ctx, repoOn.Size() <= repoOff.Size());
-        let progOff = CompiledProgram::Compile(&repoOff, Arr::from(&[dOff]), &CompileLimits::default()).unwrap();
-        let progOn = CompiledProgram::Compile(&repoOn, Arr::from(&[dOn]), &CompileLimits::default()).unwrap();
+        let progOff = CompiledProgram::Compile(&repoOff,
+                                               Arr::from(&[dOff]),
+                                               &CompileLimits::default()).unwrap();
+        let progOn = CompiledProgram::Compile(&repoOn,
+                                              Arr::from(&[dOn]),
+                                              &CompileLimits::default()).unwrap();
         jeeves_assert!(ctx, progOn.OpCount() <= progOff.OpCount());
 
-        let valOff = repoOff.EvaluateMemoized(dOff, Arr::from(&[0.75f64])).unwrap();
+        let valOff = repoOff.EvaluateMemoized(dOff, Arr::from(&[0.75f64]))
+                            .unwrap();
         let valOn = repoOn.EvaluateMemoized(dOn, Arr::from(&[0.75f64])).unwrap();
         jeeves_assert!(ctx, (valOff - valOn).abs() < 1e-12);
 
@@ -2803,9 +2836,11 @@ jeeves_test!(Fresco, StructuralInterningAndDiffPilot, |ctx| {
             let mut jStream = FixedStream::from(json.as_str());
             let mut jParser = Parser::New(&mut jStream);
             let mut jCtx = JsonParseCtx::New(FieldImp::FluxSource(&mut restored));
-            jeeves_assert!(ctx, jParser.ParseGrammar(&JsonGrammar, &mut jCtx, 0).is_some());
+            jeeves_assert!(ctx,
+                           jParser.ParseGrammar(&JsonGrammar, &mut jCtx, 0).is_some());
         }
-        let valRestored = restored.EvaluateMemoized(dOn, Arr::from(&[0.75f64])).unwrap();
+        let valRestored = restored.EvaluateMemoized(dOn, Arr::from(&[0.75f64]))
+                                  .unwrap();
         jeeves_assert!(ctx, (valRestored - valOn).abs() < 1e-12);
     }
 });
@@ -2902,35 +2937,31 @@ jeeves_test!(Fresco, StructuralInterningAndTransactionRollback, |ctx| {
         let xOff = repoOff.VarCreate("x".to_string(), true);
         let r1Off = repoOff.ParseExpr("sin(x^2 + 1) * cos(x^2 + 1)").unwrap();
         let r2Off = repoOff.ParseExpr("sin(x^2 + 1) + exp(x^2 + 1)").unwrap();
-        let d1Off = DifferentiateWithLimits(
-            &mut repoOff,
-            r1Off,
-            xOff,
-            &DiffLimits { _Intern: false, ..DiffLimits::default() },
-        ).unwrap();
-        let d2Off = DifferentiateWithLimits(
-            &mut repoOff,
-            r2Off,
-            xOff,
-            &DiffLimits { _Intern: false, ..DiffLimits::default() },
-        ).unwrap();
+        let d1Off = DifferentiateWithLimits(&mut repoOff,
+                                            r1Off,
+                                            xOff,
+                                            &DiffLimits { _Intern: false,
+                                                          ..DiffLimits::default() }).unwrap();
+        let d2Off = DifferentiateWithLimits(&mut repoOff,
+                                            r2Off,
+                                            xOff,
+                                            &DiffLimits { _Intern: false,
+                                                          ..DiffLimits::default() }).unwrap();
 
         let mut repoOn = ExprRepos::New();
         let xOn = repoOn.VarCreate("x".to_string(), true);
         let r1On = repoOn.ParseExpr("sin(x^2 + 1) * cos(x^2 + 1)").unwrap();
         let r2On = repoOn.ParseExpr("sin(x^2 + 1) + exp(x^2 + 1)").unwrap();
-        let d1On = DifferentiateWithLimits(
-            &mut repoOn,
-            r1On,
-            xOn,
-            &DiffLimits { _Intern: true, ..DiffLimits::default() },
-        ).unwrap();
-        let d2On = DifferentiateWithLimits(
-            &mut repoOn,
-            r2On,
-            xOn,
-            &DiffLimits { _Intern: true, ..DiffLimits::default() },
-        ).unwrap();
+        let d1On = DifferentiateWithLimits(&mut repoOn,
+                                           r1On,
+                                           xOn,
+                                           &DiffLimits { _Intern: true,
+                                                         ..DiffLimits::default() }).unwrap();
+        let d2On = DifferentiateWithLimits(&mut repoOn,
+                                           r2On,
+                                           xOn,
+                                           &DiffLimits { _Intern: true,
+                                                         ..DiffLimits::default() }).unwrap();
 
         jeeves_assert!(ctx, repoOn.Size() <= repoOff.Size());
 
@@ -2942,8 +2973,12 @@ jeeves_test!(Fresco, StructuralInterningAndTransactionRollback, |ctx| {
         jeeves_assert!(ctx, (v1Off - v1On).abs() < 1e-12);
         jeeves_assert!(ctx, (v2Off - v2On).abs() < 1e-12);
 
-        let progOff = CompiledProgram::Compile(&repoOff, Arr::from(&[d1Off, d2Off]), &CompileLimits::default()).unwrap();
-        let progOn = CompiledProgram::Compile(&repoOn, Arr::from(&[d1On, d2On]), &CompileLimits::default()).unwrap();
+        let progOff = CompiledProgram::Compile(&repoOff,
+                                               Arr::from(&[d1Off, d2Off]),
+                                               &CompileLimits::default()).unwrap();
+        let progOn = CompiledProgram::Compile(&repoOn,
+                                              Arr::from(&[d1On, d2On]),
+                                              &CompileLimits::default()).unwrap();
         jeeves_assert!(ctx, progOn.OpCount() <= progOff.OpCount());
 
         // Flux round-trip parity
@@ -2953,7 +2988,8 @@ jeeves_test!(Fresco, StructuralInterningAndTransactionRollback, |ctx| {
             let mut stream = FixedStream::from(fluxJson.as_str());
             let mut parser = Parser::New(&mut stream);
             let mut jCtx = JsonParseCtx::New(FieldImp::FluxSource(&mut restored));
-            jeeves_assert!(ctx, parser.ParseGrammar(&JsonGrammar, &mut jCtx, 0).is_some());
+            jeeves_assert!(ctx,
+                           parser.ParseGrammar(&JsonGrammar, &mut jCtx, 0).is_some());
         }
         let v1Restored = restored.Evaluate(d1On, Arr::from(&bindings)).unwrap();
         jeeves_assert!(ctx, (v1Restored - v1On).abs() < 1e-12);
@@ -2962,30 +2998,38 @@ jeeves_test!(Fresco, StructuralInterningAndTransactionRollback, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
-jeeves_test!( Fresco, ReachableSnapshotValidation, |ctx| {
-    use crate::fresco::{ CompactExprStore, ExprRepos, ReachableCompactError, VarExpr };
+jeeves_test!(Fresco, ReachableSnapshotValidation, |ctx| {
+    use crate::fresco::{CompactExprStore, ExprRepos, ReachableCompactError, VarExpr};
     use crate::silo::Arr;
 
     let mut repos = ExprRepos::New();
-    let first = repos.VarCreate( "x".into(), false);
-    repos.VarCreate( "x".into(), false);
-    repos.VarCreate( "x".into(), false);
-    let shared = repos.AddCreate( first, first);
-    let outer = repos.AddCreate( shared, first);
-    let root = repos.AddCreate( shared, outer);
+    let first = repos.VarCreate("x".into(), false);
+    repos.VarCreate("x".into(), false);
+    repos.VarCreate("x".into(), false);
+    let shared = repos.AddCreate(first, first);
+    let outer = repos.AddCreate(shared, first);
+    let root = repos.AddCreate(shared, outer);
     let roots = [root];
-    let snapshot = |depth| CompactExprStore::FromReachable( &repos, Arr::from( &roots), depth, 4);
-    jeeves_assert_eq!( ctx, snapshot(2).err(), Some(ReachableCompactError::DepthExceeded(2)));
+    let snapshot = |depth| CompactExprStore::FromReachable(&repos, Arr::from(&roots), depth, 4);
+    jeeves_assert_eq!(ctx,
+                      snapshot(2).err(),
+                      Some(ReachableCompactError::DepthExceeded(2)));
     let (store, mapped) = snapshot(3).unwrap();
-    jeeves_assert_eq!( ctx, store.FindVarExact("x"), repos.FindVarExact("x"));
-    jeeves_assert_eq!( ctx, store.Evaluate(mapped[0], Arr::from(&[2.0])).unwrap(), 10.0);
+    jeeves_assert_eq!(ctx, store.FindVarExact("x"), repos.FindVarExact("x"));
+    jeeves_assert_eq!(ctx,
+                      store.Evaluate(mapped[0], Arr::from(&[2.0])).unwrap(),
+                      10.0);
 
-    let invalid = repos.Store( Box::new( VarExpr::New( 99u32)));
-    let result = CompactExprStore::FromReachable( &repos, Arr::from(&[invalid]), 3, 4);
-    jeeves_assert_eq!( ctx, result.err(), Some(ReachableCompactError::InvalidVarId(99)));
-    let power = repos.PowCreate( Arr::from(&[first, first]), Arr::from(&[first]));
-    let result = CompactExprStore::FromReachable( &repos, Arr::from(&[power]), 3, 4);
-    jeeves_assert_eq!( ctx, result.err(), Some(ReachableCompactError::InvalidArity(power)));
+    let invalid = repos.Store(Box::new(VarExpr::New(99u32)));
+    let result = CompactExprStore::FromReachable(&repos, Arr::from(&[invalid]), 3, 4);
+    jeeves_assert_eq!(ctx,
+                      result.err(),
+                      Some(ReachableCompactError::InvalidVarId(99)));
+    let power = repos.PowCreate(Arr::from(&[first, first]), Arr::from(&[first]));
+    let result = CompactExprStore::FromReachable(&repos, Arr::from(&[power]), 3, 4);
+    jeeves_assert_eq!(ctx,
+                      result.err(),
+                      Some(ReachableCompactError::InvalidArity(power)));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -3020,10 +3064,8 @@ jeeves_test!(Fresco, CompactBuiltInStorageParityAndRollback, |ctx| {
     jeeves_assert!(ctx, compact.BytesPerNode() > 0.0);
 
     let mut id = 0u32;
-    while id < repos.Size()
-    {
-        match (repos.Inspect(id), compact.Inspect(id))
-        {
+    while id < repos.Size() {
+        match (repos.Inspect(id), compact.Inspect(id)) {
             (Ok(ExprView::Real(a)), Ok(ExprView::Real(b))) => {
                 jeeves_assert_eq!(ctx, a.to_bits(), b.to_bits());
             }
@@ -3036,31 +3078,32 @@ jeeves_test!(Fresco, CompactBuiltInStorageParityAndRollback, |ctx| {
                 jeeves_assert_eq!(ctx, pa.CommonSize(), pb.CommonSize());
                 jeeves_assert_eq!(ctx, pa.SizeChild(), pb.SizeChild());
                 let mut c = 0u32;
-                while c < pa.SizeChild()
-                {
+                while c < pa.SizeChild() {
                     jeeves_assert_eq!(ctx, pa.Child(c), pb.Child(c));
                     c += 1;
                 }
             }
-            (
-                Ok(ExprView::Func { name: na, arg: aa }),
-                Ok(ExprView::Func { name: nb, arg: ab }),
-            ) => {
+            (Ok(ExprView::Func { name: na, arg: aa }),
+             Ok(ExprView::Func { name: nb, arg: ab })) => {
                 jeeves_assert_eq!(ctx, na, nb);
                 jeeves_assert_eq!(ctx, aa, ab);
             }
-            (
-                Ok(ExprView::Logic { op: oa, left: la, right: ra }),
-                Ok(ExprView::Logic { op: ob, left: lb, right: rb }),
-            ) => {
+            (Ok(ExprView::Logic { op: oa,
+                                  left: la,
+                                  right: ra, }),
+             Ok(ExprView::Logic { op: ob,
+                                  left: lb,
+                                  right: rb, })) => {
                 jeeves_assert_eq!(ctx, oa, ob);
                 jeeves_assert_eq!(ctx, la, lb);
                 jeeves_assert_eq!(ctx, ra, rb);
             }
-            (
-                Ok(ExprView::Cond { condition: ca, ifTrue: ta, ifFalse: fa }),
-                Ok(ExprView::Cond { condition: cb, ifTrue: tb, ifFalse: fb }),
-            ) => {
+            (Ok(ExprView::Cond { condition: ca,
+                                 ifTrue: ta,
+                                 ifFalse: fa, }),
+             Ok(ExprView::Cond { condition: cb,
+                                 ifTrue: tb,
+                                 ifFalse: fb, })) => {
                 jeeves_assert_eq!(ctx, ca, cb);
                 jeeves_assert_eq!(ctx, ta, tb);
                 jeeves_assert_eq!(ctx, fa, fb);
@@ -3074,7 +3117,9 @@ jeeves_test!(Fresco, CompactBuiltInStorageParityAndRollback, |ctx| {
         }
         id += 1;
     }
-    jeeves_assert_eq!(ctx, compact.Inspect(u32::MAX).err(), Some(ExprReadError::InvalidId(u32::MAX)));
+    jeeves_assert_eq!(ctx,
+                      compact.Inspect(u32::MAX).err(),
+                      Some(ExprReadError::InvalidId(u32::MAX)));
 
     let bindings = [2.0f64, 1.0, 3.0, 0.5, 4.0];
     let valOrig = repos.Evaluate(root, Arr::from(&bindings)).unwrap();
@@ -3083,13 +3128,16 @@ jeeves_test!(Fresco, CompactBuiltInStorageParityAndRollback, |ctx| {
 
     // 2. Flux export from CompactExprStore matches ExprRepos round-trip
     let compactJson = format!("{}", &compact as &dyn IFluxExportSource);
-    jeeves_assert_eq!(ctx, compactJson, format!("{}", &repos as &dyn IFluxExportSource));
+    jeeves_assert_eq!(ctx,
+                      compactJson,
+                      format!("{}", &repos as &dyn IFluxExportSource));
     let mut restored = ExprRepos::New();
     {
         let mut stream = FixedStream::from(compactJson.as_str());
         let mut parser = Parser::New(&mut stream);
         let mut jCtx = JsonParseCtx::New(FieldImp::FluxSource(&mut restored));
-        jeeves_assert!(ctx, parser.ParseGrammar(&JsonGrammar, &mut jCtx, 0).is_some());
+        jeeves_assert!(ctx,
+                       parser.ParseGrammar(&JsonGrammar, &mut jCtx, 0).is_some());
     }
     let valRestored = restored.Evaluate(root, Arr::from(&bindings)).unwrap();
     jeeves_assert!(ctx, (valRestored - valOrig).abs() < 1e-12);
@@ -3143,92 +3191,87 @@ jeeves_test!(Fresco, OptionalDiagnosticsLimitParity, |ctx| {
     let neededShared = full._Counters._SharedVisits;
 
     // 1. Limit parity just below, at, and above required work (reference evaluator)
-    let valAt = repos
-        .EvaluateValueWithLimits(
-            cond,
-            bindArr,
-            &EvalLimits {
-                _MaxNodes:        neededNodes,
-                _MaxEdges:        neededEdges,
-                _MaxDepth:        neededDepth + 1,
-                _MaxSharedVisits: neededShared,
-                _MaxResults:      1,
-                ..EvalLimits::default()
-            },
-        )
-        .expect("value at exact limits");
+    let valAt = repos.EvaluateValueWithLimits(cond,
+                                              bindArr,
+                                              &EvalLimits { _MaxNodes: neededNodes,
+                                                            _MaxEdges: neededEdges,
+                                                            _MaxDepth: neededDepth + 1,
+                                                            _MaxSharedVisits: neededShared,
+                                                            _MaxResults: 1,
+                                                            ..EvalLimits::default() })
+                     .expect("value at exact limits");
     jeeves_assert_eq!(ctx, valAt, expectedVal);
 
-    let belowNodesVal = repos.EvaluateValueWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _MaxNodes: neededNodes - 1, ..EvalLimits::default() },
-    );
-    let belowNodesOut = repos.EvaluateOutcomeWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _MaxNodes: neededNodes - 1, ..EvalLimits::default() },
-    )._Value;
+    let belowNodesVal = repos.EvaluateValueWithLimits(cond,
+                                                      bindArr,
+                                                      &EvalLimits { _MaxNodes: neededNodes - 1,
+                                                                    ..EvalLimits::default() });
+    let belowNodesOut = repos.EvaluateOutcomeWithLimits(cond,
+                                                        bindArr,
+                                                        &EvalLimits { _MaxNodes: neededNodes
+                                                                                 - 1,
+                                                                      ..EvalLimits::default() })
+                             ._Value;
     jeeves_assert_eq!(ctx, belowNodesVal, belowNodesOut);
-    jeeves_assert!(ctx, matches!(belowNodesVal, Err(EvalError::NodeBudgetExceeded { .. })));
+    jeeves_assert!(ctx,
+                   matches!(belowNodesVal, Err(EvalError::NodeBudgetExceeded { .. })));
 
-    let belowEdgesVal = repos.EvaluateValueWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _MaxEdges: neededEdges - 1, ..EvalLimits::default() },
-    );
-    let belowEdgesOut = repos.EvaluateOutcomeWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _MaxEdges: neededEdges - 1, ..EvalLimits::default() },
-    )._Value;
+    let belowEdgesVal = repos.EvaluateValueWithLimits(cond,
+                                                      bindArr,
+                                                      &EvalLimits { _MaxEdges: neededEdges - 1,
+                                                                    ..EvalLimits::default() });
+    let belowEdgesOut = repos.EvaluateOutcomeWithLimits(cond,
+                                                        bindArr,
+                                                        &EvalLimits { _MaxEdges: neededEdges
+                                                                                 - 1,
+                                                                      ..EvalLimits::default() })
+                             ._Value;
     jeeves_assert_eq!(ctx, belowEdgesVal, belowEdgesOut);
-    jeeves_assert!(ctx, matches!(belowEdgesVal, Err(EvalError::EdgeBudgetExceeded { .. })));
+    jeeves_assert!(ctx,
+                   matches!(belowEdgesVal, Err(EvalError::EdgeBudgetExceeded { .. })));
 
-    let belowDepthVal = repos.EvaluateValueWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _MaxDepth: neededDepth, ..EvalLimits::default() },
-    );
-    let belowDepthOut = repos.EvaluateOutcomeWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _MaxDepth: neededDepth, ..EvalLimits::default() },
-    )._Value;
+    let belowDepthVal = repos.EvaluateValueWithLimits(cond,
+                                                      bindArr,
+                                                      &EvalLimits { _MaxDepth: neededDepth,
+                                                                    ..EvalLimits::default() });
+    let belowDepthOut = repos.EvaluateOutcomeWithLimits(cond,
+                                                        bindArr,
+                                                        &EvalLimits { _MaxDepth: neededDepth,
+                                                                      ..EvalLimits::default() })
+                             ._Value;
     jeeves_assert_eq!(ctx, belowDepthVal, belowDepthOut);
     jeeves_assert_eq!(ctx, belowDepthVal, Err(EvalError::RecursionLimitExceeded));
 
-    let belowResVal = repos.EvaluateValueWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _MaxResults: 0, ..EvalLimits::default() },
-    );
-    jeeves_assert!(ctx, matches!(belowResVal, Err(EvalError::ResultBudgetExceeded { limit: 0, computed: 1 })));
+    let belowResVal = repos.EvaluateValueWithLimits(cond,
+                                                    bindArr,
+                                                    &EvalLimits { _MaxResults: 0,
+                                                                  ..EvalLimits::default() });
+    jeeves_assert!(ctx,
+                   matches!(belowResVal,
+                            Err(EvalError::ResultBudgetExceeded { limit:    0,
+                                                                  computed: 1, })));
 
     // 2. Cancellation and deadline parity
     let cancel = AtomicBool::new(true);
-    let cancelVal = repos.EvaluateValueWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _CancelFlag: Some(&cancel), ..EvalLimits::default() },
-    );
+    let cancelVal = repos.EvaluateValueWithLimits(cond,
+                                                  bindArr,
+                                                  &EvalLimits { _CancelFlag: Some(&cancel),
+                                                                ..EvalLimits::default() });
     jeeves_assert_eq!(ctx, cancelVal, Err(EvalError::Cancelled));
     cancel.store(false, Ordering::Relaxed);
 
     let expired = Instant::now() - Duration::from_secs(1);
-    let deadlineVal = repos.EvaluateValueWithLimits(
-        cond,
-        bindArr,
-        &EvalLimits { _Deadline: Some(expired), ..EvalLimits::default() },
-    );
+    let deadlineVal = repos.EvaluateValueWithLimits(cond,
+                                                    bindArr,
+                                                    &EvalLimits { _Deadline: Some(expired),
+                                                                  ..EvalLimits::default() });
     jeeves_assert_eq!(ctx, deadlineVal, Err(EvalError::DeadlineExceeded));
 
     // 3. Memoized workspace value-only vs outcome parity
     let mut ws = EvalWorkspace::New();
     let memoOut = ws.EvaluateOutcomeWithLimits(&repos, cond, bindArr, &EvalLimits::default());
-    let memoVal = ws
-        .EvaluateValueWithLimits(&repos, cond, bindArr, &EvalLimits::default())
-        .expect("memoized value-only");
+    let memoVal = ws.EvaluateValueWithLimits(&repos, cond, bindArr, &EvalLimits::default())
+                    .expect("memoized value-only");
     jeeves_assert_eq!(ctx, memoVal, memoOut._Value.expect("memoized outcome"));
 });
 
@@ -3238,9 +3281,9 @@ jeeves_test!(Fresco, FolioLoadsFaslgTcOncoV1, |ctx| {
     use crate::fresco::Folio;
     use std::path::Path;
 
-    let     path = Path::new("workdir/FASLG_TC_ONCO_V1.json");
-    let     folio = Folio::FromJsonFile(path).expect("FASLG_TC_ONCO_V1.json should load as Folio");
-    let     repos = folio.Repos();
+    let path = Path::new("workdir/faslg.json");
+    let folio = Folio::FromJsonFile(path).expect("faslg.json should load as Folio");
+    let repos = folio.Repos();
 
     jeeves_assert_eq!(ctx, folio.ParamExprs().Size(), 1196);
     jeeves_assert_eq!(ctx, folio.FluxExprs().Size(), 285);
@@ -3249,15 +3292,12 @@ jeeves_test!(Fresco, FolioLoadsFaslgTcOncoV1, |ctx| {
     jeeves_assert_eq!(ctx, folio.SpeciesInitValues().Size(), 207);
 
     // Each aggregate is itself a root aggregate Variable with Vector(N) shape.
-    let     checks = [
-        (folio.ParamAggrVarId(), "m_ParamAggr", 1196u32),
-        (folio.FluxAggrVarId(), "m_FluxAggr", 285u32),
-        (folio.SpeciesAggrVarId(), "m_SpeciesAggr", 207u32),
-        (folio.SpeciesRateAggrVarId(), "m_SpeciesRateAggr", 207u32),
-    ];
-    for (aggrId, expectedName, expectedLen) in checks
-    {
-        let     attr = repos.VarAttrAt(aggrId);
+    let checks = [(folio.ParamAggrVarId(), "m_ParamAggr", 1196u32),
+                  (folio.FluxAggrVarId(), "m_FluxAggr", 285u32),
+                  (folio.SpeciesAggrVarId(), "m_SpeciesAggr", 207u32),
+                  (folio.SpeciesRateAggrVarId(), "m_SpeciesRateAggr", 207u32)];
+    for (aggrId, expectedName, expectedLen) in checks {
+        let attr = repos.VarAttrAt(aggrId);
         jeeves_assert_eq!(ctx, attr.Name(), expectedName);
         jeeves_assert!(ctx, attr.IsAggregate());
         jeeves_assert!(ctx, attr.IsRootAggregate());
@@ -3266,24 +3306,32 @@ jeeves_test!(Fresco, FolioLoadsFaslgTcOncoV1, |ctx| {
     }
 
     // Spot-check sub-variables across all 4 aggregates and their dependent expressions.
-    let     pVecId = repos.SubVarLinear(folio.ParamAggrVarId(), 0).unwrap();
+    let pVecId = repos.SubVarLinear(folio.ParamAggrVarId(), 0).unwrap();
     jeeves_assert_eq!(ctx, repos.VarNameAt(pVecId), "P.EC.VEC");
-    jeeves_assert_eq!(ctx, repos.VarAttrAt(pVecId).AggrIndex(), folio.ParamAggrVarId());
+    jeeves_assert_eq!(ctx,
+                      repos.VarAttrAt(pVecId).AggrIndex(),
+                      folio.ParamAggrVarId());
     jeeves_assert!(ctx, repos.VarAttrAt(pVecId).HasDepExpr());
 
-    let     rAbl1Id = repos.SubVarLinear(folio.FluxAggrVarId(), 0).unwrap();
+    let rAbl1Id = repos.SubVarLinear(folio.FluxAggrVarId(), 0).unwrap();
     jeeves_assert_eq!(ctx, repos.VarNameAt(rAbl1Id), "R.TC_ABL1_Actn");
-    jeeves_assert_eq!(ctx, repos.VarAttrAt(rAbl1Id).AggrIndex(), folio.FluxAggrVarId());
+    jeeves_assert_eq!(ctx,
+                      repos.VarAttrAt(rAbl1Id).AggrIndex(),
+                      folio.FluxAggrVarId());
     jeeves_assert!(ctx, repos.VarAttrAt(rAbl1Id).HasDepExpr());
 
-    let     sAbl1Id = repos.SubVarLinear(folio.SpeciesAggrVarId(), 2).unwrap();
+    let sAbl1Id = repos.SubVarLinear(folio.SpeciesAggrVarId(), 2).unwrap();
     jeeves_assert_eq!(ctx, repos.VarNameAt(sAbl1Id), "S.TC_ABL1");
-    jeeves_assert_eq!(ctx, repos.VarAttrAt(sAbl1Id).AggrIndex(), folio.SpeciesAggrVarId());
+    jeeves_assert_eq!(ctx,
+                      repos.VarAttrAt(sAbl1Id).AggrIndex(),
+                      folio.SpeciesAggrVarId());
     jeeves_assert!(ctx, !repos.VarAttrAt(sAbl1Id).HasDepExpr());
 
-    let     sAbl1RateId = repos.SubVarLinear(folio.SpeciesRateAggrVarId(), 2).unwrap();
+    let sAbl1RateId = repos.SubVarLinear(folio.SpeciesRateAggrVarId(), 2).unwrap();
     jeeves_assert_eq!(ctx, repos.VarNameAt(sAbl1RateId), "S.TC_ABL1!");
-    jeeves_assert_eq!(ctx, repos.VarAttrAt(sAbl1RateId).AggrIndex(), folio.SpeciesRateAggrVarId());
+    jeeves_assert_eq!(ctx,
+                      repos.VarAttrAt(sAbl1RateId).AggrIndex(),
+                      folio.SpeciesRateAggrVarId());
     jeeves_assert!(ctx, repos.VarAttrAt(sAbl1RateId).HasDepExpr());
 });
 
