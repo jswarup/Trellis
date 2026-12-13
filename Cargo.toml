@@ -19,6 +19,8 @@ corosensei = "0.1.4"
 glam = "0.25"
 cosmic-text = "0.15"
 bytemuck = { version = "1.25", features = ["derive"] }
+crc32c = "0.6.9"
+roxmltree = "0.20"
 wgpu = { version = "27.0", default-features = false, features = [
     "std",
     "spirv",

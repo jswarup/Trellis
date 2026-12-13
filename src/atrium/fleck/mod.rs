@@ -1,4 +1,6 @@
 //-- mod.rs ------------------------------------------------------------------------------------------------------------------------
+pub mod e57;
+pub use e57::{ E57Point, E57Reader, E57ScanInfo };
 pub mod geometry;
 pub mod hinge;
 pub use hinge::{ CoupledLinkage, HingeError, HingeLink, HingePose, LinkSpec };

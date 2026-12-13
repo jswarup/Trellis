@@ -91,6 +91,7 @@ flowchart TD
 | `vex.rs` | `IScalar`, `IVectorSpace`, `IInnerProductSpace`, `ICrossProduct`, `Vex<T, N>`, `Dot`, `Cross`, `Lerp` | Generic vector-space trait hierarchy and fixed-size / `Buff<T>` vector arithmetic. |
 | `waveobjio.rs` | `WaveObjModel`, `Face`, `FaceVertex`, `WaveObjGrammar`, `ParseWaveObj*` | Shard-powered parser for Wavefront `.obj` files (vertices, normals, faces, triangulation). |
 | `ptio.rs` | `RGB`, `PtsCloud`, `PtsPoint`, `PtsGrammar`, `ParsePts*` | High-speed parser for ASCII `.pts` LiDAR point clouds. |
+| `e57.rs` | `E57Point`, `E57ScanInfo`, `E57Reader` (`Open`, `ScanCount`, `ScanInfo`, `TotalCount`, `Visit`, `VisitScan`, `IntoGeometry`) | Streaming CRC32C-verified ASTM E57 1.0 reader supporting single/multi-scan files, optional poses/metadata, `Float` (single/double), `Integer`, and `ScaledInteger` fields. |
 | `geometry.rs` | `GeometryAsset`, `GeometryVertex`, `GeometryLabels`, `GeometrySamples`, `FleckGeometryAssetExt` | Normalized GPU-renderable mesh/point-cloud asset struct (`Vertices`, `Triangles`, `Edges`). |
 | `sketch_flux.rs` | `SketchFlux` | `trellis.sketch` v1 `FluxFile` schema serialization (`Payload`, `File`, `Document`) for `SketchDocument`. |
 | `sketch_io.rs` | `SketchIo` | Human-readable `.tsketch` serialization/parsing and SVG export (`SerializeSketch`, `ParseSketch`, `ExportSvg`). |

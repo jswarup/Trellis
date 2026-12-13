@@ -73,9 +73,15 @@ fn Read( job: &LoadJob) -> LoadResult
         }
         return crate::fascia::cask_scene::BuildWithPalette( scene, pal, &job._Cancelled).map( Arc::new);
     }
+    let ext = job._Path.extension().and_then(|s| s.to_str()).unwrap_or("");
+    if ext.eq_ignore_ascii_case( "e57")
+    {
+        // Bound the viewer's 32-byte vertex buffer to 128 MiB per scan.
+        return crate::fleck::E57Reader::Open( &job._Path)?
+            .IntoGeometry( 4 * 1024 * 1024, &job._Cancelled).map( Arc::new);
+    }
     let content = std::fs::read_to_string(&job._Path).map_err(|e| e.to_string())?;
     check()?;
-    let ext = job._Path.extension().and_then(|s| s.to_str()).unwrap_or("");
     let asset = LoadGeometry(ext, &content)?;
     check()?;
     Ok(Arc::new(asset))

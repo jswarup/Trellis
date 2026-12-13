@@ -99,6 +99,7 @@ impl TabItem
         let (kind, icon) = match ext.as_str() {
             "vcd" => (TabKind::VcdViewer, "VCD"),
             "pts" => (TabKind::PtsViewer, "PTS"),
+            "e57" => ( TabKind::PtsViewer, "E57"),
             "obj" => (TabKind::ObjViewer, "OBJ"),
             "tsketch" | "flx" | "tflx" => (TabKind::SketchViewer, "✏️"),
             _ => (TabKind::FileEditor, icon),

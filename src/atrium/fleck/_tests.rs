@@ -18,6 +18,288 @@ use crate::{
     shard::Parser,
     silo::Buff,
 };
+//-------------------------------------------------------------------------------------------------
+
+fn  E57Fixture( records: u32) -> [u8; 3072]
+{
+    use crate::silo::USeg;
+    let     xml = format!( r#"<e57Root><data3D><vectorChild>
+        <pose><rotation><w>1</w><x/><y/><z/></rotation><translation><x>10</x><y/><z/></translation></pose>
+        <points type="CompressedVector" fileOffset="48" recordCount="{records}"><prototype>
+        <cartesianX type="Float" precision="single"/><cartesianY type="Float" precision="single"/>
+        <cartesianZ type="Float" precision="single"/><normalX type="Float" precision="single"/>
+        <normalY type="Float" precision="single"/><normalZ type="Float" precision="single"/>
+        <intensity type="Float" precision="single"/><colorRed type="Integer" minimum="0" maximum="255"/>
+        <colorGreen type="Integer" minimum="0" maximum="255"/><colorBlue type="Integer" minimum="0" maximum="255"/>
+        </prototype><codecs/></points></vectorChild></data3D></e57Root>"#);
+    let     mut data = [0u8; 3060];
+    data[..8].copy_from_slice( b"ASTM-E57");
+    data[8] = 1;
+    data[16..24].copy_from_slice( &3072u64.to_le_bytes());
+    data[32..40].copy_from_slice( &(xml.len() as u64).to_le_bytes());
+    data[40..48].copy_from_slice( &1024u64.to_le_bytes());
+    data[48] = 1;
+    data[64] = 80;
+    let     mut offset = 80usize;
+    // The first packet crosses a page checksum and has one padding byte.
+    USeg::FromLen( 2).Traverse( |packet| {
+        let     count  = if packet == 0 { 31u16 } else { 2u16 };
+        let     length = (26 + 31 * count).next_multiple_of( 4);
+        data[offset] = 1;
+        data[offset + 2..offset + 4].copy_from_slice( &(length - 1).to_le_bytes());
+        data[offset + 4] = 10;
+        let     mut pos = offset + 26;
+        USeg::FromLen( 10).Traverse( |col| {
+            let     size = if col < 7 { count * 4 } else { count };
+            let     slot = offset + 6 + col as usize * 2;
+            data[slot..slot + 2].copy_from_slice( &size.to_le_bytes());
+            USeg::FromLen( count.into()).Traverse( |i| {
+                if col < 7
+                {
+                    let     value = if col == 0 { (packet * 31 + i) as f32 } else { [0., 2., 3., 0., 1., 0., 255.][col as usize] };
+                    data[pos..pos + 4].copy_from_slice( &value.to_le_bytes());
+                    pos += 4;
+                }
+                else
+                {
+                    data[pos] = [255, 128, 0][(col - 7) as usize];
+                    pos += 1;
+                }
+            });
+        });
+        offset += usize::from( length);
+    });
+    data[24..32].copy_from_slice( &(offset as u64 + 4).to_le_bytes());
+    data[56..64].copy_from_slice( &(offset as u64 - 48).to_le_bytes());
+    data[offset..offset + xml.len()].copy_from_slice( xml.as_bytes());
+    let     mut file = [0u8; 3072];
+    USeg::FromLen( 3).Traverse( |i| {
+        let     start = i as usize * 1024;
+        let     src   = i as usize * 1020;
+        let     page  = &data[src..src + 1020];
+        file[start..start + 1020].copy_from_slice( page);
+        file[start + 1020..start + 1024].copy_from_slice( &crc32c::crc32c( page).to_be_bytes());
+    });
+    file
+}
+
+jeeves_test!( Fleck, E57StreamAndPreview, |_ctx| {
+    use crate::fleck::E57Reader;
+    use std::sync::atomic::AtomicBool;
+    let     _ = E57Fixture as fn( u32) -> [u8; 3072];
+    let     path = std::env::temp_dir().join( format!( "trellis-e57-{}.e57", std::process::id()));
+    std::fs::write( &path, E57Fixture( 33)).unwrap();
+    let     reader = E57Reader::Open( &path).unwrap();
+    assert_eq!( reader.Count(), 33);
+    let     mut seen = 0;
+    let     cancel = AtomicBool::new( false);
+    reader.Visit( &cancel, |range, points| {
+        assert_eq!( range.First(), seen);
+        points.USeg().Traverse( |i| {
+            let     p = points[i];
+            assert_eq!( p.Position.Pos(), [10.0 + seen as f32, 2.0, 3.0]);
+            assert_eq!( p.Normal.Vec(), [0., 1., 0.]);
+            assert_eq!( p.Intensity, 255.0);
+            assert_eq!( [p.Color._R, p.Color._G, p.Color._B], [255, 128, 0]);
+            seen += 1;
+        });
+    }).unwrap();
+    assert_eq!( seen, 33);
+    let     asset = E57Reader::Open( &path).unwrap().IntoGeometry( 17, &cancel).unwrap();
+    assert_eq!( asset.VertexCount(), 17);
+    assert_eq!( asset.Bounds(), ([10., 2., 3.], [42., 2., 3.]));
+    assert_eq!( asset.Vertices()[0].Position(), [-1., 0., 0.]);
+    assert_eq!( asset.Vertices()[16].Position(), [1., 0., 0.]);
+    assert_eq!( asset.Vertices()[0].Color(), [1., 128. / 255., 0., 1.]);
+    assert_eq!( asset.Vertices()[0].Intensity(), 1.);
+    assert!( E57Reader::Open( &path).unwrap().Visit( &AtomicBool::new( true), |_, _| panic!()).is_err());
+    std::fs::remove_file( path).unwrap();
+});
+
+jeeves_test!( Fleck, E57RejectsDamagedData, |_ctx| {
+    use crate::fleck::E57Reader;
+    use std::sync::atomic::AtomicBool;
+    let     _ = E57Fixture as fn( u32) -> [u8; 3072];
+    let     path = std::env::temp_dir().join( format!( "trellis-e57-bad-{}.e57", std::process::id()));
+    let     reject = |file| {
+        std::fs::write( &path, file).unwrap();
+        let     result = E57Reader::Open( &path).and_then( |reader| reader.Visit( &AtomicBool::new( false), |_, _| panic!()));
+        assert!( result.is_err());
+    };
+    reject( E57Fixture( 34));
+    let     mut file = E57Fixture( 33);
+    file[86] = 0;
+    reject( file);
+    let     crc = crc32c::crc32c( &file[..1020]);
+    file[1020..1024].copy_from_slice( &crc.to_be_bytes());
+    reject( file);
+    std::fs::remove_file( path).unwrap();
+});
+
+jeeves_test!( Fleck, E57MultiScanOptionalPoseDoubleAndScaledFields, |_ctx| {
+    use crate::fleck::E57Reader;
+    use std::sync::atomic::AtomicBool;
+    let     _ = E57Fixture as fn( u32) -> [u8; 3072];
+
+    // Build a 2-scan E57 file:
+    // - Scan 0: omitted <pose>, double cartesianX/Y/Z, u16 color (0..65535), intensity in [0, 1], no normals
+    // - Scan 1: ScaledInteger cartesianX/Y/Z (scale=0.5, offset=100.0, 16-bit), translation (1, 2, 3), skipped field
+    let     mut logical = [0u8; 4080];
+    let     s0Off = 48u64;
+    // Scan 0 section header (32 bytes)
+    let     s0PktLen = 18 + 3 * 16 + 3 * 4 + 8; // header(18) + 3*2*f64(48) + 3*2*u16(12) + 2*f32(8) = 86 -> align4 = 88
+    let     s0SecBytes = 32u64 + s0PktLen as u64;
+    logical[48] = 1;
+    logical[56..64].copy_from_slice( &s0SecBytes.to_le_bytes());
+    logical[64..72].copy_from_slice( &( s0Off + 32).to_le_bytes());
+    // Scan 0 packet (at 80): 6 fields: cartX(f64), cartY(f64), cartZ(f64), intensity(f32), r(u16), b(u16)
+    let     p0 = 80usize;
+    logical[p0] = 1;
+    logical[p0 + 2..p0 + 4].copy_from_slice( &( s0PktLen as u16 - 1).to_le_bytes());
+    logical[p0 + 4..p0 + 6].copy_from_slice( &6u16.to_le_bytes());
+    let     s0Lens = [16u16, 16, 16, 4, 8, 4]; // wait: r(u16)=4, b(u16)=4 => total = 16+16+16+4+4+4 = 60, hdr=18, 78->80!
+    let     _ = s0Lens;
+    let     s0PktLen = ( 18 + 16 + 16 + 16 + 4 + 4 + 4 + 3) & !3; // 80
+    let     s0SecBytes = 32u64 + s0PktLen as u64;
+    logical[56..64].copy_from_slice( &s0SecBytes.to_le_bytes());
+    logical[p0 + 2..p0 + 4].copy_from_slice( &( s0PktLen as u16 - 1).to_le_bytes());
+    let     lens0 = [16u16, 16, 16, 4, 4, 4]; // 6 fields: x, y, z (f64*2=16), intensity (f32*2=8! wait)
+    let     _ = lens0;
+    // Let's write exact lengths: x=16, y=16, z=16, intensity=8, r=4, b=4 -> total=64, hdr=18 => 82 -> next_mult4 = 84
+    let     s0PktLen = 84usize;
+    let     s0SecBytes = 32u64 + s0PktLen as u64;
+    logical[56..64].copy_from_slice( &s0SecBytes.to_le_bytes());
+    logical[p0 + 2..p0 + 4].copy_from_slice( &( s0PktLen as u16 - 1).to_le_bytes());
+    let     lens0 = [16u16, 16, 16, 8, 4, 4];
+    for (i, &l) in lens0.iter().enumerate()
+    {
+        logical[p0 + 6 + 2 * i..p0 + 8 + 2 * i].copy_from_slice( &l.to_le_bytes());
+    }
+    let     mut cur = p0 + 18;
+    // x = [1.0, 2.0], y = [3.0, 4.0], z = [5.0, 6.0]
+    for &v in &[1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0]
+    {
+        logical[cur..cur + 8].copy_from_slice( &v.to_le_bytes());
+        cur += 8;
+    }
+    // intensity = [0.5, 1.0]
+    for &v in &[0.5f32, 1.0]
+    {
+        logical[cur..cur + 4].copy_from_slice( &v.to_le_bytes());
+        cur += 4;
+    }
+    // red = [65535, 0], blue = [0, 65535]
+    for &v in &[65535u16, 0, 0, 65535]
+    {
+        logical[cur..cur + 2].copy_from_slice( &v.to_le_bytes());
+        cur += 2;
+    }
+
+    // Scan 1 section at logical offset 200 (physical page 0 offset 200)
+    let     s1Off = 200u64;
+    // 4 fields: x(ScaledInteger 16b), y(ScaledInteger 16b), z(ScaledInteger 16b), cartesianInvalidState(8b)
+    // 1 record: hdr=14, streams=2+2+2+1=7 -> total=21 -> align4=24
+    let     s1PktLen = 24usize;
+    let     s1SecBytes = 32u64 + s1PktLen as u64;
+    logical[200] = 1;
+    logical[208..216].copy_from_slice( &s1SecBytes.to_le_bytes());
+    logical[216..224].copy_from_slice( &( s1Off + 32).to_le_bytes());
+    let     p1 = 232usize;
+    logical[p1] = 1;
+    logical[p1 + 2..p1 + 4].copy_from_slice( &( s1PktLen as u16 - 1).to_le_bytes());
+    logical[p1 + 4..p1 + 6].copy_from_slice( &4u16.to_le_bytes());
+    for (i, &l) in [2u16, 2, 2, 1].iter().enumerate()
+    {
+        logical[p1 + 6 + 2 * i..p1 + 8 + 2 * i].copy_from_slice( &l.to_le_bytes());
+    }
+    // raw x=4, y=6, z=8 with scale=0.5, offset=100 => local=(102, 103, 104), + pose (1, 2, 3) => (103, 105, 107)
+    logical[p1 + 14..p1 + 16].copy_from_slice( &4u16.to_le_bytes());
+    logical[p1 + 16..p1 + 18].copy_from_slice( &6u16.to_le_bytes());
+    logical[p1 + 18..p1 + 20].copy_from_slice( &8u16.to_le_bytes());
+    logical[p1 + 20] = 0;
+
+    let     xml = r#"<e57Root><data3D>
+      <vectorChild>
+        <name>ScanZero</name>
+        <intensityLimits><intensityMinimum>0</intensityMinimum><intensityMaximum>1</intensityMaximum></intensityLimits>
+        <colorLimits><colorRedMaximum>65535</colorRedMaximum><colorGreenMaximum>65535</colorGreenMaximum><colorBlueMaximum>65535</colorBlueMaximum></colorLimits>
+        <points type="CompressedVector" fileOffset="48" recordCount="2">
+          <prototype>
+            <cartesianX type="Float" precision="double"/>
+            <cartesianY type="Float" precision="double"/>
+            <cartesianZ type="Float" precision="double"/>
+            <intensity type="Float" precision="single"/>
+            <colorRed type="Integer" minimum="0" maximum="65535"/>
+            <colorBlue type="Integer" minimum="0" maximum="65535"/>
+          </prototype><codecs/>
+        </points>
+      </vectorChild>
+      <vectorChild>
+        <name>ScanOne</name>
+        <pose><translation><x>1</x><y>2</y><z>3</z></translation></pose>
+        <points type="CompressedVector" fileOffset="200" recordCount="1">
+          <prototype>
+            <cartesianX type="ScaledInteger" minimum="0" maximum="65535" scale="0.5" offset="100"/>
+            <cartesianY type="ScaledInteger" minimum="0" maximum="65535" scale="0.5" offset="100"/>
+            <cartesianZ type="ScaledInteger" minimum="0" maximum="65535" scale="0.5" offset="100"/>
+            <cartesianInvalidState type="Integer" minimum="0" maximum="1"/>
+          </prototype><codecs/>
+        </points>
+      </vectorChild>
+    </data3D></e57Root>"#;
+
+    let     xmlOff = 400usize;
+    logical[xmlOff..xmlOff + xml.len()].copy_from_slice( xml.as_bytes());
+    let     mut file = [0u8; 4096];
+    logical[..8].copy_from_slice( b"ASTM-E57");
+    logical[8..16].copy_from_slice( &1u64.to_le_bytes());
+    logical[16..24].copy_from_slice( &( file.len() as u64).to_le_bytes());
+    logical[24..32].copy_from_slice( &( xmlOff as u64).to_le_bytes());
+    logical[32..40].copy_from_slice( &( xml.len() as u64).to_le_bytes());
+    logical[40..48].copy_from_slice( &1024u64.to_le_bytes());
+    logical.chunks( 1020).enumerate().for_each( |(i, page)| {
+        let     start = i * 1024;
+        file[start..start + 1020].copy_from_slice( page);
+        file[start + 1020..start + 1024].copy_from_slice( &crc32c::crc32c( page).to_be_bytes());
+    });
+
+    let     path = std::env::temp_dir().join( format!( "trellis-e57-multi-{}.e57", std::process::id()));
+    std::fs::write( &path, file).unwrap();
+    let     reader = E57Reader::Open( &path).unwrap();
+    assert_eq!( reader.ScanCount(), 2);
+    assert_eq!( reader.TotalCount(), 3);
+    assert_eq!( reader.ScanInfo( 0).unwrap()._Name, "ScanZero");
+    assert_eq!( reader.ScanInfo( 1).unwrap()._Name, "ScanOne");
+
+    let     cancel = AtomicBool::new( false);
+    let     mut collected = Vec::new();
+    reader.Visit( &cancel, |_, pts| {
+        pts.USeg().Traverse( |i| collected.push( pts[i]));
+    }).unwrap();
+    assert_eq!( collected.len(), 3);
+    assert_eq!( collected[0].Position.Pos(), [1.0, 3.0, 5.0]);
+    assert_eq!( [collected[0].Color._R, collected[0].Color._G, collected[0].Color._B], [255, 255, 0]);
+    assert_eq!( collected[1].Position.Pos(), [2.0, 4.0, 6.0]);
+    assert_eq!( [collected[1].Color._R, collected[1].Color._G, collected[1].Color._B], [0, 255, 255]);
+    assert_eq!( collected[2].Position.Pos(), [103.0, 105.0, 107.0]);
+
+    let     asset = E57Reader::Open( &path).unwrap().IntoGeometry( 10, &cancel).unwrap();
+    assert_eq!( asset.VertexCount(), 3);
+    assert!( ( asset.Vertices()[0].Intensity() - 0.5).abs() < 1e-6);
+    assert!( ( asset.Vertices()[1].Intensity() - 1.0).abs() < 1e-6);
+    std::fs::remove_file( &path).unwrap();
+
+    // Also verify real NavVis sample header/metadata if present in workdir/
+    let     navvis = std::path::Path::new( "workdir/SampleHouse2ScannedWithNavVisVLX.e57");
+    if navvis.exists()
+    {
+        let     r = E57Reader::Open( navvis).unwrap();
+        assert!( r.ScanCount() >= 1);
+        assert!( r.TotalCount() > 1_000_000);
+        assert!( r.ScanInfo( 0).unwrap()._Bounds.is_some());
+    }
+});
+
 jeeves_test!(Fleck, GeometryGpuPreparation, |_ctx| {
     use crate::fleck::geometry::{FleckGeometryAssetExt, GeometryAsset};
     let  	cloud = GeometryAsset::FromPts( ParsePts( "2\n0.001 0 0 255 0 0\n0.002 0 0 0 255 0\n").unwrap()).unwrap();

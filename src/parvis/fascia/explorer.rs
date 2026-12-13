@@ -157,7 +157,7 @@ impl FileTreeNode
             }
             "toml" | "json" | "yaml" | "yml" | "ini" | "cfg" => IconId::Sliders,
             "vcd" => IconId::Waveform,
-            "obj" | "pts" => IconId::Mesh3d,
+            "obj" | "pts" | "e57" => IconId::Mesh3d,
             "tsketch" | "flx" | "tflx" => IconId::Sketch,
             _ => IconId::FileText,
         };
