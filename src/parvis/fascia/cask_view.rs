@@ -2,6 +2,7 @@
 //! 2D visual canvas renderer for Cask UI hierarchies using Iced canvas.
 
 use crate::fascia::icons::{IconId, ViewIcon};
+use crate::fascia::signal_color::SignalColor;
 use crate::fascia::tabs::TabId;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::cask::{Cask, CaskRenderCommand, Color as CaskColor, LayoutAndRenderCask, Point as CaskPoint};
@@ -467,6 +468,14 @@ pub struct Cask2dViewerState
     pub size:         [f32; 2],
     pub history:      Vec<NavStackEntry>,
     pub probe:        SchematicProbeState,
+    _Readouts:        Buff<WireReadout>,
+}
+
+#[derive( Clone, Debug)]
+pub(super) struct WireReadout
+{
+    pub Net:   String,
+    pub Value: String,
 }
 
 impl Cask2dViewerState
@@ -532,6 +541,7 @@ impl Cask2dViewerState
             size: [800.0, 600.0],
             history: Vec::new(),
             probe: SchematicProbeState::New(),
+            _Readouts: Buff::New(),
         };
     }
 
@@ -592,6 +602,20 @@ impl Cask2dViewerState
     pub fn SelectedNet(&self) -> Option<&str>
     {
         self.selected_net.as_deref()
+    }
+
+    pub fn  RecordedValue( &self, net: &str) -> Option<&str>
+    {
+        let     mut value = None;
+        self._Readouts.Arr().USeg().Span( |i| {
+            if self._Readouts[i].Net == net
+            {
+                value = Some( self._Readouts[i].Value.as_str());
+                return false;
+            }
+            return true;
+        });
+        return value;
     }
 
     pub fn HoveredPin(&self) -> Option<&Cask2dPinNode>
@@ -820,6 +844,16 @@ impl RunSchematic
     pub(super) fn  Viewer( &self) -> &Cask2dViewerState
     {
         return &self._View;
+    }
+
+    pub(super) fn   SetReadouts( &mut self, readouts: Buff<WireReadout>)
+    {
+        self._View._Readouts = readouts;
+    }
+
+    pub(super) fn   Highlight( &mut self, net: String)
+    {
+        self._View.UpdateInteraction( Cask2dAction::SelectNet( Some( net)));
     }
 
     pub(super) fn  InspectModule<T>( &self, root: &dyn CircuitXplr,
@@ -1070,6 +1104,22 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
 
     fn draw_highlights(&self, frame: &mut Frame, layout: &Cask2dLayout, zoom: f32, pan: [f32; 2])
     {
+        // Draw a dark/light casing behind each route so unrelated crossings remain distinct.
+        crate::silo::Arr::from( layout.Wires()).Traverse( |wire| {
+            let     color = SignalColor( wire.NetName());
+            let     path = Path::new( |builder| {
+                let     mut prev: Option<CaskPoint> = None;
+                crate::silo::Arr::from( wire.Segments()).USeg().Traverse( |i| {
+                    let     (a, b) = wire.Segments()[i as usize];
+                    let     screen = |p: CaskPoint| Point::new( (p.x + pan[0]) * zoom, (p.y + pan[1]) * zoom);
+                    if prev != Some( a) { builder.move_to( screen( a)); }
+                    builder.line_to( screen( b));
+                    prev = Some( b);
+                });
+            });
+            frame.stroke( &path, Stroke::default().with_color( self.palette.content_bg).with_width( 6.0));
+            frame.stroke( &path, Stroke::default().with_color( color).with_width( 2.2));
+        });
         let query = self.state.search_query.trim().to_lowercase();
         if !query.is_empty() {
             let search_color = Color::from_rgba(1.0, 0.8, 0.2, 0.95);
@@ -1093,7 +1143,8 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
             let is_sel = self.state.SelectedNet() == Some(net);
             let stroke_width = if is_sel { 3.5 } else { 2.0 };
             let alpha = if is_sel { 1.0 } else { 0.65 };
-            let net_color = Color::from_rgba(self.palette.accent.r, self.palette.accent.g, self.palette.accent.b, alpha);
+            let identity = SignalColor( net);
+            let net_color = Color::from_rgba(identity.r, identity.g, identity.b, alpha);
             let net_stroke = Stroke::default().with_color(net_color).with_width(stroke_width);
             for wire in layout.Wires() {
                 if wire.NetName() == net {
@@ -1119,6 +1170,28 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
                 }
             }
         }
+
+        self.state._Readouts.Arr().Traverse( |readout| {
+            let     mut drawn = false;
+            crate::silo::Arr::from( layout.Wires()).Span( |wire| {
+                if wire.NetName() != readout.Net { return true; }
+                if let Some( (a, b)) = wire.Segments().first()
+                {
+                    let     width = (readout.Value.chars().count() as f32 * 7.5 + 12.0).max( 36.0);
+                    let     p = Point::new(
+                        (((a.x + b.x) * 0.5 + pan[0]) * zoom + 6.0).max( 2.0),
+                        (((a.y + b.y) * 0.5 + pan[1]) * zoom - 25.0).max( 2.0));
+                    let     selected = self.state.SelectedNet() == Some( readout.Net.as_str());
+                    frame.fill_rectangle( p, Size::new( width, 22.0), self.palette.content_bg);
+                    frame.stroke( &Path::rectangle( p, Size::new( width, 22.0)),
+                        Stroke::default().with_color( SignalColor( &readout.Net)).with_width( if selected { 2.4 } else { 1.5 }));
+                    frame.fill_text( Text { content: readout.Value.clone(), position: Point::new( p.x + 5.0, p.y + 3.0),
+                        color: self.palette.text_primary, size: 12.0.into(), ..Default::default() });
+                    drawn = true;
+                }
+                !drawn
+            });
+        });
 
         // Live Probe Signal Overlay
         if self.state.probe.IsOverlayActive() {
@@ -1176,7 +1249,8 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
             let tip_x = ((pb.x + pan[0]) * zoom + 12.0).min(bounds.width - 200.0).max(4.0);
             let tip_y = ((pb.y + pan[1]) * zoom - 44.0).max(4.0);
             let probe_info = self.state.probe.GetSignal(pin.NetName());
-            let tip_h = if probe_info.is_some() { 44.0 } else { 32.0 };
+            let recorded_val = self.state.RecordedValue(pin.NetName());
+            let tip_h = if probe_info.is_some() || recorded_val.is_some() { 44.0 } else { 32.0 };
             let tip_box = Rectangle::new(Point::new(tip_x - 4.0, tip_y - 2.0), Size::new(190.0, tip_h));
             frame.fill_rectangle(tip_box.position(), tip_box.size(), Color::from_rgba(0.1, 0.12, 0.16, 0.94));
             frame.stroke(&Path::rectangle(tip_box.position(), tip_box.size()), Stroke::default().with_color(self.palette.accent).with_width(1.0));
@@ -1202,6 +1276,50 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
                     size: 10.0.into(),
                     ..Default::default()
                 });
+            } else if let Some(val) = recorded_val {
+                frame.fill_text(Text {
+                    content: format!("Recorded: {val}"),
+                    position: Point::new(tip_x, tip_y + 28.0),
+                    color: Color::from_rgba(0.7, 0.95, 0.75, 0.95),
+                    size: 10.0.into(),
+                    ..Default::default()
+                });
+            }
+        }
+        else if let Some( net) = self.state.HoveredNet()
+            && let Some( layout) = &self.state.layout
+        {
+            let     mut found_idx: Option<usize> = None;
+            crate::silo::Arr::from( layout.Wires()).USeg().Span( |i| {
+                if layout.Wires()[i as usize].NetName() == net { found_idx = Some( i as usize); return false; }
+                return true;
+            });
+            if let Some( wire) = found_idx.and_then( |i| layout.Wires().get( i))
+                && let Some( (a, b)) = wire.Segments().first()
+            {
+                let     route = format!( "{}.{} -> {}.{}", wire.DriverModule(), wire.DriverPort(),
+                    wire.SinkModule(), wire.SinkPort());
+                let     recorded = self.state.RecordedValue( net);
+                let     detail = if let Some( val) = recorded { format!( "Recorded: {val}") }
+                    else { "Click wire to probe".to_string() };
+                let     box_w = ((route.chars().count().max( net.chars().count() + 5)) as f32 * 6.5 + 16.0)
+                    .clamp( 180.0, 320.0);
+                let     tip_x = (((a.x + b.x) * 0.5 + pan[0]) * zoom + 10.0)
+                    .min( (bounds.width - box_w - 6.0).max( 4.0)).max( 4.0);
+                let     tip_y = (((a.y + b.y) * 0.5 + pan[1]) * zoom - 52.0).max( 4.0);
+                let     tip_box = Rectangle::new( Point::new( tip_x - 4.0, tip_y - 2.0), Size::new( box_w, 46.0));
+                let     net_color = SignalColor( net);
+                frame.fill_rectangle( tip_box.position(), tip_box.size(), Color::from_rgba( 0.1, 0.12, 0.16, 0.94));
+                frame.stroke( &Path::rectangle( tip_box.position(), tip_box.size()),
+                    Stroke::default().with_color( net_color).with_width( 1.2));
+                frame.fill_text( Text { content: format!( "Net: {net}"), position: Point::new( tip_x, tip_y),
+                    color: net_color, size: 11.0.into(), ..Default::default() });
+                frame.fill_text( Text { content: route, position: Point::new( tip_x, tip_y + 14.0),
+                    color: Color::WHITE, size: 10.0.into(), ..Default::default() });
+                frame.fill_text( Text { content: detail, position: Point::new( tip_x, tip_y + 28.0),
+                    color: if recorded.is_some() { Color::from_rgba( 0.7, 0.95, 0.75, 0.95) }
+                        else { Color::from_rgba( 0.7, 0.85, 1.0, 0.9) },
+                    size: 10.0.into(), ..Default::default() });
             }
         }
     }
@@ -1520,7 +1638,17 @@ fn  ViewCask2d<'a, Message: 'static + Clone>(
     .on_press(map_action(Cask2dAction::ToggleProbeOverlay));
 
     crumbs_row = crumbs_row.push(Space::new().width(Length::Fill));
-    crumbs_row = crumbs_row.push(probe_btn);
+    if retained
+    {
+        crumbs_row = crumbs_row.push( row![
+            ViewIcon( IconId::Pin, 14.0, palette.accent),
+            text( "Click wires to probe").size( 11).color( palette.text_secondary)
+        ].spacing( 6).align_y( Alignment::Center));
+    }
+    else
+    {
+        crumbs_row = crumbs_row.push(probe_btn);
+    }
 
     let breadcrumbs_container = container(if retained {
         iced::widget::scrollable(crumbs_row)

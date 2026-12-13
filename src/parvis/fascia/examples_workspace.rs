@@ -14,9 +14,9 @@ use crate::fascia::theme::{FasciaStyle, ThemePalette, default_code_font};
 use crate::fascia::waveform::{DaddaRecording, WaveformAction, WaveformState, view_waveform};
 use crate::fenst::Xplr;
 use crate::fenst::example::{ExampleOperationReview, XplrExample};
-use crate::fenst::rube_resource::DADDA_EXAMPLE_URI;
+use crate::fenst::rube_resource::{IsRubeExampleUri, LABYRINTH_AFFINE_EXAMPLE_URI, OpenLabyrinthAffineSchematic};
 use crate::fenst::waveform::{CursorMarker, ParseWaveform, WaveformSignal};
-use crate::silo::{Buff, IArr};
+use crate::silo::{Buff, IArr, Stash};
 use crate::swarm::ops::StandardOpCompletion;
 use iced::widget::{Space, button, column, container, mouse_area, row, scrollable, text, text_input};
 use iced::{Alignment, Background, Element, Length};
@@ -332,6 +332,8 @@ pub struct ExampleRunRecord
     _PendingRecording:  Option<JobId>,
     _Recording:         Option<(JobId, Arc<DaddaRecording>)>,
     _RecordingError:    Option<String>,
+    _SplitRatio:        f32,
+    _SimRounds:         u32,
 }
 
 impl ExampleRunRecord
@@ -343,8 +345,17 @@ impl ExampleRunRecord
 
     pub(super) fn CanRecordDadda(&self) -> bool
     {
-        return self.uri == DADDA_EXAMPLE_URI && matches!(self.status, ExampleRunStatus::Passed)
+        return IsRubeExampleUri(&self.uri) && matches!(self.status, ExampleRunStatus::Passed)
             && self.schematic.is_some() && self._PendingRecording.is_none();
+    }
+
+    pub(super) fn SimRounds(&self) -> u32 { return self._SimRounds; }
+
+    pub(super) fn SetSimRounds(&mut self, rounds: u32) { self._SimRounds = rounds; }
+
+    pub(super) fn AdjustSplit(&mut self, delta: f32)
+    {
+        self._SplitRatio = (self._SplitRatio + delta).clamp(0.20, 0.80);
     }
 
     pub(super) fn PendingRecording(&self) -> Option<JobId> { return self._PendingRecording; }
@@ -367,30 +378,168 @@ impl ExampleRunRecord
 
     pub(super) fn ShowRecording(&mut self, jobId: JobId, recording: Arc<DaddaRecording>)
     {
-        if self._Recording.as_ref().is_none_or(|(current, _)| *current != jobId) {
+        let     isNew = self._Recording.as_ref().is_none_or(|(current, _)| *current != jobId);
+        let     mut prevBindings = Vec::new();
+        if isNew {
+            if self._SimRounds > 1 && let Some(prev) = &self.waveform {
+                prev.Bindings().Traverse(|b| {
+                    prevBindings.push((b.Signal, b.Scope.clone(), b.Net.clone()));
+                });
+            }
             self.waveform = Some(recording.View());
             self._Recording = Some((jobId, recording));
         }
-        self.view_mode = DetailViewMode::Waveform;
+        self.view_mode = DetailViewMode::Schematic;
+        if isNew {
+            if prevBindings.is_empty() {
+                self.SeedTopLevelProbes();
+            } else if let Some(waveform) = &mut self.waveform {
+                crate::silo::Arr::from(prevBindings.as_slice()).Traverse(|(signal, scope, net)| {
+                    waveform.Bind(*signal, scope.clone(), net.clone());
+                });
+            }
+        }
+        self.ProbeSelection();
     }
 
     fn RecordedSignal(&self, module: &str, port: &str) -> Option<(&dyn WaveformSignal, u64)>
     {
-        self._Recording.as_ref()?;
-        let     root = self.nodes.first()?.xplr.Circuit()?;
         let     path = &self.schematic.as_ref()?.Viewer().uri;
         let     waveform = self.waveform.as_ref()?;
-        let     relative = path.strip_prefix(root.Path())?;
-        let     mut scope = format!("{}{}", root.Name(), relative.replace('/', "."));
-        let     visibleModule = relative.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(root.Name());
-        if module != visibleModule {
-            scope.push('.');
-            scope.push_str(module);
-        }
+        let     scope = if let Some(root) = self.nodes.first().and_then(|n| n.xplr.Circuit()) {
+            let     relative = path.strip_prefix(root.Path())?;
+            let     mut s = format!("{}{}", root.Name(), relative.replace('/', "."));
+            let     visibleModule = relative.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(root.Name());
+            if module != visibleModule {
+                s.push('.');
+                s.push_str(module);
+            }
+            s
+        } else {
+            module.to_string()
+        };
         let     name = format!("{scope}.{port}");
         let     model = waveform.Model();
         let     signal = model.Signal(model.FindSignal(&name)).filter(|signal| signal.FullName() == name)?;
         return Some((signal, waveform.CursorTime()));
+    }
+
+    fn  SeedTopLevelProbes( &mut self)
+    {
+        let     mut seeds: Vec<(u32, String, String)> = Vec::new();
+        if let (Some( schematic), Some( waveform)) = (&self.schematic, &self.waveform)
+        {
+            if let Some( root) = self.nodes.first().and_then( |n| n.xplr.Circuit())
+            {
+                let     topModule = root.Name();
+                let     rootScope = root.Path().to_string();
+                let     ports = root.Ports();
+                crate::silo::Arr::from( ports.as_slice()).Traverse( |port| {
+                    let     sigName = format!( "{}.{}", topModule, port.name);
+                    let     index = waveform.Model().FindSignal( &sigName);
+                    if index >= waveform.Model().SignalCount()
+                        || !waveform.Model().Signal( index).is_some_and( |s| s.FullName() == sigName)
+                    {
+                        return;
+                    }
+                    let     net = if schematic.Viewer().uri == rootScope
+                        && let Some( layout) = &schematic.Viewer().layout
+                        && let Some( wire) = layout.Wires().iter().find( |w|
+                            (w.DriverModule() == topModule && w.DriverPort() == port.name)
+                            || (w.SinkModule() == topModule && w.SinkPort() == port.name))
+                    {
+                        wire.NetName().to_string()
+                    } else {
+                        port.name.clone()
+                    };
+                    if !seeds.iter().any( |(existing, _, _)| *existing == index)
+                    {
+                        seeds.push( (index, rootScope.clone(), net));
+                    }
+                });
+            }
+            else if let Some( layout) = &schematic.Viewer().layout
+            {
+                let     scope = schematic.Viewer().uri.clone();
+                crate::silo::Arr::from( layout.Pins()).Traverse( |pin| {
+                    let     sigName = format!( "{}.{}", pin.ModuleName(), pin.PortName());
+                    let     index = waveform.Model().FindSignal( &sigName);
+                    if index < waveform.Model().SignalCount()
+                        && waveform.Model().Signal( index).is_some_and( |s| s.FullName() == sigName)
+                        && !seeds.iter().any( |(existing, _, _)| *existing == index)
+                    {
+                        seeds.push( (index, scope.clone(), pin.NetName().to_string()));
+                    }
+                });
+            }
+        }
+        if let Some( waveform) = &mut self.waveform
+        {
+            crate::silo::Arr::from( seeds.as_slice()).Traverse( |(signal, scope, net)| {
+                waveform.Bind( *signal, scope.clone(), net.clone());
+            });
+        }
+    }
+
+    fn  ProbeSelection( &mut self)
+    {
+        let     binding = (|| {
+            let     view = self.schematic.as_ref()?.Viewer();
+            let     net = view.SelectedPin().map( |p| p.NetName()).or_else( || view.SelectedNet())?;
+            let     wire = view.layout.as_ref()?.Wires().iter().find( |w| w.NetName() == net)?;
+            let     (module, port) = if let Some(root) = self.nodes.first().and_then(|n| n.xplr.Circuit())
+                && view.uri == root.Path() && wire.SinkModule() == root.Name()
+            {
+                (wire.SinkModule(), wire.SinkPort())
+            } else {
+                (wire.DriverModule(), wire.DriverPort())
+            };
+            let     (signal, _) = self.RecordedSignal( module, port)?;
+            let     index = self.waveform.as_ref()?.Model().FindSignal( signal.FullName());
+            return Some( (index, view.uri.clone(), net.to_string()));
+        })();
+        if let Some( (signal, scope, net)) = binding && let Some( waveform) = &mut self.waveform
+        {
+            waveform.Bind( signal, scope, net);
+        }
+        self.SyncReadouts();
+    }
+
+    pub(super) fn   UpdateWaveform( &mut self, action: WaveformAction)
+    {
+        let     select = matches!( action, WaveformAction::SelectSignal( _));
+        if let Some( waveform) = &mut self.waveform { waveform.Update( action); }
+        if select && let (Some( waveform), Some( schematic)) = (&self.waveform, &mut self.schematic)
+        {
+            waveform.Bindings().Traverse( |binding| {
+                if binding.Signal == waveform.SelectedSignal() && binding.Scope == schematic.Viewer().uri
+                {
+                    schematic.Highlight( binding.Net.clone());
+                }
+            });
+        }
+        self.SyncReadouts();
+    }
+
+    fn  SyncReadouts( &mut self)
+    {
+        if let Some( schematic) = &mut self.schematic
+        {
+            let     mut readouts = Stash::New();
+            if let Some( waveform) = &self.waveform
+            {
+                waveform.Bindings().Traverse( |b| {
+                    if b.Scope == schematic.Viewer().uri && let Some( signal) = waveform.Model().Signal( b.Signal)
+                    {
+                        readouts.Push( crate::fascia::cask_view::WireReadout {
+                            Net: b.Net.clone(),
+                            Value: waveform.Radix().Format( signal.ValueAt( waveform.CursorTime()), signal.Bits()),
+                        });
+                    }
+                });
+            }
+            schematic.SetReadouts( readouts.IntoBuff());
+        }
     }
 }
 
@@ -411,6 +560,9 @@ pub enum ExamplesWorkspaceAction
     CloseInspector(u64),
     ViewRunDetails(JobId),
     RecordDaddaWaveform(u64),
+    RestartSimulation(u64),
+    ExtendSimulation(u64),
+    AdjustSplit(u64, f32),
     Schematic(u64, Cask2dAction),
     MathView(u64, FrescoAction),
     Plot2d(u64, Plot2dAction),
@@ -499,6 +651,8 @@ impl ExamplesWorkspaceState
             _PendingRecording: None,
             _Recording: None,
             _RecordingError: None,
+            _SplitRatio: 0.55,
+            _SimRounds: 0,
         };
         self.runs.insert(run_id, record);
         self.latest_by_uri.insert(item.uri.clone(), run_id);
@@ -546,7 +700,13 @@ impl ExamplesWorkspaceState
                         return ParseWaveform( "vcd", chunk.Content());
                     }).map( |model| WaveformState::New( model.into()));
                     rec.waveform = Some( waveform.unwrap_or_else( WaveformState::FromError));
-                    rec.view_mode = DetailViewMode::Waveform;
+                    if rec.uri == LABYRINTH_AFFINE_EXAMPLE_URI {
+                        let     circuit = OpenLabyrinthAffineSchematic();
+                        rec.schematic = Some(RunSchematic::New(&circuit, *palette));
+                        rec.view_mode = DetailViewMode::Schematic;
+                    } else {
+                        rec.view_mode = DetailViewMode::Waveform;
+                    }
                 } else if root_dyn.AsAny().is_some_and(|node| node.is::<ExampleOperationReview>()) {
                     rec.view_mode = DetailViewMode::OperationReview;
                 } else {
@@ -561,6 +721,10 @@ impl ExamplesWorkspaceState
                 });
                 rec.selected_node = Some(0);
                 rec.status = ExampleRunStatus::Passed;
+                if rec.schematic.is_some() && rec.waveform.is_some() {
+                    rec.SeedTopLevelProbes();
+                    rec.SyncReadouts();
+                }
             }
             Err(err) => {
                 rec.status = ExampleRunStatus::Failed(err);
@@ -604,11 +768,13 @@ impl ExamplesWorkspaceState
 
     pub(super) fn  UpdateSchematic( &mut self, runId: u64, action: Cask2dAction)
     {
+        let     probing = matches!( &action, Cask2dAction::SelectNet( Some( _)) | Cask2dAction::SelectPin( Some( _)));
         if let Some(run) = self.runs.get_mut(&runId)
             && let (Some(schematic), Some(root)) = (&mut run.schematic, run.nodes.first())
             && let Some(circuit) = root.xplr.Circuit()
         {
             schematic.Update(circuit, action);
+            if probing { run.ProbeSelection(); } else { run.SyncReadouts(); }
         }
     }
 
@@ -1079,7 +1245,7 @@ fn view_featured_card<'a, Message: 'static + Clone>(
     .style(move |_| FasciaStyle::card_container(palette));
 
     return mouse_area(card)
-        .on_press(on_action(ExamplesWorkspaceAction::OpenDetail(item.catalog_index)))
+        .on_press(on_action(ExamplesWorkspaceAction::RunExample(item.catalog_index)))
         .into();
 }
 
@@ -1119,7 +1285,7 @@ fn view_catalog_row<'a, Message: 'static + Clone>(
         .width(Length::Fill)
         .padding([8, 12])
         .style(move |_, st| FasciaStyle::tree_row_button(palette, false, st))
-        .on_press(on_action(ExamplesWorkspaceAction::OpenDetail(item.catalog_index)))
+        .on_press(on_action(ExamplesWorkspaceAction::RunExample(item.catalog_index)))
         .into();
 }
 
@@ -1134,14 +1300,6 @@ fn view_detail<'a, Message: 'static + Clone>(
     let Some(item) = state.Catalog().get(catalog_idx) else {
         return view_gallery(state, palette, on_action);
     };
-    let is_busy = state.IsBusy();
-
-    let run_label = match run.map(|r| &r.status) {
-        Some(ExampleRunStatus::Running) => "Running…",
-        Some(ExampleRunStatus::Passed | ExampleRunStatus::Failed(_)) => "Run again",
-        None => "Run example",
-    };
-
     let header = row![
         button(text("< Examples").size(12))
             .padding([4, 10])
@@ -1151,18 +1309,6 @@ fn view_detail<'a, Message: 'static + Clone>(
         text(format!("{} / {}", item.suite, item.title)).size(15).style(move |_| text::Style {
             color: Some(palette.text_primary),
         }),
-        Space::new().width(Length::Fill),
-        button(
-            row![
-                ViewIcon(IconId::Play, 11.0, palette.accent),
-                Space::new().width(6),
-                text(run_label).size(12),
-            ]
-            .align_y(Alignment::Center),
-        )
-        .padding([5, 12])
-        .style(move |_, st| FasciaStyle::tab_button(palette, true, st))
-        .on_press_maybe((!is_busy).then(|| on_action(ExamplesWorkspaceAction::RunExample(catalog_idx)))),
     ]
     .align_y(Alignment::Center);
 
@@ -1201,7 +1347,7 @@ fn view_detail<'a, Message: 'static + Clone>(
     let rid = rec.run_id;
     let mut tabs_row = row![].spacing(6).align_y(Alignment::Center);
     if rec.schematic.is_some() {
-        tabs_row = tabs_row.push(mode_tab("Schematic", DetailViewMode::Schematic, rec.view_mode, rid, palette, on_action));
+        tabs_row = tabs_row.push(mode_tab("Circuit + timing", DetailViewMode::Schematic, rec.view_mode, rid, palette, on_action));
     }
     if rec.fresco.is_some() {
         tabs_row = tabs_row.push(mode_tab("MathView", DetailViewMode::MathView, rec.view_mode, rid, palette, on_action));
@@ -1210,23 +1356,47 @@ fn view_detail<'a, Message: 'static + Clone>(
     } else if rec.plot_3d.is_some() {
         tabs_row = tabs_row.push(mode_tab("3D View", DetailViewMode::Plot3d, rec.view_mode, rid, palette, on_action));
     }
-    if rec.waveform.is_some() {
-        tabs_row = tabs_row.push(mode_tab("Waveform", DetailViewMode::Waveform, rec.view_mode, rid, palette, on_action));
+    if rec.waveform.is_some() && rec.schematic.is_none() {
+        tabs_row = tabs_row.push(mode_tab("Timing focus", DetailViewMode::Waveform, rec.view_mode, rid, palette, on_action));
     }
     if rec.OperationReview().is_some() {
         tabs_row = tabs_row.push(mode_tab("Compute review", DetailViewMode::OperationReview, rec.view_mode, rid, palette, on_action));
     }
-    tabs_row = tabs_row.push(mode_tab("Result tree", DetailViewMode::ResultTree, rec.view_mode, rid, palette, on_action));
+    let has_primary_view = rec.schematic.is_some() || rec.waveform.is_some() || rec.fresco.is_some()
+        || rec.plot_2d.is_some() || rec.plot_3d.is_some() || rec.OperationReview().is_some();
+    if !has_primary_view {
+        tabs_row = tabs_row.push(mode_tab("Result tree", DetailViewMode::ResultTree, rec.view_mode, rid, palette, on_action));
+    }
     tabs_row = tabs_row.push(Space::new().width(Length::Fill));
 
-    if item.uri == DADDA_EXAMPLE_URI && matches!(rec.status, ExampleRunStatus::Passed) {
-        let wf_label = if rec.PendingRecording().is_some() { "Recording…" } else { "Record waveform" };
-        tabs_row = tabs_row.push(
-            button(text(wf_label).size(11))
-                .padding([4, 10])
-                .style(move |_, st| FasciaStyle::toolbar_button(palette, st))
-                .on_press_maybe(rec.CanRecordDadda().then(|| on_action(ExamplesWorkspaceAction::RecordDaddaWaveform(rid)))),
-        );
+    if IsRubeExampleUri(&item.uri) && matches!(rec.status, ExampleRunStatus::Passed) {
+        if rec.PendingRecording().is_some() {
+            tabs_row = tabs_row.push(
+                button(text("Simulating…").size(11))
+                    .padding([4, 10])
+                    .style(move |_, st| FasciaStyle::toolbar_button(palette, st)),
+            );
+        } else if rec.waveform.is_some() {
+            tabs_row = tabs_row.push(
+                button(text("Restart sim").size(11))
+                    .padding([4, 10])
+                    .style(move |_, st| FasciaStyle::toolbar_button(palette, st))
+                    .on_press_maybe(rec.CanRecordDadda().then(|| on_action(ExamplesWorkspaceAction::RestartSimulation(rid)))),
+            );
+            tabs_row = tabs_row.push(
+                button(text("Extend sim").size(11))
+                    .padding([4, 10])
+                    .style(move |_, st| FasciaStyle::toolbar_button(palette, st))
+                    .on_press_maybe(rec.CanRecordDadda().then(|| on_action(ExamplesWorkspaceAction::ExtendSimulation(rid)))),
+            );
+        } else {
+            tabs_row = tabs_row.push(
+                button(text("Simulate").size(11))
+                    .padding([4, 10])
+                    .style(move |_, st| FasciaStyle::toolbar_button(palette, st))
+                    .on_press_maybe(rec.CanRecordDadda().then(|| on_action(ExamplesWorkspaceAction::RestartSimulation(rid)))),
+            );
+        }
     }
 
     let main_pane: Element<'a, Message> = match rec.status {
@@ -1257,9 +1427,18 @@ fn view_detail<'a, Message: 'static + Clone>(
         ExampleRunStatus::Passed => match rec.view_mode {
             DetailViewMode::Schematic => {
                 if let Some(ref schematic) = rec.schematic {
-                    ViewRunSchematic(schematic, palette, move |action| {
-                        return on_action(ExamplesWorkspaceAction::Schematic(rid, action));
-                    })
+                    if let Some(waveform) = &rec.waveform {
+                        view_circuit_and_timing(rid, rec, schematic, waveform, palette, on_action)
+                    } else {
+                        let circuit = ViewRunSchematic(schematic, palette, move |action| {
+                            return on_action(ExamplesWorkspaceAction::Schematic(rid, action));
+                        });
+                        column![circuit, container(row![
+                            ViewIcon(IconId::Pin, 18.0, palette.accent),
+                            text(format!("{} · Click pin/wire to inspect · Double-click module to drill in",
+                                schematic.Viewer().uri)).size(12)
+                        ].spacing(10)).padding(10)].height(Length::Fill).into()
+                    }
                 } else {
                     view_result_tree(rec, palette, on_action)
                 }
@@ -1286,23 +1465,12 @@ fn view_detail<'a, Message: 'static + Clone>(
                 }
             }
             DetailViewMode::Waveform => {
-                if let Some(ref wf) = rec.waveform {
-                    let     waveform = view_waveform(wf, palette, move |a| on_action(ExamplesWorkspaceAction::Waveform(rid, a)));
-                    if let Some((jobId, recording)) = &rec._Recording {
-                        let     mut samples = row![text(format!("Recording {}", jobId.0)).size(11)]
-                            .spacing(6).align_y(Alignment::Center);
-                        for sample in recording.Samples() {
-                            let     action = match wf.ActiveMarker() {
-                                CursorMarker::MarkerA => WaveformAction::SetCursorA(sample.cycle),
-                                CursorMarker::MarkerB => WaveformAction::SetCursorB(sample.cycle),
-                            };
-                            samples = samples.push(button(text(format!("{} × {} = {}", sample.a, sample.b, sample.product)).size(11))
-                                .padding([4, 8])
-                                .style(move |_, state| FasciaStyle::toolbar_button(palette, state))
-                                .on_press(on_action(ExamplesWorkspaceAction::Waveform(rid, action))));
-                        }
-                        column![scrollable(samples).direction(scrollable::Direction::Horizontal(Default::default())), waveform]
-                            .spacing(4).width(Length::Fill).height(Length::Fill).into()
+                if let (Some(schematic), Some(waveform)) = (&rec.schematic, &rec.waveform) {
+                    view_circuit_and_timing(rid, rec, schematic, waveform, palette, on_action)
+                } else if let Some(ref wf) = rec.waveform {
+                    let waveform = view_waveform(wf, palette, move |a| on_action(ExamplesWorkspaceAction::Waveform(rid, a)));
+                    if let Some(samples) = view_recording_samples(rid, rec, wf, palette, on_action) {
+                        column![samples, waveform].spacing(4).width(Length::Fill).height(Length::Fill).into()
                     } else {
                         waveform
                     }
@@ -1419,6 +1587,146 @@ fn view_detail<'a, Message: 'static + Clone>(
     .width(Length::Fill)
     .height(Length::Fill)
     .into();
+}
+
+fn  view_recording_samples<'a, Message: 'static + Clone>(
+    rid: u64,
+    rec: &'a ExampleRunRecord,
+    wf: &'a WaveformState,
+    palette: ThemePalette,
+    on_action: impl Fn(ExamplesWorkspaceAction) -> Message + Copy + 'static,
+) -> Option<Element<'a, Message>>
+{
+    let     (_, recording) = rec._Recording.as_ref()?;
+    if recording.Vectors().is_empty() { return None; }
+    let     mut chips: Vec<Element<'a, Message>> = vec![
+        text("Vectors:").size(11).color(palette.text_secondary).into(),
+    ];
+    crate::silo::Arr::from(recording.Vectors()).Traverse(|(label, cycle)| {
+        let     action = match wf.ActiveMarker() {
+            CursorMarker::MarkerA => WaveformAction::SetCursorA(*cycle),
+            CursorMarker::MarkerB => WaveformAction::SetCursorB(*cycle),
+        };
+        let     active = *cycle == wf.CursorTime();
+        chips.push(button(text(label.clone()).size(11))
+            .padding([3, 7])
+            .style(move |_, state| {
+                let     mut style = FasciaStyle::toolbar_button(palette, state);
+                if active { style.border = iced::Border { color: palette.accent, width: 1.5, radius: 5.0.into() }; }
+                style
+            })
+            .on_press(on_action(ExamplesWorkspaceAction::Waveform(rid, action)))
+            .into());
+    });
+    return Some(scrollable(iced::widget::Row::with_children(chips).spacing(5).align_y(Alignment::Center))
+        .direction(scrollable::Direction::Horizontal(Default::default()))
+        .into());
+}
+
+struct SplitHandle
+{
+    _Palette: ThemePalette,
+}
+
+impl iced::widget::canvas::Program<f32> for SplitHandle
+{
+    type State = Option<f32>;
+
+    fn update(
+        &self,
+        dragY: &mut Self::State,
+        event: &iced::Event,
+        bounds: iced::Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<iced::widget::canvas::Action<f32>>
+    {
+        use iced::mouse;
+        use iced::widget::canvas;
+        match event {
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if cursor.is_over(bounds) => {
+                *dragY = cursor.position().map(|p| p.y);
+                return Some(canvas::Action::capture());
+            }
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | iced::Event::Window(iced::window::Event::Unfocused) => {
+                *dragY = None;
+                return None;
+            }
+            iced::Event::Mouse(mouse::Event::CursorMoved { .. }) if dragY.is_some() => {
+                let pos = cursor.position()?;
+                let prev = (*dragY)?;
+                *dragY = Some(pos.y);
+                let dy = pos.y - prev;
+                if dy.abs() > 0.5 {
+                    return Some(canvas::Action::publish(dy / 600.0).and_capture());
+                }
+                return None;
+            }
+            _ => return None,
+        }
+    }
+
+    fn mouse_interaction(&self, dragY: &Self::State, bounds: iced::Rectangle, cursor: iced::mouse::Cursor)
+        -> iced::mouse::Interaction
+    {
+        if dragY.is_some() || cursor.is_over(bounds) {
+            return iced::mouse::Interaction::ResizingVertically;
+        }
+        return iced::mouse::Interaction::default();
+    }
+
+    fn draw(
+        &self,
+        dragY: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &iced::Theme,
+        bounds: iced::Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Vec<iced::widget::canvas::Geometry>
+    {
+        let     mut frame = iced::widget::canvas::Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(iced::Point::ORIGIN, bounds.size(), self._Palette.border_subtle);
+        let     gripColor = if dragY.is_some() || cursor.is_over(bounds) {
+            self._Palette.accent
+        } else {
+            self._Palette.text_muted
+        };
+        let     gripW = 48.0_f32.min(bounds.width);
+        let     gripX = (bounds.width - gripW) * 0.5;
+        frame.fill_rectangle(iced::Point::new(gripX, 2.0), iced::Size::new(gripW, 2.0), gripColor);
+        return vec![frame.into_geometry()];
+    }
+}
+
+fn  view_circuit_and_timing<'a, Message: 'static + Clone>(
+    rid: u64,
+    rec: &'a ExampleRunRecord,
+    schematic: &'a RunSchematic,
+    waveform: &'a WaveformState,
+    palette: ThemePalette,
+    on_action: impl Fn(ExamplesWorkspaceAction) -> Message + Copy + 'static,
+) -> Element<'a, Message>
+{
+    let     circuitPortion = (rec._SplitRatio * 100.0).round().clamp(20.0, 80.0) as u16;
+    let     timingPortion = 100 - circuitPortion;
+    let     circuit = ViewRunSchematic(schematic, palette, move |a| on_action(ExamplesWorkspaceAction::Schematic(rid, a)));
+    let     splitter: Element<'a, Message> = Element::from(
+        iced::widget::canvas(SplitHandle { _Palette: palette })
+            .width(Length::Fill)
+            .height(Length::Fixed(6.0)),
+    ).map(move |delta| on_action(ExamplesWorkspaceAction::AdjustSplit(rid, delta)));
+    let     dock = crate::fascia::waveform::ViewProbeDock(waveform, palette,
+        move |a| on_action(ExamplesWorkspaceAction::Waveform(rid, a)));
+    let     mut col = column![
+        container(circuit).height(Length::FillPortion(circuitPortion)),
+        splitter,
+    ];
+    if let Some(samples) = view_recording_samples(rid, rec, waveform, palette, on_action)
+    {
+        col = col.push(container(samples).padding([2, 8]));
+    }
+    return col.push(container(dock).height(Length::FillPortion(timingPortion)))
+        .height(Length::Fill).into();
 }
 
 fn mode_tab<'a, Message: 'static + Clone>(

@@ -52,6 +52,7 @@ pub mod tabs;
 pub mod theme;
 pub mod toolbar;
 pub mod waveform;
+mod signal_color;
 pub use activity_bar::{ActivityTab, view_activity_bar};
 pub use app::{AppMessage, AppState, TabDocument, run_app};
 pub use bottom_tray::{BottomTab, BottomTrayAction, view_bottom_tray};

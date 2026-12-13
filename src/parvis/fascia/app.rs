@@ -5,7 +5,7 @@ use crate::fascia::document::{DocumentStore, IWorkbenchDocument};
 use crate::fascia::examples::ExampleCompletion;
 use crate::fascia::examples_workspace::{
     DetailViewMode, EXAMPLE_RUN_LINK_PREFIX, EXAMPLE_SEARCH_ID, ExamplesWorkspaceAction, ExamplesWorkspaceState,
-    FULL_ADDER_EXAMPLE_URI, ViewExamplesWorkspace,
+    ViewExamplesWorkspace,
 };
 use crate::fascia::explorer::{default_initial_dir, is_text_file};
 use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState, ViewGeometry};
@@ -34,7 +34,7 @@ use crate::fascia::{
 use crate::fenst::fresco_document::FrescoDocument;
 use crate::fenst::fresco_resource::{FRESCO_EXAMPLE_TITLE, FRESCO_EXAMPLE_URI, OpenFrescoExample};
 use crate::fenst::geometry::GeometryAsset;
-use crate::fenst::rube_resource::{DADDA_EXAMPLE_URI, DADDA_SETTLE_CYCLES, DADDA_STIMULUS, DaddaRunError, RecordDadda};
+use crate::fenst::rube_resource::{DADDA_EXAMPLE_URI, DADDA_SETTLE_CYCLES, DADDA_STIMULUS, DaddaRunError, IsRubeExampleUri, RecordDadda, RecordRubeExample};
 use crate::fenst::waveform::ParseWaveform;
 use crate::fleck::sketch_edit::SketchSavePoint;
 use crate::silo::{Arr, Buff, IArr, Stash};
@@ -962,13 +962,41 @@ impl AppState
         let     title = "Simulate Dadda multiplier";
         let     jobId = self.output.StartDaddaJob(title, runId);
         if let Some(runId) = runId {
-            self.examples_ws.runs.get_mut(&runId).unwrap().BeginRecording(jobId);
+            let     run = self.examples_ws.runs.get_mut(&runId).unwrap();
+            run.SetSimRounds(1);
+            run.BeginRecording(jobId);
         }
         self.output.UpdateJobProgress(jobId, 0.0, "Recording simulation");
         let     stimulus = Buff::FromArr(stimulus);
         self.heist.Submit(jobId, crate::heist::scheduler::JobPriority::Normal, title, move |token, reporter| {
             let     result = RecordDadda(stimulus.Arr(), DADDA_SETTLE_CYCLES, || token.IsCancelled())
                 .and_then(DaddaRecording::Prepare);
+            reporter.Emit(HeistUiEvent::DaddaRecorded { job_id: jobId, result });
+        });
+        return Some(jobId);
+    }
+
+    pub(super) fn LaunchRubeRecording(&mut self, runId: Option<u64>, rounds: u32) -> Option<JobId>
+    {
+        let     uri = if let Some(id) = runId {
+            let     run = self.examples_ws.runs.get(&id)?;
+            if !run.CanRecordDadda() { return None; }
+            run.uri.clone()
+        } else {
+            DADDA_EXAMPLE_URI.to_string()
+        };
+        let     rounds = rounds.max(1);
+        let     title = format!("Simulate {uri}");
+        let     jobId = self.output.StartDaddaJob(&title, runId);
+        if let Some(id) = runId {
+            let     run = self.examples_ws.runs.get_mut(&id).unwrap();
+            run.SetSimRounds(rounds);
+            run.BeginRecording(jobId);
+        }
+        self.output.UpdateJobProgress(jobId, 0.0, "Running circuit simulation");
+        self.heist.Submit(jobId, crate::heist::scheduler::JobPriority::Normal, &title, move |token, reporter| {
+            let     result = RecordRubeExample(&uri, rounds, || token.IsCancelled())
+                .and_then(DaddaRecording::PrepareRube);
             reporter.Emit(HeistUiEvent::DaddaRecorded { job_id: jobId, result });
         });
         return Some(jobId);
@@ -1247,17 +1275,25 @@ impl AppState
                             match &rec.status {
                                 crate::fascia::examples_workspace::ExampleRunStatus::Passed => {
                                     let link = format!("{EXAMPLE_RUN_LINK_PREFIX}{run_id}");
+                                    let preview_dump = rec.nodes.first().and_then(|n| n.preview.clone());
                                     self.output.CompleteJob(job_id, format!("Passed {}", rec.uri), Some(link));
+                                    if let Some(preview) = preview_dump {
+                                        self.output.Log(crate::fascia::DiagnosticSeverity::Info, rec.title.clone(), preview);
+                                    }
                                     self.popups.PushToast(ToastLevel::Success, format!("Passed: {}", rec.title), None);
                                     let view = match rec.uri.as_str() {
                                         PLOT_2D_EXAMPLE_URI => Some(DetailViewMode::Plot2d),
                                         PLOT_3D_EXAMPLE_URI => Some(DetailViewMode::Plot3d),
                                         _ => None,
                                     };
+                                    let is_rube = IsRubeExampleUri(&rec.uri);
                                     if let Some(view) = view {
                                         self.SwitchExampleView(run_id, view);
                                     }
                                     self.SyncActiveExampleSchematic();
+                                    if is_rube {
+                                        self.LaunchRubeRecording(Some(run_id), 1);
+                                    }
                                 }
                                 crate::fascia::examples_workspace::ExampleRunStatus::Failed(err) => {
                                     self.output.FailJob(job_id, err.clone());
@@ -1612,7 +1648,20 @@ impl AppState
                         self.active_bottom_tab = crate::fascia::bottom_tray::BottomTab::Output;
                     }
                     ExamplesWorkspaceAction::RecordDaddaWaveform(run_id) => {
-                        self.LaunchDaddaRecording(Some(run_id), DADDA_STIMULUS.as_slice().into());
+                        self.LaunchRubeRecording(Some(run_id), 1);
+                    }
+                    ExamplesWorkspaceAction::RestartSimulation(run_id) => {
+                        self.LaunchRubeRecording(Some(run_id), 1);
+                    }
+                    ExamplesWorkspaceAction::ExtendSimulation(run_id) => {
+                        let     next = self.examples_ws.runs.get(&run_id)
+                            .map_or(1, |r| r.SimRounds().saturating_add(1));
+                        self.LaunchRubeRecording(Some(run_id), next);
+                    }
+                    ExamplesWorkspaceAction::AdjustSplit(run_id, delta) => {
+                        if let Some(rec) = self.examples_ws.runs.get_mut(&run_id) {
+                            rec.AdjustSplit(delta);
+                        }
                     }
                     ExamplesWorkspaceAction::Schematic(run_id, act) => {
                         let     inspect = matches!(&act, Cask2dAction::SelectNode(_) | Cask2dAction::SelectPin(_)
@@ -1660,10 +1709,10 @@ impl AppState
                     }
                     ExamplesWorkspaceAction::Waveform(run_id, act) => {
                         if let Some(rec) = self.examples_ws.runs.get_mut(&run_id)
-                            && let Some(ref mut wf) = rec.waveform
                         {
-                            wf.Update(act);
+                            rec.UpdateWaveform(act);
                         }
+                        self.examples_ws.InspectSchematic( run_id, &mut self.properties);
                     }
                 }
             }
@@ -1859,8 +1908,9 @@ impl AppState
                         self.properties.InspectPath(&path);
                         if let Some(uri) = path.to_str()
                             && let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == uri)
-                            && (matches!(uri, FULL_ADDER_EXAMPLE_URI | DADDA_EXAMPLE_URI)
-                                || !matches!(item.suite, "Rube" | "Karst"))
+                            && !IsRubeExampleUri(uri)
+                            && uri != crate::fenst::rube_resource::LABYRINTH_AFFINE_EXAMPLE_URI
+                            && !matches!(item.suite, "Rube" | "Karst")
                         {
                             return self.update(AppMessage::ExamplesWorkspace(
                                 ExamplesWorkspaceAction::OpenDetail(item.catalog_index)));
@@ -2158,14 +2208,21 @@ impl AppState
             }
             AppMessage::OpenFile(path) => {
                 let path_str = path.to_string_lossy();
-                match path_str.as_ref() {
-                    FULL_ADDER_EXAMPLE_URI | DADDA_EXAMPLE_URI => {
-                        if let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == path_str.as_ref())
-                        {
-                            return self.update(AppMessage::ExamplesWorkspace(
-                                ExamplesWorkspaceAction::OpenDetail(item.catalog_index)));
-                        }
+                if (IsRubeExampleUri(path_str.as_ref()) || path_str.as_ref() == crate::fenst::rube_resource::LABYRINTH_AFFINE_EXAMPLE_URI)
+                    && let Some(item) = self.examples_ws.Catalog().iter().find(|item| item.uri == path_str.as_ref())
+                {
+                    let idx = item.catalog_index;
+                    self.tab_manager.OpenExamplesWorkspace();
+                    if let Some(run) = self.examples_ws.LatestRunFor(idx) {
+                        let rid = run.run_id;
+                        return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::SelectRun(rid)));
                     }
+                    if !self.examples_ws.IsBusy() {
+                        return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(idx)));
+                    }
+                    return self.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::OpenDetail(idx)));
+                }
+                match path_str.as_ref() {
                     PLOT_2D_EXAMPLE_URI => {
                         self.LaunchBuiltinPlot(PLOT_2D_EXAMPLE_URI, MathPlot::Curves, "2D Plot: Plot2dCurves");
                         return Task::none();
@@ -2494,8 +2551,7 @@ impl AppState
                 }
             }
             AppMessage::RunExample(uri) => {
-                if uri == FULL_ADDER_EXAMPLE_URI
-                    && let Some(index) = self.examples_ws.Catalog().iter().find(|item| item.uri == uri)
+                if let Some(index) = self.examples_ws.Catalog().iter().find(|item| item.uri == uri)
                         .map(|item| item.catalog_index)
                 {
                     self.tab_manager.OpenExamplesWorkspace();

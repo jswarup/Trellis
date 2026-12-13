@@ -4416,6 +4416,32 @@ jeeves_test!(Fascia, VectorAddRetainsItsComputeReview, |ctx| {
     let _ = app.view();
 });
 
+jeeves_test!( Fascia, WaveformProbesBeyondVisibleSignals, |ctx| {
+    use crate::fascia::waveform::{ WaveformAction, WaveformState };
+    let     mut vcd = String::from( "$timescale 1ns $end\n$scope module chip $end\n");
+    crate::silo::USeg::FromLen( 70).Traverse( |i| {
+        vcd.push_str( &format!( "$var wire 1 n{i} wire{i} $end\n"));
+    });
+    vcd.push_str( "$upscope $end\n$enddefinitions $end\n#0\n0n69\n#10\n1n69\n");
+    let     model = crate::fenst::waveform::ParseWaveform( "vcd", &vcd).unwrap();
+    let     mut state = WaveformState::New( model.into());
+    let     index = state.Model().FindSignal( "chip.wire69");
+    state.Bind( index, "chip".into(), "wire69".into());
+    state.Bind( index, "chip/child".into(), "alias69".into());
+    jeeves_assert_eq!( ctx, state.Bindings().Size(), 1);
+    jeeves_assert_eq!( ctx, state.Bindings()[0].Scope, "chip/child");
+    jeeves_assert_eq!( ctx, state.Color( index), crate::fascia::signal_color::SignalColor( "alias69"));
+    state.Update( WaveformAction::NextChange);
+    jeeves_assert_eq!( ctx, state.CursorTime(), 10);
+    jeeves_assert_eq!( ctx, state.Model().Signal( index).unwrap().ValueAt( state.CursorTime()), "1");
+    state.Update( WaveformAction::ClearProbes);
+    jeeves_assert_eq!( ctx, state.Bindings().Size(), 0);
+    jeeves_assert_eq!( ctx, state.CursorTime(), 10);
+    jeeves_assert_eq!( ctx, state.SelectedSignal(), u32::MAX);
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fascia, DaddaRecordingStaysWithItsExampleRun, |ctx| {
     use crate::fascia::examples_workspace::{DetailViewMode, ExamplesWorkspaceAction, WorkspaceScreen};
     use crate::fascia::output::{JobId, JobStatus, WAVEFORM_JOB_LINK_PREFIX};
@@ -4426,16 +4452,12 @@ jeeves_test!(Fascia, DaddaRecordingStaysWithItsExampleRun, |ctx| {
 
     let     mut app = AppState::new();
     let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(DADDA_EXAMPLE_URI.into())));
-    let     WorkspaceScreen::Detail(index) = app.examples_ws.screen else {
-        panic!("Dadda should open its example detail");
-    };
-    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(index)));
     let     runId = app.examples_ws.active_run_id.unwrap();
+    let     index = app.examples_ws.runs[&runId].catalog_index;
     let     runJob = app.examples_ws.runs[&runId].job_id;
     jeeves_assert_eq!(ctx, app.LaunchDaddaRecording(Some(runId), [(3, 5)].as_slice().into()), None);
     DrainHeistJob(&mut app, runJob);
 
-    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RecordDaddaWaveform(runId)));
     let     jobId = app.examples_ws.runs[&runId].PendingRecording().unwrap();
     jeeves_assert_eq!(ctx, app.LaunchDaddaRecording(Some(runId), [(3, 5)].as_slice().into()), None);
     DrainHeistJob(&mut app, jobId);
@@ -4478,9 +4500,63 @@ jeeves_test!(Fascia, DaddaRecordingStaysWithItsExampleRun, |ctx| {
     jeeves_assert!(ctx, matches!(app.properties.Target(), InspectedTarget::Custom { fields, .. }
         if fields.contains(&(format!("Cycle {cycle}"), "1".into()))));
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, Cask2dAction::SelectPin(None))));
-    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, Cask2dAction::SelectNet(Some(net)))));
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, Cask2dAction::SelectNet(Some(net.clone())))));
     jeeves_assert!(ctx, matches!(app.properties.Target(), InspectedTarget::Custom { fields, .. }
         if fields.contains(&(format!("Cycle {cycle}"), "0".into()))));
+    let     waveform = app.examples_ws.runs[&runId].waveform.as_ref().unwrap();
+    let     topCount = waveform.Bindings().Size();
+    jeeves_assert!( ctx, topCount >= 2);
+    let     signalIndex = waveform.SelectedSignal();
+    jeeves_assert_eq!( ctx, waveform.Color( signalIndex), crate::fascia::signal_color::SignalColor( &net));
+    let     internalNet = app.examples_ws.runs[&runId].schematic.as_ref().unwrap().Viewer().layout.as_ref().unwrap()
+        .Wires().iter().find(|w| w.DriverModule() != "Dadda4x4" && w.SinkModule() != "Dadda4x4").unwrap().NetName().to_string();
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, Cask2dAction::SelectNet(Some(internalNet)))));
+    jeeves_assert_eq!( ctx, app.examples_ws.runs[&runId].waveform.as_ref().unwrap().Bindings().Size(), topCount + 1);
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, Cask2dAction::SelectNet(Some(net.clone())))));
+    if std::env::var_os( "TRELLIS_RENDER_RUBE").is_some()
+    {
+        use iced::advanced::renderer::{ Headless, Renderer };
+        use iced::advanced::{ layout, widget::Tree };
+        let     size = iced::Size::new( 1440.0, 1080.0);
+        let     mut renderer = iced::futures::executor::block_on(
+            iced::Renderer::new( iced::Font::DEFAULT, iced::Pixels( 14.0), Some( "tiny-skia"))).unwrap();
+        [FasciaTheme::WindowsDark, FasciaTheme::WindowsLight].into_iter().for_each( |theme| {
+            let     palette = theme.palette();
+            app.examples_ws.SetSchematicPalette( runId, palette);
+            let     mut view = crate::fascia::examples_workspace::ViewExamplesWorkspace( &app.examples_ws, palette, |a| a);
+            let     mut tree = Tree::new( view.as_widget());
+            let     node = view.as_widget_mut().layout( &mut tree, &renderer, &layout::Limits::new( iced::Size::ZERO, size));
+            let     viewport = iced::Rectangle::with_size( size);
+            renderer.reset( viewport);
+            view.as_widget().draw( &tree, &mut renderer, &iced::Theme::Dark,
+                &iced::advanced::renderer::Style { text_color: palette.text_primary },
+                iced::advanced::Layout::new( &node), iced::mouse::Cursor::Unavailable, &viewport);
+            let     mut pixels = renderer.screenshot( iced::Size::new( 1440, 1080), 1.0, palette.app_bg);
+            pixels.chunks_exact_mut( 4).for_each( |p| p.swap( 0, 2));
+            let     mut bmp = vec![0u8; 54];
+            bmp[..2].copy_from_slice( b"BM");
+            bmp[2..6].copy_from_slice( &(54 + pixels.len() as u32).to_le_bytes());
+            bmp[10..14].copy_from_slice( &54u32.to_le_bytes());
+            bmp[14..18].copy_from_slice( &40u32.to_le_bytes());
+            bmp[18..22].copy_from_slice( &1440i32.to_le_bytes());
+            bmp[22..26].copy_from_slice( &(-1080i32).to_le_bytes());
+            bmp[26..28].copy_from_slice( &1u16.to_le_bytes());
+            bmp[28..30].copy_from_slice( &32u16.to_le_bytes());
+            bmp.extend( pixels);
+            let     _ = std::fs::create_dir_all( "out");
+            std::fs::write( format!( "out/rube-{}.bmp", if theme.is_dark() { "dark" } else { "light" }), bmp).unwrap();
+        });
+    }
+    jeeves_assert_eq!( ctx, app.examples_ws.runs[&runId].schematic.as_ref().unwrap().Viewer().RecordedValue( &net), Some( "h0"));
+    let _ = app.update( AppMessage::ExamplesWorkspace( ExamplesWorkspaceAction::Waveform( runId, WaveformAction::SetCursorA( lastCycle))));
+    jeeves_assert_eq!( ctx, app.examples_ws.runs[&runId].schematic.as_ref().unwrap().Viewer().RecordedValue( &net), Some( "h1"));
+    let _ = app.update( AppMessage::ExamplesWorkspace( ExamplesWorkspaceAction::Waveform( runId, WaveformAction::SelectSignal( signalIndex))));
+    jeeves_assert_eq!( ctx, app.examples_ws.runs[&runId].schematic.as_ref().unwrap().Viewer().SelectedNet(), Some( net.as_str()));
+    let _ = app.update( AppMessage::ExamplesWorkspace( ExamplesWorkspaceAction::Waveform( runId, WaveformAction::RemoveProbe( signalIndex))));
+    jeeves_assert_eq!( ctx, app.examples_ws.runs[&runId].schematic.as_ref().unwrap().Viewer().RecordedValue( &net), None);
+    let _ = app.update( AppMessage::ExamplesWorkspace( ExamplesWorkspaceAction::Schematic( runId, Cask2dAction::Pan( 1.0, 0.0))));
+    jeeves_assert_eq!( ctx, app.examples_ws.runs[&runId].waveform.as_ref().unwrap().Bindings().Size(), topCount);
+    let _ = app.update( AppMessage::ExamplesWorkspace( ExamplesWorkspaceAction::Waveform( runId, WaveformAction::SetCursorA( cycle))));
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Schematic(runId, Cask2dAction::PushHierarchy(child.clone()))));
     let     layout = app.examples_ws.runs[&runId].schematic.as_ref().unwrap().Viewer().layout.as_ref().unwrap();
     let     pin = layout.Pins().iter().find(|pin| pin.ModuleName() == child && pin.PortName() == childPort).unwrap().clone();
@@ -4499,6 +4575,20 @@ jeeves_test!(Fascia, DaddaRecordingStaysWithItsExampleRun, |ctx| {
     let     retryRecording = app.output.GetJob(retry).unwrap().dadda.as_ref().unwrap().recording.as_ref().unwrap();
     jeeves_assert_eq!(ctx, retryRecording.Samples()[0].product, 8);
     jeeves_assert!(ctx, app.output.GetJob(cancelled).unwrap().waveform.is_none());
+
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::AdjustSplit(runId, 0.1)));
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::ExtendSimulation(runId)));
+    let     extendJob = app.examples_ws.runs[&runId].PendingRecording().unwrap();
+    DrainHeistJob(&mut app, extendJob);
+    let     extendedRec = app.output.GetJob(extendJob).unwrap().dadda.as_ref().unwrap().recording.as_ref().unwrap();
+    jeeves_assert_eq!(ctx, extendedRec.Vectors().len(), 8);
+    jeeves_assert_eq!(ctx, app.examples_ws.runs[&runId].waveform.as_ref().unwrap().Bindings().Size(), topCount);
+
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RestartSimulation(runId)));
+    let     restartJob = app.examples_ws.runs[&runId].PendingRecording().unwrap();
+    DrainHeistJob(&mut app, restartJob);
+    let     restartedRec = app.output.GetJob(restartJob).unwrap().dadda.as_ref().unwrap().recording.as_ref().unwrap();
+    jeeves_assert_eq!(ctx, restartedRec.Vectors().len(), 4);
 
     let     invalid = app.LaunchDaddaRecording(Some(runId), [(16, 4)].as_slice().into()).unwrap();
     DrainHeistJob(&mut app, invalid);
@@ -4532,6 +4622,8 @@ jeeves_test!(Fascia, DaddaRecordingStaysWithItsExampleRun, |ctx| {
     let     laterRun = app.examples_ws.active_run_id.unwrap();
     let     laterJob = app.examples_ws.runs[&laterRun].job_id;
     DrainHeistJob(&mut app, laterJob);
+    let     laterSim = app.examples_ws.runs[&laterRun].PendingRecording().unwrap();
+    DrainHeistJob(&mut app, laterSim);
     jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Run(laterRun));
 
     let     jobCount = app.output.Jobs().Len();
@@ -4539,7 +4631,7 @@ jeeves_test!(Fascia, DaddaRecordingStaysWithItsExampleRun, |ctx| {
     let _ = app.update(AppMessage::OpenOutputLink(link));
     jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Run(runId));
     let     run = &app.examples_ws.runs[&runId];
-    jeeves_assert_eq!(ctx, run.view_mode, DetailViewMode::Waveform);
+    jeeves_assert_eq!(ctx, run.view_mode, DetailViewMode::Schematic);
     jeeves_assert!(ctx, std::ptr::eq(run.waveform.as_ref().unwrap().Model(), recording.View().Model()));
     let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::Waveform(runId, WaveformAction::SetCursorA(cycle))));
     app.close_tab_internal(app.tab_manager.active_index().unwrap());
@@ -4550,6 +4642,25 @@ jeeves_test!(Fascia, DaddaRecordingStaysWithItsExampleRun, |ctx| {
     jeeves_assert_eq!(ctx, app.examples_ws.runs[&runId].waveform.as_ref().unwrap().CursorTime(), cycle);
     jeeves_assert_eq!(ctx, app.output.Jobs().Len(), jobCount);
     let _ = app.view();
+});
+
+jeeves_test!(Fascia, AllRubeExamplesSimulateAtOutset, |ctx| {
+    use crate::fascia::examples_workspace::DetailViewMode;
+    use crate::fenst::rube_resource::{ADDER8_EXAMPLE_URI, FULL_ADDER_EXAMPLE_URI, KARST_SYSTEM_EXAMPLE_URI};
+
+    for uri in [FULL_ADDER_EXAMPLE_URI, ADDER8_EXAMPLE_URI, KARST_SYSTEM_EXAMPLE_URI] {
+        let     mut app = AppState::new();
+        let _ = app.update(AppMessage::RunExample(uri.into()));
+        let     runId = app.examples_ws.active_run_id.unwrap();
+        let     runJob = app.examples_ws.runs[&runId].job_id;
+        DrainHeistJob(&mut app, runJob);
+        let     simJob = app.examples_ws.runs[&runId].PendingRecording().expect("Rube example should simulate at outset");
+        DrainHeistJob(&mut app, simJob);
+        let     rec = &app.examples_ws.runs[&runId];
+        jeeves_assert_eq!(ctx, rec.view_mode, DetailViewMode::Schematic);
+        let     wf = rec.waveform.as_ref().expect("Waveform should be populated");
+        jeeves_assert!(ctx, !wf.Bindings().IsEmpty());
+    }
 });
 
 jeeves_test!( Fascia, ContextualCommandEnablementSaveAndRun, |ctx| {
@@ -5017,7 +5128,8 @@ jeeves_test!(Fascia, ExampleOutputReopensTheOriginalRun, |ctx| {
 
     let circuit = PathBuf::from("example://Rube/Adder8Example");
     let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(circuit)));
-    jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::Cask2dViewer);
+    jeeves_assert_eq!(ctx, app.tab_manager.active_tab().unwrap().kind, TabKind::ExamplesWorkspace);
+    jeeves_assert!(ctx, app.examples_ws.active_run_id.is_some());
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -5035,22 +5147,18 @@ jeeves_test!(Fascia, FullAdderSchematicStaysWithItsExampleRun, |ctx| {
     let     mut app = AppState::new();
     let     path    = PathBuf::from(FULL_ADDER_EXAMPLE_URI);
     let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(path)));
-    let     WorkspaceScreen::Detail(index) = app.examples_ws.screen else {
-        panic!("Full Adder should open its example detail");
-    };
-    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 0);
+    let     run = app.examples_ws.active_run_id.unwrap();
+    let     index = app.examples_ws.runs[&run].catalog_index;
+    let     job = app.examples_ws.runs[&run].job_id;
     let _ = app.update(AppMessage::Popup(PopupAction::CloseModal));
     let _ = app.ExecuteCommand(CommandId::VIEW_QUICK_OPEN);
     let _ = app.update(AppMessage::Popup(PopupAction::QueryChanged("full adder".into())));
     let _ = app.update(AppMessage::Popup(PopupAction::SubmitSelection));
-    jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Detail(index));
-    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 0);
-    let _ = app.ExecuteCommand(CommandId::RUN_EXAMPLE);
-    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(index)));
-    let     run = app.examples_ws.active_run_id.unwrap();
-    let     job = app.examples_ws.runs[&run].job_id;
+    jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Run(run));
     DrainHeistJob(&mut app, job);
-    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 1);
+    let     simJob = app.examples_ws.runs[&run].PendingRecording().unwrap();
+    DrainHeistJob(&mut app, simJob);
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 2);
     let     JobStatus::Completed { result_uri: Some(link), .. } = &app.output.GetJob(job).unwrap().status else {
         panic!("Full Adder should have a link to its run");
     };
@@ -5108,7 +5216,7 @@ jeeves_test!(Fascia, FullAdderSchematicStaysWithItsExampleRun, |ctx| {
     jeeves_assert!(ctx, app.examples_ws.runs[&run].schematic.as_ref().unwrap().Viewer().uri.ends_with("/HA1"));
     jeeves_assert!(ctx, matches!(app.properties.Target(), InspectedTarget::Custom { title, breadcrumb, .. }
         if title == "Circuit Module" && breadcrumb == &format!("Run {run} · {FULL_ADDER_EXAMPLE_URI}/HA1")));
-    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 2);
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 4);
     let _ = app.ExecuteCommand(CommandId::VIEW_QUICK_OPEN);
     let _ = app.update(AppMessage::Popup(PopupAction::QueryChanged(format!("run {laterRun}"))));
     let _ = app.update(AppMessage::Popup(PopupAction::SubmitSelection));
@@ -5119,7 +5227,7 @@ jeeves_test!(Fascia, FullAdderSchematicStaysWithItsExampleRun, |ctx| {
     jeeves_assert_eq!(ctx, view.layout.as_ref().unwrap().Nodes()[0].Name(), "RetainedOnly");
     let _ = app.update(AppMessage::ExampleSchematicKey(Cask2dAction::PopHierarchy));
     jeeves_assert!(ctx, app.examples_ws.runs[&laterRun].schematic.as_ref().unwrap().Viewer().uri.ends_with("/HA1"));
-    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 2);
+    jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 4);
     let _ = app.view();
 });
 
@@ -5353,7 +5461,8 @@ jeeves_test!(Fascia, LabyrinthExamplesInspectWaveformAndDecoderRunOnce, |ctx| {
     drainJob(&mut app, rubeJobId);
     let rubeRec = &app.examples_ws.runs[&rubeRunId];
     jeeves_assert_eq!(ctx, rubeRec.status, ExampleRunStatus::Passed);
-    jeeves_assert_eq!(ctx, rubeRec.view_mode, DetailViewMode::Waveform);
+    jeeves_assert_eq!(ctx, rubeRec.view_mode, DetailViewMode::Schematic);
+    jeeves_assert!(ctx, rubeRec.schematic.is_some());
     jeeves_assert!(ctx, rubeRec.waveform.is_some());
     let JobStatus::Completed { result_uri: Some(rubeLink), .. } = &app.output.GetJob(rubeJobId).unwrap().status else {
         panic!("Labyrinth Rube example must emit an Output link");

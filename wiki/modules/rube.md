@@ -6,7 +6,13 @@ Imagine a two-input AND gate. Its output is 1 when both inputs are 1. Start with
 
 A waveform puts time on the horizontal axis and gives each signal a row. A VCD (Value Change Dump) file records when signals change so you can inspect that history later. Start with the circuit model to understand what is connected, then read the simulation and trace sections to follow what changes over time.
 
-The workbench roadmap uses Dadda to connect circuit inputs, settled values, and the recording you open from Output. [Dadda recording and inspection plan](../plans/remaining-implementation-roadmap.md#record-and-inspect-dadda)
+To try this with a real circuit, run `cargo run --release -- --ui` from the repository root after installing the Rust tools described in the README. Open Examples, choose Rube's **4x4 Dadda multiplier**, and run it. Select **Record waveform** when the run finishes. The workbench shows the circuit above its recorded timing traces.
+
+Click a wire to add a probe. Its color follows it through crossings, its value appears beside the route, and a matching value tile and waveform row appear below. Select several wires to compare them. Drag a waveform or the time slider to inspect another timestamp. All tiles and route labels follow the active A or B marker. **Previous edge** and **Next edge** move to changes on the selected signal. The radix button switches how values are written, including binary, decimal, and hexadecimal.
+
+Choose **Circuit + timing** for more schematic space or **Timing focus** for more waveform space. Click a tile or waveform name to highlight its wire in the current circuit level. The small close button removes a probe, and **Clear probes** removes the whole selection while keeping the time markers. Open a module to inspect its internal connections, then click a wire there to probe its recorded signal. Values come from the completed recording. Recording again replaces that history.
+
+The linked viewer is checked by the [Dadda recording and probe tests](../../src/parvis/fascia/_tests.rs). Standalone `.vcd` files can also be opened from the file explorer to inspect their waveforms.
 
 ### Predict three rows of a waveform
 

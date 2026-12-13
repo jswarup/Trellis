@@ -1,9 +1,10 @@
 //-- waveform.rs ----------------------------------------------------------------------------------------------------
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
-use crate::fenst::rube_resource::{DaddaRunError, DaddaSample, DaddaTrace};
+use crate::fenst::rube_resource::{DaddaRunError, DaddaSample, DaddaTrace, RubeTrace};
 use crate::fenst::waveform::{CursorMarker, ParseWaveform, WaveformModel, WaveformRadix, WaveformSignal};
-use crate::silo::Buff;
-use iced::widget::{Space, button, canvas, column, container, row, scrollable, text};
+use crate::silo::{ Buff, IArr, Stash };
+use crate::fascia::signal_color::SignalColor;
+use iced::widget::{Space, button, canvas, column, container, row, scrollable, slider, text};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, mouse};
 use std::sync::Arc;
 
@@ -38,6 +39,16 @@ pub enum WaveformAction
     ToggleActiveMarker,
     CycleRadix,
     SetRadix(WaveformRadix),
+    ClearProbes,
+    RemoveProbe( u32),
+}
+
+#[derive( Clone)]
+pub(super) struct TraceBinding
+{
+    pub Signal: u32,
+    pub Scope:  String,
+    pub Net:    String,
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -47,6 +58,7 @@ pub struct DaddaRecording
 {
     _Model:   Arc<dyn WaveformModel>,
     _Samples: Buff<DaddaSample>,
+    _Vectors: Buff<(String, u64)>,
 }
 
 impl DaddaRecording
@@ -54,13 +66,26 @@ impl DaddaRecording
     pub(super) fn Prepare(trace: DaddaTrace) -> Result<(String, Arc<Self>), DaddaRunError>
     {
         let     model = ParseWaveform("vcd", &trace.vcd).map_err(DaddaRunError::Failed)?;
-        let     recording = Self { _Model: model.into(), _Samples: trace.samples };
+        let     mut vectors = Stash::WithCapacity(trace.samples.Size());
+        trace.samples.Arr().Traverse(|s| {
+            vectors.Push((format!("{}×{}={}", s.a, s.b, s.product), s.cycle));
+        });
+        let     recording = Self { _Model: model.into(), _Samples: trace.samples, _Vectors: vectors.IntoBuff() };
+        return Ok((trace.vcd, Arc::new(recording)));
+    }
+
+    pub(super) fn PrepareRube(trace: RubeTrace) -> Result<(String, Arc<Self>), DaddaRunError>
+    {
+        let     model = ParseWaveform("vcd", &trace.vcd).map_err(DaddaRunError::Failed)?;
+        let     recording = Self { _Model: model.into(), _Samples: trace.samples, _Vectors: trace.vectors };
         return Ok((trace.vcd, Arc::new(recording)));
     }
 
     pub(super) fn View(&self) -> WaveformState { return WaveformState::New(self._Model.clone()); }
 
     pub(super) fn Samples(&self) -> &[DaddaSample] { return self._Samples.Arr().into(); }
+
+    pub(super) fn Vectors(&self) -> &[(String, u64)] { return self._Vectors.Arr().into(); }
 }
 
 impl std::fmt::Debug for DaddaRecording
@@ -85,6 +110,7 @@ pub struct WaveformState
     _Radix:          WaveformRadix,
     _SelectedSignal: u32,
     _Error:          Option<String>,
+    _Bindings:       Stash<TraceBinding>,
 }
 
 impl WaveformState
@@ -103,6 +129,7 @@ impl WaveformState
             _Radix:          WaveformRadix::Hex,
             _SelectedSignal: u32::MAX,
             _Error:          None,
+            _Bindings:       Stash::New(),
         }
     }
 
@@ -118,10 +145,43 @@ impl WaveformState
             _Radix:          WaveformRadix::Hex,
             _SelectedSignal: u32::MAX,
             _Error:          Some(error),
+            _Bindings:       Stash::New(),
         }
     }
 
     pub fn Model(&self) -> &dyn WaveformModel { self._Model.as_ref() }
+
+    pub(super) fn   Bind( &mut self, signal: u32, scope: String, net: String)
+    {
+        if signal >= self._Model.SignalCount() { return; }
+        let     mut existing = u32::MAX;
+        self._Bindings.Arr().USeg().Span( |i| {
+            if self._Bindings[i].Signal == signal { existing = i; return false; }
+            return true;
+        });
+        if existing != u32::MAX
+        {
+            self._Bindings[existing] = TraceBinding { Signal: signal, Scope: scope, Net: net };
+            self._SelectedSignal = signal;
+            return;
+        }
+        self._Bindings.Push( TraceBinding { Signal: signal, Scope: scope, Net: net });
+        self._SelectedSignal = signal;
+    }
+
+    pub(super) fn   Bindings( &self) -> crate::silo::Arr<'_, TraceBinding>
+    {
+        return self._Bindings.Arr();
+    }
+
+    pub(super) fn   Color( &self, index: u32) -> Color
+    {
+        let     mut color = self._Model.Signal( index).map_or( Color::WHITE, |s| SignalColor( s.FullName()));
+        self._Bindings.Arr().Traverse( |b| {
+            if b.Signal == index { color = SignalColor( &b.Net); }
+        });
+        return color;
+    }
 
     pub fn CursorTime(&self) -> u64
     {
@@ -159,6 +219,18 @@ impl WaveformState
     pub fn Update(&mut self, action: WaveformAction)
     {
         match action {
+            WaveformAction::ClearProbes => {
+                self._Bindings.Clear();
+                self._SelectedSignal = u32::MAX;
+            }
+            WaveformAction::RemoveProbe( index) => {
+                let     mut kept = Stash::New();
+                self._Bindings.Arr().Traverse( |b| {
+                    if b.Signal != index { kept.Push( b.clone()); }
+                });
+                self._Bindings = kept;
+                if self._SelectedSignal == index { self._SelectedSignal = u32::MAX; }
+            }
             WaveformAction::Fit => {
                 self._ViewStart = self._Model.TimeMin();
                 self._ViewEnd = self._Model.TimeMax().max(self._ViewStart.saturating_add(1));
@@ -205,14 +277,13 @@ impl WaveformState
     fn MoveActiveCursor(&mut self, forward: bool)
     {
         let index = self._SelectedSignal;
-        let Some(signal) = self._Model.Signal(index) else {
-            return;
-        };
         let curTime = self.CursorTime();
-        let target = if forward {
-            signal.NextChange(curTime)
+        let target = if let Some( signal) = self._Model.Signal( index) {
+            if forward { signal.NextChange( curTime) } else { signal.PreviousChange( curTime) }
+        } else if forward {
+            self._Model.NextTransition( curTime)
         } else {
-            signal.PreviousChange(curTime)
+            self._Model.PreviousTransition( curTime)
         };
         let nextTime = target.unwrap_or(curTime);
         match self._ActiveMarker {
@@ -251,6 +322,8 @@ struct WaveformLane<'a>
     _CursorB:   u64,
     _Radix:     WaveformRadix,
     _Palette:   ThemePalette,
+    _Color:     Color,
+    _ActiveMarker: CursorMarker,
 }
 
 impl WaveformLane<'_>
@@ -392,9 +465,46 @@ impl WaveformLane<'_>
     }
 }
 
-impl<Message> canvas::Program<Message> for WaveformLane<'_>
+impl canvas::Program<WaveformAction> for WaveformLane<'_>
 {
-    type State = ();
+    type State = bool;
+
+    fn  update( &self, dragging: &mut bool, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor)
+        -> Option<canvas::Action<WaveformAction>>
+    {
+        match event
+        {
+            iced::Event::Mouse( mouse::Event::ButtonPressed( mouse::Button::Left)) if cursor.is_over( bounds) =>
+                *dragging = true,
+            iced::Event::Mouse( mouse::Event::ButtonReleased( mouse::Button::Left)) =>
+            {
+                *dragging = false;
+                return None;
+            }
+            iced::Event::Window( iced::window::Event::Unfocused) | iced::Event::Mouse( mouse::Event::CursorLeft) =>
+            {
+                *dragging = false;
+                return None;
+            }
+            iced::Event::Mouse( mouse::Event::CursorMoved { .. }) if *dragging => {}
+            _ => return None,
+        }
+        if *dragging && let Some( position) = cursor.position()
+        {
+            let     fraction = ((position.x - bounds.x) / bounds.width.max( 1.0)).clamp( 0.0, 1.0);
+            let     time = self._ViewStart.saturating_add(
+                (f64::from( fraction) * self._ViewEnd.saturating_sub( self._ViewStart) as f64).round() as u64);
+            let     action = if self._ActiveMarker == CursorMarker::MarkerA
+                { WaveformAction::SetCursorA( time) } else { WaveformAction::SetCursorB( time) };
+            return Some( canvas::Action::publish( action).and_capture());
+        }
+        return None;
+    }
+
+    fn  mouse_interaction( &self, _: &bool, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction
+    {
+        return if cursor.is_over( bounds) { mouse::Interaction::Crosshair } else { mouse::Interaction::default() };
+    }
 
     fn draw(
         &self,
@@ -407,11 +517,12 @@ impl<Message> canvas::Program<Message> for WaveformLane<'_>
     {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), self._Palette.content_bg);
-        let wave_color = if self._Signal.IsSingleBit() {
-            Color::from_rgb8(111, 210, 150)
-        } else {
-            Color::from_rgb8(96, 205, 255)
-        };
+        crate::silo::USeg::FromLen( 11).Traverse( |tick| {
+            let     x = bounds.width * tick as f32 / 10.0;
+            frame.stroke( &canvas::Path::line( Point::new( x, 0.0), Point::new( x, bounds.height)),
+                canvas::Stroke::default().with_color( self._Palette.border_subtle).with_width( 1.0));
+        });
+        let wave_color = self._Color;
         let stroke = canvas::Stroke::default().with_color(wave_color).with_width(1.5);
 
         if self._Signal.IsSingleBit() {
@@ -451,20 +562,29 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
         CursorMarker::MarkerA => "Marker [A]",
         CursorMarker::MarkerB => "Marker [B]",
     };
+    let     control = |icon, label: &'static str, action| {
+        button( row![crate::fascia::icons::ViewIcon( icon, 14.0, palette.accent), text( label).size( 12)]
+            .spacing( 6).align_y( Alignment::Center))
+            .padding( [5, 8]).style( move |_, status| FasciaStyle::toolbar_button( palette, status))
+            .on_press( map_action( action))
+    };
+    let     signalCountText = if state._Bindings.IsEmpty()
+        { format!( "{} signals", model.SignalCount()) }
+        else { format!( "{}/{} signals", state._Bindings.Size(), model.SignalCount()) };
     let header = row![
         text("WAVEFORM").size(14),
         Space::new().width(Length::Fixed(12.0)),
-        text(format!("{} signals", model.SignalCount())).size(12),
+        text(signalCountText).size(12),
         Space::new().width(Length::Fixed(10.0)),
         text(format!("timescale: {}", model.Timescale())).size(12),
         Space::new().width(Length::Fill),
         button(text(activeMarkerStr).size(12)).on_press(map_action(WaveformAction::ToggleActiveMarker)),
         button(text(format!("Radix: {}", state.Radix().AsStr())).size(12)).on_press(map_action(WaveformAction::CycleRadix)),
-        button(text("Previous").size(12)).on_press(map_action(WaveformAction::PreviousChange)),
-        button(text("Next").size(12)).on_press(map_action(WaveformAction::NextChange)),
-        button(text("Zoom -").size(12)).on_press(map_action(WaveformAction::ZoomOut)),
-        button(text("Zoom +").size(12)).on_press(map_action(WaveformAction::ZoomIn)),
-        button(text("Fit").size(12)).on_press(map_action(WaveformAction::Fit)),
+        control( crate::fascia::icons::IconId::Undo, "Previous edge", WaveformAction::PreviousChange),
+        control( crate::fascia::icons::IconId::Play, "Next edge", WaveformAction::NextChange),
+        control( crate::fascia::icons::IconId::Search, "−", WaveformAction::ZoomOut),
+        control( crate::fascia::icons::IconId::Search, "+", WaveformAction::ZoomIn),
+        control( crate::fascia::icons::IconId::Monitor, "Fit", WaveformAction::Fit),
     ]
     .spacing(5)
     .padding([8, 12])
@@ -500,13 +620,15 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
     .padding([6, 12]);
 
     let mut rows = column![].spacing(1);
-    let visible = model.SignalCount().min(K_VISIBLE_SIGNALS);
-    let mut index = 0;
-    while index < visible {
+    let visible = if state._Bindings.IsEmpty() { model.SignalCount().min(K_VISIBLE_SIGNALS) } else { state._Bindings.Size() };
+    let mut rowIndex = 0;
+    while rowIndex < visible {
+        let     index = if state._Bindings.IsEmpty() { rowIndex } else { state._Bindings[rowIndex].Signal };
+        let     color = state.Color( index);
         let signal = model.Signal(index).expect("Visible signal index is valid");
         let selected = state.SelectedSignal() == index;
         let name = format!("{} [{}]", signal.FullName(), signal.Bits());
-        let signalButton = button(text(name).size(12))
+        let signalButton = button(text(name).size(12).color( color))
             .width(Length::Fixed(250.0))
             .padding([5, 8])
             .style(move |_, status| FasciaStyle::tree_row_button(palette, selected, status))
@@ -519,7 +641,7 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
             state.Radix().Format(rawVal, signal.Bits())
         };
 
-        let waveform: Element<'a, Message> = canvas(WaveformLane {
+        let waveform: Element<'a, WaveformAction> = canvas(WaveformLane {
             _Signal:    signal,
             _ViewStart: state.ViewStart(),
             _ViewEnd:   state.ViewEnd(),
@@ -527,18 +649,79 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
             _CursorB:   state.CursorB(),
             _Radix:     state.Radix(),
             _Palette:   palette,
+            _Color:     color,
+            _ActiveMarker: state.ActiveMarker(),
         })
         .width(Length::Fill)
         .height(Length::Fixed(K_WAVEFORM_ROW_HEIGHT))
         .into();
 
-        rows = rows.push(row![signalButton, text(dispVal).size(12).width(Length::Fixed(80.0)), waveform].align_y(Alignment::Center));
-        index += 1;
+        rows = rows.push(row![signalButton, text(dispVal).size(12).color( color).width(Length::Fixed(80.0)), waveform.map( map_action)].align_y(Alignment::Center));
+        rowIndex += 1;
     }
     let body = scrollable(rows.padding([2, 8])).height(Length::Fill);
-    container(column![header, ruler, body].height(Length::Fill))
+    let     scrub = slider( 0.0..=1.0, (state.CursorTime().saturating_sub( model.TimeMin())) as f64
+        / model.TimeMax().saturating_sub( model.TimeMin()).max( 1) as f64, move |fraction| {
+        let     time = model.TimeMin().saturating_add( (fraction * model.TimeMax().saturating_sub( model.TimeMin()) as f64).round() as u64);
+        map_action( if state.ActiveMarker() == CursorMarker::MarkerA { WaveformAction::SetCursorA( time) } else { WaveformAction::SetCursorB( time) })
+    }).step( 0.0001);
+    container(column![scrollable( header).direction( scrollable::Direction::Horizontal( Default::default())), ruler,
+        container( scrub).padding( [0, 12]), body].height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(move |_| FasciaStyle::content_container(palette))
         .into()
 }
+
+//-------------------------------------------------------------------------------------------------
+
+pub(super) fn   ViewProbeDock<'a, Message: Clone + 'static>(
+    state: &'a WaveformState, palette: ThemePalette,
+    map: impl Fn( WaveformAction) -> Message + Copy + 'static,
+) -> Element<'a, Message>
+{
+    use crate::fascia::icons::{ IconId, ViewIcon };
+    let     mut tiles: Vec<Element<'a, Message>> = Vec::new();
+    state.Bindings().Traverse( |binding| {
+        let     Some( signal) = state.Model().Signal( binding.Signal) else { return; };
+        let     color = state.Color( binding.Signal);
+        let     selected = state.SelectedSignal() == binding.Signal;
+        let     value = state.Radix().Format( signal.ValueAt( state.CursorTime()), signal.Bits());
+        let     tile = button( column![
+            row![ViewIcon( IconId::Pin, 13.0, color), text( binding.Net.clone()).size( 11).color( color)].spacing( 6),
+            text( value).size( 23).color( palette.text_primary),
+            text( signal.FullName().to_string()).size( 10).color( palette.text_secondary),
+        ].spacing( 3)).padding( [7, 12])
+            .style( move |_, status| {
+                let     mut style = FasciaStyle::toolbar_button( palette, status);
+                style.border = iced::Border { color, width: if selected { 2.0 } else { 1.0 }, radius: 7.0.into() };
+                style.background = Some( palette.sidebar_bg.into());
+                style
+            }).on_press( map( WaveformAction::SelectSignal( binding.Signal)));
+        tiles.push( row![tile,
+            button( ViewIcon( IconId::Close, 11.0, palette.text_secondary))
+                .padding( [4, 6])
+                .style( move |_, status| FasciaStyle::toolbar_button( palette, status))
+                .on_press( map( WaveformAction::RemoveProbe( binding.Signal)))].spacing( 2).into());
+    });
+    let     values: Element<'a, Message> = if tiles.is_empty()
+    {
+        text( "Click a wire in the circuit above to probe its value over time.")
+            .size( 11).color( palette.text_secondary).into()
+    }
+    else
+    {
+        tiles.push( button( row![
+            ViewIcon( IconId::Trash, 12.0, palette.text_secondary),
+            text( "Clear").size( 11)
+        ].spacing( 4)).padding( [4, 8])
+            .style( move |_, status| FasciaStyle::toolbar_button( palette, status))
+            .on_press( map( WaveformAction::ClearProbes)).into());
+        scrollable( iced::widget::Row::with_children( tiles).spacing( 8).align_y( Alignment::Center))
+            .direction( scrollable::Direction::Horizontal( Default::default())).into()
+    };
+    return column![container( values).padding( [6, 10]),
+        view_waveform( state, palette, map)].height( Length::Fill).into();
+}
+
+//-------------------------------------------------------------------------------------------------
