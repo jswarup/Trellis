@@ -1,9 +1,11 @@
 // folio.rs ---------------------------------------------------------------------------------------
 use	crate::flux::{ FieldImp, FixedStream, FluxError, IFluxImportSink, IFluxImportSource, IObjectImport };
-use	crate::fresco::ExprRepos;
+use crate::fresco::{ EvalError, EvalLimits, ExprRepos, VarExpr };
 use	crate::shard::{ Json, JsonGrammar, Parser };
-use	crate::silo::{ Arr, Buff, Stash, USeg };
+use crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
 use	std::path::Path;
+
+mod quasi;
 
 //-------------------------------------------------------------------------------------------------
 
@@ -120,6 +122,8 @@ struct FolioJson
     _FluxAggr:          Stash< FolioEntry>,
     _SpeciesAggr:       Stash< FolioEntry>,
     _SpeciesRateAggr:   Stash< FolioEntry>,
+    _QuasiParam:        Stash< FolioEntry>,
+    _Assertion:         Stash< FolioEntry>,
     _SpeciesInitValues: Stash< FolioInitVal>,
 }
 
@@ -153,6 +157,18 @@ impl IObjectImport for &mut FolioJson
                 self._SpeciesRateAggr.FetchFieldImp( &mut field);
                 Ok( field)
             }
+            "m_QuasiParam" =>
+            {
+                let     mut field = FieldImp::Null;
+                self._QuasiParam.FetchFieldImp( &mut field);
+                Ok( field)
+            }
+            "m_Assertion" =>
+            {
+                let     mut field = FieldImp::Null;
+                self._Assertion.FetchFieldImp( &mut field);
+                Ok( field)
+            }
             "m_SpeciesInitValues" =>
             {
                 let     mut field = FieldImp::Null;
@@ -174,9 +190,14 @@ impl IFluxImportSource for FolioJson
 
 //-------------------------------------------------------------------------------------------------
 
-/// A biological/mathematical system folio loaded into `Fresco`'s `ExprRepos`, where
-/// `m_ParamAggr`, `m_FluxAggr`, `m_SpeciesAggr`, and `m_SpeciesRateAggr` are each
-/// materialized as an aggregate `Variable` whose elements are its named member variables.
+struct DerivedAggregate
+{
+    _VarId:     u32,
+    _Exprs:     Buff< u32>,
+}
+
+/// A model with named aggregate variables. Species rate equations share
+/// computed coefficients in `m_QuasiParam` and nonzero tests in `m_Assertion`.
 pub struct Folio
 {
     _Repos:               ExprRepos,
@@ -184,6 +205,8 @@ pub struct Folio
     _FluxAggrVarId:       u32,
     _SpeciesAggrVarId:    u32,
     _SpeciesRateAggrVarId: u32,
+    _QuasiParam:          DerivedAggregate,
+    _Assertion:           DerivedAggregate,
     _ParamExprs:          Buff< u32>,
     _FluxExprs:           Buff< u32>,
     _SpeciesExprs:        Buff< u32>,
@@ -250,11 +273,47 @@ impl Folio
         let     fluxAggrVarId = Self::RegisterAggregate( &mut repos, "m_FluxAggr", fluxes.Arr())?;
         let     speciesAggrVarId = Self::RegisterAggregate( &mut repos, "m_SpeciesAggr", species.Arr())?;
         let     speciesRateAggrVarId = Self::RegisterAggregate( &mut repos, "m_SpeciesRateAggr", speciesRates.Arr())?;
+        let     quasiId = Self::RegisterAggregate( &mut repos, "m_QuasiParam", raw._QuasiParam.Arr())?;
+        let     assertionId = Self::RegisterAggregate( &mut repos, "m_Assertion", raw._Assertion.Arr())?;
 
         let     (paramIds, paramExprs) = Self::ParseAggregateEntries( &mut repos, params.Arr())?;
         let     (fluxIds, fluxExprs) = Self::ParseAggregateEntries( &mut repos, fluxes.Arr())?;
         let     (speciesIds, speciesExprs) = Self::ParseAggregateEntries( &mut repos, species.Arr())?;
-        let     (speciesRateIds, speciesRateExprs) = Self::ParseAggregateEntries( &mut repos, speciesRates.Arr())?;
+        let     (speciesRateIds, mut speciesRateExprs) = Self::ParseAggregateEntries( &mut repos, speciesRates.Arr())?;
+
+        // A named equation parses to a variable reference. Canonize its body,
+        // keeping the reference and the external species rate ID stable.
+        let     mut bodies = Buff::FromDispenser( speciesRateExprs.Size(), |i| {
+            let     root = speciesRateExprs[i];
+            let     var = repos.SubVarLinear( speciesRateAggrVarId, i).unwrap();
+            if repos.TryAt::< VarExpr>( root).is_some_and( |v| v.VarIndex() == var)
+            {
+                return repos.VarAttrAt( var).DepExpr();
+            }
+            return root;
+        });
+        let     (quasiParam, assertion) = if quasiId == u32::MAX && assertionId == u32::MAX
+        {
+            quasi::Canonize( &mut repos, paramAggrVarId, speciesAggrVarId, speciesRateAggrVarId, bodies.MutArr())?
+        }
+        else
+        {
+            // Saved canonical rates already refer to these exact aggregate members.
+            let     params = Self::ParseDerived( &mut repos, quasiId, raw._QuasiParam.Arr())?;
+            let     checks = Self::ParseDerived( &mut repos, assertionId, raw._Assertion.Arr())?;
+            ( params, checks)
+        };
+        bodies.USeg().Traverse( |i| {
+            let     var = repos.SubVarLinear( speciesRateAggrVarId, i).unwrap();
+            if bodies[i] != u32::MAX
+            {
+                if !repos.VarAttrAt( var).HasDepExpr()
+                {
+                    speciesRateExprs[i] = bodies[i];
+                }
+                repos.SetVarDepExpr( var, bodies[i]).unwrap();
+            }
+        });
 
         return Ok( Self {
             _Repos:               repos,
@@ -262,6 +321,8 @@ impl Folio
             _FluxAggrVarId:       fluxAggrVarId,
             _SpeciesAggrVarId:    speciesAggrVarId,
             _SpeciesRateAggrVarId: speciesRateAggrVarId,
+            _QuasiParam:          quasiParam,
+            _Assertion:           assertion,
             _ParamExprs:          paramExprs,
             _FluxExprs:           fluxExprs,
             _SpeciesExprs:        speciesExprs,
@@ -280,6 +341,10 @@ impl Folio
         entries: Arr< '_, FolioEntry>,
     ) -> Result< u32, String>
     {
+        if entries.IsEmpty()
+        {
+            return Ok( u32::MAX);
+        }
         let     mut names = Stash::< String>::WithCapacity( entries.Size());
         USeg::FromLen( entries.Size()).Traverse( |i| {
             names.Push( entries[i]._Name.clone());
@@ -287,6 +352,31 @@ impl Folio
         let     namesBuff = names.IntoBuff();
         return repos.AggregateVarCreate( name, namesBuff.Arr())
             .map_err( |e| format!( "Failed to create aggregate '{}': {:?}", name, e));
+    }
+
+    fn  ParseDerived(
+        repos:      &mut ExprRepos,
+        aggr:       u32,
+        entries:    Arr< '_, FolioEntry>,
+    ) -> Result< DerivedAggregate, String>
+    {
+        let     mut bodies = Stash::WithCapacity( entries.Size());
+        let     mut i = 0;
+        while i < entries.Size()
+        {
+            let     entry = &entries[i];
+            let     var = repos.SubVarLinear( aggr, i).map_err( |e| e.to_string())?;
+            let     root = repos.ParseExpr( &entry._Expr)
+                .map_err( |e| format!( "Failed to parse '{}' (id {}): {}", entry._Name, entry._Id, e))?;
+            if repos.TryAt::< VarExpr>( root).is_none_or( |v| v.VarIndex() != var)
+                || !repos.VarAttrAt( var).HasDepExpr()
+            {
+                return Err( format!( "Expected a definition for '{}'", entry._Name));
+            }
+            bodies.Push( repos.VarAttrAt( var).DepExpr());
+            i += 1;
+        }
+        return Ok( DerivedAggregate { _VarId: aggr, _Exprs: bodies.IntoBuff() });
     }
 
     fn  ParseAggregateEntries(
@@ -317,6 +407,40 @@ impl Folio
     pub fn  FluxAggrVarId( &self) -> u32 { return self._FluxAggrVarId; }
     pub fn  SpeciesAggrVarId( &self) -> u32 { return self._SpeciesAggrVarId; }
     pub fn  SpeciesRateAggrVarId( &self) -> u32 { return self._SpeciesRateAggrVarId; }
+
+    /// Returns `u32::MAX` when no rate needs a parameter.
+    pub fn  QuasiParamAggrVarId( &self) -> u32 { return self._QuasiParam._VarId; }
+
+    /// Right-hand sides in the same order as the members of `m_QuasiParam`.
+    pub fn  QuasiParamExprs( &self) -> Arr< '_, u32> { return self._QuasiParam._Exprs.Arr(); }
+
+    /// Returns `u32::MAX` when no inequalities were needed.
+    pub fn  AssertionAggrVarId( &self) -> u32 { return self._Assertion._VarId; }
+
+    /// Nonzero tests for original divisors and normalization factors. These
+    /// use the original bindings, so they can be evaluated before compaction.
+    pub fn  AssertionExprs( &self) -> Arr< '_, u32> { return self._Assertion._Exprs.Arr(); }
+
+    /// Read parameter bindings and publish all quasi values together. Recompute
+    /// after changing parameters. Species updates can reuse the same values.
+    pub fn  ComputeQuasiParams( &self, mut bindings: MutArr< '_, f64>) -> Result< (), EvalError>
+    {
+        let     count = self.QuasiParamExprs().Size();
+        if count == 0
+        {
+            return Ok( ());
+        }
+        let     first = self._Repos.VarAttrAt( self.QuasiParamAggrVarId()).SubVarStart();
+        if bindings.Size() < first + count
+        {
+            return Err( EvalError::UndefinedVariable( first + count - 1));
+        }
+        let     values = self._Repos.EvaluateManyMemoizedOutcomeWithLimits(
+            self.QuasiParamExprs(), bindings.Arr(), &EvalLimits::default(),
+        )._Value?;
+        bindings.Slice( first, count).CopyFrom( values.Arr());
+        return Ok( ());
+    }
 
     pub fn  ParamExprs( &self) -> Arr< '_, u32> { return self._ParamExprs.Arr(); }
     pub fn  FluxExprs( &self) -> Arr< '_, u32> { return self._FluxExprs.Arr(); }

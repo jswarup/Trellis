@@ -3277,6 +3277,194 @@ jeeves_test!(Fresco, OptionalDiagnosticsLimitParity, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fresco, FolioSharesCanonicalRateCoefficients, |ctx| {
+    use crate::fresco::Folio;
+    use crate::silo::Buff;
+
+    let     folio = Folio::FromJsonStr( r#"{
+        "m_ParamAggr": [
+            {"name":"w","expr":"w"}, {"name":"a","expr":"a"}, {"name":"b","expr":"b"}
+        ],
+        "m_FluxAggr": [{"name":"flux","expr":"flux{ w * x * (a + b) }"}],
+        "m_SpeciesAggr": [{"name":"x","expr":"x"}, {"name":"y","expr":"y"}],
+        "m_SpeciesRateAggr": [
+            {"id":31,"name":"dx","expr":"dx{ flux }"},
+            {"id":32,"name":"dy","expr":"(b + a) * y * w"},
+            {"id":33,"name":"dz","expr":"dz"}
+        ]
+    }"#).unwrap();
+    let     repos = folio.Repos();
+    let     aggr = folio.QuasiParamAggrVarId();
+    let     q = repos.SubVarLinear( aggr, 0).unwrap();
+    jeeves_assert_eq!( ctx, repos.FindVarExact( "m_QuasiParam"), aggr);
+    jeeves_assert_eq!( ctx, repos.VarAttrAt( aggr).Shape().Dim( 0), 1);
+    jeeves_assert_eq!( ctx, folio.QuasiParamExprs().Size(), 1);
+    jeeves_assert_eq!( ctx, repos.VarAttrAt( q).DepExpr(), folio.QuasiParamExprs()[0]);
+    jeeves_assert_eq!( ctx, folio.SpeciesRateIds()[1], 32);
+    jeeves_assert!( ctx, !repos.VarAttrAt( repos.FindVar( "dz")).HasDepExpr());
+
+    let     dx = repos.VarAttrAt( repos.FindVar( "dx")).DepExpr();
+    let     dy = folio.SpeciesRateExprs()[1];
+    let     mut bindings = Buff::FromDispenser( repos.SzVar(), |_| f64::NAN);
+    bindings[repos.FindVar( "w")] = 2.0;
+    bindings[repos.FindVar( "a")] = 3.0;
+    bindings[repos.FindVar( "b")] = 4.0;
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    jeeves_assert_eq!( ctx, bindings[q], 14.0);
+    bindings[repos.FindVar( "w")] = 5.0;
+    bindings[repos.FindVar( "x")] = 3.0;
+    bindings[repos.FindVar( "y")] = 4.0;
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()).unwrap(), 42.0);
+    jeeves_assert_eq!( ctx, repos.Evaluate( dy, bindings.Arr()).unwrap(), 56.0);
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()).unwrap(), 105.0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fresco, FolioDistributesSignedFluxTerms, |ctx| {
+    use crate::fresco::Folio;
+    use crate::silo::Buff;
+
+    let     folio = Folio::FromJsonStr( r#"{
+        "m_ParamAggr": [
+            {"name":"w","expr":"w"}, {"name":"a","expr":"a"}, {"name":"b","expr":"b"}
+        ],
+        "m_SpeciesAggr": [{"name":"x","expr":"x"}, {"name":"y","expr":"y"}],
+        "m_SpeciesRateAggr": [
+            {"name":"dx","expr":"2 * w * (a * x - b * y)"},
+            {"name":"dy","expr":"2 * b * w * y + -2 * x * w * a"}
+        ]
+    }"#).unwrap();
+    let     repos = folio.Repos();
+    jeeves_assert_eq!( ctx, folio.QuasiParamExprs().Size(), 2);
+    jeeves_assert_eq!( ctx, folio.AssertionAggrVarId(), u32::MAX);
+    let     mut bindings = Buff::FromDispenser( repos.SzVar(), |_| f64::NAN);
+    bindings[repos.FindVar( "w")] = 2.0;
+    bindings[repos.FindVar( "a")] = 3.0;
+    bindings[repos.FindVar( "b")] = 5.0;
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    bindings[repos.FindVar( "x")] = 4.0;
+    bindings[repos.FindVar( "y")] = 2.0;
+    jeeves_assert_eq!( ctx, repos.Evaluate( folio.SpeciesRateExprs()[0], bindings.Arr()).unwrap(), 8.0);
+    jeeves_assert_eq!( ctx, repos.Evaluate( folio.SpeciesRateExprs()[1], bindings.Arr()).unwrap(), -8.0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fresco, FolioKeepsSpeciesOutOfQuasiParams, |ctx| {
+    use crate::fresco::Folio;
+    use crate::silo::Buff;
+
+    let     folio = Folio::FromJsonStr( r#"{
+        "m_ParamAggr": [
+            {"name":"v","expr":"v"}, {"name":"k","expr":"k"},
+            {"name":"derived","expr":"derived{ v * x }"}
+        ],
+        "m_SpeciesAggr": [{"name":"x","expr":"x{ 4 }"}],
+        "m_SpeciesRateAggr": [
+            {"name":"dx","expr":"dx{ derived / (k + x) }"},
+            {"name":"dy","expr":"(x ^ 2) ^ 2 - v / (k + 1)"}
+        ]
+    }"#).unwrap();
+    let     repos = folio.Repos();
+    let     dx = repos.VarAttrAt( repos.FindVar( "dx")).DepExpr();
+    let     dy = folio.SpeciesRateExprs()[1];
+    let     mut bindings = Buff::FromDispenser( repos.SzVar(), |_| f64::NAN);
+    bindings[repos.FindVar( "v")] = 3.0;
+    bindings[repos.FindVar( "k")] = 0.0;
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    bindings[repos.FindVar( "x")] = 2.0;
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()).unwrap(), 3.0);
+    jeeves_assert_eq!( ctx, repos.Evaluate( dy, bindings.Arr()).unwrap(), 13.0);
+    bindings[repos.FindVar( "k")] = -1.0;
+    jeeves_assert_eq!( ctx, folio.ComputeQuasiParams( bindings.MutArr()), Err( EvalError::DivisionByZero));
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()).unwrap(), 3.0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fresco, FolioRecordsNormalizationAndDivisorAssertions, |ctx| {
+    use crate::fresco::Folio;
+    use crate::silo::Buff;
+
+    let     folio = Folio::FromJsonStr( r#"{
+        "m_ParamAggr": [{"name":"v","expr":"v"}, {"name":"k","expr":"k"}],
+        "m_SpeciesAggr": [{"name":"x","expr":"x"}],
+        "m_SpeciesRateAggr": [
+            {"name":"dx","expr":"v * x / (k + x)"},
+            {"name":"dy","expr":"x * v / (x + k)"}
+        ]
+    }"#).unwrap();
+    let     repos = folio.Repos();
+    let     aggr = folio.AssertionAggrVarId();
+    let     assertions = folio.AssertionExprs();
+    jeeves_assert_eq!( ctx, repos.FindVarExact( "m_Assertion"), aggr);
+    jeeves_assert_eq!( ctx, assertions.Size(), 2);
+    jeeves_assert_eq!( ctx, folio.QuasiParamExprs().Size(), 2);
+    let     mut bindings = Buff::FromDispenser( repos.SzVar(), |_| f64::NAN);
+    let     k = repos.FindVar( "k");
+    let     x = repos.FindVar( "x");
+    bindings[repos.FindVar( "v")] = 10.0;
+    bindings[k] = 2.0;
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    bindings[x] = 3.0;
+    let     dx = folio.SpeciesRateExprs()[0];
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()).unwrap(), 6.0);
+    jeeves_assert_eq!( ctx, repos.Evaluate( folio.SpeciesRateExprs()[1], bindings.Arr()).unwrap(), 6.0);
+    let     mut scaleTests = 0;
+    let     mut divisorTests = 0;
+    assertions.USeg().Traverse( |i| {
+        let     member = repos.SubVarLinear( aggr, i).unwrap();
+        jeeves_assert_eq!( ctx, repos.VarAttrAt( member).DepExpr(), assertions[i]);
+        bindings[k] = 0.0;
+        let     atZero = repos.Evaluate( assertions[i], bindings.Arr()).unwrap();
+        bindings[k] = -3.0;
+        let     atPole = repos.Evaluate( assertions[i], bindings.Arr()).unwrap();
+        scaleTests += u32::from( atZero == 0.0 && atPole == 1.0);
+        divisorTests += u32::from( atZero == 1.0 && atPole == 0.0);
+    });
+    jeeves_assert_eq!( ctx, scaleTests, 1);
+    jeeves_assert_eq!( ctx, divisorTests, 1);
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()), Err( EvalError::DivisionByZero));
+    bindings[k] = 0.0;
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()).unwrap(), 10.0);
+    bindings[x] = 0.0;
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()), Err( EvalError::DivisionByZero));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fresco, FolioLoadsSavedCanonicalRates, |ctx| {
+    use crate::fresco::Folio;
+    use crate::silo::Buff;
+
+    let     folio = Folio::FromJsonStr( r#"{
+        "m_ParamAggr": [{"name":"k","expr":"k"}],
+        "m_SpeciesAggr": [{"name":"x","expr":"x"}],
+        "m_SpeciesRateAggr": [{"id":42,"name":"dx","expr":"dx{ Q.Q7 * x }"}],
+        "m_QuasiParam": [{"name":"Q.Q7","expr":"Q.Q7{ 2 / k }"}],
+        "m_Assertion": [{"name":"A.A4","expr":"A.A4{ k != 0 }"}]
+    }"#).unwrap();
+    let     repos = folio.Repos();
+    let     q = repos.SubVarLinear( folio.QuasiParamAggrVarId(), 0).unwrap();
+    let     a = repos.SubVarLinear( folio.AssertionAggrVarId(), 0).unwrap();
+    jeeves_assert_eq!( ctx, repos.VarNameAt( q), "Q.Q7");
+    jeeves_assert_eq!( ctx, repos.VarNameAt( a), "A.A4");
+    jeeves_assert_eq!( ctx, folio.SpeciesRateIds()[0], 42);
+    let     mut bindings = Buff::FromDispenser( repos.SzVar(), |_| f64::NAN);
+    bindings[repos.FindVar( "k")] = 4.0;
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    bindings[repos.FindVar( "x")] = 6.0;
+    let     dx = repos.VarAttrAt( repos.FindVar( "dx")).DepExpr();
+    jeeves_assert_eq!( ctx, repos.Evaluate( dx, bindings.Arr()).unwrap(), 3.0);
+    jeeves_assert_eq!( ctx, repos.Evaluate( folio.AssertionExprs()[0], bindings.Arr()).unwrap(), 1.0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fresco, FolioLoadsFaslgTcOncoV1, |ctx| {
     use crate::fresco::Folio;
     use std::path::Path;
@@ -3333,6 +3521,39 @@ jeeves_test!(Fresco, FolioLoadsFaslgTcOncoV1, |ctx| {
                       repos.VarAttrAt(sAbl1RateId).AggrIndex(),
                       folio.SpeciesRateAggrVarId());
     jeeves_assert!(ctx, repos.VarAttrAt(sAbl1RateId).HasDepExpr());
+
+    // Compute every coefficient with species unset. Then discard the inputs
+    // and evaluate all defined rates using only species and quasi parameters.
+    use crate::silo::Buff;
+    jeeves_assert!( ctx, !folio.QuasiParamExprs().IsEmpty());
+    jeeves_assert!( ctx, !folio.AssertionExprs().IsEmpty());
+    let     mut bindings = Buff::FromDispenser( repos.SzVar(), |i| {
+        if repos.VarAttrAt( i).AggrIndex() == folio.SpeciesAggrVarId()
+        {
+            return f64::NAN;
+        }
+        return 1.0;
+    });
+    folio.ComputeQuasiParams( bindings.MutArr()).unwrap();
+    bindings.USeg().Traverse( |i| {
+        let     group = repos.VarAttrAt( i).AggrIndex();
+        if group == folio.SpeciesAggrVarId()
+        {
+            bindings[i] = 2.0;
+        }
+        else if group != folio.QuasiParamAggrVarId()
+        {
+            bindings[i] = f64::NAN;
+        }
+    });
+    folio.SpeciesRateExprs().USeg().Traverse( |i| {
+        let     rate = repos.SubVarLinear( folio.SpeciesRateAggrVarId(), i).unwrap();
+        if repos.VarAttrAt( rate).HasDepExpr()
+        {
+            let     result = repos.Evaluate( repos.VarAttrAt( rate).DepExpr(), bindings.Arr()).unwrap();
+            jeeves_assert!( ctx, result.is_finite());
+        }
+    });
 });
 
 //-------------------------------------------------------------------------------------------------

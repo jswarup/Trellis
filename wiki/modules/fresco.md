@@ -287,6 +287,23 @@ Packages 0–5 (`fresco_perf.rs` baselines, per-pass DAG memoization, opt-in der
 - **Constraint Solving (`constraints.rs`)**: `PrepareFrescoConstraints` and `SolveFrescoConstraints` lower Boolean connectives (`and`, `or`, `not`, `0`/`1`) and integer difference comparisons (`x <= c`, `x - y <= c`, `<`, `>=`, `>`, `==`, `!=`) over any `IExprRead` source (`ExprRepos` or `CompactExprStore`) into `trellis::metron` (`SmtProblem` / `SmtWorkspace`), returning exact `i128`/Boolean models or `ConstraintDiagnostic` pointing to the offending expression ID. See [Metron module guide](metron.md).
 - **System Folios (`folio.rs`)**: `Folio::FromJsonFile` / `FromJsonStr` deserializes biological/ODE system JSON models (`m_ParamAggr`, `m_FluxAggr`, `m_SpeciesAggr`, `m_SpeciesRateAggr`, `m_SpeciesInitValues`) via `Shard` (`JsonGrammar`) + `Flux`, materializing each aggregate as a `Vector(N)` root aggregate `Variable` with named `SubVar` members and dependent expressions (`Ident{ expr }`).
 
+### Reuse parameters across species rates
+
+Suppose two rates use `w * (a + b) * x` and `w * (a + b) * y`. With `w = 2`, `a = 3` and `b = 4`, both rates multiply a changing species by 14. When [Folio](../../src/atrium/fresco/folio.rs) loads the model, it follows the flux definitions and stores one shared formula for that 14 in `m_QuasiParam`. This is a *quasi-parameter*. Its value stays fixed while the species change.
+
+1. Allocate a binding array with `folio.Repos().SzVar()` slots. Fill the slots for the model parameters and any Elmer multipliers (`PM.*` and `FM.*`) used by the formulas. Call `folio.ComputeQuasiParams(bindings.MutArr())` once and again whenever those inputs change. The call writes the quasi-parameter slots only after all formulas succeed.
+2. Set `x = 3` and `y = 4`. Evaluate the rate bodies to get 42 and 56. To find a body, use `SubVarLinear(folio.SpeciesRateAggrVarId(), i)` and read that variable's `DepExpr()`. Skip a member if `HasDepExpr()` is false.
+3. Inspect `folio.QuasiParamExprs()` for the formulas and `folio.AssertionExprs()` for the inequalities recorded in `m_Assertion`. Each list follows the order of its aggregate. An empty list has no aggregate and its variable ID is `u32::MAX`.
+
+For example, rewriting `v * x / (k + x)` as `(v / k) * x / (1 + x / k)` needs two checks. Evaluate the assertions with the original parameter and species bindings. A result of 1 means true and 0 means false.
+
+| Check | What happens when it is false |
+| --- | --- |
+| `k != 0` | The [canonicalizer](../../src/atrium/fresco/folio/quasi.rs) uses a scale of 1 and keeps `x` as the denominator. With `v = 10`, `k = 0` and `x = 3`, the rate is still 10. |
+| `k + x != 0` | The original rate is undefined. Evaluating it reports division by zero. |
+
+You can load the [saved canonical model](../../workdir/faslgcn.json) with `Folio::FromJsonFile("workdir/faslgcn.json")` from the repository root. When the file contains populated `m_QuasiParam` or `m_Assertion` entries, Folio reads their named definitions directly and keeps the saved rate equations. See [the Folio tests](../../src/atrium/fresco/_tests.rs) for both examples.
+
 ## Verification
 
 From the repository root, run `cargo test -p trellis --lib fresco --offline` after dependencies are available locally. Look for a passing test summary. Start with `ExactRepositoryTransactionsAndRollback` if you’re studying edits and name lookup, `MemoizedEvaluatorAcceptance` if you’re studying shared work, or `MathViewTensorIntentScalarReplacementAndExport` if you’re following document edits through to their display. Try the workbench example above to check that the result appears where a user can find it. [Fresco tests](../../src/atrium/fresco/_tests.rs) · [Fenst tests](../../src/parvis/fenst/_tests.rs) · [Roadmap verification](../plans/remaining-implementation-roadmap.md#verification-for-every-completed-work-package)
