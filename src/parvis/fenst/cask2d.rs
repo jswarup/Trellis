@@ -1025,7 +1025,7 @@ pub fn icon_for_node(name: &str, is_leaf: bool, ext: &str) -> &'static str
         "toml" | "json" | "yaml" | "yml" | "cfg" => "⚙",
         "md" | "txt" | "log" => "📝",
         "vcd" => "📈",
-        "obj" | "pts" => "🧊",
+        "obj" | "pts" | "e57" => "🧊",
         "theme" => "🎨",
         "py" => "🐍",
         _ => "📄",

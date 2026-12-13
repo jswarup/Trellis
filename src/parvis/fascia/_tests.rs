@@ -444,6 +444,61 @@ jeeves_test!(Fascia, ExplorerOpensPtsViewer, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!(Fascia, ExplorerOpensE57Viewer, |ctx| {
+    let     path = std::env::temp_dir().join(format!("trellis-fascia-{}.e57", std::process::id()));
+    let     mut logical = [0u8; 2040];
+    // 1-point double-precision E57 fixture
+    let     secBytes = 32u64 + 28u64; // header(12) + 3*8(24) = 36? Wait: 3 fields -> header=12, 3*8=24 => 36
+    let     _ = secBytes;
+    let     pktLen = 36u16;
+    let     secBytes = 32u64 + pktLen as u64;
+    logical[48] = 1;
+    logical[56..64].copy_from_slice(&secBytes.to_le_bytes());
+    logical[64..72].copy_from_slice(&80u64.to_le_bytes());
+    logical[80] = 1;
+    logical[82..84].copy_from_slice(&(pktLen - 1).to_le_bytes());
+    logical[84..86].copy_from_slice(&3u16.to_le_bytes());
+    logical[86..88].copy_from_slice(&8u16.to_le_bytes());
+    logical[88..90].copy_from_slice(&8u16.to_le_bytes());
+    logical[90..92].copy_from_slice(&8u16.to_le_bytes());
+    logical[92..100].copy_from_slice(&1.0f64.to_le_bytes());
+    logical[100..108].copy_from_slice(&2.0f64.to_le_bytes());
+    logical[108..116].copy_from_slice(&3.0f64.to_le_bytes());
+    let     xml = r#"<e57Root><data3D><vectorChild><points type="CompressedVector" fileOffset="48" recordCount="1"><prototype><cartesianX type="Float" precision="double"/><cartesianY type="Float" precision="double"/><cartesianZ type="Float" precision="double"/></prototype><codecs/></points></vectorChild></data3D></e57Root>"#;
+    logical[120..120 + xml.len()].copy_from_slice(xml.as_bytes());
+    let     mut file = [0u8; 2048];
+    logical[..8].copy_from_slice(b"ASTM-E57");
+    logical[8..16].copy_from_slice(&1u64.to_le_bytes());
+    logical[16..24].copy_from_slice(&(file.len() as u64).to_le_bytes());
+    logical[24..32].copy_from_slice(&120u64.to_le_bytes());
+    logical[32..40].copy_from_slice(&(xml.len() as u64).to_le_bytes());
+    logical[40..48].copy_from_slice(&1024u64.to_le_bytes());
+    logical.chunks(1020).enumerate().for_each(|(i, page)| {
+        let     start = i * 1024;
+        file[start..start + 1020].copy_from_slice(page);
+        file[start + 1020..start + 1024].copy_from_slice(&crc32c::crc32c(page).to_be_bytes());
+    });
+    std::fs::write(&path, file).expect("temporary E57 should be writable");
+
+    let     mut app = AppState::new();
+    let     _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(path.clone())));
+    let     tab = app.tab_manager.active_tab().unwrap();
+    jeeves_assert_eq!(ctx, tab.kind, TabKind::PtsViewer);
+    let     id = tab.id;
+    jeeves_assert!(ctx, app.Geometry(id).unwrap().Asset().is_none());
+    let     loaded = iced::futures::executor::block_on(crate::fascia::geometry_load::Load(
+        path.clone(),
+        app.Geometry(id).unwrap().Cancellation(),
+    ));
+    let     _ = app.update(AppMessage::GeometryPrepared(id, app.Geometry(id).unwrap().Cancellation(), loaded));
+    let     asset = app.Geometry(id).unwrap().Asset().unwrap();
+    jeeves_assert_eq!(ctx, asset.VertexCount(), 1);
+    jeeves_assert!(ctx, asset.IsPointCloud());
+    std::fs::remove_file(path).expect("temporary E57 should be removable");
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fascia, ExplorerOpensObjViewer, |ctx| {
     let path = std::env::temp_dir().join(format!("trellis-fascia-{}.obj", std::process::id()));
     std::fs::write(&path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")

@@ -175,7 +175,7 @@ impl PyGeometryService
         }
     }
 
-    /// Loads a 3D geometry file (.obj or .pts) from the given path.
+    /// Loads a 3D geometry file (.obj, .pts, or .e57) from the given path.
     pub fn load(&self, py: Python<'_>, path: &str) -> PyResult<PyGeometryAsset>
     {
         let path_obj = Path::new( path);
@@ -191,6 +191,16 @@ impl PyGeometryService
             .to_ascii_lowercase();
 
         let path_buf = path_obj.to_path_buf();
+        if extension == "e57"
+        {
+            let asset = py.allow_threads(move || {
+                let cancelled = std::sync::atomic::AtomicBool::new( false);
+                return crate::fleck::E57Reader::Open( &path_buf)?
+                    .IntoGeometry( 4 * 1024 * 1024, &cancelled);
+            }).map_err(|e| PyValueError::new_err( format!( "E57 load error: {}", e)))?;
+            return Ok( PyGeometryAsset { _Inner: asset });
+        }
+
         let content = py.allow_threads(move || {
             return std::fs::read_to_string( &path_buf);
         }).map_err(|e| PyValueError::new_err( format!( "Failed to read file '{}': {}", path, e)))?;
@@ -200,7 +210,7 @@ impl PyGeometryService
             "obj" => return self.parse_obj( py, &content),
             "pts" => return self.parse_pts( py, &content),
             other => return Err( PyValueError::new_err( format!(
-                "Unsupported geometry format '.{}'. Supported formats: .obj, .pts",
+                "Unsupported geometry format '.{}'. Supported formats: .obj, .pts, .e57",
                 other
             ))),
         }

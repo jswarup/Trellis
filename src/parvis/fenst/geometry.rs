@@ -8,11 +8,17 @@ use std::sync::{OnceLock, RwLock};
 //-------------------------------------------------------------------------------------------------
 // Geometry Provider Trait & Registry
 
-/// Trait implemented by file parsers / loaders (`fleck` for OBJ/PTS) to produce `GeometryAsset`.
+/// Trait implemented by file parsers / loaders (`fleck` for OBJ/PTS/E57) to produce `GeometryAsset`.
 pub trait GeometryProvider: Send + Sync
 {
     fn CanLoad(&self, extension: &str) -> bool;
     fn LoadFromContent(&self, extension: &str, content: &str) -> Result<GeometryAsset, String>;
+    fn LoadFromPath(&self, path: &std::path::Path, _cancelled: &std::sync::atomic::AtomicBool) -> Result<GeometryAsset, String>
+    {
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        return self.LoadFromContent(ext, &content);
+    }
 }
 
 pub struct GeometryProviderRegistration(pub &'static dyn GeometryProvider);
@@ -53,6 +59,31 @@ pub fn LoadGeometry(extension: &str, content: &str) -> Result<GeometryAsset, Str
     Err(format!("No geometry provider registered for format '{extension}'"))
 }
 
+/// Loads a geometry asset from a file path using registered geometry providers.
+pub fn LoadGeometryFromPath(
+    path:      &std::path::Path,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<GeometryAsset, String>
+{
+    let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+    for reg in inventory::iter::<GeometryProviderRegistration>
+    {
+        if reg.0.CanLoad(extension)
+        {
+            return reg.0.LoadFromPath(path, cancelled);
+        }
+    }
+    let lock = GeometryProvidersList().read().unwrap();
+    for p in lock.iter()
+    {
+        if p.CanLoad(extension)
+        {
+            return p.LoadFromPath(path, cancelled);
+        }
+    }
+    Err(format!("No geometry provider registered for format '{extension}'"))
+}
+
 //-------------------------------------------------------------------------------------------------
 // Fleck Geometry Provider Registration
 
@@ -62,7 +93,9 @@ impl GeometryProvider for FleckGeometryProvider
 {
     fn CanLoad(&self, extension: &str) -> bool
     {
-        extension.eq_ignore_ascii_case("obj") || extension.eq_ignore_ascii_case("pts")
+        extension.eq_ignore_ascii_case("obj")
+            || extension.eq_ignore_ascii_case("pts")
+            || extension.eq_ignore_ascii_case("e57")
     }
 
     fn LoadFromContent(&self, extension: &str, content: &str) -> Result<GeometryAsset, String>
@@ -73,9 +106,21 @@ impl GeometryProvider for FleckGeometryProvider
         } else if extension.eq_ignore_ascii_case("obj") {
             let model = crate::fleck::ParseWaveObj(content)?;
             crate::fleck::geometry::GeometryAssetFromObj(model)
+        } else if extension.eq_ignore_ascii_case("e57") {
+            Err("E57 files are binary and must be loaded from a file path".to_string())
         } else {
             Err(format!("Unsupported extension for fleck geometry provider: {extension}"))
         }
+    }
+
+    fn LoadFromPath(&self, path: &std::path::Path, cancelled: &std::sync::atomic::AtomicBool) -> Result<GeometryAsset, String>
+    {
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if ext.eq_ignore_ascii_case("e57") {
+            return crate::fleck::E57Reader::Open(path)?.IntoGeometry(4 * 1024 * 1024, cancelled);
+        }
+        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        return self.LoadFromContent(ext, &content);
     }
 }
 
