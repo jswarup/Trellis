@@ -35,18 +35,35 @@ impl ViewCamera {
         if !dx.is_finite() || !dy.is_finite() {
             return;
         }
-        self._Orientation = (Quat::from_rotation_y(-dx * 0.008)
-            * self._Orientation
-            * Quat::from_rotation_x(-dy * 0.008))
-        .normalize();
+        // Both rotation axes travel with the camera, including in the top and bottom views.
+        let     turn = Quat::from_scaled_axis( Vec3::new( -dy, -dx, 0.0) * 0.008);
+        self._Orientation = ( self._Orientation * turn).normalize();
     }
     pub fn Pan(&mut self, dx: f32, dy: f32, height: f32) {
         if !dx.is_finite() || !dy.is_finite() {
             return;
         }
-        let scale = 2.0 * self._Distance * (Self::FOV * 0.5).tan() / height.max(1.0);
-        self._Target += self._Orientation * Vec3::new(-dx * scale, dy * scale, 0.0);
+        self._Target -= self.ScreenOffset( dx, dy, height) * self._Distance;
     }
+
+    fn  ScreenOffset( &self, dx: f32, dy: f32, height: f32) -> Vec3
+    {
+        let     scale = 2.0 * ( Self::FOV * 0.5).tan() / height.max( 1.0);
+        self._Orientation * Vec3::new( dx * scale, -dy * scale, 0.0)
+    }
+
+    /// Keep the point under the cursor on the target plane fixed, even at the zoom limits.
+    pub fn  ZoomAt( &mut self, steps: f32, dx: f32, dy: f32, height: f32)
+    {
+        if !dx.is_finite() || !dy.is_finite()
+        {
+            return;
+        }
+        let     previous = self._Distance;
+        self.Zoom( steps);
+        self._Target += self.ScreenOffset( dx, dy, height) * ( previous - self._Distance);
+    }
+
     pub fn Zoom(&mut self, steps: f32) {
         if steps.is_finite() {
             self._Distance = (self._Distance * (-steps * 0.12).exp()).clamp(0.02, 1000.0);
@@ -71,6 +88,9 @@ impl ViewCamera {
         self._Orientation = match axis {
             1 => Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
             2 => Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+            3 => Quat::from_rotation_y( std::f32::consts::PI),
+            4 => Quat::from_rotation_y( -std::f32::consts::FRAC_PI_2),
+            5 => Quat::from_rotation_x( std::f32::consts::FRAC_PI_2),
             _ => Quat::IDENTITY,
         };
     }

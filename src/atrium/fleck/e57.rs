@@ -3,6 +3,7 @@
 //! optional poses/metadata, single/double floats, integers, and scaled integers.
 
 use crate::fleck::{ BBox3f, Dir3f, GeometryAsset, GeometryVertex, Pt3f, ptio::RGB };
+use crate::fresco::TensorShape;
 use crate::heist::ScopedExecutor;
 use crate::rube::OrderedHandoffQueue;
 use crate::silo::{ Arr, Buff, IArrMut, MutArr, Stash, USeg };
@@ -827,7 +828,7 @@ impl Batch
             let     mut streamOffsets = [0u32; MAX_FIELDS];
             let     mut streamLengths = [0u32; MAX_FIELDS];
             let     mut totalPayload = 0u32;
-            let     mut countOpt: Option< u32> = None;
+            let     mut count = u32::MAX;
 
             let     mut k = 0u32;
             while k < numFields
@@ -841,12 +842,12 @@ impl Batch
                 if let Some( perFieldCount) = ( sLen * 8).checked_div( bits)
                 {
                     // Exact record count from the first non-zero-bit field (typically cartesianX)
-                    if countOpt.is_none()
+                    if count == u32::MAX
                     {
-                        countOpt = Some( perFieldCount);
+                        count = perFieldCount;
                     }
-                    let     expectedBytes = countOpt.unwrap().saturating_mul( bits).div_ceil( 8);
-                    if sLen < expectedBytes || sLen > expectedBytes + 1
+                    let     expectedBytes = count.saturating_mul( bits).div_ceil( 8);
+                    if sLen < expectedBytes || sLen > expectedBytes + u32::from( !scan._NavVisFast)
                     {
                         return Err( "Inconsistent E57 packet stream lengths".into());
                     }
@@ -854,8 +855,8 @@ impl Batch
                 k += 1;
             }
 
-            let     count = countOpt.unwrap_or( 0);
-            if length != ( headerSize + totalPayload).next_multiple_of( 4) || u64::from( length) > *remaining
+            if count == u32::MAX || count == 0 || length != ( headerSize + totalPayload).next_multiple_of( 4)
+                || u64::from( length) > *remaining
             {
                 return Err( "Invalid or unsupported E57 data packet length".into());
             }
@@ -916,17 +917,23 @@ impl Packet
 {
     fn  DecodeNavVisFast( &self, bytes: Arr< '_, u8>, scan: &Scan, dest: &mut MutArr< '_, E57Point>) -> bool
     {
-        let     stride = self._Count;
-        let     floatBytes = stride * 7 * 4;
+        // NavVis stores seven contiguous rows of floats, then three rows of RGB bytes.
+        let     Ok( shape) = TensorShape::Matrix( 7, self._Count) else
+        {
+            return false;
+        };
+        let     stride = shape.Strides()[0];
+        let     floatBytes = shape.TotalElements() * 4;
         let     data: &[u8] = bytes.Slice( self._Offset, floatBytes).into();
         let     words: &[[u8; 4]] = bytemuck::cast_slice( data);
         let     rgb = bytes.Slice( self._Offset + floatBytes, stride * 3);
+        let     translateOnly = scan._Rotation == DQuat::IDENTITY;
         return dest.USeg().Span( |i| {
             let     value = |column: u32| f64::from( f32::from_le_bytes( words[( column * stride + i) as usize]));
             let     xyz = DVec3::new( value( 0), value( 1), value( 2));
             let     dir = DVec3::new( value( 3), value( 4), value( 5));
-            let     pos = scan._Rotation * xyz + scan._Translation;
-            let     normal = scan._Rotation * dir;
+            let     (xyz, normal) = if translateOnly { (xyz, dir) } else { (scan._Rotation * xyz, scan._Rotation * dir) };
+            let     pos = xyz + scan._Translation;
             let     intensity = value( 6) as f32;
             dest[i] = E57Point {
                 Position:  [pos.x as f32, pos.y as f32, pos.z as f32].into(),

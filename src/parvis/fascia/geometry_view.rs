@@ -1,11 +1,12 @@
 // geometry_view.rs -------------------------------------------------------------------------------
-//! Shared OBJ/PTS document state, controls and Iced GPU viewport adapter.
+//! Shared geometry document state, controls and Iced GPU viewport adapter.
 use crate::fascia::camera::ViewCamera;
+use crate::fascia::geometry_nav::Navigation;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::geometry::GeometryAsset;
 use crate::swarm::viewport::{RenderMode, ViewFrame, ViewportRenderer};
 use iced::widget::{
-    Space, button, checkbox, column, container, pick_list, row, shader, slider, text,
+    Space, button, checkbox, column, container, pick_list, row, scrollable, shader, slider, text,
 };
 use iced::{Alignment, Element, Event, Length, Point, Rectangle, keyboard, mouse};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,9 +17,11 @@ use std::sync::{Arc, Mutex};
 #[derive( Debug, Clone)]
 pub enum GeometryAction
 {
+    Tool( DragTool),
     Orbit( f32, f32),
     Pan( f32, f32),
     Zoom( f32),
+    ZoomAt( f32, f32, f32),
     Fit,
     Reset,
     Projection,
@@ -34,6 +37,30 @@ pub enum GeometryAction
     Cancel,
     GpuError( String),
 }
+
+#[derive( Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragTool
+{
+    Orbit,
+    Pan,
+    Zoom,
+}
+
+impl DragTool
+{
+    pub(super) fn   Resolve( self, button: mouse::Button, shift: bool) -> Option<Self>
+    {
+        match button
+        {
+            mouse::Button::Middle => Some( Self::Pan),
+            mouse::Button::Right => Some( Self::Zoom),
+            mouse::Button::Left if shift => Some( Self::Pan),
+            mouse::Button::Left => Some( self),
+            _ => None,
+        }
+    }
+}
+
 #[derive( Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointColor {
     Rgb,
@@ -58,6 +85,7 @@ pub struct GeometryViewerState
     _ReloadError:   Option< String>,
     _Cancelled:     Arc< AtomicBool>,
     _Camera:        ViewCamera,
+    _Tool:          DragTool,
     _Size:          [f32; 2],
     _Mode:          RenderMode,
     _Color:         PointColor,
@@ -79,6 +107,7 @@ impl Default for GeometryViewerState
             _ReloadError:   None,
             _Cancelled:     Arc::new( AtomicBool::new( false)),
             _Camera:        ViewCamera::default(),
+            _Tool:          DragTool::Orbit,
             _Size:          [0.0, 0.0],
             _Mode:          RenderMode::ShadedWire,
             _Color:         PointColor::Rgb,
@@ -154,7 +183,7 @@ impl GeometryViewerState
                 self._Error = None;
                 self._ReloadError = None;
                 let first = self._Asset.is_none();
-                self._RootDepth = asset.MaxDepth();
+                self._RootDepth = if asset.Samples().is_some() { asset.MaxDepth() } else { 0 };
                 if self._RootDepth > 0 {
                     self._MaxDepth = if first { self._RootDepth.min( 4) }
                         else { self._MaxDepth.clamp( 1, self._RootDepth) };
@@ -188,9 +217,11 @@ impl GeometryViewerState
     {
         let  	aspect = self._Size[0] / self._Size[1].max( 1.0);
         match action {
+            GeometryAction::Tool( tool) => self._Tool = tool,
             GeometryAction::Orbit( dx, dy) => self._Camera.Orbit( dx, dy),
             GeometryAction::Pan( dx, dy) => self._Camera.Pan( dx, dy, self._Size[1]),
             GeometryAction::Zoom( steps) => self._Camera.Zoom( steps),
+            GeometryAction::ZoomAt( steps, x, y) => self._Camera.ZoomAt( steps, x, y, self._Size[1]),
             GeometryAction::Fit => self._Camera.Fit( aspect),
             GeometryAction::Reset => self._Camera.Reset( aspect),
             GeometryAction::Projection => self._Camera.ToggleProjection(),
@@ -282,7 +313,7 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
         ))
         .size( 11),
         Space::new().width( Length::Fill),
-        text( "Drag: orbit   Shift-drag: pan   Wheel: zoom   F: fit").size( 11)
+        text( format!( "Drag to {:?}    Shift / middle drag to pan    Wheel to zoom", state._Tool)).size( 11)
     ]
     .spacing( 12)
     .padding( [6, 12]);
@@ -378,7 +409,8 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
             Space::new().height( 0).into()
         };
     let transparency = 1.0 - state._Opacity;
-    let mut inspector = column![text( "Display").size( 14),
+    let mut inspector = column![Navigation( state._Camera, state._Tool, palette, map),
+                                text( "Display").size( 14),
                                 text( format!( "{}: {:.1}%",
                                              if state._Directional {
                                                  "Surface cutaway"
@@ -391,7 +423,7 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
                                 }).step( 0.005_f32),
                                 pointControls,].spacing( 12)
                                                .padding( 12)
-                                               .width( 210);
+                                               .width( 222);
     if !asset.IsPointCloud() {
         inspector =
             inspector.push( checkbox( state._Directional).label( "Directional surfaces")
@@ -427,7 +459,7 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
             .push( text( error).size( 11))
             .push( button( "Retry refresh").on_press( map( GeometryAction::Refresh)));
     }
-    container( inspector).height( Length::Fill)
+    container( scrollable( inspector).height( Length::Fill)).height( Length::Fill)
         .style( move |_| FasciaStyle::sidebar_container( palette)).into()
 }
 
@@ -437,7 +469,7 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
 struct Interaction
 {
     _Id:            Option< u64>,
-    _Drag:          Option< ( mouse::Button, Point)>,
+    _Drag:          Option< ( mouse::Button, DragTool, Point)>,
     _Modifiers:     keyboard::Modifiers,
     _Size:          [f32; 2],
     _Probes:        u8,
@@ -488,35 +520,29 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
                 state._Modifiers = *modifiers
             }
             Event::Mouse( mouse::Event::ButtonPressed( button)) if cursor.is_over( bounds) => {
-                if matches!( 
-                    button,
-                    mouse::Button::Left | mouse::Button::Middle | mouse::Button::Right
-                )
+                if state._Drag.is_none()
+                    && let Some( tool) = self._View._Tool.Resolve( *button, state._Modifiers.shift())
                 {
-                    state._Drag = cursor.position().map( |p| ( *button, p));
+                    state._Drag = cursor.position().map( |p| ( *button, tool, p));
                     return Some( shader::Action::capture());
                 }
             }
             Event::Mouse( mouse::Event::ButtonReleased( button)) => {
-                if state._Drag.is_some_and( |( b, _)| b == *button) {
+                if state._Drag.is_some_and( |( b, _, _)| b == *button) {
                     state._Drag = None;
                     return Some( shader::Action::capture());
                 }
             }
             Event::Mouse( mouse::Event::CursorMoved { position }) => {
-                if let  	Some( ( button, previous)) = state._Drag {
-                    state._Drag = Some( ( button, *position));
-                    let  	delta = *position - previous;
-                    return publish( 
-                        if button == mouse::Button::Middle || state._Modifiers.shift() {
-                            GeometryAction::Pan( delta.x, delta.y)
-                        } else if button == mouse::Button::Right {
-                            GeometryAction::Zoom( -delta.y * 0.05)
-                        }
-                        else {
-                            GeometryAction::Orbit( delta.x, delta.y)
-                        },
-                    );
+                if let Some( (button, tool, previous)) = state._Drag
+                {
+                    state._Drag = Some( (button, tool, *position));
+                    let     delta = *position - previous;
+                    return publish( match tool {
+                        DragTool::Orbit => GeometryAction::Orbit( delta.x, delta.y),
+                        DragTool::Pan => GeometryAction::Pan( delta.x, delta.y),
+                        DragTool::Zoom => GeometryAction::Zoom( -delta.y * 0.05),
+                    });
                 }
             }
             Event::Mouse( mouse::Event::WheelScrolled { delta }) if cursor.is_over( bounds) => {
@@ -524,7 +550,8 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / 40.0,
                 };
-                return publish( GeometryAction::Zoom( steps));
+                let     offset = cursor.position()? - bounds.center();
+                return publish( GeometryAction::ZoomAt( steps, offset.x, offset.y));
             }
             Event::Keyboard( keyboard::Event::KeyPressed { key, modifiers, .. })
                 if cursor.is_over( bounds) && !modifiers.command() && !modifiers.alt() => {
@@ -569,13 +596,18 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
         &self, state: &Interaction, bounds: Rectangle, cursor: mouse::Cursor,
     ) -> mouse::Interaction
     {
-        if state._Drag.is_some() {
-            mouse::Interaction::Grabbing
-        } else if cursor.is_over( bounds) {
-            mouse::Interaction::Grab
+        if state._Drag.is_none() && !cursor.is_over( bounds)
+        {
+            return mouse::Interaction::default();
         }
-        else {
-            mouse::Interaction::default()
+        let     tool = state._Drag.map( |(_, tool, _)| tool)
+            .or_else( || self._View._Tool.Resolve( mouse::Button::Left, state._Modifiers.shift()));
+        match tool
+        {
+            Some( DragTool::Pan) => mouse::Interaction::Move,
+            Some( DragTool::Zoom) => mouse::Interaction::ResizingVertically,
+            _ if state._Drag.is_some() => mouse::Interaction::Grabbing,
+            _ => mouse::Interaction::Grab,
         }
     }
 }

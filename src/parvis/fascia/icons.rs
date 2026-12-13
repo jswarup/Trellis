@@ -27,6 +27,8 @@ pub enum IconId
     MathFx,
     Waveform,
     Mesh3d,
+    Orbit,
+    Pan,
     ExampleBolt,
     Plus,
     Save,
@@ -85,6 +87,36 @@ impl<Message> Program<Message> for VectorIconProgram
         let p = |nx: f32, ny: f32| -> Point { Point::new(nx * s, ny * s) };
 
         match self._Icon {
+            IconId::Orbit =>
+            {
+                frame.stroke( &Path::circle( p( 0.50, 0.50), 0.32 * s), stroke);
+                let     orbit = Path::new( |b| {
+                    b.move_to( p( 0.08, 0.65));
+                    b.bezier_curve_to( p( 0.08, 0.45), p( 0.92, 0.14), p( 0.92, 0.35));
+                    b.bezier_curve_to( p( 0.92, 0.55), p( 0.08, 0.86), p( 0.08, 0.65));
+                });
+                frame.stroke( &orbit, stroke);
+            }
+            IconId::Pan =>
+            {
+                frame.stroke( &Path::line( p( 0.08, 0.50), p( 0.92, 0.50)), stroke);
+                frame.stroke( &Path::line( p( 0.50, 0.08), p( 0.50, 0.92)), stroke);
+                let     arrows = Path::new( |b| {
+                    b.move_to( p( 0.22, 0.36));
+                    b.line_to( p( 0.08, 0.50));
+                    b.line_to( p( 0.22, 0.64));
+                    b.move_to( p( 0.78, 0.36));
+                    b.line_to( p( 0.92, 0.50));
+                    b.line_to( p( 0.78, 0.64));
+                    b.move_to( p( 0.36, 0.22));
+                    b.line_to( p( 0.50, 0.08));
+                    b.line_to( p( 0.64, 0.22));
+                    b.move_to( p( 0.36, 0.78));
+                    b.line_to( p( 0.50, 0.92));
+                    b.line_to( p( 0.64, 0.78));
+                });
+                frame.stroke( &arrows, stroke);
+            }
             IconId::Files => {
                 let back = Path::rectangle(p(0.18, 0.14), Size::new(0.46 * s, 0.58 * s));
                 let front = Path::rectangle(p(0.36, 0.28), Size::new(0.46 * s, 0.58 * s));

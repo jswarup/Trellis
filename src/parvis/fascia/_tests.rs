@@ -614,6 +614,61 @@ jeeves_test!(Fascia, GeometryCameraFitAndNavigation, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+jeeves_test!( Fascia, GeometryScreenNavigation, |ctx| {
+    use crate::fascia::camera::ViewCamera;
+    use glam::{ Mat4, Quat, Vec2, Vec3 };
+
+    let     project = |camera: ViewCamera, point: Vec3| {
+        let     clip = Mat4::from_cols_array( &camera.Matrix( 1.5)).project_point3( point);
+        Vec2::new( clip.x * 450.0, -clip.y * 300.0)
+    };
+    crate::silo::USeg::FromLen( 6).Traverse( |axis| {
+        let     mut camera = ViewCamera::default();
+        camera.SetAxis( axis);
+        let     near = Quat::from_array( camera.Orientation()) * Vec3::Z * 0.5;
+        camera.Orbit( 25.0, 0.0);
+        let     moved = project( camera, near);
+        jeeves_assert!( ctx, moved.x > 1.0 && moved.y.abs() < 0.001);
+        camera.Orbit( 0.0, 25.0);
+        assert!( project( camera, near).y > 1.0);
+        crate::silo::USeg::FromLen( 2).Traverse( |_| {
+            let     target = Vec3::from_array( camera.Target());
+            let     drag = Vec2::new( 126.0, -73.0);
+            camera.Pan( drag.x, drag.y, 600.0);
+            assert!( project( camera, target).distance( drag) < 0.001);
+            camera.ZoomAt( 3.0, drag.x, drag.y, 600.0);
+            assert!( project( camera, target).distance( drag) < 0.001);
+            camera.ToggleProjection();
+        });
+    });
+});
+
+jeeves_test!( Fascia, GeometryCompassAndTools, |ctx| {
+    use crate::fascia::{ camera::ViewCamera, geometry_nav::SnapAxis, geometry_view::{ DragTool, GeometryViewerState } };
+    use iced::{ Point, mouse::Button };
+    let     center = Point::new( 100.0, 80.0);
+    let     mut camera = ViewCamera::default();
+    camera.SetAxis( 0);
+    assert_eq!( SnapAxis( camera, center, Point::new( 156.0, 80.0)), 1);
+    assert_eq!( SnapAxis( camera, center, Point::new( 100.0, 24.0)), 2);
+    assert_eq!( SnapAxis( camera, center, Point::new( 44.0, 80.0)), 4);
+    assert_eq!( SnapAxis( camera, center, Point::new( 100.0, 136.0)), 5);
+    crate::silo::USeg::FromLen( 6).Traverse( |axis| {
+        camera.SetAxis( axis);
+        assert_eq!( SnapAxis( camera, center, center), ( axis + 3) % 6);
+    });
+    assert_eq!( DragTool::Orbit.Resolve( Button::Left, true), Some( DragTool::Pan));
+    assert_eq!( DragTool::Pan.Resolve( Button::Left, false), Some( DragTool::Pan));
+    assert_eq!( DragTool::Zoom.Resolve( Button::Middle, false), Some( DragTool::Pan));
+    assert_eq!( DragTool::Pan.Resolve( Button::Right, true), Some( DragTool::Zoom));
+    let     mut state = GeometryViewerState::default();
+    let     cloud = crate::fenst::geometry::LoadGeometry( "pts", "0 0 0\n").unwrap();
+    state.Complete( Ok( std::sync::Arc::new( cloud)));
+    jeeves_assert_eq!( ctx, state.Opacity(), 1.0);
+    jeeves_assert_eq!( ctx, state.RootDepth(), 0);
+});
+
+//-------------------------------------------------------------------------------------------------
 // Theme palettes and font selection
 jeeves_test!(Fascia, ThemePaletteVariants, |ctx| {
     jeeves_assert!( ctx, !FasciaTheme::default().is_dark());
