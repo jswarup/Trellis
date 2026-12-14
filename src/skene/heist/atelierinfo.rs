@@ -1,8 +1,13 @@
-use	crate::heist::atelier::AtelierState;
-use	crate::silo::arr::Arr;
-use	crate::silo::stash::Stash;
-use	std::collections::HashSet;
-use	std::fmt;
+// atelierinfo.rs ------------------------------------------------------------------------------
+use crate::heist::atelier::AtelierState;
+use crate::silo::arr::Arr;
+use crate::silo::stash::Stash;
+use std::collections::HashSet;
+use std::fmt;
+
+// Read-only job and worker-pool snapshots for scheduling diagnostics.
+
+/// Job diagnostic record used in a worker-pool snapshot.
 #[derive( Clone, Copy, Default)]
 pub struct JobInfo
 {
@@ -12,10 +17,11 @@ pub struct JobInfo
 }
 impl JobInfo
 {
-    pub fn	New( state: &AtelierState, job_id: u16) -> Self
+    // Construct JobInfo
+    pub fn  New( state: &AtelierState, job_id: u16) -> Self
     {
-        let  	succ_id = state.SuccId( job_id);
-        let  	sz_pred = state.SzPred( job_id);
+        let     succ_id = state.SuccId( job_id);
+        let     sz_pred = state.SzPred( job_id);
         Self {
             _JobId: job_id,
             _SuccId: succ_id,
@@ -23,25 +29,28 @@ impl JobInfo
         }
     }
 }
+
+/// Snapshot record describing worker-pool jobs and execution state.
 pub struct AtelierInfo
 {
     pub _HookedStash: Stash< JobInfo>,
 }
 impl AtelierInfo
 {
-    pub fn	FetchConnectedJobs( 
+    // Fetch connected jobs
+    pub fn  FetchConnectedJobs(
         state: &AtelierState, job_ids: Arr< '_, u16>, job_stash: &mut Stash<JobInfo>,
     )
     {
-        let  	mut job_set = HashSet::< u16>::new();
-        let  	mut process_stash = Stash::< u16>::WithCapacity( 1024);
+        let     mut job_set = HashSet::< u16>::new();
+        let     mut process_stash = Stash::< u16>::WithCapacity( 1024);
         for i in 0..job_ids.Size() {
             process_stash.Push( job_ids[i]);
         }
         while process_stash.Size() > 0 {
-            let  	job_id = process_stash.Pop().unwrap();
+            let     job_id = process_stash.Pop().unwrap();
             if job_set.insert( job_id) {
-                let  	succ_id = state.SuccId( job_id);
+                let     succ_id = state.SuccId( job_id);
                 if succ_id != 0 {
                     process_stash.Push( succ_id);
                 }
@@ -49,13 +58,15 @@ impl AtelierInfo
             }
         }
     }
-    pub fn	TraceJobs( state: &AtelierState) -> AtelierInfo
+
+    // Trace jobs
+    pub fn  TraceJobs( state: &AtelierState) -> AtelierInfo
     {
-        let  	mut info = AtelierInfo {
+        let     mut info = AtelierInfo {
             _HookedStash: Stash::WithCapacity( 1024),
         };
         for i in 0..state.SzMaestros() {
-            let  	maestro = state.Maestro( i);
+            let     maestro = state.Maestro( i);
             maestro.WithRunQueueArr( |q_arr| {
                 Self::FetchConnectedJobs( state, q_arr, &mut info._HookedStash);
             });
@@ -64,8 +75,8 @@ impl AtelierInfo
     }
 }
 impl fmt::Display for JobInfo {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
-        write!( 
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+        write!(
             f,
             "{{ JobId: {}, Succ: {}, Pred: {}}}",
             self._JobId, self._SuccId, self._SzPred
@@ -73,12 +84,14 @@ impl fmt::Display for JobInfo {
     }
 }
 impl fmt::Display for AtelierInfo {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Atel[ Hooked:")?;
-        let  	arr = self._HookedStash.Arr();
+        let     arr = self._HookedStash.Arr();
         for i in 0..arr.Size() {
             write!( f, " {}", arr[i])?;
         }
         write!( f, "] ")
     }
 }
+
+//-------------------------------------------------------------------------------------------------

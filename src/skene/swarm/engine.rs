@@ -1,9 +1,11 @@
 // engine.rs -------------------------------------------------------------------------------------------------------
-use	crate::swarm::cpu::ComputeDevice;
-use	crate::swarm::backend::IComputeBackend;
-use	crate::silo::Arr;
-use	crate::swarm::ops::{ StandardOp, StandardOpLabel };
-use	crate::swarm::traits::{ BackendKind, ComputeBuffer, SwarmError, WorkgroupDim };
+use crate::swarm::cpu::ComputeDevice;
+use crate::swarm::backend::IComputeBackend;
+use crate::silo::Arr;
+use crate::swarm::ops::{ StandardOp, StandardOpLabel };
+use crate::swarm::traits::{ BackendKind, ComputeBuffer, SwarmError, WorkgroupDim };
+
+// High-level compute dispatch through the configured Swarm backend.
 
 //-------------------------------------------------------------------------------------------------
 // SwarmEngine: unified high-level compute engine.
@@ -13,37 +15,43 @@ pub struct SwarmEngine
     _Device: ComputeDevice,
 }
 impl Default for SwarmEngine {
-    fn	default() -> Self
+    // Construct the default SwarmEngine
+    fn  default() -> Self
     {
         Self::Auto()
     }
 }
 impl SwarmEngine
 {
-    pub fn	New( backend: BackendKind) -> Self
+    // Construct SwarmEngine
+    pub fn  New( backend: BackendKind) -> Self
     {
         Self {
             _Device: ComputeDevice::WithBackend( backend, 0),
         }
     }
-    pub fn	Auto() -> Self
+
+    // Select an available compute backend
+    pub fn  Auto() -> Self
     {
         // Prioritize CPU as the fully implemented reference backend in Trellis
         Self::New( BackendKind::Cpu)
     }
-    pub fn	Device( &self) -> &ComputeDevice
+    pub fn  Device( &self) -> &ComputeDevice
     {
         &self._Device
     }
-    pub fn	DeviceMut( &mut self) -> &mut ComputeDevice
+    pub fn  DeviceMut( &mut self) -> &mut ComputeDevice
     {
         &mut self._Device
     }
-    pub fn	Backend( &self) -> BackendKind
+    pub fn  Backend( &self) -> BackendKind
     {
         self._Device.Backend()
     }
-    pub fn	ExecuteOp( 
+
+    // Execute op
+    pub fn  ExecuteOp(
         &self, op: StandardOp, buffers: Arr< '_, &ComputeBuffer>, dim: WorkgroupDim,
     ) -> Result< (), SwarmError>
     {
@@ -54,7 +62,7 @@ impl SwarmEngine
     ///
     /// Backends may cache kernels in `CompileKernel`. Call `Synchronize` after
     /// one or more dispatches when the caller needs completed GPU work.
-    pub fn	DispatchWith< B>(
+    pub fn  DispatchWith< B>(
         &self, backend: &B, op: StandardOp, buffers: Arr< '_, &B::Buffer>, dim: WorkgroupDim,
     ) -> Result< (), SwarmError>
     where
@@ -68,7 +76,7 @@ impl SwarmEngine
     }
 
     /// Execute and wait for completion through an explicitly supplied backend.
-    pub fn	ExecuteWith< B>(
+    pub fn  ExecuteWith< B>(
         &self, backend: &B, op: StandardOp, buffers: Arr< '_, &B::Buffer>, dim: WorkgroupDim,
     ) -> Result< (), SwarmError>
     where
@@ -78,3 +86,5 @@ impl SwarmEngine
         backend.Synchronize()
     }
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -5,8 +5,11 @@
 use crate::fleck::{PtsCloud, WaveObjModel};
 use crate::silo::{Arr, Buff, IArr, IArrMut, USeg};
 
+// Validated geometry assets, normalized vertices, labels, samples, and conversion helpers.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Position and display-color record for a normalized geometry vertex.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GeometryVertex
@@ -18,6 +21,7 @@ pub struct GeometryVertex
 
 impl GeometryVertex
 {
+    // Construct GeometryVertex
     pub fn New(position: [f32; 3], color: [f32; 4]) -> Self
     {
         Self {
@@ -27,6 +31,7 @@ impl GeometryVertex
         }
     }
 
+    // Construct with intensity
     pub fn WithIntensity(mut self, intensity: f32) -> Self
     {
         self._Intensity = intensity;
@@ -51,6 +56,7 @@ impl GeometryVertex
 
 //-------------------------------------------------------------------------------------------------
 
+/// Vertex record used to position and render geometry labels.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct LabelVertex
@@ -61,6 +67,7 @@ pub struct LabelVertex
 
 impl LabelVertex
 {
+    // Construct LabelVertex
     pub fn New(position: [f32; 3], uv: [f32; 2]) -> Self
     {
         Self {
@@ -77,6 +84,7 @@ impl LabelVertex
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns label vertices, atlas pixels, dimensions, and hierarchy levels for a geometry asset.
 #[derive(Clone)]
 pub struct GeometryLabels
 {
@@ -88,6 +96,7 @@ pub struct GeometryLabels
 
 impl GeometryLabels
 {
+    // Construct GeometryLabels
     pub fn New(
         vertices: Buff<LabelVertex>,
         pixels: Buff<u8>,
@@ -135,6 +144,7 @@ impl GeometryLabels
         self._Size
     }
 
+    // Count the indices used by the selected render mode
     pub fn DrawCount(&self, depth: u32) -> u32
     {
         if self._Levels.IsEmpty() {
@@ -146,6 +156,7 @@ impl GeometryLabels
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns sampled geometry data used for inspection and display.
 #[derive(Clone)]
 pub struct GeometrySamples
 {
@@ -160,6 +171,7 @@ impl GeometrySamples
         self._Vertices.Arr()
     }
 
+    // Count the indices used by the selected render mode
     pub fn DrawCount(&self, depth: u32) -> u32
     {
         self._Levels[depth.clamp(1, self._Levels.Size()) - 1]
@@ -168,6 +180,7 @@ impl GeometrySamples
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns validated geometry buffers and the metadata needed to inspect and render them.
 #[derive(Clone)]
 pub struct GeometryAsset
 {
@@ -247,6 +260,7 @@ impl GeometryAsset
         )
     }
 
+    // Valid vertex
     fn ValidVertex(vertex: &GeometryVertex, bounds: ([f32; 3], [f32; 3])) -> bool
     {
         let mut valid = vertex._Color.iter().all(|value| value.is_finite());
@@ -258,6 +272,7 @@ impl GeometryAsset
         valid
     }
 
+    // Construct with labels
     pub fn WithLabels(mut self, mut labels: GeometryLabels) -> Result<Self, String>
     {
         if labels._Levels.Size() != self._Levels.Size() {
@@ -504,11 +519,13 @@ impl GeometryAsset
         self._PointCloud
     }
 
+    // Max depth
     pub fn MaxDepth(&self) -> u32
     {
         self._Levels.Size().max(1)
     }
 
+    // Count vertices and indices for the selected render mode
     pub fn DrawCounts(&self, depth: u32) -> [u32; 3]
     {
         if self._Levels.IsEmpty() {
@@ -523,23 +540,29 @@ impl GeometryAsset
 /// Extension trait providing OBJ and PTS construction for `GeometryAsset`.
 pub trait FleckGeometryAssetExt
 {
+    // Construct from PTS
     fn FromPts(cloud: PtsCloud) -> Result<GeometryAsset, String>;
+
+    // Construct from OBJ
     fn FromObj(model: WaveObjModel) -> Result<GeometryAsset, String>;
 }
 
 impl FleckGeometryAssetExt for GeometryAsset
 {
+    // Construct from PTS
     fn FromPts(cloud: PtsCloud) -> Result<GeometryAsset, String>
     {
         GeometryAssetFromPts(cloud)
     }
 
+    // Construct from OBJ
     fn FromObj(model: WaveObjModel) -> Result<GeometryAsset, String>
     {
         GeometryAssetFromObj(model)
     }
 }
 
+// Convert a PTS cloud into a validated geometry asset
 pub fn GeometryAssetFromPts(cloud: PtsCloud) -> Result<GeometryAsset, String>
 {
     if cloud.IsEmpty() {
@@ -593,6 +616,7 @@ pub fn GeometryAssetFromPts(cloud: PtsCloud) -> Result<GeometryAsset, String>
     Ok(GeometryAsset::FromPointCloudData(vertices, bounds))
 }
 
+// Convert an OBJ model into a validated geometry asset
 pub fn GeometryAssetFromObj(model: WaveObjModel) -> Result<GeometryAsset, String>
 {
     if model.VertexCount() == 0 {
@@ -622,3 +646,5 @@ pub fn GeometryAssetFromObj(model: WaveObjModel) -> Result<GeometryAsset, String
     });
     GeometryAsset::FromMesh(vertices, mesh._Triangles, mesh._Edges, Buff::New(), bounds)
 }
+
+//-------------------------------------------------------------------------------------------------

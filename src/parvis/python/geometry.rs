@@ -12,6 +12,8 @@ use crate::fleck::geometry::{FleckGeometryAssetExt, GeometryAsset};
 use crate::fleck::{ParsePts, ParseWaveObj};
 use crate::silo::IArr;
 
+// Python geometry-asset access and file-loading service wrappers.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Represents a validated, normalized 3D geometry asset (mesh or point cloud).
@@ -23,6 +25,7 @@ pub struct PyGeometryAsset
 
 impl PyGeometryAsset
 {
+    // Construct PyGeometryAsset
     pub fn new( inner: GeometryAsset) -> Self
     {
         return Self { inner };
@@ -135,6 +138,7 @@ pub struct PyGeometryService;
 #[pymethods]
 impl PyGeometryService
 {
+    // Construct PyGeometryService
     #[new]
     pub fn new() -> Self
     {
@@ -226,3 +230,5 @@ impl PyGeometryService
         return self.__repr__();
     }
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -17,13 +17,17 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList};
 use std::path::Path;
 
+// Python byte-corpus, decoder training/checkpoint, and cached inference wrappers.
+
 //-------------------------------------------------------------------------------------------------
 
+// Convert to py err
 fn ToPyErr( err: LabyrinthError) -> PyErr
 {
     return PyValueError::new_err( err.to_string());
 }
 
+// Extract byte vec
 fn ExtractByteVec( obj: &Bound< '_, PyAny>) -> PyResult< Vec< u8>>
 {
     if let Ok( bytes) = obj.extract::< Vec< u8>>()
@@ -37,6 +41,7 @@ fn ExtractByteVec( obj: &Bound< '_, PyAny>) -> PyResult< Vec< u8>>
     return Err( PyValueError::new_err( "Expected bytes or str for byte-tokenized document"));
 }
 
+// Extract f32 vec
 fn ExtractF32Vec( obj: &Bound< '_, PyAny>) -> PyResult< Vec< f32>>
 {
     if let Ok( vals) = obj.extract::< Vec< f32>>()
@@ -51,6 +56,7 @@ fn ExtractF32Vec( obj: &Bound< '_, PyAny>) -> PyResult< Vec< f32>>
     return Err( PyValueError::new_err( "Expected sequence or NumPy array of floats"));
 }
 
+// Decoder stop to string
 fn DecoderStopToStr( stop: DecoderStopReason) -> &'static str
 {
     return match stop
@@ -61,6 +67,7 @@ fn DecoderStopToStr( stop: DecoderStopReason) -> &'static str
     };
 }
 
+// Generation stop to string
 fn GenerationStopToStr( stop: GenerationStopReason) -> &'static str
 {
     return match stop
@@ -84,6 +91,7 @@ pub struct PyByteCorpus
 #[pymethods]
 impl PyByteCorpus
 {
+    // Default fixture
     #[staticmethod]
     #[pyo3( signature = (context_len=32))]
     pub fn default_fixture( context_len: u32) -> PyResult< Self>
@@ -92,6 +100,7 @@ impl PyByteCorpus
         return Ok( Self { _Inner: inner });
     }
 
+    // Construct from documents
     #[staticmethod]
     #[pyo3( signature = (train_docs, val_docs, context_len=32))]
     pub fn from_documents(
@@ -125,6 +134,7 @@ impl PyByteCorpus
     #[getter]
     pub fn context_len( &self) -> u32 { return self._Inner.ContextLen(); }
 
+    // Train windows
     #[getter]
     pub fn train_windows( &self) -> u32 { return self._Inner.TrainWindowCount(); }
 
@@ -170,6 +180,7 @@ impl PyDecoderModel
         learning_rate=0.2,
         layer_norm_eps=K_DEFAULT_LAYER_NORM_EPS,
     ))]
+    // Construct PyDecoderModel
     #[allow( clippy::too_many_arguments)]
     pub fn new(
         vocab_size: u32,
@@ -198,6 +209,7 @@ impl PyDecoderModel
         return Ok( Self { _Inner: inner });
     }
 
+    // Fixture default
     #[staticmethod]
     #[pyo3( signature = (batch_size=4, learning_rate=0.2))]
     pub fn fixture_default( batch_size: u32, learning_rate: f32) -> PyResult< Self>
@@ -234,6 +246,7 @@ impl PyDecoderModel
     #[getter]
     pub fn learning_rate( &self) -> f32 { return self._Inner.Config().learning_rate; }
 
+    // Allocate init
     #[pyo3( signature = (seed=1))]
     pub fn alloc_init( &self, seed: u64) -> PyResult< PyDecoderRun>
     {
@@ -298,6 +311,7 @@ pub struct PyDecoderStepReport
 
 impl From< DecoderStepReport> for PyDecoderStepReport
 {
+    // Convert the source value into the destination representation
     fn  from( report: DecoderStepReport) -> Self
     {
         return Self {
@@ -337,6 +351,7 @@ pub struct PyDecoderRun
 #[pymethods]
 impl PyDecoderRun
 {
+    // Execute one bounded step
     #[getter]
     pub fn step( &self) -> u64 { return self._Inner.StepCount(); }
 
@@ -377,18 +392,21 @@ impl PyDecoderRun
         return Ok( arr.unbind());
     }
 
+    // Train corpus
     pub fn train_corpus( &mut self, corpus: &PyByteCorpus, max_updates: u32) -> PyResult< PyDecoderStepReport>
     {
         let     report = self._Inner.TrainCorpus( &corpus._Inner, max_updates, None).map_err( ToPyErr)?;
         return Ok( report.into());
     }
 
+    // Evaluate corpus
     #[pyo3( signature = (corpus, validation=true))]
     pub fn evaluate_corpus( &mut self, corpus: &PyByteCorpus, validation: bool) -> PyResult< f32>
     {
         return self._Inner.EvaluateCorpus( &corpus._Inner, validation).map_err( ToPyErr);
     }
 
+    // Step batch
     pub fn step_batch(
         &mut self,
         inputs: Vec< u32>,
@@ -411,16 +429,19 @@ impl PyDecoderRun
         return Ok( PyDecoderInference { _Inner: session });
     }
 
+    // Save model
     pub fn save_model( &self, path: &str) -> PyResult< ()>
     {
         return SaveModelArtifact( &self._Inner, Path::new( path)).map_err( ToPyErr);
     }
 
+    // Save checkpoint
     pub fn save_checkpoint( &self, data_id: &str, path: &str) -> PyResult< ()>
     {
         return SaveTrainingCheckpoint( &self._Inner, data_id, Path::new( path)).map_err( ToPyErr);
     }
 
+    // Encode model
     pub fn encode_model< 'py>( &self, py: Python< 'py>) -> PyResult< Bound< 'py, PyBytes>>
     {
         let     file = BuildModelArtifactFile( &self._Inner).map_err( ToPyErr)?;
@@ -431,6 +452,7 @@ impl PyDecoderRun
         return Ok( PyBytes::new( py, slice));
     }
 
+    // Encode checkpoint
     pub fn encode_checkpoint< 'py>( &self, py: Python< 'py>, data_id: &str) -> PyResult< Bound< 'py, PyBytes>>
     {
         let     file = BuildTrainingCheckpointFile( &self._Inner, data_id).map_err( ToPyErr)?;
@@ -441,6 +463,7 @@ impl PyDecoderRun
         return Ok( PyBytes::new( py, slice));
     }
 
+    // Load model
     #[staticmethod]
     pub fn load_model( path: &str) -> PyResult< Self>
     {
@@ -448,6 +471,7 @@ impl PyDecoderRun
         return Ok( Self { _Inner: run });
     }
 
+    // Load checkpoint
     #[staticmethod]
     #[pyo3( signature = (path, expected_data_id=None))]
     pub fn load_checkpoint( path: &str, expected_data_id: Option< &str>) -> PyResult< Self>
@@ -456,6 +480,7 @@ impl PyDecoderRun
         return Ok( Self { _Inner: run });
     }
 
+    // Decode checkpoint
     #[staticmethod]
     #[pyo3( signature = (data, expected_data_id=None))]
     pub fn decode_checkpoint( data: &[u8], expected_data_id: Option< &str>) -> PyResult< Self>
@@ -504,6 +529,7 @@ pub struct PyGenerationReport
 
 impl From< GenerationReport> for PyGenerationReport
 {
+    // Convert the source value into the destination representation
     fn  from( report: GenerationReport) -> Self
     {
         return Self {
@@ -542,6 +568,7 @@ pub struct PyDecoderInference
 #[pymethods]
 impl PyDecoderInference
 {
+    // Load the requested resource
     #[staticmethod]
     #[pyo3( signature = (path, capacity=32))]
     pub fn load( path: &str, capacity: u32) -> PyResult< Self>
@@ -550,6 +577,7 @@ impl PyDecoderInference
         return Ok( Self { _Inner: inner });
     }
 
+    // Decode the encoded input
     #[staticmethod]
     #[pyo3( signature = (data, capacity=32))]
     pub fn decode( data: &[u8], capacity: u32) -> PyResult< Self>
@@ -605,6 +633,7 @@ impl PyDecoderInference
         return Ok( arr.unbind());
     }
 
+    // Populate the inference cache with the prompt
     #[pyo3( signature = (prompt_tokens=None))]
     pub fn prefill( &mut self, prompt_tokens: Option< Vec< u32>>) -> PyResult< ()>
     {
@@ -612,6 +641,7 @@ impl PyDecoderInference
         return self._Inner.Prefill( Arr::from( &tokens[..]), None).map_err( ToPyErr);
     }
 
+    // Prefill bytes
     pub fn prefill_bytes( &mut self, data: &Bound< '_, PyAny>) -> PyResult< ()>
     {
         let     bytes = ExtractByteVec( data)?;
@@ -621,6 +651,7 @@ impl PyDecoderInference
         return self._Inner.Prefill( prefix, None).map_err( ToPyErr);
     }
 
+    // Generate tokens within the requested budget
     #[pyo3( signature = (max_new_tokens, context_limit=None, request_id=1))]
     pub fn generate(
         &mut self,

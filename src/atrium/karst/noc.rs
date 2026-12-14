@@ -1,7 +1,10 @@
+// noc.rs --------------------------------------------------------------------------------------
 // src/karst/noc.rs
-use	crate::karst::config::{ K_DIE_ADDR_BIT, K_HOSTS_PER_FABRIC, K_HOSTS_PER_HIND, K_INTERDIE_PORT_BASE, K_KL_PORTS_PER_HIND, K_MC_ADDR_MASK, K_MC_ADDR_SHIFT, K_MC_PORTS_PER_HIND };
-use	crate::karst::link::{ KarstFlit, KarstLinkChannel };
+use crate::karst::config::{ K_DIE_ADDR_BIT, K_HOSTS_PER_FABRIC, K_HOSTS_PER_HIND, K_INTERDIE_PORT_BASE, K_KL_PORTS_PER_HIND, K_MC_ADDR_MASK, K_MC_ADDR_SHIFT, K_MC_PORTS_PER_HIND };
+use crate::karst::link::{ KarstFlit, KarstLinkChannel };
 use crate::silo::{fifo::Fifo, USeg};
+
+// Bounded crossbar queues, address decoding, and local/inter-die request routing.
 
 //-------------------------------------------------------------------------------------------------
 // Instantaneous bounded NoC queue depths for fabric-level instrumentation.
@@ -39,9 +42,10 @@ pub struct KarstNoc
 }
 impl KarstNoc
 {
-    pub fn	new( die_id: u32) -> Self
+    // Construct KarstNoc
+    pub fn  new( die_id: u32) -> Self
     {
-        let  	mut noc = Self {
+        let     mut noc = Self {
             _die_id: die_id,
             _mc_req_queue: [Fifo::New(), Fifo::New(), Fifo::New(), Fifo::New()],
             _kl_tx_queue: [
@@ -82,27 +86,27 @@ impl KarstNoc
         noc
     }
     #[inline]
-    pub fn	die_id( &self) -> u32
+    pub fn  die_id( &self) -> u32
     {
         self._die_id
     }
     #[inline]
-    pub fn	kl_rx_ready( &self, port: usize) -> bool
+    pub fn  kl_rx_ready( &self, port: usize) -> bool
     {
         self._KlRxReady[port]
     }
     #[inline]
-    pub fn	kl_tx_valid( &self, port: usize) -> bool
+    pub fn  kl_tx_valid( &self, port: usize) -> bool
     {
         self._KlTxValid[port]
     }
     #[inline]
-    pub fn	kl_tx_data( &self, port: usize) -> u64
+    pub fn  kl_tx_data( &self, port: usize) -> u64
     {
         self._KlTxData[port]
     }
     #[inline]
-    pub fn	kl_tx_channel( &self, port: usize) -> KarstLinkChannel
+    pub fn  kl_tx_channel( &self, port: usize) -> KarstLinkChannel
     {
         KarstLinkChannel::new_with(
             self._KlTxValid[port],
@@ -111,21 +115,23 @@ impl KarstNoc
         )
     }
     #[inline]
-    pub fn	mc_req_valid( &self, m: usize) -> bool
+    pub fn  mc_req_valid( &self, m: usize) -> bool
     {
         self._McReqValid[m]
     }
     #[inline]
-    pub fn	mc_req_data( &self, m: usize) -> u64
+    pub fn  mc_req_data( &self, m: usize) -> u64
     {
         self._McReqData[m]
     }
     #[inline]
-    pub fn	mc_resp_ready( &self, m: usize) -> bool
+    pub fn  mc_resp_ready( &self, m: usize) -> bool
     {
         self._McRespReady[m]
     }
-    pub fn	QueueDepths( &self) -> KarstNocQueueDepths
+
+    // Queue depths
+    pub fn  QueueDepths( &self) -> KarstNocQueueDepths
     {
         KarstNocQueueDepths {
             _KlIngress: std::array::from_fn( |port| self._kl_rx_queue[port].Size()),
@@ -134,12 +140,14 @@ impl KarstNoc
             _McResponse: std::array::from_fn( |mc| self._mc_resp_queue[mc].Size()),
         }
     }
-    fn	update_outputs( &mut self)
+
+    // Update outputs
+    fn  update_outputs( &mut self)
     {
         USeg::FromLen( K_KL_PORTS_PER_HIND as u32).Traverse( |index| {
             let t   = index as usize;
-            let  	mut tx_valid = false;
-            let  	mut tx_data = 0u64;
+            let     mut tx_valid = false;
+            let     mut tx_data = 0u64;
             if !self._kl_tx_queue[t].IsEmpty() {
                 tx_valid = true;
                 tx_data = *self._kl_tx_queue[t].Front().unwrap();
@@ -151,8 +159,8 @@ impl KarstNoc
         });
         USeg::FromLen( K_MC_PORTS_PER_HIND as u32).Traverse( |index| {
             let m   = index as usize;
-            let  	mut req_valid = false;
-            let  	mut req_data = 0u64;
+            let     mut req_valid = false;
+            let     mut req_data = 0u64;
             if !self._mc_req_queue[m].IsEmpty() {
                 req_valid = true;
                 req_data = *self._mc_req_queue[m].Front().unwrap();
@@ -163,7 +171,9 @@ impl KarstNoc
             self._McReqData[m] = req_data;
         });
     }
-    pub fn	step(
+
+    // Execute one bounded step
+    pub fn  step(
         &mut self, kl_rx_valid: &[bool; K_KL_PORTS_PER_HIND],
         kl_rx_data: &[u64; K_KL_PORTS_PER_HIND], kl_tx_ready: &[bool; K_KL_PORTS_PER_HIND],
         mc_req_ready: &[bool; K_MC_PORTS_PER_HIND], mc_resp_valid: &[bool; K_MC_PORTS_PER_HIND],
@@ -201,11 +211,11 @@ impl KarstNoc
         USeg::FromLen( K_KL_PORTS_PER_HIND as u32).Traverse( |index| {
             let t   = index as usize;
             if !self._kl_rx_queue[t].IsEmpty() {
-                let  	raw = *self._kl_rx_queue[t].Front().unwrap();
-                let  	flit = KarstFlit::Unpack( raw);
-                let  	target_die = ( flit._Addr >> K_DIE_ADDR_BIT) & 1;
+                let     raw = *self._kl_rx_queue[t].Front().unwrap();
+                let     flit = KarstFlit::Unpack( raw);
+                let     target_die = ( flit._Addr >> K_DIE_ADDR_BIT) & 1;
                 if target_die == self._die_id {
-                    let  	mc_idx = ( flit._Addr >> K_MC_ADDR_SHIFT) & K_MC_ADDR_MASK;
+                    let     mc_idx = ( flit._Addr >> K_MC_ADDR_SHIFT) & K_MC_ADDR_MASK;
                     if !self._mc_req_queue[mc_idx as usize].IsFull() {
                         self._mc_req_queue[mc_idx as usize].PushBack( raw);
                         self._kl_rx_queue[t].PopFront();
@@ -219,9 +229,9 @@ impl KarstNoc
         USeg::FromLen( K_MC_PORTS_PER_HIND as u32).Traverse( |index| {
             let m   = index as usize;
             if !self._mc_resp_queue[m].IsEmpty() {
-                let  	raw = *self._mc_resp_queue[m].Front().unwrap();
-                let  	flit = KarstFlit::Unpack( raw);
-                let  	target_kl = if self._die_id == 0 {
+                let     raw = *self._mc_resp_queue[m].Front().unwrap();
+                let     flit = KarstFlit::Unpack( raw);
+                let     target_kl = if self._die_id == 0 {
                     ( flit._SrcId % ( K_HOSTS_PER_FABRIC as u8)) as usize
                 } else if flit._SrcId >= ( K_HOSTS_PER_HIND as u8) {
                     ( ( flit._SrcId - ( K_HOSTS_PER_HIND as u8)) % ( K_HOSTS_PER_FABRIC as u8)) as usize
@@ -238,3 +248,5 @@ impl KarstNoc
         self.update_outputs();
     }
 }
+
+//-------------------------------------------------------------------------------------------------

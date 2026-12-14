@@ -1,6 +1,8 @@
 //-- parser.rs -------------------------------------------------------------------------------------------------------------------
-use	crate::flux::instream::{ FixedStream, IStream };
-use	crate::silo::Stash;
+use crate::flux::instream::{ FixedStream, IStream };
+use crate::silo::Stash;
+
+// Grammar contracts and parser cursor state over an indexed byte stream.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
@@ -14,7 +16,7 @@ pub enum ParseError
 
 impl std::fmt::Display for ParseError
 {
-    fn	fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result
+    fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result
     {
         match self
         {
@@ -32,17 +34,20 @@ impl std::error::Error for ParseError {}
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Composable grammar contract for matching input through a parser and context.
 pub trait IGrammar< Ctx = ()> {
-    fn	Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool;
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool;
 
-    fn	ParseStr( &self, input: &str, ctx: &mut Ctx) -> Result< u32, ParseError>
+    // Parse string
+    fn  ParseStr( &self, input: &str, ctx: &mut Ctx) -> Result< u32, ParseError>
     where
         Self: Sized,
     {
-        let  	input_len = u32::try_from( input.len() ).map_err( |_| ParseError::StreamTooLarge )?;
-        let  	mut stream = FixedStream::from( input);
-        let  	mut parser = Parser::New( &mut stream);
-        let  	res = parser.ParseGrammar( self, ctx, 0);
+        let     input_len = u32::try_from( input.len() ).map_err( |_| ParseError::StreamTooLarge )?;
+        let     mut stream = FixedStream::from( input);
+        let     mut parser = Parser::New( &mut stream);
+        let     res = parser.ParseGrammar( self, ctx, 0);
         match res
         {
             Some( mark) if mark == input_len => Ok( mark),
@@ -51,13 +56,14 @@ pub trait IGrammar< Ctx = ()> {
         }
     }
 
-    fn	ParseStream( &self, stream: &mut dyn IStream, ctx: &mut Ctx) -> Result< u32, ParseError>
+    // Parse stream
+    fn  ParseStream( &self, stream: &mut dyn IStream, ctx: &mut Ctx) -> Result< u32, ParseError>
     where
         Self: Sized,
     {
-        let  	total_len = stream.Size();
-        let  	mut parser = Parser::New( stream);
-        let  	res = parser.ParseGrammar( self, ctx, 0);
+        let     total_len = stream.Size();
+        let     mut parser = Parser::New( stream);
+        let     res = parser.ParseGrammar( self, ctx, 0);
         match res
         {
             Some( mark) if mark == total_len => Ok( mark),
@@ -69,6 +75,7 @@ pub trait IGrammar< Ctx = ()> {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Borrows an input stream and tracks the parse cursor and diagnostic position.
 pub struct Parser< 'p> {
     _InStream: &'p mut dyn IStream,
     _Markers: Stash< u32>,
@@ -79,7 +86,8 @@ pub struct Parser< 'p> {
 const K_MAX_PARSE_DEPTH: u32 = 1024;
 impl< 'p> Parser<'p>
 {
-    pub fn	New( stream: &'p mut dyn IStream) -> Self {
+    // Construct Parser
+    pub fn  New( stream: &'p mut dyn IStream) -> Self {
         Self {
             _InStream: stream,
             _Markers: Stash::New(),
@@ -88,15 +96,16 @@ impl< 'p> Parser<'p>
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	ParseGrammar< Ctx>( &mut self, grammar: &( impl IGrammar< Ctx> + ?Sized), ctx: &mut Ctx, mark: u32) -> Option< u32>
+    // Parse grammar
+    pub fn  ParseGrammar< Ctx>( &mut self, grammar: &( impl IGrammar< Ctx> + ?Sized), ctx: &mut Ctx, mark: u32) -> Option< u32>
     {
         if self._Markers.Size() >= K_MAX_PARSE_DEPTH {
             return None;
         }
         self._Markers.Push( mark);
-        let  	matched = grammar.Match( self, ctx);
-        let  	completedMark = self.CurrMark();
-        let  	_ = self._Markers.Pop().expect( "missing parse marker");
+        let     matched = grammar.Match( self, ctx);
+        let     completedMark = self.CurrMark();
+        let     _ = self._Markers.Pop().expect( "missing parse marker");
         if matched {
             if !self._Markers.IsEmpty() {
                 self.SetCurrMark( completedMark);
@@ -109,7 +118,8 @@ impl< 'p> Parser<'p>
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	Parse( &mut self, grammar: &( impl IGrammar<()> + ?Sized), mark: u32) -> Option< u32>
+    // Parse the supplied input
+    pub fn  Parse( &mut self, grammar: &( impl IGrammar<()> + ?Sized), mark: u32) -> Option< u32>
     {
         self.ParseGrammar( grammar, &mut (), mark)
     }
@@ -117,12 +127,12 @@ impl< 'p> Parser<'p>
     //-----------------------------------------------------------------------------------------------------------------------------
     /// Executes a parse transaction: if `op` returns `Some(val)`, marks are committed;
     /// if `op` returns `None`, the parser mark is rolled back to the start.
-    pub fn	Transaction< T, F>( &mut self, op: F) -> Option< T>
+    pub fn  Transaction< T, F>( &mut self, op: F) -> Option< T>
     where
         F: FnOnce( &mut Self) -> Option< T>,
     {
-        let  	saveMark = self.CurrMark();
-        let  	res = op( self);
+        let     saveMark = self.CurrMark();
+        let     res = op( self);
         if res.is_none() {
             self.SetCurrMark( saveMark);
         }
@@ -131,30 +141,34 @@ impl< 'p> Parser<'p>
 
     //-----------------------------------------------------------------------------------------------------------------------------
     /// Updates the active parse marker.
-    pub fn	SetCurrMark( &mut self, mark: u32)
+    pub fn  SetCurrMark( &mut self, mark: u32)
     {
         if !self._Markers.IsEmpty() {
-            let  	last = self._Markers.Size() - 1;
+            let     last = self._Markers.Size() - 1;
             *self._Markers.MutArr().GetMut( last).unwrap() = mark;
         }
     }
     /// Returns the active parse marker.
-    pub fn	CurrMark( &self) -> u32
+    pub fn  CurrMark( &self) -> u32
     {
         self._Markers.Arr().Last().copied().unwrap_or( 0)
     }
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	InStream( &mut self) -> &mut dyn IStream
+    pub fn  InStream( &mut self) -> &mut dyn IStream
     {
         self._InStream
     }
-    pub fn	GetAt( &mut self, marker: u32) -> u8
+
+    // Read the byte at the requested input position
+    pub fn  GetAt( &mut self, marker: u32) -> u8
     {
         self._InStream.At( marker)
     }
-    pub fn	Incr( &mut self, mut marker: u32) -> Option< u32>
+
+    // Advance the parser marker
+    pub fn  Incr( &mut self, mut marker: u32) -> Option< u32>
     {
         marker += 1;
         if marker <= self._InStream.Size() {

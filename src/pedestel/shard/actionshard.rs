@@ -1,21 +1,25 @@
 //-- actionshard.rs -----------------------------------------------------------------------------------------------------------------
-use	crate::{
+use crate::{
     shard::
     { IGrammar, Parser },
     silo::Arr,
     stalks::UniNode,
 };
-use	std::fmt;
+use std::fmt;
+
+// Parser combinators that run semantic actions when a child grammar matches.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Grammar node invoking a value action after its child matches.
 pub struct ActionOp< W>
 {
     pub _Action: W,
 }
 impl< W> ActionOp< W>
 {
-    pub fn	New( action: W) -> Self
+    // Construct ActionOp
+    pub fn  New( action: W) -> Self
     {
         Self { _Action: action }
     }
@@ -23,13 +27,15 @@ impl< W> ActionOp< W>
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Grammar node invoking an action with the parser context after its child matches.
 pub struct ActionCtxOp< W>
 {
     pub _Action: W,
 }
 impl< W> ActionCtxOp< W>
 {
-    pub fn	New( action: W) -> Self
+    // Construct ActionCtxOp
+    pub fn  New( action: W) -> Self
     {
         Self { _Action: action }
     }
@@ -42,7 +48,8 @@ pub type ActionCtxShard< C, W> = UniNode< C, ActionCtxOp< W>>;
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-pub fn	Coerce< F>( f: F) -> F
+// Wrap the callback as a parser action
+pub fn  Coerce< F>( f: F) -> F
 where
     F: Fn( Arr< '_, u8>) -> bool,
 {
@@ -51,7 +58,8 @@ where
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-pub fn	CoerceCtx< Ctx, F>( f: F) -> F
+// Coerce context
+pub fn  CoerceCtx< Ctx, F>( f: F) -> F
 where
     F: Fn( Arr< '_, u8>, &mut Ctx) -> bool,
 {
@@ -65,12 +73,13 @@ where
     C: IGrammar< Ctx>,
     W: Fn( Arr< '_, u8>) -> bool,
 {
-    fn	Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool
     {
-        let  	m = parser.CurrMark();
-        let  	res = parser.ParseGrammar( &self._Child, ctx, m);
-        if let  	Some( completedMark) = res {
-            let  	arr = parser.InStream().BytesAt( m, completedMark - m);
+        let     m = parser.CurrMark();
+        let     res = parser.ParseGrammar( &self._Child, ctx, m);
+        if let      Some( completedMark) = res {
+            let     arr = parser.InStream().BytesAt( m, completedMark - m);
             ( self._Op._Action)( arr)
         } else {
             false
@@ -85,12 +94,13 @@ where
     C: IGrammar< Ctx>,
     W: Fn( Arr< '_, u8>, &mut Ctx) -> bool,
 {
-    fn	Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool
     {
-        let  	m = parser.CurrMark();
-        let  	res = parser.ParseGrammar( &self._Child, ctx, m);
-        if let  	Some( completedMark) = res {
-            let  	arr = parser.InStream().BytesAt( m, completedMark - m);
+        let     m = parser.CurrMark();
+        let     res = parser.ParseGrammar( &self._Child, ctx, m);
+        if let      Some( completedMark) = res {
+            let     arr = parser.InStream().BytesAt( m, completedMark - m);
             ( self._Op._Action)( arr, ctx)
         } else {
             false
@@ -101,7 +111,7 @@ where
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Display for UniNode< C, ActionOp< W>> {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Action")
     }
 }
@@ -109,7 +119,7 @@ impl< C, W> fmt::Display for UniNode< C, ActionOp< W>> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Debug for UniNode< C, ActionOp< W>> {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         fmt::Display::fmt( self, f)
     }
 }
@@ -117,7 +127,7 @@ impl< C, W> fmt::Debug for UniNode< C, ActionOp< W>> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Display for UniNode< C, ActionCtxOp< W>> {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "ActionCtx")
     }
 }
@@ -125,7 +135,7 @@ impl< C, W> fmt::Display for UniNode< C, ActionCtxOp< W>> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Debug for UniNode< C, ActionCtxOp< W>> {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         fmt::Display::fmt( self, f)
     }
 }

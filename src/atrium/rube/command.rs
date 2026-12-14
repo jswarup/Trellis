@@ -7,6 +7,8 @@ use super::cycle::{ CycleError, CycleEvent, CycleInput, CycleRunner, IStagedWork
 use std::sync::mpsc::{ Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel };
 use std::time::{ Duration, Instant };
 
+// Bounded tagged command execution through direct, Heist-worker, or cycle-driven dispatch.
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +19,7 @@ pub enum CommandDispatch
     RubeCycle,
 }
 
+/// Limit record bounding command execution by simulated ticks and elapsed wall time.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommandBudget
 {
@@ -33,6 +36,7 @@ pub enum CommandOutcome< T, E>
     Failed( E),
 }
 
+/// Command outcome record with admission, submission, completion, publication, and timing metrics.
 pub struct CommandReport< Id, T, E>
 {
     pub command:             Id,
@@ -46,6 +50,7 @@ pub struct CommandReport< Id, T, E>
     pub waveform:            String,
 }
 
+/// Tagged completion record identifying whether device submission occurred and its result.
 pub struct CommandReply< T, E>
 {
     pub tag:       u32,
@@ -55,15 +60,18 @@ pub struct CommandReply< T, E>
 
 impl< T, E> CommandReply< T, E>
 {
-    pub fn	New( tag: u32, submitted: bool, result: Result< T, E>) -> Self
+    // Construct CommandReply
+    pub fn  New( tag: u32, submitted: bool, result: Result< T, E>) -> Self
     {
         return Self { tag, submitted, result };
     }
 }
 
+/// Constructs a domain error when command dispatch detects a protocol violation.
 pub trait ICommandProtocolError
 {
-    fn	FromProtocol( message: &str) -> Self;
+    // Construct from protocol
+    fn  FromProtocol( message: &str) -> Self;
 }
 
 /// Returns true when a command tag is valid for `rube` controller dispatch (not reserved idle).
@@ -75,6 +83,7 @@ pub const fn IsValidCommandTag( tag: u32) -> bool
 
 //-------------------------------------------------------------------------------------------------
 
+/// Borrowed cancellation token and deadline shared by one bounded command run.
 #[derive( Clone, Copy)]
 struct RunWindow< 'a>
 {
@@ -82,7 +91,8 @@ struct RunWindow< 'a>
     cancel:   &'a CancellationToken,
 }
 
-pub fn	RunDispatchedCommand< Id, C, T, E>(
+// Run dispatched command
+pub fn  RunDispatchedCommand< Id, C, T, E>(
     command: C,
     id: Id,
     tag: u32,
@@ -97,8 +107,8 @@ where
     T: Send + 'static,
     E: ICommandProtocolError + Send + 'static,
 {
-    let  	start = Instant::now();
-    let  	mut report = CommandReport {
+    let     start = Instant::now();
+    let     mut report = CommandReport {
         command:             id,
         outcome:             CommandOutcome::BudgetReached,
         accepted_commands:   0,
@@ -121,7 +131,7 @@ where
         report.outcome = CommandOutcome::Cancelled;
         return report;
     }
-    let  	Some( deadline) = start.checked_add( budget.wall_budget) else
+    let     Some( deadline) = start.checked_add( budget.wall_budget) else
     {
         report.outcome = CommandOutcome::Failed( E::FromProtocol(
             "Command wall budget is out of range",
@@ -146,7 +156,8 @@ where
     return report;
 }
 
-fn	RunHeist< Id, C, T, E>(
+// Run heist
+fn  RunHeist< Id, C, T, E>(
     command: C,
     tag: u32,
     dispatch: CommandDispatch,
@@ -160,15 +171,15 @@ where
     T: Send + 'static,
     E: ICommandProtocolError + Send + 'static,
 {
-    let  	atelier = Atelier::New( 2);
-    let  	( admit, work) = sync_channel::< C>( 1);
-    let  	( complete, reply) = sync_channel( 1);
-    let  	jobCancel = window.cancel.clone();
-    let  	deadline = window.deadline;
+    let     atelier = Atelier::New( 2);
+    let     ( admit, work) = sync_channel::< C>( 1);
+    let     ( complete, reply) = sync_channel( 1);
+    let     jobCancel = window.cancel.clone();
+    let     deadline = window.deadline;
     atelier.MainMaestro().PostWithPlacement( ChorePlacement::Require( 1), move |_| {
         if let Ok( cmd) = work.recv()
         {
-            let  	result = if jobCancel.IsCancelled() || Instant::now() >= deadline
+            let     result = if jobCancel.IsCancelled() || Instant::now() >= deadline
             {
                 CommandReply::New( tag, false, Err( E::FromProtocol( "Command stopped before execution")))
             }
@@ -195,7 +206,7 @@ where
         }
         else
         {
-            let  	slot = HeistCommandSlot::New( tag, command, admit, &reply);
+            let     slot = HeistCommandSlot::New( tag, command, admit, &reply);
             RunController( slot, tag, maxTicks, window, report);
         }
     });
@@ -205,7 +216,8 @@ where
     }
 }
 
-fn	Admit< Id, C, T, E: ICommandProtocolError>(
+// Admit the command to the worker
+fn  Admit< Id, C, T, E: ICommandProtocolError>(
     admit: SyncSender< C>, command: C, report: &mut CommandReport< Id, T, E>,
 ) -> bool
 {
@@ -217,7 +229,8 @@ fn	Admit< Id, C, T, E: ICommandProtocolError>(
     return true;
 }
 
-fn	Stopped< Id, T, E>(
+// Check cancellation and deadline status
+fn  Stopped< Id, T, E>(
     report: &mut CommandReport< Id, T, E>, deadline: Instant, cancel: &CancellationToken,
 ) -> bool
 {
@@ -229,14 +242,15 @@ fn	Stopped< Id, T, E>(
     return Instant::now() >= deadline;
 }
 
-fn	Receive< Id, T, E: ICommandProtocolError>(
+// Receive the matching worker completion
+fn  Receive< Id, T, E: ICommandProtocolError>(
     reply: &Receiver< CommandReply< T, E>>, tag: u32, report: &mut CommandReport< Id, T, E>,
     deadline: Instant, cancel: &CancellationToken,
 ) -> Option< CommandReply< T, E>>
 {
     while !Stopped( report, deadline, cancel)
     {
-        let  	remaining = deadline.saturating_duration_since( Instant::now());
+        let     remaining = deadline.saturating_duration_since( Instant::now());
         match reply.recv_timeout( remaining.min( Duration::from_millis( 5)))
         {
             Ok( result) => {
@@ -259,7 +273,8 @@ fn	Receive< Id, T, E: ICommandProtocolError>(
     return None;
 }
 
-fn	AcceptReply< Id, T, E>(
+// Accept reply
+fn  AcceptReply< Id, T, E>(
     report: &mut CommandReport< Id, T, E>, tag: u32, result: CommandReply< T, E>,
     deadline: Instant, cancel: &CancellationToken,
 )
@@ -281,6 +296,7 @@ fn	AcceptReply< Id, T, E>(
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns command admission and candidate results while borrowing the worker's reply receiver.
 struct HeistCommandSlot< 'a, C, T, E>
 {
     _Tag:         u32,
@@ -296,7 +312,8 @@ struct HeistCommandSlot< 'a, C, T, E>
 
 impl< 'a, C, T, E: ICommandProtocolError> HeistCommandSlot< 'a, C, T, E>
 {
-    fn	New(
+    // Construct HeistCommandSlot
+    fn  New(
         tag: u32, command: C, admit: SyncSender< C>, reply: &'a Receiver< CommandReply< T, E>>,
     ) -> Self
     {
@@ -313,7 +330,8 @@ impl< 'a, C, T, E: ICommandProtocolError> HeistCommandSlot< 'a, C, T, E>
         };
     }
 
-    fn	WaitForReply< Id>(
+    // Wait for reply
+    fn  WaitForReply< Id>(
         &mut self, report: &mut CommandReport< Id, T, E>, deadline: Instant, cancel: &CancellationToken,
     ) -> bool
     {
@@ -335,15 +353,16 @@ impl< C, T, E: ICommandProtocolError> IStagedWork for HeistCommandSlot< '_, C, T
 {
     type Error = E;
 
-    fn	CanSubmit( &self) -> bool
+    fn  CanSubmit( &self) -> bool
     {
         return !self._GateStalled && self._Command.is_some() && self._Admit.is_some();
     }
 
-    fn	Submit( &mut self) -> Result< (), E>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), E>
     {
-        let  	command = self._Command.take().ok_or_else( || E::FromProtocol( "Command was already submitted"))?;
-        let  	admit = self._Admit.take().ok_or_else( || E::FromProtocol( "Heist command channel already used"))?;
+        let     command = self._Command.take().ok_or_else( || E::FromProtocol( "Command was already submitted"))?;
+        let     admit = self._Admit.take().ok_or_else( || E::FromProtocol( "Heist command channel already used"))?;
         if admit.send( command).is_err()
         {
             return Err( E::FromProtocol( "Heist command worker disconnected"));
@@ -351,9 +370,10 @@ impl< C, T, E: ICommandProtocolError> IStagedWork for HeistCommandSlot< '_, C, T
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< E>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< E>
     {
-        let  	reply = if let Some( reply) = self._Received.take()
+        let     reply = if let Some( reply) = self._Received.take()
         {
             reply
         }
@@ -381,14 +401,16 @@ impl< C, T, E: ICommandProtocolError> IStagedWork for HeistCommandSlot< '_, C, T
         };
     }
 
-    fn	Publish( &mut self) -> Result< (), E>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), E>
     {
         self._Published = Some( self._Candidate.take()
             .ok_or_else( || E::FromProtocol( "No completed command output staged for publication"))?);
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    // Discard the staged result
+    fn  Discard( &mut self)
     {
         self._Command = None;
         self._Received = None;
@@ -396,7 +418,8 @@ impl< C, T, E: ICommandProtocolError> IStagedWork for HeistCommandSlot< '_, C, T
     }
 }
 
-fn	RunController< Id, C, T, E: ICommandProtocolError>(
+// Run controller
+fn  RunController< Id, C, T, E: ICommandProtocolError>(
     slot: HeistCommandSlot< '_, C, T, E>,
     tag: u32,
     maxTicks: u32,
@@ -404,8 +427,8 @@ fn	RunController< Id, C, T, E: ICommandProtocolError>(
     report: &mut CommandReport< Id, T, E>,
 )
 {
-    let  	mut runner = CycleRunner::WithBudget( slot, || {}, maxTicks, true);
-    let  	_ = runner.SetNextTag( tag);
+    let     mut runner = CycleRunner::WithBudget( slot, || {}, maxTicks, true);
+    let     _ = runner.SetNextTag( tag);
 
     if let Err( err) = DriveRunner( &mut runner, tag, window.deadline, window.cancel, report)
     {
@@ -426,7 +449,7 @@ fn	RunController< Id, C, T, E: ICommandProtocolError>(
 
     report.accepted_commands = runner.AcceptedCount();
     report.simulated_ticks = runner.ControllerTicks();
-    let  	( mut work, _, waveform) = runner.IntoParts();
+    let     ( mut work, _, waveform) = runner.IntoParts();
     report.device_submissions = u32::from( work._Submitted);
     if report.published_results != 0 && let Some( output) = work._Published.take()
     {
@@ -435,7 +458,8 @@ fn	RunController< Id, C, T, E: ICommandProtocolError>(
     report.waveform = waveform;
 }
 
-fn	DriveRunner< Id, C, T, E: ICommandProtocolError>(
+// Drive runner
+fn  DriveRunner< Id, C, T, E: ICommandProtocolError>(
     runner: &mut CycleRunner< HeistCommandSlot< '_, C, T, E>, impl FnMut()>,
     tag: u32,
     deadline: Instant,
@@ -451,7 +475,7 @@ fn	DriveRunner< Id, C, T, E: ICommandProtocolError>(
     runner.Step( CycleInput { offer: true, ..CycleInput::default() })?;
     runner.WorkMut()._GateStalled = false;
     // Tick 2: slot opens and controller accepts the command tag, submitting it to Heist.
-    let  	acceptEv = runner.Step( CycleInput { offer: true, ..CycleInput::default() })?;
+    let     acceptEv = runner.Step( CycleInput { offer: true, ..CycleInput::default() })?;
     if acceptEv != CycleEvent::Accepted || runner.ActiveTag() != tag
     {
         report.outcome = CommandOutcome::Failed( E::FromProtocol( "Rube did not accept the command"));
@@ -473,7 +497,7 @@ fn	DriveRunner< Id, C, T, E: ICommandProtocolError>(
         return Ok( ());
     }
     // Tick 3: present completion (with ok/err status) to Rube controller.
-    let  	compEv = runner.Step( CycleInput { completion_visible: true, ..CycleInput::default() })?;
+    let     compEv = runner.Step( CycleInput { completion_visible: true, ..CycleInput::default() })?;
     report.matched_completions = runner.CompletedCount();
     // Tick 4: stall result acceptance for 1 edge before asserting result_ready.
     runner.Step( CycleInput::default())?;
@@ -483,14 +507,14 @@ fn	DriveRunner< Id, C, T, E: ICommandProtocolError>(
         return Ok( ());
     }
     // Tick 5: assert result_ready to transfer result from controller.
-    let  	xferEv = runner.Step( CycleInput { result_ready: true, ..CycleInput::default() })?;
+    let     xferEv = runner.Step( CycleInput { result_ready: true, ..CycleInput::default() })?;
     match ( compEv, xferEv)
     {
         ( CycleEvent::Completed, CycleEvent::Published) => {
             report.published_results = 1;
         }
         ( CycleEvent::Failed, CycleEvent::Rejected) => {
-            let  	err = runner
+            let     err = runner
                 .TakeLastError()
                 .unwrap_or_else( || E::FromProtocol( "Command worker reported failure"));
             report.outcome = CommandOutcome::Failed( err);
@@ -503,3 +527,5 @@ fn	DriveRunner< Id, C, T, E: ICommandProtocolError>(
     }
     return Ok( ());
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -3,6 +3,8 @@
 
 use crate::fleck::sketch::{Circle, CircularArc, Ellipse, LineSegment, SketchPoint};
 
+// Analytic curve evaluation, geometric measurements, and sketch transforms.
+
 //-------------------------------------------------------------------------------------------------
 // Analytic Curve Evaluator & Metric Utilities
 
@@ -16,11 +18,13 @@ impl SketchGeometry
         line.Evaluate(t.clamp(0.0, 1.0))
     }
 
+    // Line tangent
     pub fn LineTangent(line: &LineSegment) -> (f64, f64)
     {
         line.Direction()
     }
 
+    // Line normal
     pub fn LineNormal(line: &LineSegment) -> (f64, f64)
     {
         let (dx, dy) = line.Direction();
@@ -33,16 +37,19 @@ impl SketchGeometry
         circle.Evaluate(angle_rad)
     }
 
+    // Compute the circle tangent at the supplied parameter
     pub fn CircleTangentAt(_circle: &Circle, angle_rad: f64) -> (f64, f64)
     {
         (-angle_rad.sin(), angle_rad.cos())
     }
 
+    // Compute the circle normal at the supplied parameter
     pub fn CircleNormalAt(_circle: &Circle, angle_rad: f64) -> (f64, f64)
     {
         (angle_rad.cos(), angle_rad.sin())
     }
 
+    // Circle curvature
     pub fn CircleCurvature(circle: &Circle) -> f64
     {
         if circle._Radius > 1e-12 {
@@ -58,6 +65,7 @@ impl SketchGeometry
         arc.Evaluate(t.clamp(0.0, 1.0))
     }
 
+    // Compute the arc tangent at the supplied parameter
     pub fn ArcTangentAt(arc: &CircularArc, t: f64) -> (f64, f64)
     {
         let angle = arc._StartAngle + arc._SweepAngle * t.clamp(0.0, 1.0);
@@ -65,6 +73,7 @@ impl SketchGeometry
         (-angle.sin() * sign, angle.cos() * sign)
     }
 
+    // Arc sagitta
     pub fn ArcSagitta(arc: &CircularArc) -> f64
     {
         let half_sweep = (arc._SweepAngle * 0.5).abs();
@@ -77,6 +86,7 @@ impl SketchGeometry
         ellipse.Evaluate(t)
     }
 
+    // Compute ellipse curvature at the supplied parameter
     pub fn EllipseCurvatureAt(ellipse: &Ellipse, t: f64) -> f64
     {
         let a = ellipse._SemiMajor;
@@ -91,6 +101,7 @@ impl SketchGeometry
         }
     }
 
+    // Ellipse max curvature
     pub fn EllipseMaxCurvature(ellipse: &Ellipse) -> f64
     {
         if ellipse._SemiMinor > 1e-12 {
@@ -100,6 +111,7 @@ impl SketchGeometry
         }
     }
 
+    // Ellipse min curvature
     pub fn EllipseMinCurvature(ellipse: &Ellipse) -> f64
     {
         if ellipse._SemiMajor > 1e-12 {
@@ -115,6 +127,7 @@ impl SketchGeometry
         SketchPoint::New(p._X + dx, p._Y + dy)
     }
 
+    // Rotate point
     pub fn RotatePoint(p: SketchPoint, pivot: SketchPoint, angle_rad: f64) -> SketchPoint
     {
         let cos_a = angle_rad.cos();
@@ -127,6 +140,7 @@ impl SketchGeometry
         )
     }
 
+    // Scale point
     pub fn ScalePoint(p: SketchPoint, pivot: SketchPoint, scale: f64) -> SketchPoint
     {
         SketchPoint::New(
@@ -135,6 +149,7 @@ impl SketchGeometry
         )
     }
 
+    // Translate line
     pub fn TranslateLine(line: LineSegment, dx: f64, dy: f64) -> LineSegment
     {
         LineSegment::New(
@@ -143,6 +158,7 @@ impl SketchGeometry
         )
     }
 
+    // Rotate line
     pub fn RotateLine(line: LineSegment, pivot: SketchPoint, angle_rad: f64) -> LineSegment
     {
         LineSegment::New(
@@ -151,6 +167,7 @@ impl SketchGeometry
         )
     }
 
+    // Scale line
     pub fn ScaleLine(line: LineSegment, pivot: SketchPoint, scale: f64) -> LineSegment
     {
         LineSegment::New(
@@ -159,21 +176,25 @@ impl SketchGeometry
         )
     }
 
+    // Translate circle
     pub fn TranslateCircle(circle: Circle, dx: f64, dy: f64) -> Circle
     {
         Circle::New(Self::TranslatePoint(circle._Center, dx, dy), circle._Radius)
     }
 
+    // Rotate circle
     pub fn RotateCircle(circle: Circle, pivot: SketchPoint, angle_rad: f64) -> Circle
     {
         Circle::New(Self::RotatePoint(circle._Center, pivot, angle_rad), circle._Radius)
     }
 
+    // Scale circle
     pub fn ScaleCircle(circle: Circle, pivot: SketchPoint, scale: f64) -> Circle
     {
         Circle::New(Self::ScalePoint(circle._Center, pivot, scale), circle._Radius * scale.abs())
     }
 
+    // Translate arc
     pub fn TranslateArc(arc: CircularArc, dx: f64, dy: f64) -> CircularArc
     {
         CircularArc::New(
@@ -184,6 +205,7 @@ impl SketchGeometry
         )
     }
 
+    // Rotate arc
     pub fn RotateArc(arc: CircularArc, pivot: SketchPoint, angle_rad: f64) -> CircularArc
     {
         CircularArc::New(
@@ -194,6 +216,7 @@ impl SketchGeometry
         )
     }
 
+    // Scale arc
     pub fn ScaleArc(arc: CircularArc, pivot: SketchPoint, scale: f64) -> CircularArc
     {
         CircularArc::New(
@@ -204,6 +227,7 @@ impl SketchGeometry
         )
     }
 
+    // Translate ellipse
     pub fn TranslateEllipse(ellipse: Ellipse, dx: f64, dy: f64) -> Ellipse
     {
         Ellipse::New(
@@ -214,6 +238,7 @@ impl SketchGeometry
         ).WithArc(ellipse._StartAngle, ellipse._SweepAngle)
     }
 
+    // Rotate ellipse
     pub fn RotateEllipse(ellipse: Ellipse, pivot: SketchPoint, angle_rad: f64) -> Ellipse
     {
         Ellipse::New(
@@ -224,6 +249,7 @@ impl SketchGeometry
         ).WithArc(ellipse._StartAngle, ellipse._SweepAngle)
     }
 
+    // Scale ellipse
     pub fn ScaleEllipse(ellipse: Ellipse, pivot: SketchPoint, scale: f64) -> Ellipse
     {
         Ellipse::New(

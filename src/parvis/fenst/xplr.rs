@@ -1,8 +1,11 @@
 //-- xplr.rs ---------------------------------------------------------------------------------------------------------
 use crate::silo::Buff;
 
+// Explorer metadata, leaf/branch/circuit contracts, streaming chunks, and child cursors.
+
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Metadata record describing an explorer node's identity, label, and kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct XplrNodeInfo
 {
@@ -15,6 +18,7 @@ pub struct XplrNodeInfo
 }
 impl XplrNodeInfo
 {
+    // Construct XplrNodeInfo
     pub fn New(id: String, name: String, isLeaf: bool, provider: String, size: u64,
                extension: String)
                -> Self
@@ -36,6 +40,7 @@ impl XplrNodeInfo
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Chunk record returned while reading an explorer leaf's content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamChunk
 {
@@ -46,6 +51,7 @@ pub struct StreamChunk
 }
 impl StreamChunk
 {
+    // Construct StreamChunk
     pub fn New(path: String, offset: u64, totalSize: u64, content: String) -> Self
     {
         Self { _Path:      path,
@@ -57,12 +63,15 @@ impl StreamChunk
     pub fn Offset(&self) -> u64 { self._Offset }
     pub fn TotalSize(&self) -> u64 { self._TotalSize }
     pub fn Content(&self) -> &str { &self._Content }
+
+    // Compute the geometric length
     pub fn Length(&self) -> u32 { self._Content.len() as u32 }
     pub fn IsEof(&self) -> bool { self._Offset + self._Content.len() as u64 >= self._TotalSize }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Common explorer-node contract for resource identity, metadata, and node capabilities.
 pub trait Xplr
 {
     fn Name(&self) -> &str;
@@ -71,9 +80,15 @@ pub trait Xplr
     fn Leaf(&self) -> Option<&dyn LeafXplr> { None }
     fn Branch(&self) -> Option<&dyn BranchXplr> { None }
     fn Circuit(&self) -> Option<&dyn CircuitXplr> { None }
+
+    // Build fresco document
     fn BuildFrescoDocument(&self) -> Option<crate::fenst::fresco_document::FrescoDocument> { None }
+
+    // Build geometry asset
     fn BuildGeometryAsset(&self) -> Option<crate::fenst::geometry::GeometryAsset> { None }
     fn AsAny(&self) -> Option<&dyn std::any::Any> { None }
+
+    // Convert to info
     fn ToInfo(&self, provider: &str) -> XplrNodeInfo
     {
         let size = self.Leaf().map(|leaf| leaf.Size()).unwrap_or(0);
@@ -87,6 +102,8 @@ pub trait Xplr
                           size,
                           extension)
     }
+
+    // Traverse depth
     fn TraverseDepth<F>(&self, lambda: F)
         where Self: Sized,
               F: FnMut(&[&dyn Xplr], bool) -> bool
@@ -96,6 +113,7 @@ pub trait Xplr
 }
 impl dyn Xplr + '_
 {
+    // Traverse depth
     pub fn TraverseDepth<F>(&self, lambda: F)
         where F: FnMut(&[&dyn Xplr], bool) -> bool
     {
@@ -105,15 +123,19 @@ impl dyn Xplr + '_
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Explorer contract for reading or inspecting a leaf resource.
 pub trait LeafXplr: Xplr
 {
     fn Size(&self) -> u64;
     fn Extension(&self) -> &str;
+
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>;
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Explorer contract for enumerating a resource's child nodes.
 pub trait BranchXplr: Xplr
 {
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>;
@@ -153,6 +175,7 @@ pub struct PortDescriptor
 }
 impl PortDescriptor
 {
+    // Construct PortDescriptor
     pub fn New(name: impl Into<String>, direction: PortDirection) -> Self
     {
         Self { name:      name.into(),
@@ -161,12 +184,16 @@ impl PortDescriptor
                type_name: String::new(),
                side:      None, }
     }
+
+    // Construct with type
     pub fn WithType(mut self, width: u32, type_name: impl Into<String>) -> Self
     {
         self.width = width;
         self.type_name = type_name.into();
         self
     }
+
+    // Construct with side
     pub fn WithSide(mut self, side: PortSide) -> Self
     {
         self.side = Some(side);
@@ -188,6 +215,7 @@ pub struct WireDescriptor
 }
 impl WireDescriptor
 {
+    // Construct WireDescriptor
     pub fn New(
         driver_module: impl Into<String>,
         driver_port: impl Into<String>,
@@ -203,21 +231,29 @@ impl WireDescriptor
                width:         1,
                is_feedback:   false, }
     }
+
+    // Construct with name
     pub fn WithName(mut self, name: impl Into<String>) -> Self
     {
         self.name = name.into();
         self
     }
+
+    // Construct with width
     pub fn WithWidth(mut self, width: u32) -> Self
     {
         self.width = width;
         self
     }
+
+    // As feedback
     pub fn AsFeedback(mut self) -> Self
     {
         self.is_feedback = true;
         self
     }
+
+    // Construct with feedback
     pub fn WithFeedback(mut self, is_feedback: bool) -> Self
     {
         self.is_feedback = is_feedback;
@@ -266,6 +302,7 @@ pub(crate) fn  WithCircuitAtPath<T>( root: &dyn CircuitXplr, path: &str,
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Maintains a traversal position while enumerating a branch's children.
 struct ChildCursor
 {
     _Children: Option<Buff<Box<dyn Xplr>>>,
@@ -273,6 +310,7 @@ struct ChildCursor
 }
 impl ChildCursor
 {
+    // Construct ChildCursor
     fn New() -> Self
     {
         Self { _Children: None,
@@ -296,6 +334,8 @@ impl ChildCursor
             _ => None,
         }
     }
+
+    // Advance the current execution state
     fn Advance(&mut self) { self._Index += 1; }
 }
 
@@ -393,3 +433,5 @@ pub fn TraverseDepthRoots<F>(roots: &[&dyn Xplr], mut lambda: F)
         childStk.push(ChildCursor::New());
     }
 }
+
+//-------------------------------------------------------------------------------------------------

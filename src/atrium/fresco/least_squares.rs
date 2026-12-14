@@ -9,6 +9,8 @@ use crate::fresco::{
 use crate::silo::{Arr, Buff, Stash};
 use core::fmt;
 
+// Bounded nonlinear least-squares preparation, Jacobians, and Levenberg-Marquardt solving.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Resource limits governing least-squares preparation and evaluation.
@@ -25,6 +27,7 @@ pub struct LeastSquaresLimits
 
 impl Default for LeastSquaresLimits
 {
+    // Construct the default LeastSquaresLimits
     fn default() -> Self
     {
         Self {
@@ -40,6 +43,7 @@ impl Default for LeastSquaresLimits
 
 impl LeastSquaresLimits
 {
+    // Convert to eval limits
     fn ToEvalLimits(&self) -> EvalLimits<'static>
     {
         EvalLimits {
@@ -53,6 +57,7 @@ impl LeastSquaresLimits
         }
     }
 
+    // Convert to diff limits
     fn ToDiffLimits(&self) -> DiffLimits
     {
         DiffLimits {
@@ -100,6 +105,7 @@ pub struct LeastSquaresOptions
 
 impl Default for LeastSquaresOptions
 {
+    // Construct the default LeastSquaresOptions
     fn default() -> Self
     {
         Self {
@@ -495,6 +501,7 @@ impl LeastSquaresProblem
         return self._ResidualRoots.Size();
     }
 
+    // Variable count
     #[inline]
     pub fn VariableCount(&self) -> u32
     {
@@ -553,6 +560,7 @@ impl LeastSquaresProblem
         return self.EvaluateTrialResiduals(repos);
     }
 
+    // Evaluate trial residuals
     fn EvaluateTrialResiduals(
         &mut self,
         repos: &ExprRepos,
@@ -1099,6 +1107,7 @@ impl LeastSquaresProblem
 
     //---------------------------------------------------------------------------------------------
 
+    // Max abs scaled residual
     fn MaxAbsScaledResidual(&self) -> f64
     {
         let mut maxAbs = 0.0f64;
@@ -1112,6 +1121,7 @@ impl LeastSquaresProblem
         return maxAbs;
     }
 
+    // Compute gradient and norm
     fn ComputeGradientAndNorm(&mut self) -> f64
     {
         let m = self._ResidualRoots.Size();
@@ -1134,6 +1144,7 @@ impl LeastSquaresProblem
         return maxNorm;
     }
 
+    // Compute predicted reduction
     fn ComputePredictedReduction(&mut self, lambda: f64) -> f64
     {
         let m = self._ResidualRoots.Size();
@@ -1315,6 +1326,7 @@ impl LeastSquaresProblem
         return Ok(());
     }
 
+    // Accumulate eval work
     fn AccumulateEvalWork(total: &mut EvalCounters, delta: EvalCounters)
     {
         total._NodesVisited = total._NodesVisited.saturating_add(delta._NodesVisited);
@@ -1324,6 +1336,7 @@ impl LeastSquaresProblem
         total._PeakDepth = total._PeakDepth.max(delta._PeakDepth);
     }
 
+    // Build accepted result
     #[allow(clippy::too_many_arguments)]
     fn BuildAcceptedResult(
         &self,
@@ -1348,6 +1361,7 @@ impl LeastSquaresProblem
         };
     }
 
+    // Finish result
     fn FinishResult(
         &self,
         status: LeastSquaresStatus,
@@ -1369,6 +1383,7 @@ impl LeastSquaresProblem
         };
     }
 
+    // Validate options
     fn ValidateOptions(opts: &LeastSquaresOptions) -> Result<(), LeastSquaresPrepError>
     {
         if !opts._ResidualTolerance.is_finite() || opts._ResidualTolerance < 0.0
@@ -1404,6 +1419,7 @@ impl LeastSquaresProblem
         return Ok(());
     }
 
+    // Validate residual dag
     fn ValidateResidualDag(
         repos: &ExprRepos,
         rootId: u32,

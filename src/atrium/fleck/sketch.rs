@@ -4,6 +4,8 @@
 
 use crate::silo::{Arr, Buff, IArr, Stash, USeg};
 
+// Analytic sketch records and owned document storage with stable entity IDs.
+
 //-------------------------------------------------------------------------------------------------
 // Planar Point Record (POD / DTO)
 
@@ -19,10 +21,13 @@ impl SketchPoint
 {
     pub const ORIGIN: Self = Self { _X: 0.0, _Y: 0.0 };
 
+    // Construct SketchPoint
     pub fn New(x: f64, y: f64) -> Self { Self { _X: x, _Y: y } }
 
+    // Compute the distance to the supplied point
     pub fn DistanceTo(&self, other: SketchPoint) -> f64 { self.DistanceSqTo(other).sqrt() }
 
+    // Compute the squared distance to the supplied point
     pub fn DistanceSqTo(&self, other: SketchPoint) -> f64
     {
         let dx = self._X - other._X;
@@ -30,6 +35,7 @@ impl SketchPoint
         dx * dx + dy * dy
     }
 
+    // Interpolate between the endpoints
     pub fn Lerp(&self, other: SketchPoint, t: f64) -> Self
     {
         Self { _X: self._X + (other._X - self._X) * t,
@@ -43,21 +49,25 @@ impl SketchPoint
 
 impl From<[f64; 2]> for SketchPoint
 {
+    // Convert the source value into the destination representation
     fn from(arr: [f64; 2]) -> Self { Self::New(arr[0], arr[1]) }
 }
 
 impl From<(f64, f64)> for SketchPoint
 {
+    // Convert the source value into the destination representation
     fn from(pair: (f64, f64)) -> Self { Self::New(pair.0, pair.1) }
 }
 
 impl From<SketchPoint> for [f64; 2]
 {
+    // Convert the source value into the destination representation
     fn from(pt: SketchPoint) -> Self { [pt._X, pt._Y] }
 }
 
 impl From<SketchPoint> for (f64, f64)
 {
+    // Convert the source value into the destination representation
     fn from(pt: SketchPoint) -> Self { (pt._X, pt._Y) }
 }
 
@@ -74,23 +84,27 @@ pub struct SketchBounds
 
 impl Default for SketchBounds
 {
+    // Construct the default SketchBounds
     fn default() -> Self { Self::Empty() }
 }
 
 impl SketchBounds
 {
+    // Construct SketchBounds
     pub fn New(min: SketchPoint, max: SketchPoint) -> Self
     {
         Self { _Min: min,
                _Max: max, }
     }
 
+    // Construct from points
     pub fn FromPoints(p1: SketchPoint, p2: SketchPoint) -> Self
     {
         Self { _Min: SketchPoint::New(p1._X.min(p2._X), p1._Y.min(p2._Y)),
                _Max: SketchPoint::New(p1._X.max(p2._X), p1._Y.max(p2._Y)), }
     }
 
+    // Construct an empty value
     pub fn Empty() -> Self
     {
         Self { _Min: SketchPoint::New(f64::INFINITY, f64::INFINITY),
@@ -115,6 +129,7 @@ impl SketchBounds
         }
     }
 
+    // Compute the center coordinates
     pub fn Center(&self) -> SketchPoint
     {
         SketchPoint::New((self._Min._X + self._Max._X) * 0.5,
@@ -142,6 +157,7 @@ impl SketchBounds
         && self._Max._Y >= other._Min._Y
     }
 
+    // Expand by point
     pub fn ExpandByPoint(&mut self, p: SketchPoint)
     {
         self._Min._X = self._Min._X.min(p._X);
@@ -150,6 +166,7 @@ impl SketchBounds
         self._Max._Y = self._Max._Y.max(p._Y);
     }
 
+    // Expand by bounds
     pub fn ExpandByBounds(&mut self, other: SketchBounds)
     {
         if other.IsValid() {
@@ -190,11 +207,13 @@ pub struct SketchPlane
 
 impl Default for SketchPlane
 {
+    // Construct the default SketchPlane
     fn default() -> Self { Self::Xy() }
 }
 
 impl SketchPlane
 {
+    // Construct the XY workplane
     pub fn Xy() -> Self
     {
         Self { _Origin: [0.0, 0.0, 0.0],
@@ -203,6 +222,7 @@ impl SketchPlane
                _Normal: [0.0, 0.0, 1.0], }
     }
 
+    // Construct the XZ workplane
     pub fn Xz() -> Self
     {
         Self { _Origin: [0.0, 0.0, 0.0],
@@ -211,6 +231,7 @@ impl SketchPlane
                _Normal: [0.0, 1.0, 0.0], }
     }
 
+    // Construct the YZ workplane
     pub fn Yz() -> Self
     {
         Self { _Origin: [0.0, 0.0, 0.0],
@@ -219,6 +240,7 @@ impl SketchPlane
                _Normal: [1.0, 0.0, 0.0], }
     }
 
+    // Construct SketchPlane
     pub fn New(origin: [f64; 3], u: [f64; 3], v: [f64; 3], normal: [f64; 3]) -> Self
     {
         Self { _Origin: origin,
@@ -235,6 +257,7 @@ impl SketchPlane
 
     pub fn Normal(&self) -> [f64; 3] { self._Normal }
 
+    // Construct with offset
     pub fn WithOffset(&self, distance: f64) -> Self
     {
         Self { _Origin: [self._Origin[0] + distance * self._Normal[0],
@@ -245,6 +268,7 @@ impl SketchPlane
                _Normal: self._Normal, }
     }
 
+    // Project to3d
     pub fn ProjectTo3d(&self, p: SketchPoint) -> [f64; 3]
     {
         [self._Origin[0] + p._X * self._U[0] + p._Y * self._V[0],
@@ -252,6 +276,7 @@ impl SketchPlane
          self._Origin[2] + p._X * self._U[2] + p._Y * self._V[2]]
     }
 
+    // Project from3d
     pub fn ProjectFrom3d(&self, p: [f64; 3]) -> SketchPoint
     {
         let dx = p[0] - self._Origin[0];
@@ -312,20 +337,24 @@ pub struct LineSegment
 
 impl LineSegment
 {
+    // Construct LineSegment
     pub fn New(start: SketchPoint, end: SketchPoint) -> Self
     {
         Self { _Start: start,
                _End:   end, }
     }
 
+    // Compute the geometric length
     pub fn Length(&self) -> f64 { self._Start.DistanceTo(self._End) }
 
+    // Length squared
     pub fn LengthSq(&self) -> f64 { self._Start.DistanceSqTo(self._End) }
 
     pub fn Midpoint(&self) -> SketchPoint { self._Start.Midpoint(self._End) }
 
     pub fn Bounds(&self) -> SketchBounds { SketchBounds::FromPoints(self._Start, self._End) }
 
+    // Evaluate the current expression or geometry
     pub fn Evaluate(&self, t: f64) -> SketchPoint { self._Start.Lerp(self._End, t) }
 
     pub fn Direction(&self) -> (f64, f64)
@@ -349,14 +378,17 @@ pub struct Circle
 
 impl Circle
 {
+    // Construct Circle
     pub fn New(center: SketchPoint, radius: f64) -> Self
     {
         Self { _Center: center,
                _Radius: radius.abs(), }
     }
 
+    // Compute the curve circumference
     pub fn Circumference(&self) -> f64 { 2.0 * std::f64::consts::PI * self._Radius }
 
+    // Compute the enclosed area
     pub fn Area(&self) -> f64 { std::f64::consts::PI * self._Radius * self._Radius }
 
     pub fn Bounds(&self) -> SketchBounds
@@ -367,6 +399,7 @@ impl Circle
                                            self._Center._Y + self._Radius))
     }
 
+    // Evaluate the current expression or geometry
     pub fn Evaluate(&self, angle_rad: f64) -> SketchPoint
     {
         SketchPoint::New(self._Center._X + self._Radius * angle_rad.cos(),
@@ -387,6 +420,7 @@ pub struct CircularArc
 
 impl CircularArc
 {
+    // Construct CircularArc
     pub fn New(center: SketchPoint, radius: f64, start_angle: f64, sweep_angle: f64) -> Self
     {
         Self { _Center:     center,
@@ -395,16 +429,20 @@ impl CircularArc
                _SweepAngle: sweep_angle, }
     }
 
+    // End angle
     pub fn EndAngle(&self) -> f64 { self._StartAngle + self._SweepAngle }
 
     pub fn ArcLength(&self) -> f64 { self._Radius * self._SweepAngle.abs() }
 
+    // Start point
     pub fn StartPoint(&self) -> SketchPoint { self.Evaluate(0.0) }
 
+    // End point
     pub fn EndPoint(&self) -> SketchPoint { self.Evaluate(1.0) }
 
     pub fn Midpoint(&self) -> SketchPoint { self.Evaluate(0.5) }
 
+    // Evaluate the current expression or geometry
     pub fn Evaluate(&self, t: f64) -> SketchPoint
     {
         let angle = self._StartAngle + self._SweepAngle * t;
@@ -455,6 +493,7 @@ pub struct Ellipse
 
 impl Ellipse
 {
+    // Construct Ellipse
     pub fn New(center: SketchPoint, semi_major: f64, semi_minor: f64, rotation: f64) -> Self
     {
         Self { _Center:     center,
@@ -465,6 +504,7 @@ impl Ellipse
                _SweepAngle: std::f64::consts::TAU, }
     }
 
+    // Evaluate the current expression or geometry
     pub fn Evaluate(&self, t: f64) -> SketchPoint
     {
         let cos_r = self._Rotation.cos();
@@ -477,6 +517,7 @@ impl Ellipse
 
     pub fn IsClosed(&self) -> bool { return self._SweepAngle.abs() >= std::f64::consts::TAU; }
 
+    // Construct with arc
     pub fn WithArc(mut self, start: f64, sweep: f64) -> Self
     {
         self._StartAngle = start;
@@ -511,6 +552,7 @@ pub struct PolylineHeader
 
 impl PolylineHeader
 {
+    // Construct PolylineHeader
     pub fn New(offset: u32, count: u32, is_closed: bool) -> Self
     {
         Self { _PointOffset: offset,
@@ -530,6 +572,7 @@ pub struct SketchStyle
 
 impl Default for SketchStyle
 {
+    // Construct the default SketchStyle
     fn default() -> Self
     {
         Self { _Color:       [1.0, 1.0, 1.0, 1.0],
@@ -540,6 +583,7 @@ impl Default for SketchStyle
 
 impl SketchStyle
 {
+    // Construct a construction-line style
     pub fn Construction() -> Self
     {
         Self { _Color:       [0.5, 0.7, 1.0, 0.7],
@@ -624,6 +668,7 @@ pub struct SketchEntity
 
 impl SketchEntity
 {
+    // Construct SketchEntity
     pub fn New(id: u32, primitive: SketchPrimitive) -> Self
     {
         let bounds = primitive.Bounds(Buff::New().Arr());
@@ -651,24 +696,28 @@ impl SketchEntity
 
     pub fn SetCachedBounds(&mut self, bounds: SketchBounds) { self._CachedBounds = bounds; }
 
+    // Construct with layer
     pub fn WithLayer(mut self, layer_id: u32) -> Self
     {
         self._LayerId = layer_id;
         self
     }
 
+    // Construct with group
     pub fn WithGroup(mut self, group_id: u32) -> Self
     {
         self._GroupId = group_id;
         self
     }
 
+    // Construct with construction
     pub fn WithConstruction(mut self, is_construction: bool) -> Self
     {
         self._IsConstruction = is_construction;
         self
     }
 
+    // Set primitive
     pub fn SetPrimitive(&mut self, primitive: SketchPrimitive)
     {
         self._Primitive = primitive;
@@ -705,6 +754,7 @@ pub struct SketchLayer
 
 impl SketchLayer
 {
+    // Construct SketchLayer
     pub fn New(id: u32, name: impl Into<String>) -> Self
     {
         Self { _Id:             id,
@@ -747,6 +797,7 @@ pub struct SketchGroup
 
 impl SketchGroup
 {
+    // Construct SketchGroup
     pub fn New(id: u32, name: impl Into<String>, members: Buff<u32>) -> Self
     {
         Self { _Id:        id,
@@ -760,6 +811,7 @@ impl SketchGroup
 
     pub fn MemberIds(&self) -> Arr<'_, u32> { self._MemberIds.Arr() }
 
+    // Construct with member ids
     pub fn WithMemberIds(&self, members: Buff<u32>) -> Self
     {
         Self { _Id:        self._Id,
@@ -812,11 +864,13 @@ impl std::fmt::Debug for SketchDocument
 
 impl Default for SketchDocument
 {
+    // Construct the default SketchDocument
     fn default() -> Self { Self::New() }
 }
 
 impl SketchDocument
 {
+    // Construct SketchDocument
     pub fn New() -> Self
     {
         let mut layers = Stash::New();
@@ -846,6 +900,7 @@ impl SketchDocument
 
     pub fn DimensionCount(&self) -> u32 { self._Dimensions.Size() }
 
+    // Find dimension
     pub fn FindDimension(&self, id: u32)
                          -> Option<&crate::fleck::sketch_dimension::SketchDimension>
     {
@@ -862,6 +917,7 @@ impl SketchDocument
 
     pub fn NextDimensionId(&self) -> u32 { self._NextDimensionId }
 
+    // Add dimension
     pub fn AddDimension(&mut self, mut dim: crate::fleck::sketch_dimension::SketchDimension)
                         -> u32
     {
@@ -873,6 +929,7 @@ impl SketchDocument
         id
     }
 
+    // Insert dimension
     pub fn InsertDimension(&mut self, dim: crate::fleck::sketch_dimension::SketchDimension)
     {
         self._NextDimensionId = self._NextDimensionId.max(dim._Id + 1);
@@ -881,6 +938,7 @@ impl SketchDocument
         self._Revision += 1;
     }
 
+    // Remove dimension
     pub fn RemoveDimension(&mut self, id: u32) -> bool
     {
         let mut found = None;
@@ -909,14 +967,17 @@ impl SketchDocument
         }
     }
 
+    // Clear dimensions
     pub fn ClearDimensions(&mut self)
     {
         self._Dimensions = Stash::New();
         self._Revision += 1;
     }
 
+    // Mark the document as modified
     pub fn Touch(&mut self) { self._Revision += 1; }
 
+    // Append point data
     pub fn AppendPointData(&mut self, offset: u32, points: Arr<'_, SketchPoint>)
                            -> Result<(), String>
     {
@@ -940,6 +1001,7 @@ impl SketchDocument
         return Ok(());
     }
 
+    // Restore settings
     pub fn RestoreSettings(&mut self, units: &str, plane: SketchPlane,
                            layers: Arr<'_, SketchLayer>, groups: Arr<'_, SketchGroup>,
                            revision: u64)
@@ -1008,6 +1070,7 @@ impl SketchDocument
 
     pub fn Units(&self) -> &str { &self._Units }
 
+    // Set units
     pub fn SetUnits(&mut self, units: impl Into<String>)
     {
         self._Units = units.into();
@@ -1016,6 +1079,7 @@ impl SketchDocument
 
     pub fn Plane(&self) -> &SketchPlane { &self._Plane }
 
+    // Set plane
     pub fn SetPlane(&mut self, plane: SketchPlane)
     {
         self._Plane = plane;
@@ -1046,6 +1110,7 @@ impl SketchDocument
 
     pub fn Layers(&self) -> Arr<'_, SketchLayer> { self._Layers.Arr() }
 
+    // Add layer
     pub fn AddLayer(&mut self, name: impl Into<String>) -> u32
     {
         let mut max_id = 0u32;
@@ -1055,6 +1120,7 @@ impl SketchDocument
         new_id
     }
 
+    // Find layer
     pub fn FindLayer(&self, id: u32) -> Option<&SketchLayer>
     {
         let mut index = None;
@@ -1082,6 +1148,7 @@ impl SketchDocument
         true
     }
 
+    // Find layer mutable
     pub fn FindLayerMut(&mut self, id: u32) -> Option<&mut SketchLayer>
     {
         let mut index = None;
@@ -1095,10 +1162,12 @@ impl SketchDocument
         index.map(|idx| &mut self._Layers[idx])
     }
 
+    // Group count
     pub fn GroupCount(&self) -> u32 { self._Groups.Size() }
 
     pub fn Groups(&self) -> Arr<'_, SketchGroup> { self._Groups.Arr() }
 
+    // Find group
     pub fn FindGroup(&self, id: u32) -> Option<&SketchGroup>
     {
         let mut index = None;
@@ -1112,6 +1181,7 @@ impl SketchDocument
         index.map(|idx| &self._Groups[idx])
     }
 
+    // Find group mutable
     pub fn FindGroupMut(&mut self, id: u32) -> Option<&mut SketchGroup>
     {
         let mut index = None;
@@ -1154,6 +1224,7 @@ impl SketchDocument
         }
     }
 
+    // Find entity mutable
     pub fn FindEntityMut(&mut self, id: u32) -> Option<&mut SketchEntity>
     {
         let idx = self.FindSlot(id);
@@ -1164,6 +1235,7 @@ impl SketchDocument
         }
     }
 
+    // Insert entity
     pub fn InsertEntity(&mut self, entity: SketchEntity) -> u32 { self.AppendEntity(entity) }
 
     /// Fast monotonic entity append or sorted binary-search insertion.
@@ -1208,8 +1280,10 @@ impl SketchDocument
         id
     }
 
+    // Insert entity internal
     fn InsertEntityInternal(&mut self, entity: SketchEntity) -> u32 { self.AppendEntity(entity) }
 
+    // Allocate id
     fn AllocateId(&mut self) -> u32
     {
         let id = self._NextEntityId;
@@ -1217,6 +1291,7 @@ impl SketchDocument
         id
     }
 
+    // Add line
     pub fn AddLine(&mut self, start: SketchPoint, end: SketchPoint) -> Result<u32, String>
     {
         if !start.IsFinite() || !end.IsFinite() {
@@ -1231,6 +1306,7 @@ impl SketchDocument
         Ok(self.InsertEntityInternal(entity))
     }
 
+    // Add circle
     pub fn AddCircle(&mut self, center: SketchPoint, radius: f64) -> Result<u32, String>
     {
         if !center.IsFinite() || !radius.is_finite() {
@@ -1245,6 +1321,7 @@ impl SketchDocument
         Ok(self.InsertEntityInternal(entity))
     }
 
+    // Add arc
     pub fn AddArc(&mut self, center: SketchPoint, radius: f64, start: f64, sweep: f64)
                   -> Result<u32, String>
     {
@@ -1263,6 +1340,7 @@ impl SketchDocument
         Ok(self.InsertEntityInternal(entity))
     }
 
+    // Add ellipse
     pub fn AddEllipse(&mut self, center: SketchPoint, semi_major: f64, semi_minor: f64,
                       rotation: f64)
                       -> Result<u32, String>
@@ -1283,6 +1361,7 @@ impl SketchDocument
         Ok(self.InsertEntityInternal(entity))
     }
 
+    // Add polyline
     pub fn AddPolyline(&mut self, points: Arr<'_, SketchPoint>, is_closed: bool)
                        -> Result<u32, String>
     {
@@ -1314,6 +1393,7 @@ impl SketchDocument
         Ok(self.InsertEntityInternal(entity))
     }
 
+    // Remove entity
     pub fn RemoveEntity(&mut self, id: u32) -> Result<SketchEntity, String>
     {
         let ent_idx = self.FindSlot(id);
@@ -1358,6 +1438,7 @@ impl SketchDocument
         removed.ok_or_else(|| "Failed to extract entity".into())
     }
 
+    // Compute bounds
     pub fn ComputeBounds(&self) -> SketchBounds
     {
         let mut bounds = SketchBounds::Empty();

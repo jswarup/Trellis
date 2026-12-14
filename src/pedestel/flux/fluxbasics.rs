@@ -2,20 +2,23 @@
 use crate::flux::{FieldExp, FieldImp, IFluxExportSource, IFluxImportSink, IFluxImportSource};
 use crate::silo::{Arr, Buff, MutArr, Stash};
 
+// Flux field adapters and import/export macros for primitives and Trellis containers.
+
 //---------------------------------------------------------------------------------------------------------------------------------
 // Struct macros: generate IFluxExportSource and/or IFluxImportSource for named-field structs.
 #[macro_export]
 macro_rules! ImplFluxExportSource {
     ( $struct_name:ident $( , $field:ident )* ) => {
         impl $crate::flux::IFluxExportSource for $struct_name {
-            fn	FetchFieldExp< 'a>( &'a self, field: &mut $crate::flux::FieldExp< 'a>)
+            // Expose fields to the Flux export sink
+            fn  FetchFieldExp< 'a>( &'a self, field: &mut $crate::flux::FieldExp< 'a>)
             {
-                let  	mut step = 0u32;
-                let  	obj = self;
+                let     mut step = 0u32;
+                let     obj = self;
                 *field = $crate::flux::FieldExp::Obj( Box::new( move |key, item| {
                     #[allow( unused_variables, unused_assignments)]
-                    let  	mut _currStep = 0u32;
-                    $( 
+                    let     mut _currStep = 0u32;
+                    $(
                         if step == _currStep {
                             *key = stringify!( $field).to_string();
                             *item = $crate::flux::FieldExp::FluxSource( &obj.$field);
@@ -34,6 +37,7 @@ macro_rules! ImplFluxExportSource {
 macro_rules! ImplFluxImportSource {
     ( $struct_name:ident $( , $field:ident )* ) => {
         impl $crate::flux::IObjectImport for &mut $struct_name {
+            // Resolve an import destination for the named field
             fn Field( &mut self, key: &str)
                 -> Result< $crate::flux::FieldImp< '_>, $crate::flux::FluxError>
             {
@@ -46,6 +50,7 @@ macro_rules! ImplFluxImportSource {
             }
         }
         impl $crate::flux::IFluxImportSource for $struct_name {
+            // Expose writable fields to the Flux importer
             fn FetchFieldImp< 'a>( &'a mut self, field: &mut $crate::flux::FieldImp< 'a>)
             {
                 *field = $crate::flux::FieldImp::Obj( Box::new( self));
@@ -67,10 +72,11 @@ macro_rules! ImplFluxSource {
 macro_rules! ImplFluxSourceTyped {
     ( $struct_name:ident, $type_name:literal $( , $field:ident )* ) => {
         impl $crate::flux::IFluxExportSource for $struct_name {
-            fn	FetchFieldExp< 'a>( &'a self, field: &mut $crate::flux::FieldExp< 'a>)
+            // Expose fields to the Flux export sink
+            fn  FetchFieldExp< 'a>( &'a self, field: &mut $crate::flux::FieldExp< 'a>)
             {
-                let  	mut step = 0u32;
-                let  	obj = self;
+                let     mut step = 0u32;
+                let     obj = self;
                 *field = $crate::flux::FieldExp::Obj( Box::new( move |key, item| {
                     if step == 0 {
                         *key = "Type".to_string();
@@ -79,7 +85,7 @@ macro_rules! ImplFluxSourceTyped {
                         return true;
                     }
                     #[allow( unused_variables, unused_assignments)]
-                    let  	mut _currStep = 1u32;
+                    let     mut _currStep = 1u32;
                     $(
                         if step == _currStep {
                             *key = stringify!( $field).to_string();
@@ -94,6 +100,7 @@ macro_rules! ImplFluxSourceTyped {
             }
         }
         impl $crate::flux::IObjectImport for &mut $struct_name {
+            // Resolve an import destination for the named field
             fn Field( &mut self, key: &str)
                 -> Result< $crate::flux::FieldImp< '_>, $crate::flux::FluxError>
             {
@@ -109,6 +116,7 @@ macro_rules! ImplFluxSourceTyped {
             }
         }
         impl $crate::flux::IFluxImportSource for $struct_name {
+            // Expose writable fields to the Flux importer
             fn FetchFieldImp< 'a>( &'a mut self, field: &mut $crate::flux::FieldImp< 'a>)
             {
                 *field = $crate::flux::FieldImp::Obj( Box::new( self));
@@ -126,12 +134,14 @@ macro_rules! ImplFluxPrimitive {
     // Direct u64: self is u64, FieldImp::U64 holds &mut u64
     ( $T:ty => U64 ) => {
         impl $crate::flux::IFluxExportSource for $T {
-            fn	FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
+            // Expose fields to the Flux export sink
+            fn  FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
                 *field = $crate::flux::FieldExp::U64( *self as u64);
             }
         }
         impl $crate::flux::IFluxImportSource for $T {
-            fn	FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
+            // Expose writable fields to the Flux importer
+            fn  FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
                 *field = $crate::flux::FieldImp::U64( self);
             }
         }
@@ -139,21 +149,25 @@ macro_rules! ImplFluxPrimitive {
     // Narrow uint: widens to u64 for export, receives via IFluxImportSink on import
     ( $T:ty => U64 via SINK ) => {
         impl $crate::flux::IFluxExportSource for $T {
-            fn	FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
+            // Expose fields to the Flux export sink
+            fn  FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
                 *field = $crate::flux::FieldExp::U64( *self as u64);
             }
         }
         impl $crate::flux::IFluxImportSink for $T {
-            fn	FromFieldImp( &mut self, field: $crate::flux::FieldImp) -> bool
+            // Import the supplied Flux field descriptor
+            fn  FromFieldImp( &mut self, field: $crate::flux::FieldImp) -> bool
             {
                 self.TryFromFieldImp( field).is_ok()
             }
-            fn	TryFromFieldImp( 
+
+            // Import a Flux field and report conversion failures
+            fn  TryFromFieldImp(
                 &mut self, field: $crate::flux::FieldImp,
             ) -> Result< (), $crate::flux::FluxError>
             {
-                if let  	$crate::flux::FieldImp::U64( val) = field {
-                    if let  	Ok( narrowed) = <$T>::try_from( *val) {
+                if let      $crate::flux::FieldImp::U64( val) = field {
+                    if let      Ok( narrowed) = <$T>::try_from( *val) {
                         *self = narrowed;
                         return Ok( ());
                     }
@@ -163,7 +177,8 @@ macro_rules! ImplFluxPrimitive {
             }
         }
         impl $crate::flux::IFluxImportSource for $T {
-            fn	FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
+            // Expose writable fields to the Flux importer
+            fn  FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
                 *field = $crate::flux::FieldImp::FluxSink( self);
             }
         }
@@ -171,12 +186,14 @@ macro_rules! ImplFluxPrimitive {
     // Direct f64: self is f64, FieldImp::F64 holds &mut f64
     ( $T:ty => F64 ) => {
         impl $crate::flux::IFluxExportSource for $T {
-            fn	FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
+            // Expose fields to the Flux export sink
+            fn  FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
                 *field = $crate::flux::FieldExp::F64( *self as f64);
             }
         }
         impl $crate::flux::IFluxImportSource for $T {
-            fn	FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
+            // Expose writable fields to the Flux importer
+            fn  FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
                 *field = $crate::flux::FieldImp::F64( self);
             }
         }
@@ -184,21 +201,25 @@ macro_rules! ImplFluxPrimitive {
     // Narrow float: widens to f64 for export, receives via IFluxImportSink on import
     ( $T:ty => F64 via SINK ) => {
         impl $crate::flux::IFluxExportSource for $T {
-            fn	FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
+            // Expose fields to the Flux export sink
+            fn  FetchFieldExp< 'a>(&'a self, field: &mut $crate::flux::FieldExp< 'a>) {
                 *field = $crate::flux::FieldExp::F64( *self as f64);
             }
         }
         impl $crate::flux::IFluxImportSink for $T {
-            fn	FromFieldImp( &mut self, field: $crate::flux::FieldImp) -> bool
+            // Import the supplied Flux field descriptor
+            fn  FromFieldImp( &mut self, field: $crate::flux::FieldImp) -> bool
             {
                 self.TryFromFieldImp( field).is_ok()
             }
-            fn	TryFromFieldImp( 
+
+            // Import a Flux field and report conversion failures
+            fn  TryFromFieldImp(
                 &mut self, field: $crate::flux::FieldImp,
             ) -> Result< (), $crate::flux::FluxError>
             {
-                if let  	$crate::flux::FieldImp::F64( val) = field {
-                    let  	v = *val;
+                if let      $crate::flux::FieldImp::F64( val) = field {
+                    let     v = *val;
                     if v.is_nan()
                         || v.is_infinite()
                         || ( v >= <$T>::MIN as f64 && v <= <$T>::MAX as f64)
@@ -212,7 +233,8 @@ macro_rules! ImplFluxPrimitive {
             }
         }
         impl $crate::flux::IFluxImportSource for $T {
-            fn	FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
+            // Expose writable fields to the Flux importer
+            fn  FetchFieldImp< 'a>(&'a mut self, field: &mut $crate::flux::FieldImp< 'a>) {
                 *field = $crate::flux::FieldImp::FluxSink( self);
             }
         }
@@ -228,12 +250,14 @@ ImplFluxPrimitive!( f32 => F64 via SINK);
 //---------------------------------------------------------------------------------------------------------------------------------
 // str / String
 impl IFluxExportSource for String {
-    fn	FetchFieldExp< 'a>(&'a self, field: &mut FieldExp< 'a>) {
+    // Expose fields to the Flux export sink
+    fn  FetchFieldExp< 'a>(&'a self, field: &mut FieldExp< 'a>) {
         *field = FieldExp::Str( self.as_str());
     }
 }
 impl IFluxImportSource for String {
-    fn	FetchFieldImp< 'a>(&'a mut self, field: &mut FieldImp< 'a>) {
+    // Expose writable fields to the Flux importer
+    fn  FetchFieldImp< 'a>(&'a mut self, field: &mut FieldImp< 'a>) {
         *field = FieldImp::String( self);
     }
 }
@@ -241,18 +265,21 @@ impl IFluxImportSource for String {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxExportSource for str {
-    fn	FetchFieldExp< 'a>(&'a self, field: &mut FieldExp< 'a>) {
+    // Expose fields to the Flux export sink
+    fn  FetchFieldExp< 'a>(&'a self, field: &mut FieldExp< 'a>) {
         *field = FieldExp::Str( self);
     }
 }
 // Borrowed strings cannot accept parser-owned or shorter-lived string data.
 impl IFluxImportSink for &str
 {
+    // Import the supplied Flux field descriptor
     fn FromFieldImp(&mut self, _field: FieldImp) -> bool { return false; }
 }
 
 impl IFluxImportSource for &str
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         *field = FieldImp::FluxSink(self);
@@ -262,9 +289,10 @@ impl IFluxImportSource for &str
 //---------------------------------------------------------------------------------------------------------------------------------
 // USeg: two-field struct, uses macro (keys: "_First", "_Last")
 impl crate::flux::IFluxExportSource for crate::silo::useg::USeg {
-    fn	FetchFieldExp< 'a>(&'a self, field: &mut crate::flux::FieldExp< 'a>) {
-        let  	obj = self;
-        let  	mut step = 0u32;
+    // Expose fields to the Flux export sink
+    fn  FetchFieldExp< 'a>(&'a self, field: &mut crate::flux::FieldExp< 'a>) {
+        let     obj = self;
+        let     mut step = 0u32;
         *field = crate::flux::FieldExp::Obj( Box::new( move |key, item| {
             if step == 0 {
                 *key = "_First".to_string();
@@ -282,6 +310,8 @@ impl crate::flux::IFluxExportSource for crate::silo::useg::USeg {
         }));
     }
 }
+
+/// Stages segment endpoints before committing a validated imported USeg.
 struct USegImport<'a>
 {
     _Target: &'a mut crate::silo::USeg,
@@ -292,6 +322,7 @@ struct USegImport<'a>
 
 impl crate::flux::IObjectImport for USegImport<'_>
 {
+    // Resolve an import destination for the named field
     fn Field(&mut self, key: &str) -> Result<FieldImp<'_>, crate::flux::FluxError>
     {
         let bit = match key {
@@ -310,6 +341,7 @@ impl crate::flux::IObjectImport for USegImport<'_>
                                 }));
     }
 
+    // Commit the staged state
     fn Commit(self: Box<Self>) -> Result<(), crate::flux::FluxError>
     {
         if self._Seen != 3 {
@@ -327,6 +359,7 @@ impl crate::flux::IObjectImport for USegImport<'_>
 
 impl IFluxImportSource for crate::silo::USeg
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         *field = FieldImp::Obj(Box::new(USegImport { _Target: self,
@@ -336,9 +369,10 @@ impl IFluxImportSource for crate::silo::USeg
     }
 }
 impl crate::flux::IFluxImportSink for crate::silo::useg::USeg {
-    fn	FromFieldImp( &mut self, field: crate::flux::FieldImp) -> bool
+    // Import the supplied Flux field descriptor
+    fn  FromFieldImp( &mut self, field: crate::flux::FieldImp) -> bool
     {
-        if let  	crate::flux::FieldImp::Null = field {
+        if let      crate::flux::FieldImp::Null = field {
             *self = crate::silo::useg::USeg::Empty();
             return true;
         }
@@ -352,12 +386,13 @@ impl< 'a, T> IFluxExportSource for Arr<'a, T>
 where
     T: IFluxExportSource,
 {
-    fn	FetchFieldExp< 'b>(&'b self, field: &mut FieldExp< 'b>) {
-        let  	mut idx = 0u32;
-        let  	arr = self;
+    // Expose fields to the Flux export sink
+    fn  FetchFieldExp< 'b>(&'b self, field: &mut FieldExp< 'b>) {
+        let     mut idx = 0u32;
+        let     arr = self;
         *field = FieldExp::Arr( Box::new( move |item| {
             if idx < arr.Size() {
-                let  	elem = arr.Get( idx).unwrap();
+                let     elem = arr.Get( idx).unwrap();
                 *item = FieldExp::FluxSource( elem);
                 idx += 1;
                 true
@@ -376,6 +411,7 @@ struct ArrayImport<'a, C>
 
 impl<T: IFluxImportSource> crate::flux::IArrayImport for ArrayImport<'_, MutArr<'_, T>>
 {
+    // Advance to the next item
     fn Next(&mut self) -> Result<FieldImp<'_>, crate::flux::FluxError>
     {
         let index = self._Index;
@@ -389,6 +425,7 @@ impl<T: IFluxImportSource> crate::flux::IArrayImport for ArrayImport<'_, MutArr<
 
 impl<T: IFluxImportSource> IFluxImportSource for MutArr<'_, T>
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         *field = FieldImp::Arr(Box::new(ArrayImport { _Target: self,
@@ -400,13 +437,14 @@ impl<T: IFluxImportSource> IFluxImportSource for MutArr<'_, T>
 // Buff: growable heap array
 impl<T> IFluxExportSource for Buff<T> where T: IFluxExportSource
 {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'b>(&'b self, field: &mut FieldExp<'b>)
     {
-        let  	mut idx = 0u32;
+        let     mut idx = 0u32;
         let buff = self;
         *field = FieldExp::Arr( Box::new( move |item| {
             if idx < buff.Cap() {
-                let  	elem = buff.Arr().Get( idx).unwrap();
+                let     elem = buff.Arr().Get( idx).unwrap();
                 *item = FieldExp::FluxSource( elem);
                 idx += 1;
                 true
@@ -418,6 +456,7 @@ impl<T> IFluxExportSource for Buff<T> where T: IFluxExportSource
 }
 impl<T: IFluxImportSource> crate::flux::IArrayImport for ArrayImport<'_, Buff<T>>
 {
+    // Advance to the next item
     fn Next(&mut self) -> Result<FieldImp<'_>, crate::flux::FluxError>
     {
         let index = self._Index;
@@ -431,6 +470,7 @@ impl<T: IFluxImportSource> crate::flux::IArrayImport for ArrayImport<'_, Buff<T>
 
 impl<T: IFluxImportSource> IFluxImportSource for Buff<T>
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         *field = FieldImp::Arr(Box::new(ArrayImport { _Target: self,
@@ -441,13 +481,14 @@ impl<T: IFluxImportSource> IFluxImportSource for Buff<T>
 //---------------------------------------------------------------------------------------------------------------------------------
 impl<T> IFluxExportSource for crate::silo::Stash<T> where T: IFluxExportSource
 {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'b>(&'b self, field: &mut FieldExp<'b>)
     {
-        let  	mut idx = 0u32;
+        let     mut idx = 0u32;
         let stash = self;
         *field = FieldExp::Arr( Box::new( move |item| {
             if idx < stash.Size() {
-                let  	elem = stash.Arr().Get( idx).unwrap();
+                let     elem = stash.Arr().Get( idx).unwrap();
                 *item = FieldExp::FluxSource( elem);
                 idx += 1;
                 true
@@ -459,6 +500,7 @@ impl<T> IFluxExportSource for crate::silo::Stash<T> where T: IFluxExportSource
 }
 impl<T: IFluxImportSource + Default> crate::flux::IArrayImport for ArrayImport<'_, Stash<T>>
 {
+    // Advance to the next item
     fn Next(&mut self) -> Result<FieldImp<'_>, crate::flux::FluxError>
     {
         let index = self._Index;
@@ -472,6 +514,7 @@ impl<T: IFluxImportSource + Default> crate::flux::IArrayImport for ArrayImport<'
 
 impl<T: IFluxImportSource + Default> IFluxImportSource for Stash<T>
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         *field = FieldImp::Arr(Box::new(ArrayImport { _Target: self,
@@ -484,8 +527,9 @@ impl< T> IFluxExportSource for Option< T>
 where
     T: IFluxExportSource,
 {
-    fn	FetchFieldExp< 'a>(&'a self, field: &mut FieldExp< 'a>) {
-        if let  	Some( v) = self {
+    // Expose fields to the Flux export sink
+    fn  FetchFieldExp< 'a>(&'a self, field: &mut FieldExp< 'a>) {
+        if let      Some( v) = self {
             v.FetchFieldExp( field);
         } else {
             *field = FieldExp::Null;
@@ -496,9 +540,10 @@ impl< T> IFluxImportSink for Option< T>
 where
     T: IFluxImportSink + Default,
 {
-    fn	FromFieldImp( &mut self, field: FieldImp) -> bool
+    // Import the supplied Flux field descriptor
+    fn  FromFieldImp( &mut self, field: FieldImp) -> bool
     {
-        if let  	FieldImp::Null = field {
+        if let      FieldImp::Null = field {
             *self = None;
             return true;
         }
@@ -512,19 +557,22 @@ impl< T> IFluxImportSource for Option< T>
 where
     T: IFluxImportSink + Default,
 {
-    fn	FetchFieldImp< 'a>(&'a mut self, field: &mut FieldImp< 'a>) {
+    // Expose writable fields to the Flux importer
+    fn  FetchFieldImp< 'a>(&'a mut self, field: &mut FieldImp< 'a>) {
         *field = FieldImp::FluxSink( self);
     }
 }
 impl crate::flux::IFluxExportSource for bool {
-    fn	FetchFieldExp< 'a>(&'a self, field: &mut crate::flux::FieldExp< 'a>) {
+    // Expose fields to the Flux export sink
+    fn  FetchFieldExp< 'a>(&'a self, field: &mut crate::flux::FieldExp< 'a>) {
         *field = crate::flux::FieldExp::Bool( *self);
     }
 }
 impl crate::flux::IFluxImportSink for bool {
-    fn	FromFieldImp( &mut self, field: crate::flux::FieldImp) -> bool
+    // Import the supplied Flux field descriptor
+    fn  FromFieldImp( &mut self, field: crate::flux::FieldImp) -> bool
     {
-        if let  	crate::flux::FieldImp::Bool( val) = field {
+        if let      crate::flux::FieldImp::Bool( val) = field {
             *self = *val;
             return true;
         }
@@ -532,7 +580,10 @@ impl crate::flux::IFluxImportSink for bool {
     }
 }
 impl crate::flux::IFluxImportSource for bool {
-    fn	FetchFieldImp< 'a>(&'a mut self, field: &mut crate::flux::FieldImp< 'a>) {
+    // Expose writable fields to the Flux importer
+    fn  FetchFieldImp< 'a>(&'a mut self, field: &mut crate::flux::FieldImp< 'a>) {
         *field = crate::flux::FieldImp::FluxSink( self);
     }
 }
+
+//-------------------------------------------------------------------------------------------------

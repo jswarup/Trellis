@@ -3,6 +3,8 @@
 pub mod kernel;
 #[cfg( feature = "tests")]
 pub mod _tests;
-pub use	kernel::{ CpuKernelFn, CpuOutputPartition, StandardOpCpuKernelFn };
+pub use kernel::{ CpuKernelFn, CpuOutputPartition, StandardOpCpuKernelFn };
+
+// CPU kernel contracts and scoped output-partition exports.
 
 //-------------------------------------------------------------------------------------------------

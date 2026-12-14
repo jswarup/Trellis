@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+// Owned job records, progress snapshots, and workbench output-log storage.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Stable identifier for a workbench job.
@@ -150,6 +152,7 @@ pub struct OutputStore
 
 impl Default for OutputStore
 {
+    // Construct the default OutputStore
     fn default() -> Self { Self::New() }
 }
 
@@ -157,6 +160,7 @@ impl OutputStore
 {
     pub const DEFAULT_MAX_ENTRIES: u32 = 2000;
 
+    // Construct OutputStore
     pub fn New() -> Self
     {
         return Self {
@@ -170,6 +174,7 @@ impl OutputStore
         };
     }
 
+    // Set max entries
     pub fn SetMaxEntries(&mut self, max: u32)
     {
         self._MaxEntries = max;
@@ -178,6 +183,7 @@ impl OutputStore
         }
     }
 
+    // Append a job progress log entry
     pub fn Log(
         &mut self,
         severity: DiagnosticSeverity,
@@ -188,6 +194,7 @@ impl OutputStore
         self.LogWithLink(severity, channel, message, None::<String>);
     }
 
+    // Log with link
     pub fn LogWithLink(
         &mut self,
         severity: DiagnosticSeverity,
@@ -219,11 +226,13 @@ impl OutputStore
         }
     }
 
+    // Start job
     pub fn StartJob(&mut self, title: impl Into<String>, uri: Option<String>) -> JobId
     {
         return self.StartJobRecord(title.into(), uri, None, None);
     }
 
+    // Start file save
     pub(super) fn StartFileSave(&mut self, title: String) -> JobId
     {
         let     id = self.StartJob(title, None);
@@ -231,17 +240,20 @@ impl OutputStore
         return id;
     }
 
+    // Start math job
     pub(super) fn StartMathJob(&mut self, title: String, source: MathJobSource, kind: MathJobKind) -> JobId
     {
         return self.StartJobRecord(title, None, Some((source, kind)), None);
     }
 
+    // Start dadda job
     pub(super) fn StartDaddaJob(&mut self, title: &str, runId: Option<u64>) -> JobId
     {
         return self.StartJobRecord(title.into(), Some(crate::fenst::rube_resource::DADDA_EXAMPLE_URI.into()),
                                     None, Some(DaddaJob { run_id: runId, recording: None }));
     }
 
+    // Start job record
     fn StartJobRecord(&mut self, title_str: String, uri: Option<String>,
                       math: Option<(MathJobSource, MathJobKind)>, dadda: Option<DaddaJob>) -> JobId
     {
@@ -279,6 +291,7 @@ impl OutputStore
         return self._Jobs.iter().filter(|j| !j.status.IsTerminal()).count() as u32;
     }
 
+    // Update job progress
     pub fn UpdateJobProgress(&mut self, id: JobId, progress: f32, stage: impl Into<String>)
     {
         let stage_str = stage.into();
@@ -292,6 +305,7 @@ impl OutputStore
         }
     }
 
+    // Complete job
     pub fn CompleteJob(&mut self, id: JobId, summary: impl Into<String>, result_uri: Option<String>)
     {
         let summary_str = summary.into();
@@ -306,6 +320,7 @@ impl OutputStore
         }
     }
 
+    // Complete dadda job
     pub(super) fn CompleteDaddaJob(&mut self, id: JobId, waveform: String, recording: Arc<DaddaRecording>)
     {
         let Some(job) = self.PendingJobMut(id) else { return; };
@@ -314,6 +329,7 @@ impl OutputStore
         self.CompleteWaveform(id, waveform);
     }
 
+    // Complete waveform
     pub fn CompleteWaveform(&mut self, id: JobId, waveform: String)
     {
         let Some(job) = self.PendingJobMut(id) else { return; };
@@ -321,11 +337,13 @@ impl OutputStore
         self.CompleteJob(id, "Recorded Rube waveform", Some(format!("{WAVEFORM_JOB_LINK_PREFIX}{}", id.0)));
     }
 
+    // Pending job mutable
     fn PendingJobMut(&mut self, id: JobId) -> Option<&mut JobRecord>
     {
         return self._Jobs.iter_mut().find(|job| job.id == id && !job.status.IsTerminal());
     }
 
+    // Fail job
     pub fn FailJob(&mut self, id: JobId, error: impl Into<String>)
     {
         let error_str = error.into();
@@ -336,6 +354,7 @@ impl OutputStore
         self.Log(DiagnosticSeverity::Error, "Jobs", message);
     }
 
+    // Cancel job
     pub fn CancelJob(&mut self, id: JobId)
     {
         let Some(job) = self.PendingJobMut(id).filter(|job| job.CanCancel()) else { return; };
@@ -355,6 +374,7 @@ impl OutputStore
         }).map(|job| job.id);
     }
 
+    // Request cancellation
     pub fn RequestCancellation(&mut self, id: JobId)
     {
         let Some(job) = self.PendingJobMut(id).filter(|job| job.CanCancel()) else { return; };
@@ -377,6 +397,7 @@ impl OutputStore
     pub fn ErrorCount(&self) -> u32 { return self._ErrorCount; }
     pub fn WarningCount(&self) -> u32 { return self._WarningCount; }
 
+    // Clear the stored contents
     pub fn Clear(&mut self)
     {
         self._Entries.clear();
@@ -511,3 +532,5 @@ pub fn view_output_with_cancel<'a, Message: 'static + Clone>(
     .style(move |_| FasciaStyle::content_container(palette))
     .into();
 }
+
+//-------------------------------------------------------------------------------------------------

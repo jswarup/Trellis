@@ -6,6 +6,8 @@ use crate::fleck::sketch::{
 };
 use crate::silo::IArr;
 
+// Native text sketch serialization/parsing and SVG export.
+
 //-------------------------------------------------------------------------------------------------
 // Native `.tsketch` Serialization and Parsing
 
@@ -163,6 +165,7 @@ impl SketchIo
         Ok(doc)
     }
 
+    // Parse point
     fn ParsePoint(s: &str) -> Result<SketchPoint, String>
     {
         let clean = s.trim_matches(|c| c == '(' || c == ')' || c == ',');
@@ -274,6 +277,7 @@ impl SketchIo
         svg
     }
 
+    // Escape XML
     fn EscapeXml(s: &str) -> String
     {
         let mut out = String::with_capacity(s.len());

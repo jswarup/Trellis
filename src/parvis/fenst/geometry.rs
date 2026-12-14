@@ -5,6 +5,8 @@
 pub use crate::fleck::geometry::*;
 use std::sync::{OnceLock, RwLock};
 
+// Geometry-loader contracts and registry adapters for explorer hosts.
+
 //-------------------------------------------------------------------------------------------------
 // Geometry Provider Trait & Registry
 
@@ -12,7 +14,11 @@ use std::sync::{OnceLock, RwLock};
 pub trait GeometryProvider: Send + Sync
 {
     fn CanLoad(&self, extension: &str) -> bool;
+
+    // Load from content
     fn LoadFromContent(&self, extension: &str, content: &str) -> Result<GeometryAsset, String>;
+
+    // Load from path
     fn LoadFromPath(&self, path: &std::path::Path, _cancelled: &std::sync::atomic::AtomicBool) -> Result<GeometryAsset, String>
     {
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
@@ -21,11 +27,13 @@ pub trait GeometryProvider: Send + Sync
     }
 }
 
+/// Static registration record for a geometry-loading provider.
 pub struct GeometryProviderRegistration(pub &'static dyn GeometryProvider);
 inventory::collect!(GeometryProviderRegistration);
 
 static GEOMETRY_PROVIDERS: OnceLock<RwLock<Vec<Box<dyn GeometryProvider>>>> = OnceLock::new();
 
+// Geometry providers list
 fn GeometryProvidersList() -> &'static RwLock<Vec<Box<dyn GeometryProvider>>>
 {
     GEOMETRY_PROVIDERS.get_or_init(|| RwLock::new(Vec::new()))
@@ -98,6 +106,7 @@ impl GeometryProvider for FleckGeometryProvider
             || extension.eq_ignore_ascii_case("e57")
     }
 
+    // Load from content
     fn LoadFromContent(&self, extension: &str, content: &str) -> Result<GeometryAsset, String>
     {
         if extension.eq_ignore_ascii_case("pts") {
@@ -113,6 +122,7 @@ impl GeometryProvider for FleckGeometryProvider
         }
     }
 
+    // Load from path
     fn LoadFromPath(&self, path: &std::path::Path, cancelled: &std::sync::atomic::AtomicBool) -> Result<GeometryAsset, String>
     {
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
@@ -129,3 +139,5 @@ static FLECK_PROVIDER: FleckGeometryProvider = FleckGeometryProvider;
 inventory::submit! {
     GeometryProviderRegistration(&FLECK_PROVIDER)
 }
+
+//-------------------------------------------------------------------------------------------------

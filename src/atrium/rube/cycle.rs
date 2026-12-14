@@ -7,6 +7,8 @@ use std::{ convert::Infallible, time::{ Duration, Instant } };
 use crate::heist::CancellationToken;
 use super::controller::{ CommandController, ControllerDrive, ControllerEdge, ControllerStop, K_NO_TAG };
 
+// Cycle-model/work-slot contracts, ordered handoffs, and bounded synchronous runners.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Non-blocking completion result from an exclusively owned work slot.
@@ -28,18 +30,28 @@ pub trait IStagedWork
     type Error;
 
     fn  CanSubmit( &self) -> bool;
+
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), Self::Error>;
+
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< Self::Error>;
     /// Request early retirement. Poll still reports when the storage is safe to discard.
     fn  CancelPending( &mut self) {}
+
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), Self::Error>;
+
+    // Discard the staged result
     fn  Discard( &mut self);
 }
 
+/// Synchronous cycle-advance contract with an explicit domain-specific error type.
 pub trait ICycleModel
 {
     type Error;
 
+    // Advance the model by one simulation cycle
     fn  AdvanceCycle( &mut self) -> Result< (), Self::Error>;
 }
 
@@ -47,6 +59,7 @@ impl< F: FnMut()> ICycleModel for F
 {
     type Error = Infallible;
 
+    // Advance the model by one simulation cycle
     fn  AdvanceCycle( &mut self) -> Result< (), Infallible>
     {
         self();
@@ -73,7 +86,8 @@ pub struct OrderedHandoffQueue< B>
 
 impl< B> OrderedHandoffQueue< B>
 {
-    pub fn	New( recycleInit: B) -> Self
+    // Construct OrderedHandoffQueue
+    pub fn  New( recycleInit: B) -> Self
     {
         return Self {
             _ExpectedSeq: 0,
@@ -83,15 +97,16 @@ impl< B> OrderedHandoffQueue< B>
     }
 
     #[inline]
-    pub fn	ExpectedSeq( &self) -> u32 { return self._ExpectedSeq; }
+    pub fn  ExpectedSeq( &self) -> u32 { return self._ExpectedSeq; }
 
     #[inline]
-    pub fn	HasActive( &self) -> bool { return self._Active.is_some(); }
+    pub fn  HasActive( &self) -> bool { return self._Active.is_some(); }
 
     #[inline]
-    pub fn	Active( &self) -> Option< &B> { return self._Active.as_ref(); }
+    pub fn  Active( &self) -> Option< &B> { return self._Active.as_ref(); }
 
-    pub fn	Accept( &mut self, busy: bool, seqId: u32, item: B) -> Result< (), OrderedHandoffError>
+    // Accept the next handoff value
+    pub fn  Accept( &mut self, busy: bool, seqId: u32, item: B) -> Result< (), OrderedHandoffError>
     {
         if self._Active.is_some() || busy
         {
@@ -108,15 +123,18 @@ impl< B> OrderedHandoffQueue< B>
         return Ok(());
     }
 
-    pub fn	TakeRecycled( &mut self) -> Option< B> { return self._Recycle.take(); }
+    // Take recycled
+    pub fn  TakeRecycled( &mut self) -> Option< B> { return self._Recycle.take(); }
 
-    pub fn	CompletePublish( &mut self)
+    // Complete publish
+    pub fn  CompletePublish( &mut self)
     {
         self._ExpectedSeq += 1;
         self.RecycleActive();
     }
 
-    pub fn	RecycleActive( &mut self)
+    // Recycle active
+    pub fn  RecycleActive( &mut self)
     {
         if self._Recycle.is_none()
         {
@@ -131,6 +149,7 @@ impl< B> OrderedHandoffQueue< B>
 
 //-------------------------------------------------------------------------------------------------
 
+/// Input record presented to a cycle model for one runner tick.
 #[derive( Clone, Copy, Debug, Default)]
 pub struct CycleInput
 {
@@ -173,6 +192,7 @@ pub enum RunStop
     Cancelled,
 }
 
+/// Outcome and counter record describing a bounded cycle-runner execution.
 #[derive( Clone, Copy, Debug)]
 pub struct CycleReport
 {
@@ -194,6 +214,7 @@ enum SlotState
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns one staged work slot and its handoff state within a cycle runner.
 struct SlotChannel< W: IStagedWork>
 {
     _Controller:     CommandController,
@@ -208,6 +229,7 @@ struct SlotChannel< W: IStagedWork>
     _RejectedCount:  u32,
 }
 
+/// Prepared transition retained between work polling and the model's next cycle edge.
 struct PreparedSlotTick
 {
     _PrevState: SlotState,
@@ -218,6 +240,7 @@ struct PreparedSlotTick
 
 impl< W: IStagedWork> SlotChannel< W>
 {
+    // Construct SlotChannel
     fn  New( work: W, controller: CommandController) -> Self
     {
         return Self {
@@ -234,6 +257,7 @@ impl< W: IStagedWork> SlotChannel< W>
         };
     }
 
+    // Set next tag
     fn  SetNextTag( &mut self, tick: u64, tag: u32) -> bool
     {
         if tick != 0 || tag == K_NO_TAG
@@ -244,6 +268,7 @@ impl< W: IStagedWork> SlotChannel< W>
         return true;
     }
 
+    // Ensure ready
     fn  EnsureReady( &self) -> Result< SlotState, ControllerStop>
     {
         if self._State == SlotState::Faulted
@@ -257,6 +282,7 @@ impl< W: IStagedWork> SlotChannel< W>
         return Ok( self._State);
     }
 
+    // Prepare drive
     fn  PrepareDrive( &mut self, input: CycleInput) -> PreparedSlotTick
     {
         let     prev = self._State;
@@ -289,6 +315,7 @@ impl< W: IStagedWork> SlotChannel< W>
         return PreparedSlotTick { _PrevState: prev, _Drive: drive, _Done: done, _PollOk: pollOk };
     }
 
+    // Abort active
     fn  AbortActive( &mut self, prev: SlotState, done: bool)
     {
         if prev == SlotState::Pending && !done
@@ -302,6 +329,7 @@ impl< W: IStagedWork> SlotChannel< W>
         self._ActiveTag = K_NO_TAG;
     }
 
+    // Commit edge
     fn  CommitEdge(
         &mut self, prev: SlotState, input: CycleInput, done: bool, pollOk: bool, edge: ControllerEdge,
     ) -> Result< CycleEvent, ( bool, Option< W::Error>)>
@@ -405,21 +433,25 @@ pub struct CycleRunner< W: IStagedWork, M>
 
 impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
 {
+    // Construct CycleRunner
     pub fn  New( work: W, model: M) -> Self
     {
         return Self::Build( work, model, CommandController::Untraced());
     }
 
+    // Construct with trace
     pub fn  WithTrace( work: W, model: M) -> Self
     {
         return Self::Build( work, model, CommandController::Traced());
     }
 
+    // Construct with budget
     pub fn  WithBudget( work: W, model: M, maxTicks: u32, trace: bool) -> Self
     {
         return Self::Build( work, model, CommandController::WithBudget( maxTicks, trace));
     }
 
+    // Build the completed value
     fn  Build( work: W, model: M, controller: CommandController) -> Self
     {
         return Self {
@@ -435,9 +467,11 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
     #[inline]
     pub fn  ActiveTag( &self) -> u32 { return self._Channel._ActiveTag; }
 
+    // Next tag
     #[inline]
     pub fn  NextTag( &self) -> u32 { return self._Channel._NextTag; }
 
+    // Set next tag
     pub fn  SetNextTag( &mut self, tag: u32) -> bool
     {
         return self._Channel.SetNextTag( self._Tick, tag);
@@ -464,12 +498,14 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
     #[inline]
     pub fn  LastError( &self) -> Option< &W::Error> { return self._Channel._LastError.as_ref(); }
 
+    // Take last error
     #[inline]
     pub fn  TakeLastError( &mut self) -> Option< W::Error> { return self._Channel._LastError.take(); }
 
     #[inline]
     pub fn  Work( &self) -> &W { return &self._Channel._Work; }
 
+    // Work mutable
     #[inline]
     pub fn  WorkMut( &mut self) -> &mut W { return &mut self._Channel._Work; }
 
@@ -483,11 +519,13 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
     /// Dropping the work slot here may wait for a device submission to drain.
     pub fn  IntoModel( self) -> M { return self._Model; }
 
+    // Transfer into parts
     pub fn  IntoParts( self) -> ( W, M, String)
     {
         return ( self._Channel._Work, self._Model, self._Channel._Controller.IntoWaveform());
     }
 
+    // Execute one bounded step
     pub fn  Step( &mut self, input: CycleInput) -> Result< CycleEvent, CycleError< W::Error, M::Error>>
     {
         match self._Channel.EnsureReady()
@@ -519,6 +557,7 @@ impl< W: IStagedWork, M: ICycleModel> CycleRunner< W, M>
             });
     }
 
+    // Reset the working state
     pub fn  Reset( &mut self) -> Result< CycleEvent, CycleError< W::Error, M::Error>>
     {
         return self.Step( CycleInput { reset: true, ..CycleInput::default() });
@@ -572,6 +611,7 @@ pub struct PipelineInput
     pub reset:                   bool,
 }
 
+/// Outcome record describing progress made by one pipeline step.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PipelineStep
 {
@@ -608,6 +648,7 @@ pub struct PipelineRunner< A: IStagedWork, B: IStagedWork, M>
 
 impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
 {
+    // Construct PipelineRunner
     pub fn  New( upstream: A, downstream: B, model: M) -> Self
     {
         return Self::Build(
@@ -619,6 +660,7 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
         );
     }
 
+    // Construct with budget
     pub fn  WithBudget( upstream: A, downstream: B, model: M, maxTicks: u32, trace: bool) -> Self
     {
         return Self::Build(
@@ -630,6 +672,7 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
         );
     }
 
+    // Build the completed value
     fn  Build(
         upstream: A, downstream: B, model: M, upCtrl: CommandController, downCtrl: CommandController,
     ) -> Self
@@ -648,12 +691,14 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
     #[inline]
     pub fn  Upstream( &self) -> &A { return &self._Upstream._Work; }
 
+    // Upstream mutable
     #[inline]
     pub fn  UpstreamMut( &mut self) -> &mut A { return &mut self._Upstream._Work; }
 
     #[inline]
     pub fn  Downstream( &self) -> &B { return &self._Downstream._Work; }
 
+    // Downstream mutable
     #[inline]
     pub fn  DownstreamMut( &mut self) -> &mut B { return &mut self._Downstream._Work; }
 
@@ -684,9 +729,11 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
     #[inline]
     pub fn  DownstreamRejected( &self) -> u32 { return self._Downstream._RejectedCount; }
 
+    // Take upstream error
     #[inline]
     pub fn  TakeUpstreamError( &mut self) -> Option< A::Error> { return self._Upstream._LastError.take(); }
 
+    // Take downstream error
     #[inline]
     pub fn  TakeDownstreamError( &mut self) -> Option< B::Error> { return self._Downstream._LastError.take(); }
 
@@ -696,8 +743,10 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
     #[inline]
     pub fn  DownstreamWaveform( &self) -> &str { return self._Downstream._Controller.Waveform(); }
 
+    // Transfer into model
     pub fn  IntoModel( self) -> M { return self._Model; }
 
+    // Execute one bounded step
     pub fn  Step(
         &mut self,
         input: PipelineInput,
@@ -777,11 +826,13 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
         return Ok( PipelineStep { upstream: upEv, downstream: downEv });
     }
 
+    // Reset the working state
     pub fn  Reset( &mut self) -> PipelineResult< PipelineStep, A, B, M>
     {
         return self.Step( PipelineInput { reset: true, ..PipelineInput::default() }, |_, _| Ok(()));
     }
 
+    // Run until
     pub fn  RunUntil(
         &mut self, maxEdges: u32, wallBudget: Duration, cancel: Option< &CancellationToken>,
         mut drive: impl FnMut( u64) -> PipelineInput,
@@ -808,6 +859,7 @@ impl< A: IStagedWork, B: IStagedWork, M: ICycleModel> PipelineRunner< A, B, M>
     }
 }
 
+// Map ready check
 fn  MapReadyCheck< A, B, M>(
     res: Result< SlotState, ControllerStop>,
 ) -> Result< (), PipelineError< A, B, M>>
@@ -820,6 +872,7 @@ fn  MapReadyCheck< A, B, M>(
     };
 }
 
+// Advance tag
 fn  AdvanceTag( tag: u32) -> u32
 {
     let     next = tag.wrapping_add( 1);

@@ -6,6 +6,8 @@ use crate::fresco::{EvalError, ExprReadError, ExprRepos, ExprView, VarKind};
 use crate::silo::{Arr, Buff, MutArr, Stash};
 use core::fmt;
 
+// Owned topological expression programs with bounded evaluation and automatic differentiation.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Resource limits for compiling Fresco expression DAGs.
@@ -18,6 +20,7 @@ pub struct CompileLimits
 
 impl Default for CompileLimits
 {
+    // Construct the default CompileLimits
     fn default() -> Self
     {
         Self {
@@ -93,6 +96,7 @@ pub enum AdError
 
 impl From<EvalError> for AdError
 {
+    // Convert the source value into the destination representation
     fn from(err: EvalError) -> Self
     {
         Self::Eval(err)
@@ -147,6 +151,7 @@ pub enum CompiledFuncKind
 
 impl CompiledFuncKind
 {
+    // Construct from name
     fn FromName(name: &str) -> Option<Self>
     {
         match name
@@ -513,6 +518,7 @@ impl CompiledProgram
         return self._VarCount;
     }
 
+    // Resolve the variable name at the requested index
     pub fn VarNameAt(&self, varId: u32) -> Option<&str>
     {
         if varId < self._VarNames.Size()
@@ -522,6 +528,7 @@ impl CompiledProgram
         return None;
     }
 
+    // Allocate workspace
     pub fn AllocWorkspace(&self) -> CompiledWorkspace
     {
         return CompiledWorkspace::New(self);
@@ -547,6 +554,7 @@ pub struct CompiledWorkspace
 
 impl CompiledWorkspace
 {
+    // Construct CompiledWorkspace
     pub fn New(program: &CompiledProgram) -> Self
     {
         let opCount = program.OpCount();
@@ -595,6 +603,7 @@ impl CompiledWorkspace
         return self._RootOutputs.Arr();
     }
 
+    // Set input
     pub fn SetInput(&mut self, varId: u32, val: f64) -> Result<u64, EvalError>
     {
         if varId >= self._InputBindings.Size()
@@ -606,6 +615,7 @@ impl CompiledWorkspace
         return Ok(self._InputGeneration);
     }
 
+    // Set inputs
     pub fn SetInputs(&mut self, bindings: Arr<'_, f64>) -> Result<u64, EvalError>
     {
         let varCount = self._InputBindings.Size();
@@ -625,6 +635,7 @@ impl CompiledWorkspace
         return Ok(self._InputGeneration);
     }
 
+    // Reset primal
     pub fn ResetPrimal(&mut self)
     {
         let mut i = 0u32;
@@ -636,6 +647,7 @@ impl CompiledWorkspace
         self._PrimalGeneration = 0;
     }
 
+    // Reset tangent
     pub fn ResetTangent(&mut self)
     {
         let mut i = 0u32;
@@ -647,6 +659,7 @@ impl CompiledWorkspace
         self._TangentGeneration = 0;
     }
 
+    // Reset adjoint
     pub fn ResetAdjoint(&mut self)
     {
         let mut i = 0u32;

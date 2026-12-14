@@ -11,19 +11,22 @@ use crate::silo::{Arr, Stash};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+// Python symbolic algebra, tensor/NumPy exchange, and least-squares solver wrappers.
 
 //-------------------------------------------------------------------------------------------------
 
 static NEXT_CONTEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+// Allocate context id
 fn AllocateContextId() -> u64
 {
     return NEXT_CONTEXT_ID.fetch_add(1, Ordering::Relaxed);
 }
 
+// Shape from seq
 fn ShapeFromSeq(shape: Vec<u32>) -> PyResult<TensorShape>
 {
     if shape.is_empty()
@@ -34,6 +37,7 @@ fn ShapeFromSeq(shape: Vec<u32>) -> PyResult<TensorShape>
         .map_err(|e| PyValueError::new_err(e.to_string()));
 }
 
+// Shape to tuple
 fn ShapeToTuple<'py>(py: Python<'py>, shape: &TensorShape) -> Bound<'py, PyTuple>
 {
     let rank = shape.Rank() as usize;
@@ -47,6 +51,7 @@ fn ShapeToTuple<'py>(py: Python<'py>, shape: &TensorShape) -> Bound<'py, PyTuple
     return PyTuple::new(py, dims).unwrap();
 }
 
+// Bindings from dict
 fn BindingsFromDict(bindings: Option<&Bound<'_, PyDict>>) -> PyResult<Vec<(String, f64)>>
 {
     let mut out = Vec::new();
@@ -69,6 +74,7 @@ fn BindingsFromDict(bindings: Option<&Bound<'_, PyDict>>) -> PyResult<Vec<(Strin
     return Ok(out);
 }
 
+// Status to string
 fn StatusToStr(status: &LeastSquaresStatus) -> (&'static str, bool, Option<String>)
 {
     return match status
@@ -97,11 +103,12 @@ fn StatusToStr(status: &LeastSquaresStatus) -> (&'static str, bool, Option<Strin
 pub struct PyFrescoContext
 {
     _Id:    u64,
-    _Repos: Rc<RefCell<ExprRepos>>,
+    _Repos: Arc<Mutex<ExprRepos>>,
 }
 
 impl Default for PyFrescoContext
 {
+    // Construct the default PyFrescoContext
     fn default() -> Self
     {
         return Self::new();
@@ -111,12 +118,13 @@ impl Default for PyFrescoContext
 #[pymethods]
 impl PyFrescoContext
 {
+    // Construct PyFrescoContext
     #[new]
     pub fn new() -> Self
     {
         return Self {
             _Id:    AllocateContextId(),
-            _Repos: Rc::new(RefCell::new(ExprRepos::New())),
+            _Repos: Arc::new(Mutex::new(ExprRepos::New())),
         };
     }
 
@@ -129,38 +137,43 @@ impl PyFrescoContext
     #[getter]
     pub fn expr_count(&self) -> u32
     {
-        return self._Repos.borrow().Size();
+        return self._Repos.lock().unwrap().Size();
     }
 
+    // Variable count
     #[getter]
     pub fn var_count(&self) -> u32
     {
-        return self._Repos.borrow().SzVar();
+        return self._Repos.lock().unwrap().SzVar();
     }
 
+    // Create or reuse a Python expression variable
     #[pyo3(signature = (name, reuse=true))]
     pub fn var(&self, name: &str, reuse: bool) -> u32
     {
-        return self._Repos.borrow_mut().VarCreate(name.to_string(), reuse);
+        return self._Repos.lock().unwrap().VarCreate(name.to_string(), reuse);
     }
 
+    // Create a Python real constant expression
     pub fn real(&self, value: f64) -> u32
     {
-        return self._Repos.borrow_mut().RealCreate(value);
+        return self._Repos.lock().unwrap().RealCreate(value);
     }
 
+    // Parse the Python expression input
     pub fn parse(&self, text: &str) -> PyResult<u32>
     {
         return self
             ._Repos
-            .borrow_mut()
+            .lock().unwrap()
             .ParseExpr(text)
             .map_err(PyValueError::new_err);
     }
 
+    // Differentiate the Python expression
     pub fn differentiate(&self, expr_id: u32, var_name: &str) -> PyResult<u32>
     {
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let varId = repos.FindVar(var_name);
         if varId == u32::MAX
         {
@@ -172,21 +185,23 @@ impl PyFrescoContext
         return Differentiate(&mut repos, expr_id, varId).map_err(PyValueError::new_err);
     }
 
+    // Evaluate the current expression or geometry
     #[pyo3(signature = (expr_id, bindings=None))]
     pub fn evaluate(&self, expr_id: u32, bindings: Option<&Bound<'_, PyDict>>) -> PyResult<f64>
     {
         let pairs = BindingsFromDict(bindings)?;
         let borrowed: Vec<(&str, f64)> = pairs.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-        let repos = self._Repos.borrow();
+        let repos = self._Repos.lock().unwrap();
         let outcome = repos
             .EvaluateNamedWithLimits(expr_id, Arr::from(&borrowed[..]), &EvalLimits::default())
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(outcome._Value);
     }
 
+    // Vector variable
     pub fn vector_var(&self, name: &str, length: u32) -> PyResult<PyTensor>
     {
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let varId = repos
             .VectorVarCreate(name, length)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -194,14 +209,15 @@ impl PyFrescoContext
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(PyTensor {
             _ContextId: self._Id,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     tensor,
         });
     }
 
+    // Matrix variable
     pub fn matrix_var(&self, name: &str, rows: u32, cols: u32) -> PyResult<PyTensor>
     {
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let varId = repos
             .MatrixVarCreate(name, rows, cols)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -209,7 +225,7 @@ impl PyFrescoContext
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(PyTensor {
             _ContextId: self._Id,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     tensor,
         });
     }
@@ -217,11 +233,11 @@ impl PyFrescoContext
     pub fn tensor_zeros(&self, shape: Vec<u32>) -> PyResult<PyTensor>
     {
         let tShape = ShapeFromSeq(shape)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let tensor = TensorExpr::Zeros(&mut repos, tShape);
         return Ok(PyTensor {
             _ContextId: self._Id,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     tensor,
         });
     }
@@ -229,12 +245,12 @@ impl PyFrescoContext
     pub fn tensor_from_list(&self, shape: Vec<u32>, values: Vec<f64>) -> PyResult<PyTensor>
     {
         let tShape = ShapeFromSeq(shape)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let tensor = TensorExpr::FromRealsSlice(&mut repos, tShape, &values[..])
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(PyTensor {
             _ContextId: self._Id,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     tensor,
         });
     }
@@ -254,12 +270,12 @@ impl PyFrescoContext
         let shapeTuple: Vec<u32> = arr.getattr("shape")?.extract()?;
         let flatList: Vec<f64> = arr.call_method0("ravel")?.call_method0("tolist")?.extract()?;
         let tShape = ShapeFromSeq(shapeTuple)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let tensor = TensorExpr::FromRealsSlice(&mut repos, tShape, &flatList[..])
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(PyTensor {
             _ContextId: self._Id,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     tensor,
         });
     }
@@ -276,6 +292,7 @@ impl PyFrescoContext
         residual_tolerance=1e-10,
         gradient_tolerance=1e-10
     ))]
+    // Prepare least squares
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_least_squares(
         &self,
@@ -355,20 +372,20 @@ impl PyFrescoContext
             _Limits:         LeastSquaresLimits::default(),
         };
 
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let problem = LeastSquaresProblem::Prepare(&mut repos, spec)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
 
         return Ok(PyLeastSquaresSolver {
             _ContextId: self._Id,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Problem:   problem,
         });
     }
 
     fn __repr__(&self) -> String
     {
-        let repos = self._Repos.borrow();
+        let repos = self._Repos.lock().unwrap();
         return format!(
             "<FrescoContext id={} exprs={} vars={}>",
             self._Id,
@@ -391,12 +408,13 @@ impl PyFrescoContext
 pub struct PyTensor
 {
     _ContextId: u64,
-    _Repos:     Rc<RefCell<ExprRepos>>,
+    _Repos:     Arc<Mutex<ExprRepos>>,
     _Inner:     TensorExpr,
 }
 
 impl PyTensor
 {
+    // Check same context
     fn CheckSameContext(&self, other: &Self) -> PyResult<()>
     {
         if self._ContextId != other._ContextId
@@ -418,6 +436,7 @@ impl PyTensor
         return self._ContextId;
     }
 
+    // Convert the tensor dimensions into a Python tuple
     #[getter]
     pub fn shape<'py>(&self, py: Python<'py>) -> Bound<'py, PyTuple>
     {
@@ -452,7 +471,7 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     sub,
         });
     }
@@ -465,7 +484,7 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
@@ -478,11 +497,12 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
 
+    // Transpose the Python tensor
     pub fn transpose(&self) -> PyResult<Self>
     {
         let res = self
@@ -491,11 +511,12 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
 
+    // Reshape the Python tensor
     pub fn reshape(&self, shape: Vec<u32>) -> PyResult<Self>
     {
         let tShape = ShapeFromSeq(shape)?;
@@ -505,11 +526,12 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
 
+    // Flatten the Python tensor
     pub fn flatten(&self) -> PyResult<Self>
     {
         let res = self
@@ -518,15 +540,16 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
 
+    // Compute the vector dot product
     pub fn dot(&self, other: &Self) -> PyResult<u32>
     {
         self.CheckSameContext(other)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         return TensorExpr::VectorDot(&mut repos, &self._Inner, &other._Inner)
             .map_err(|e| PyValueError::new_err(e.to_string()));
     }
@@ -534,37 +557,39 @@ impl PyTensor
     pub fn outer(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let res = TensorExpr::OuterProduct(&mut repos, &self._Inner, &other._Inner)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
 
+    // Multiply each component by the scale factor
     pub fn scale(&self, scalar: f64) -> Self
     {
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let sExpr = repos.RealCreate(scalar);
         let res = TensorExpr::TensorScale(&mut repos, &self._Inner, sExpr);
         return Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         };
     }
 
+    // Add the operands
     pub fn __add__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let res = TensorExpr::TensorAdd(&mut repos, &self._Inner, &other._Inner)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
@@ -572,12 +597,12 @@ impl PyTensor
     pub fn __sub__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let res = TensorExpr::TensorSub(&mut repos, &self._Inner, &other._Inner)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
@@ -585,25 +610,26 @@ impl PyTensor
     pub fn __mul__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let res = TensorExpr::TensorHadamard(&mut repos, &self._Inner, &other._Inner)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
 
+    // Divide the tensor operands elementwise
     pub fn __truediv__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let res = TensorExpr::TensorDiv(&mut repos, &self._Inner, &other._Inner)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
@@ -611,7 +637,7 @@ impl PyTensor
     pub fn __matmul__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
-        let mut repos = self._Repos.borrow_mut();
+        let mut repos = self._Repos.lock().unwrap();
         let res = match (self._Inner.Rank(), other._Inner.Rank())
         {
             (2, 2) => TensorExpr::MatMul(&mut repos, &self._Inner, &other._Inner),
@@ -626,17 +652,18 @@ impl PyTensor
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
         return Ok(Self {
             _ContextId: self._ContextId,
-            _Repos:     Rc::clone(&self._Repos),
+            _Repos:     Arc::clone(&self._Repos),
             _Inner:     res,
         });
     }
 
+    // Evaluate the current expression or geometry
     #[pyo3(signature = (bindings=None))]
     pub fn evaluate(&self, bindings: Option<&Bound<'_, PyDict>>) -> PyResult<Vec<f64>>
     {
         let pairs = BindingsFromDict(bindings)?;
         let borrowed: Vec<(&str, f64)> = pairs.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-        let repos = self._Repos.borrow();
+        let repos = self._Repos.lock().unwrap();
         let outcome = repos
             .EvaluateTensorNamedWithLimits(
                 &self._Inner,
@@ -740,6 +767,7 @@ pub struct PyLeastSquaresDiagnostics
 
 impl PyLeastSquaresDiagnostics
 {
+    // Construct from result
     fn FromResult(res: LeastSquaresResult) -> Self
     {
         let (statusStr, converged, msg) = StatusToStr(&res._Status);
@@ -819,7 +847,7 @@ impl PyLeastSquaresDiagnostics
 pub struct PyLeastSquaresSolver
 {
     _ContextId: u64,
-    _Repos:     Rc<RefCell<ExprRepos>>,
+    _Repos:     Arc<Mutex<ExprRepos>>,
     _Problem:   LeastSquaresProblem,
 }
 
@@ -838,15 +866,17 @@ impl PyLeastSquaresSolver
         return self._Problem.ResidualCount();
     }
 
+    // Variable count
     #[getter]
     pub fn variable_count(&self) -> u32
     {
         return self._Problem.VariableCount();
     }
 
+    // Evaluate residuals
     pub fn evaluate_residuals(&mut self, x: Vec<f64>) -> PyResult<(f64, Vec<f64>, Vec<f64>)>
     {
-        let repos = self._Repos.borrow();
+        let repos = self._Repos.lock().unwrap();
         let (phi, _) = self
             ._Problem
             .EvaluateResiduals(&repos, Arr::from(&x[..]))
@@ -865,9 +895,10 @@ impl PyLeastSquaresSolver
         return Ok((phi, rawOut, scaledOut));
     }
 
+    // Evaluate jacobian
     pub fn evaluate_jacobian(&mut self, x: Vec<f64>) -> PyResult<Vec<Vec<f64>>>
     {
-        let repos = self._Repos.borrow();
+        let repos = self._Repos.lock().unwrap();
         self._Problem
             .EvaluateJacobian(&repos, Arr::from(&x[..]))
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -891,9 +922,10 @@ impl PyLeastSquaresSolver
         return Ok(out);
     }
 
+    // Solve the prepared constraint problem
     pub fn solve(&mut self, initial_x: Vec<f64>) -> PyLeastSquaresDiagnostics
     {
-        let repos = self._Repos.borrow();
+        let repos = self._Repos.lock().unwrap();
         let res = self._Problem.Solve(&repos, Arr::from(&initial_x[..]));
         return PyLeastSquaresDiagnostics::FromResult(res);
     }

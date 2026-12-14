@@ -19,6 +19,8 @@ mod cycle;
 pub use cycle::DecoderTokenSlot;
 pub use command::{ DecoderCommand, DecoderCommandOutput, DecoderProjectionMetrics };
 
+// CPU autoregressive inference with accepted-prefix state and per-layer key/value caches.
+
 //-------------------------------------------------------------------------------------------------
 
 type VocabularyProjection< 'a> = dyn FnMut(
@@ -43,6 +45,7 @@ pub struct GenerationRequest
     pub context_limit:  u32,
 }
 
+/// Outcome record for a bounded generation request, including accepted position and timing.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GenerationReport
 {
@@ -58,12 +61,14 @@ pub struct GenerationReport
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns the cached attention keys and values for one decoder layer.
 struct LayerCache
 {
     _Keys:   Buff< f32>,
     _Values: Buff< f32>,
 }
 
+/// Owns reusable temporary buffers for a CPU decoder token step.
 struct InferenceScratch
 {
     _Hidden:      Buff< f32>,
@@ -104,6 +109,7 @@ impl DecoderRun
 
 impl DecoderInference
 {
+    // Construct DecoderInference
     pub(in super::super) fn New(
         model: PreparedDecoderModel, params: Buff< f32>, revision: u64, capacity: u32,
     ) -> Result< Self, LabyrinthError>
@@ -178,6 +184,7 @@ impl DecoderInference
         return self.PrefillWith( prompt, cancel, &mut ProjectVocabularyCpu);
     }
 
+    // Populate the cache using the supplied vocabulary projection
     fn  PrefillWith(
         &mut self, prompt: Arr< '_, u32>, cancel: Option< &CancellationToken>,
         project: &mut VocabularyProjection< '_>,
@@ -217,6 +224,7 @@ impl DecoderInference
         return self.GenerateWith( request, cancel, &mut ProjectVocabularyCpu);
     }
 
+    // Generate tokens using the supplied vocabulary projection
     fn  GenerateWith(
         &mut self, request: GenerationRequest, cancel: Option< &CancellationToken>,
         project: &mut VocabularyProjection< '_>,
@@ -282,12 +290,14 @@ impl DecoderInference
         return best;
     }
 
+    // Publish the staged result
     fn  Publish( &mut self, position: u32)
     {
         std::mem::swap( &mut self._Logits, &mut self._Scratch._Logits);
         self._Position = position;
     }
 
+    // Stage hidden state and logits for one candidate token
     fn  StageToken(
         &mut self, token: u32, position: u32, project: &mut VocabularyProjection< '_>,
     ) -> Result< (), LabyrinthError>
@@ -301,6 +311,7 @@ impl DecoderInference
         return ValidateFiniteF32( self._Scratch._Logits.Arr(), "decoder_logits");
     }
 
+    // Compute candidate hidden state without publishing the token position
     fn  StageHidden( &mut self, token: u32, position: u32) -> Result< (), LabyrinthError>
     {
         let     model = &self._Model;
@@ -371,6 +382,7 @@ impl DecoderInference
 
 //-------------------------------------------------------------------------------------------------
 
+// Locate vocabulary weights and bias within the flat parameter storage
 fn  VocabularyParameters< 'a>(
     model: &PreparedDecoderModel, params: Arr< 'a, f32>,
 ) -> (Arr< 'a, f32>, Arr< 'a, f32>)
@@ -382,6 +394,7 @@ fn  VocabularyParameters< 'a>(
     );
 }
 
+// Compute vocabulary logits on the CPU
 fn  ProjectVocabularyCpu(
     input: Arr< '_, f32>, (weights, bias): (Arr< '_, f32>, Arr< '_, f32>), output: MutArr< '_, f32>,
 ) -> Result< (), LabyrinthError>
@@ -391,6 +404,7 @@ fn  ProjectVocabularyCpu(
     return Ok(());
 }
 
+// Apply one dense projection row to the output
 fn  ProjectRow(
     input: Arr< '_, f32>, params: Arr< '_, f32>, weightOffset: u32, biasOffset: u32, output: MutArr< '_, f32>,
 )

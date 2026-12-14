@@ -8,6 +8,8 @@ use crate::heist::CancellationToken;
 use crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
 use crate::rube::{ IStagedWork, PollStatus };
 
+// Geometric constraint preparation and iterative solving of sketch control points.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Target reference to a geometric control point on a sketch entity.
@@ -71,6 +73,7 @@ pub struct SolverResult
 
 //-------------------------------------------------------------------------------------------------
 
+/// Mutable solver-local coordinates associated with one constrained sketch control point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SolverPoint
 {
@@ -88,6 +91,7 @@ pub struct ConstraintSolver
 
 impl ConstraintSolver
 {
+    // Construct ConstraintSolver
     pub fn New() -> Self
     {
         Self {
@@ -96,6 +100,7 @@ impl ConstraintSolver
         }
     }
 
+    // Add point
     pub fn AddPoint(&mut self, pos: SketchPoint, fixed: bool) -> u32
     {
         let mut stash = Stash::WithCapacity(self._Points.Size() + 1);
@@ -116,6 +121,7 @@ impl ConstraintSolver
         self._Points.Arr().Get(id).map(|p| p._Pos)
     }
 
+    // Set point
     pub fn SetPoint(&mut self, id: u32, pos: SketchPoint) -> bool
     {
         if id >= self._Points.Size() {
@@ -134,6 +140,7 @@ impl ConstraintSolver
         true
     }
 
+    // Add constraint
     pub fn AddConstraint(&mut self, constraint: GeometricConstraintKind) -> u32
     {
         let mut stash = Stash::WithCapacity(self._Constraints.Size() + 1);
@@ -149,6 +156,7 @@ impl ConstraintSolver
 
     pub fn ConstraintCount(&self) -> u32 { self._Constraints.Size() }
 
+    // Solve the prepared constraint problem
     pub fn Solve(&mut self, max_iterations: u32, tolerance: f64) -> SolverResult
     {
         if self._Points.Size() == 0 || self._Constraints.Size() == 0 {
@@ -181,11 +189,13 @@ impl ConstraintSolver
         );
     }
 
+    // Write positions
     fn  WritePositions( &mut self, positions: Arr< '_, SketchPoint>)
     {
         positions.USeg().Traverse( |i| self._Points[i]._Pos = positions[i]);
     }
 
+    // Relax sweep
     fn  RelaxSweep( &self, positions: MutArr< '_, SketchPoint>, fixed: Arr< '_, bool>) -> ( f64, bool)
     {
         let     positions: &mut [SketchPoint] = positions.into();
@@ -200,6 +210,7 @@ impl ConstraintSolver
         return ( maxResidual, finite);
     }
 
+    // Relax constraint
     fn RelaxConstraint(c: &GeometricConstraintKind, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         match *c {
@@ -242,6 +253,7 @@ impl ConstraintSolver
         }
     }
 
+    // Relax coincident
     fn RelaxCoincident(a: usize, b: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
@@ -264,6 +276,7 @@ impl ConstraintSolver
         dist
     }
 
+    // Relax horizontal
     fn RelaxHorizontal(a: usize, b: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
@@ -281,6 +294,7 @@ impl ConstraintSolver
         diff
     }
 
+    // Relax vertical
     fn RelaxVertical(a: usize, b: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
@@ -298,6 +312,7 @@ impl ConstraintSolver
         diff
     }
 
+    // Relax distance
     fn RelaxDistance(a: usize, b: usize, target: f64, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
@@ -328,6 +343,7 @@ impl ConstraintSolver
         err
     }
 
+    // Relax parallel
     fn RelaxParallel(s1: usize, e1: usize, s2: usize, e2: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if s1 >= pts.len() || e1 >= pts.len() || s2 >= pts.len() || e2 >= pts.len() { return 0.0; }
@@ -365,6 +381,7 @@ impl ConstraintSolver
         angErr
     }
 
+    // Relax perpendicular
     fn RelaxPerpendicular(s1: usize, e1: usize, s2: usize, e2: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if s1 >= pts.len() || e1 >= pts.len() || s2 >= pts.len() || e2 >= pts.len() { return 0.0; }
@@ -390,6 +407,7 @@ impl ConstraintSolver
         dotErr
     }
 
+    // Relax tangent
     fn RelaxTangent(s: usize, e: usize, c: usize, r: f64, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if s >= pts.len() || e >= pts.len() || c >= pts.len() { return 0.0; }
@@ -426,6 +444,7 @@ impl ConstraintSolver
         err
     }
 
+    // Relax symmetric
     fn RelaxSymmetric(a: usize, b: usize, s: usize, e: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
         if a >= pts.len() || b >= pts.len() || s >= pts.len() || e >= pts.len() { return 0.0; }
@@ -573,6 +592,7 @@ pub struct ConstraintSolveSlot< 'a>
 
 impl< 'a> ConstraintSolveSlot< 'a>
 {
+    // Construct ConstraintSolveSlot
     pub fn  New( solver: &'a mut ConstraintSolver, maxIterations: u32, tolerance: f64) -> Self
     {
         let     (candidate, fixed) = solver.Scratch();
@@ -588,6 +608,7 @@ impl< 'a> ConstraintSolveSlot< 'a>
         };
     }
 
+    // Construct with cancel
     pub fn  WithCancel( mut self, cancel: &'a CancellationToken) -> Self
     {
         self._Cancel = Some( cancel);
@@ -615,6 +636,7 @@ impl IStagedWork for ConstraintSolveSlot< '_>
 
     fn  CanSubmit( &self) -> bool { return matches!( self._State, SolveState::Idle); }
 
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), Self::Error>
     {
         if !self.CanSubmit() { return Err( ConstraintSolveError::SlotUnavailable); }
@@ -642,6 +664,7 @@ impl IStagedWork for ConstraintSolveSlot< '_>
         return Ok(());
     }
 
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< Self::Error>
     {
         if let SolveState::Solving( mut result) = self._State
@@ -686,11 +709,13 @@ impl IStagedWork for ConstraintSolveSlot< '_>
         };
     }
 
+    // Request cancellation of pending work
     fn  CancelPending( &mut self)
     {
         self._State = SolveState::Failed( ConstraintSolveError::Cancelled);
     }
 
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), Self::Error>
     {
         let     SolveState::Ready( result) = self._State else
@@ -704,6 +729,7 @@ impl IStagedWork for ConstraintSolveSlot< '_>
         return Ok(());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self) { self._State = SolveState::Idle; }
 }
 

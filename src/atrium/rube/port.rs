@@ -2,6 +2,8 @@
 
 use crate::flux::{FieldExp, FieldImp, IFluxExportSource, IFluxImportSink, IFluxImportSource};
 
+// Compact module/port identifiers, port descriptors, and typed port contracts.
+
 //-----------------------------------------------------------------------------------------------------------------------------
 
 /// ModuleId — 32-bit module identifier.
@@ -13,6 +15,7 @@ pub struct ModuleId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl Default for ModuleId {
+    // Construct the default ModuleId
     #[inline]
     fn default() -> Self {
         Self::Invalid()
@@ -22,14 +25,19 @@ impl Default for ModuleId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl ModuleId {
+    // Construct ModuleId
     #[inline]
     pub const fn New(id: u32) -> Self {
         Self { _Id: id }
     }
+
+    // Construct the invalid identifier sentinel
     #[inline]
     pub const fn Invalid() -> Self {
         Self { _Id: u32::MAX }
     }
+
+    // Construct an empty port type
     #[inline]
     pub const fn None() -> Self {
         Self::Invalid()
@@ -47,6 +55,7 @@ impl ModuleId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl From<u32> for ModuleId {
+    // Convert the source value into the destination representation
     #[inline]
     fn from(id: u32) -> Self {
         Self::New(id)
@@ -56,6 +65,7 @@ impl From<u32> for ModuleId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxExportSource for ModuleId {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'a>(&'a self, field: &mut FieldExp<'a>) {
         self._Id.FetchFieldExp(field);
     }
@@ -64,6 +74,7 @@ impl IFluxExportSource for ModuleId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxImportSink for ModuleId {
+    // Import the supplied Flux field descriptor
     fn FromFieldImp(&mut self, field: FieldImp) -> bool {
         self._Id.FromFieldImp(field)
     }
@@ -72,6 +83,7 @@ impl IFluxImportSink for ModuleId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxImportSource for ModuleId {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>) {
         self._Id.FetchFieldImp(field);
     }
@@ -89,6 +101,7 @@ pub enum PortDir {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxExportSource for PortDir {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'a>(&'a self, field: &mut FieldExp<'a>) {
         let s = match self {
             Self::In => "In",
@@ -101,6 +114,7 @@ impl IFluxExportSource for PortDir {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxImportSink for PortDir {
+    // Import the supplied Flux field descriptor
     fn FromFieldImp(&mut self, field: FieldImp) -> bool {
         let name: &str = match field {
             FieldImp::Str(s) => s,
@@ -119,6 +133,7 @@ impl IFluxImportSink for PortDir {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxImportSource for PortDir {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>) {
         *field = FieldImp::FluxSink(self);
     }
@@ -135,6 +150,7 @@ pub struct PortId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl Default for PortId {
+    // Construct the default PortId
     #[inline]
     fn default() -> Self {
         Self::Invalid()
@@ -147,22 +163,30 @@ impl PortId {
     pub const DIR_BIT: u32 = 31;
     pub const DIR_MASK: u32 = 1u32 << Self::DIR_BIT;
     pub const INDEX_MASK: u32 = !Self::DIR_MASK;
+
+    // Construct PortId
     #[inline]
     pub const fn New(raw: u32) -> Self {
         Self { _Id: raw }
     }
+
+    // Construct an input port descriptor
     #[inline]
     pub const fn In(index: u32) -> Self {
         Self {
             _Id: index & Self::INDEX_MASK,
         }
     }
+
+    // Construct an output port descriptor
     #[inline]
     pub const fn Out(index: u32) -> Self {
         Self {
             _Id: (index & Self::INDEX_MASK) | Self::DIR_MASK,
         }
     }
+
+    // Construct the invalid identifier sentinel
     #[inline]
     pub const fn Invalid() -> Self {
         Self { _Id: u32::MAX }
@@ -200,6 +224,7 @@ impl PortId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxExportSource for PortId {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'a>(&'a self, field: &mut FieldExp<'a>) {
         self._Id.FetchFieldExp(field);
     }
@@ -208,6 +233,7 @@ impl IFluxExportSource for PortId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxImportSink for PortId {
+    // Import the supplied Flux field descriptor
     fn FromFieldImp(&mut self, field: FieldImp) -> bool {
         self._Id.FromFieldImp(field)
     }
@@ -216,6 +242,7 @@ impl IFluxImportSink for PortId {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl IFluxImportSource for PortId {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>) {
         self._Id.FetchFieldImp(field);
     }
@@ -278,6 +305,7 @@ pub struct PortType {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl Default for PortType {
+    // Construct the default PortType
     #[inline]
     fn default() -> Self {
         Self::Bool()
@@ -287,6 +315,7 @@ impl Default for PortType {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl PortType {
+    // Construct a Boolean port type
     #[inline]
     pub const fn Bool() -> Self {
         Self {
@@ -294,6 +323,8 @@ impl PortType {
             _CustomBits: 1,
         }
     }
+
+    // U8 value
     #[inline]
     pub const fn U8Val() -> Self {
         Self {
@@ -301,6 +332,8 @@ impl PortType {
             _CustomBits: 8,
         }
     }
+
+    // U16 value
     #[inline]
     pub const fn U16Val() -> Self {
         Self {
@@ -308,6 +341,8 @@ impl PortType {
             _CustomBits: 16,
         }
     }
+
+    // U32 value
     #[inline]
     pub const fn U32Val() -> Self {
         Self {
@@ -315,6 +350,8 @@ impl PortType {
             _CustomBits: 32,
         }
     }
+
+    // U64 value
     #[inline]
     pub const fn U64Val() -> Self {
         Self {
@@ -322,6 +359,8 @@ impl PortType {
             _CustomBits: 64,
         }
     }
+
+    // Construct a custom-width port type
     #[inline]
     pub const fn Custom(bits: u32) -> Self {
         Self {
@@ -388,6 +427,7 @@ pub struct PortDesc {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl PortDesc {
+    // Construct PortDesc
     #[inline]
     pub fn New(name: impl Into<String>, portType: PortType, owner: ModuleId) -> Self {
         Self {
@@ -396,30 +436,44 @@ impl PortDesc {
             _Owner: owner,
         }
     }
+
+    // Construct with type
     #[inline]
     pub fn WithType(name: impl Into<String>, portType: PortType) -> Self {
         Self::New(name, portType, ModuleId::Invalid())
     }
+
+    // Construct a Boolean port type
     #[inline]
     pub fn Bool(name: impl Into<String>) -> Self {
         Self::New(name, PortType::Bool(), ModuleId::Invalid())
     }
+
+    // Construct an eight-bit port type
     #[inline]
     pub fn U8(name: impl Into<String>) -> Self {
         Self::New(name, PortType::U8Val(), ModuleId::Invalid())
     }
+
+    // Construct a sixteen-bit port type
     #[inline]
     pub fn U16(name: impl Into<String>) -> Self {
         Self::New(name, PortType::U16Val(), ModuleId::Invalid())
     }
+
+    // Construct a 32-bit port type
     #[inline]
     pub fn U32(name: impl Into<String>) -> Self {
         Self::New(name, PortType::U32Val(), ModuleId::Invalid())
     }
+
+    // Construct a 64-bit port type
     #[inline]
     pub fn U64(name: impl Into<String>) -> Self {
         Self::New(name, PortType::U64Val(), ModuleId::Invalid())
     }
+
+    // Construct a custom-width port type
     #[inline]
     pub fn Custom(name: impl Into<String>, bits: u32) -> Self {
         Self::New(name, PortType::Custom(bits), ModuleId::Invalid())

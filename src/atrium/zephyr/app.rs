@@ -1,9 +1,12 @@
+// app.rs --------------------------------------------------------------------------------------
 // src/zephyr/app.rs
-use	crate::crew::hub::CrewHub;
-use	crate::zephyr::config::{ ZephyrFlavor, ZephyrVmConfig };
-use	crate::zephyr::driver::ZephyrCrewDriver;
-use	crate::zephyr::runtime::{ IZephyrRuntime, LibRuntime, StepBudget };
-use	std::sync::Arc;
+use crate::crew::hub::CrewHub;
+use crate::zephyr::config::{ ZephyrFlavor, ZephyrVmConfig };
+use crate::zephyr::driver::ZephyrCrewDriver;
+use crate::zephyr::runtime::{ IZephyrRuntime, LibRuntime, StepBudget };
+use std::sync::Arc;
+
+// Owned guest VM facade with runtime selection, Crew driver integration, and stepping.
 
 //-------------------------------------------------------------------------------------------------
 // ZephyrVm — simulates a guest Zephyr RTOS VM running the crew driver and cooperative tasks.
@@ -14,13 +17,14 @@ pub struct ZephyrVm
 }
 impl ZephyrVm
 {
-    pub fn	new( config: ZephyrVmConfig, hub: Arc< CrewHub>, node: impl crate::crew::hub::AsNodeId) -> Self
+    // Construct ZephyrVm
+    pub fn  new( config: ZephyrVmConfig, hub: Arc< CrewHub>, node: impl crate::crew::hub::AsNodeId) -> Self
     {
-        let  	runtime: Box< dyn IZephyrRuntime> = match config.flavor {
+        let     runtime: Box< dyn IZephyrRuntime> = match config.flavor {
             ZephyrFlavor::Lib => {
                 Box::new( LibRuntime::new( hub, node, config.machine.crew_base_addr))
             }
-            ZephyrFlavor::Renode => Box::new( crate::zephyr::runtime::RenodeRuntime::new( 
+            ZephyrFlavor::Renode => Box::new( crate::zephyr::runtime::RenodeRuntime::new(
                 config.clone(),
                 hub,
                 node,
@@ -33,61 +37,69 @@ impl ZephyrVm
         }
     }
     #[inline]
-    pub fn	node_id( &self) -> u32
+    pub fn  node_id( &self) -> u32
     {
         self._config.node_id
     }
-    pub fn	runtime( &mut self) -> &mut dyn IZephyrRuntime
+    pub fn  runtime( &mut self) -> &mut dyn IZephyrRuntime
     {
         self._runtime.as_mut()
     }
 
     //---------------------------------------------------------------------------------------------
     // Convenience Helpers (Lib Flavor Only)
-    fn	lib_driver( &self) -> &ZephyrCrewDriver
+    fn  lib_driver( &self) -> &ZephyrCrewDriver
     {
-        let  	lib_runtime = self
+        let     lib_runtime = self
             ._runtime
             .as_any()
             .downcast_ref::< LibRuntime>()
             .expect( "Convenience helpers only available on LibFlavor");
         lib_runtime.driver()
     }
-    pub fn	tick_heartbeat( &mut self) -> u32
+
+    // Tick heartbeat
+    pub fn  tick_heartbeat( &mut self) -> u32
     {
-        let  	budget = StepBudget {
+        let     budget = StepBudget {
             instruction_limit: self._config.execution.step_instruction_limit,
             time_ns: self._config.execution.step_time_ns,
         };
         // Ensure the runtime is started
-        let  	_ = self._runtime.start();
-        let  	_ = self._runtime.step( budget);
-        let  	lib_runtime = self
+        let     _ = self._runtime.start();
+        let     _ = self._runtime.step( budget);
+        let     lib_runtime = self
             ._runtime
             .as_any()
             .downcast_ref::< LibRuntime>()
             .expect( "Convenience helpers only available on LibFlavor");
         ( lib_runtime.diagnostics().uptime_ns / 1000) as u32
     }
-    pub fn	heartbeat_ticks( &self) -> u32
+    pub fn  heartbeat_ticks( &self) -> u32
     {
-        let  	lib_runtime = self
+        let     lib_runtime = self
             ._runtime
             .as_any()
             .downcast_ref::< LibRuntime>()
             .expect( "Convenience helpers only available on LibFlavor");
         ( lib_runtime.diagnostics().uptime_ns / 1000) as u32
     }
-    pub fn	send_message( &self, msg: &str) -> usize
+
+    // Send message
+    pub fn  send_message( &self, msg: &str) -> usize
     {
         self.lib_driver().send( msg.as_bytes().into())
     }
-    pub fn	recv_message( &self, max_bytes: usize) -> String
+
+    // Recv message
+    pub fn  recv_message( &self, max_bytes: usize) -> String
     {
-        let  	mut buf = crate::silo::buff::Buff::FromDispenser( max_bytes as u32, |_| 0u8);
-        let  	n = self.lib_driver().recv( buf.MutArr());
-        let  	bytes = buf.Arr().RSnip( buf.Len() - n as u32);
-        let  	raw = bytes.into();
+        let     mut buf = crate::silo::buff::Buff::FromDispenser( max_bytes as u32, |_| 0u8);
+        let     n = self.lib_driver().recv( buf.MutArr());
+        let     bytes = buf.Arr().RSnip( buf.Len() - n as u32);
+        let     raw = bytes.into();
         String::from_utf8_lossy( raw).to_string()
     }
 }
+
+//-------------------------------------------------------------------------------------------------

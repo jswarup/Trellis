@@ -1,3 +1,4 @@
+// _tests.rs -----------------------------------------------------------------------------------
 use crate::{jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test};
 // mod.rs ---------------------------------------------------------------------------------------------------------
 use crate::silo::Buff;
@@ -11,6 +12,8 @@ use crate::swarm::traits::{
     WorkgroupDim,
 };
 use crate::symph::compshade::Collatz;
+
+// Swarm component tests and fixtures for the registered Cove/Rust test harnesses.
 
 jeeves_test!(Swarm,
              CpuDispatchRejectsForeignKernelsAndGenericInputs,
@@ -370,7 +373,7 @@ jeeves_test!(Swarm, ViewportGpu, |ctx| {
     use iced::futures::executor::block_on;
     use std::sync::Arc;
     let instance = wgpu::Instance::default();
-    let  	adapter = block_on( instance.request_adapter( &wgpu::RequestAdapterOptions::default()))
+    let     adapter = block_on( instance.request_adapter( &wgpu::RequestAdapterOptions::default()))
         .expect( "GPU adapter required for opted-in test");
     println!("GPU validation adapter: {:?}", adapter.get_info());
     let (device, queue) =
@@ -379,10 +382,10 @@ jeeves_test!(Swarm, ViewportGpu, |ctx| {
     let mut renderer = ViewportRenderer::New(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
     assert!(block_on(device.pop_error_scope()).is_none(),
             "GPU shaders/pipelines must validate");
-    let  	cloud = Arc::new(
+    let     cloud = Arc::new(
         GeometryAsset::FromPts( ParsePts( "0 0 1 0 255 0\n0 0 -1 255 0 0\n").unwrap()).unwrap(),
     );
-    let  	mesh = Arc::new(
+    let     mesh = Arc::new(
         GeometryAsset::FromObj( ParseWaveObj( "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nf 1 2 3\n").unwrap())
             .unwrap(),
     );
@@ -443,7 +446,7 @@ jeeves_test!(Swarm, ViewportGpu, |ctx| {
                       renderer.ResidentViews(),
                       2,
                       "Invalid targets must not allocate a new view");
-    let  	target = device.create_texture( &wgpu::TextureDescriptor {
+    let     target = device.create_texture( &wgpu::TextureDescriptor {
         label: Some( "GPU verification"),
         size: wgpu::Extent3d {
             width: 128,
@@ -569,7 +572,7 @@ jeeves_test!(Swarm, CpuDeviceDoubleOp, |ctx| {
     let buf = dev.CreateBufferInit("data",
                                    bytes.into(),
                                    BufferUsage::Storage() | BufferUsage::ReadWrite());
-    let  	source = StandardOpKernelSource( StandardOp::Double, BackendKind::Cpu)
+    let     source = StandardOpKernelSource( StandardOp::Double, BackendKind::Cpu)
         .expect( "CPU source creation failed");
     let kernel = dev.CompileKernel(StandardOpLabel(StandardOp::Double), "main", &source)
                     .expect("Kernel compilation failed");
@@ -700,7 +703,7 @@ jeeves_test!(Swarm, CpuStandardOperationRequiresExplicitMetadata, |ctx| {
         device.CompileKernel(StandardOpLabel(StandardOp::Double), "main", &generic_source)
               .expect("Generic CPU kernel compilation failed");
     jeeves_assert_eq!(ctx, generic_kernel.StandardOp(), None);
-    let  	standard_source = StandardOpKernelSource( StandardOp::Double, BackendKind::Cpu)
+    let     standard_source = StandardOpKernelSource( StandardOp::Double, BackendKind::Cpu)
         .expect( "Standard CPU source creation failed");
     let standard_kernel = device.CompileKernel(StandardOpLabel(StandardOp::Double),
                                                "main",
@@ -780,7 +783,7 @@ jeeves_test!(Swarm, CpuDeviceVectorAddOp, |ctx| {
     let buf_c = dev.CreateBufferInit("c",
                                      c_bytes.into(),
                                      BufferUsage::Storage() | BufferUsage::ReadWrite());
-    let  	source = StandardOpKernelSource( StandardOp::VectorAdd, BackendKind::Cpu)
+    let     source = StandardOpKernelSource( StandardOp::VectorAdd, BackendKind::Cpu)
         .expect( "CPU source creation failed");
     let kernel = dev.CompileKernel(StandardOpLabel(StandardOp::VectorAdd), "main", &source)
                     .expect("Kernel compilation failed");
@@ -1151,7 +1154,7 @@ jeeves_test!(Swarm, StandardOpDescriptorAuthoritativeMapping, |ctx| {
                           StandardOpCompletion::BackendSynchronization);
     }
 
-    let  	vectorAdd = StandardOpDescriptor::ForOp( StandardOp::VectorAdd);
+    let     vectorAdd = StandardOpDescriptor::ForOp( StandardOp::VectorAdd);
     jeeves_assert_eq!(ctx, vectorAdd.bindings[0].name, "a");
     jeeves_assert_eq!(ctx, vectorAdd.bindings[0].element, StandardOpElement::F32);
     jeeves_assert_eq!(ctx, vectorAdd.bindings[0].access, StandardOpAccess::Read);
@@ -1301,32 +1304,32 @@ jeeves_test!(Swarm,
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Swarm, WgpuComputeEngineCollatzParity, |ctx| {
-    use	crate::silo::USeg;
-    use	crate::swarm::wgpu_engine::WgpuComputeEngine;
-    use	crate::symph::{ Collatz, StandardOp };
+    use crate::silo::USeg;
+    use crate::swarm::wgpu_engine::WgpuComputeEngine;
+    use crate::symph::{ Collatz, StandardOp };
 
-    let  	Some( engine) = WgpuComputeEngine::TryNew() else {
+    let     Some( engine) = WgpuComputeEngine::TryNew() else {
         jeeves_println!( ctx, "Skipping WgpuComputeEngine test (no compatible GPU adapter)");
         return;
     };
 
-    let  	pipeline = engine.CompileStandardOp( StandardOp::Collatz).unwrap();
+    let     pipeline = engine.CompileStandardOp( StandardOp::Collatz).unwrap();
 
-    let  	values = [0_u32, 1, 2, 3, 4, 5, 6, 7];
-    let  	initial = [0xCAFE_BABE_u32; 8];
+    let     values = [0_u32, 1, 2, 3, 4, 5, 6, 7];
+    let     initial = [0xCAFE_BABE_u32; 8];
 
-    let  	inputBuf = engine.CreateBufferInit(
+    let     inputBuf = engine.CreateBufferInit(
         "Collatz In",
         bytemuck::cast_slice( &values),
         wgpu::BufferUsages::STORAGE,
     );
-    let  	outputBuf = engine.CreateBufferInit(
+    let     outputBuf = engine.CreateBufferInit(
         "Collatz Out",
         bytemuck::cast_slice( &initial),
         wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
     );
 
-    let  	bindGroup = engine.Device().create_bind_group( &wgpu::BindGroupDescriptor {
+    let     bindGroup = engine.Device().create_bind_group( &wgpu::BindGroupDescriptor {
         label:   Some( "Collatz BG"),
         layout:  &pipeline.get_bind_group_layout( 0),
         entries: &[
@@ -1343,7 +1346,7 @@ jeeves_test!( Swarm, WgpuComputeEngineCollatzParity, |ctx| {
 
     engine.DispatchCompute( &pipeline, &bindGroup, ( 1, 1, 1));
 
-    let  	results = engine.ReadbackU32( &outputBuf, 8).unwrap();
+    let     results = engine.ReadbackU32( &outputBuf, 8).unwrap();
     USeg::FromLen( 8).Traverse( |i| {
         jeeves_assert_eq!( ctx, results[i], Collatz( values[i as usize]));
     });
@@ -1483,15 +1486,15 @@ jeeves_test!(Swarm, CudaOxideStandardOpParity, |ctx| {
     use crate::swarm::cuda_engine::CudaOxideEngine;
     use crate::silo::USeg;
 
-    let  	cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required when TRELLIS_CUDA_TEST=1");
-    let  	engine = SwarmEngine::Auto();
+    let     cuda = CudaOxideEngine::New().expect( "NVIDIA CUDA adapter required when TRELLIS_CUDA_TEST=1");
+    let     engine = SwarmEngine::Auto();
 
     // 1. VectorAdd via StandardOpPtx + SwarmEngine::ExecuteWith
-    let  	a_vals = [1.0_f32, 2.5, 3.75, 4.25];
-    let  	b_vals = [10.0_f32, 20.0, 30.0, 40.0];
-    let  	d_a = IComputeBackend::CreateBufferInit( &cuda, "a", bytemuck::cast_slice( &a_vals).into(), BufferUsage::Storage()).unwrap();
-    let  	d_b = IComputeBackend::CreateBufferInit( &cuda, "b", bytemuck::cast_slice( &b_vals).into(), BufferUsage::Storage()).unwrap();
-    let  	d_out = IComputeBackend::CreateBufferInit( &cuda, "out", bytemuck::cast_slice( &[0.0_f32; 4]).into(), BufferUsage::Storage()).unwrap();
+    let     a_vals = [1.0_f32, 2.5, 3.75, 4.25];
+    let     b_vals = [10.0_f32, 20.0, 30.0, 40.0];
+    let     d_a = IComputeBackend::CreateBufferInit( &cuda, "a", bytemuck::cast_slice( &a_vals).into(), BufferUsage::Storage()).unwrap();
+    let     d_b = IComputeBackend::CreateBufferInit( &cuda, "b", bytemuck::cast_slice( &b_vals).into(), BufferUsage::Storage()).unwrap();
+    let     d_out = IComputeBackend::CreateBufferInit( &cuda, "out", bytemuck::cast_slice( &[0.0_f32; 4]).into(), BufferUsage::Storage()).unwrap();
 
     engine.ExecuteWith(
         &cuda,
@@ -1500,9 +1503,9 @@ jeeves_test!(Swarm, CudaOxideStandardOpParity, |ctx| {
         WorkgroupDim::Linear( 1),
     )
     .expect( "CudaOxide VectorAdd");
-    let  	vec_res = cuda.ReadbackF32( &d_out, 4).unwrap();
+    let     vec_res = cuda.ReadbackF32( &d_out, 4).unwrap();
     USeg::FromLen( 4).Traverse( |i| {
-        let  	expected = a_vals[i as usize] + b_vals[i as usize];
+        let     expected = a_vals[i as usize] + b_vals[i as usize];
         jeeves_assert!( ctx, ( vec_res[i] - expected).abs() < 1e-5);
     });
 
@@ -1514,16 +1517,16 @@ jeeves_test!(Swarm, CudaOxideStandardOpParity, |ctx| {
         WorkgroupDim::Linear( 1),
     )
     .expect( "CudaOxide Double");
-    let  	dbl_res = cuda.ReadbackF32( &d_out, 4).unwrap();
+    let     dbl_res = cuda.ReadbackF32( &d_out, 4).unwrap();
     USeg::FromLen( 4).Traverse( |i| {
-        let  	expected = ( a_vals[i as usize] + b_vals[i as usize]) * 2.0;
+        let     expected = ( a_vals[i as usize] + b_vals[i as usize]) * 2.0;
         jeeves_assert!( ctx, ( dbl_res[i] - expected).abs() < 1e-5);
     });
 
     // 3. Collatz via StandardOpPtx
-    let  	collatz_vals = [0_u32, 1, 5, 27, u32::MAX];
-    let  	c_in = IComputeBackend::CreateBufferInit( &cuda, "cin", bytemuck::cast_slice( &collatz_vals).into(), BufferUsage::Storage()).unwrap();
-    let  	c_out = IComputeBackend::CreateBufferInit( &cuda, "cout", bytemuck::cast_slice( &[0_u32; 5]).into(), BufferUsage::Storage()).unwrap();
+    let     collatz_vals = [0_u32, 1, 5, 27, u32::MAX];
+    let     c_in = IComputeBackend::CreateBufferInit( &cuda, "cin", bytemuck::cast_slice( &collatz_vals).into(), BufferUsage::Storage()).unwrap();
+    let     c_out = IComputeBackend::CreateBufferInit( &cuda, "cout", bytemuck::cast_slice( &[0_u32; 5]).into(), BufferUsage::Storage()).unwrap();
     engine.ExecuteWith(
         &cuda,
         StandardOp::Collatz,
@@ -1531,13 +1534,13 @@ jeeves_test!(Swarm, CudaOxideStandardOpParity, |ctx| {
         WorkgroupDim::Linear( 1),
     )
     .expect( "CudaOxide Collatz");
-    let  	collatz_res = cuda.ReadbackU32( &c_out, 5).unwrap();
+    let     collatz_res = cuda.ReadbackU32( &c_out, 5).unwrap();
     USeg::FromLen( 5).Traverse( |i| {
         jeeves_assert_eq!( ctx, collatz_res[i], Collatz( collatz_vals[i as usize]));
     });
 
     // 5. Distinct-buffer validation parity
-    let  	alias_err = engine.ExecuteWith(
+    let     alias_err = engine.ExecuteWith(
         &cuda,
         StandardOp::VectorAdd,
         (&[&d_a, &d_a, &d_out]).into(),
@@ -1565,7 +1568,7 @@ jeeves_test!( Swarm, CudaNvrtcParity, |ctx| {
     let     a_vals = [1.0_f32, 2.5, 3.75, 4.25];
     let     d_a = cuda.CreateBufferInit( "a", bytemuck::cast_slice( &a_vals).into(), BufferUsage::Storage()).unwrap();
     // 4. Runtime NVRTC CUDA C++ -> PTX compilation & dispatch
-    let  	nvrtc_src = r#"
+    let     nvrtc_src = r#"
     extern "C" __global__ void scale_add(const float* src, float* dst) {
         unsigned int i = blockIdx.x * blockDim.x + threadIdx.x;
         if (i < 4u) {
@@ -1573,8 +1576,8 @@ jeeves_test!( Swarm, CudaNvrtcParity, |ctx| {
         }
     }
     "#;
-    let  	nvrtc_kernel = cuda.CompileCuda( "scale_add", "scale_add", nvrtc_src).expect( "NVRTC compile");
-    let  	nvrtc_out = IComputeBackend::CreateBuffer( &cuda, "nvrtc_out", 16, BufferUsage::Storage()).unwrap();
+    let     nvrtc_kernel = cuda.CompileCuda( "scale_add", "scale_add", nvrtc_src).expect( "NVRTC compile");
+    let     nvrtc_out = IComputeBackend::CreateBuffer( &cuda, "nvrtc_out", 16, BufferUsage::Storage()).unwrap();
     let error = cuda.Dispatch( &nvrtc_kernel, (&[&d_a, &nvrtc_out]).into(), WorkgroupDim::Linear( 1)).unwrap_err();
     jeeves_assert_eq!( ctx, error.Kind(), SwarmErrorKind::InvalidKernelSource);
     let     mut src = d_a.DevicePtr();
@@ -1583,9 +1586,9 @@ jeeves_test!( Swarm, CudaNvrtcParity, |ctx| {
     // The fixture's source declares two pointers and touches exactly four floats per buffer.
     unsafe { cuda.LaunchRaw( &nvrtc_kernel, (1, 1, 1), (64, 1, 1), (&mut params).into()) }.unwrap();
     IComputeBackend::Synchronize( &cuda).unwrap();
-    let  	nvrtc_res = cuda.ReadbackF32( &nvrtc_out, 4).unwrap();
+    let     nvrtc_res = cuda.ReadbackF32( &nvrtc_out, 4).unwrap();
     USeg::FromLen( 4).Traverse( |i| {
-        let  	expected = a_vals[i as usize] * 3.0 + 1.0;
+        let     expected = a_vals[i as usize] * 3.0 + 1.0;
         jeeves_assert!( ctx, ( nvrtc_res[i] - expected).abs() < 1e-5);
     });
 

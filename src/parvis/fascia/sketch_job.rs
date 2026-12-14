@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+// Owned sketch snapshots and bounded background save/export/modeling jobs.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Owned immutable snapshot of a sketch document for background processing.
@@ -24,6 +26,7 @@ pub struct SketchDocumentSnapshot
 
 impl SketchDocumentSnapshot
 {
+    // Construct SketchDocumentSnapshot
     pub fn New(
         doc: &SketchDocument,
         metadata: Option<&FluxValue>,
@@ -173,6 +176,7 @@ pub async fn ExecuteSketchJob(
 
 //-------------------------------------------------------------------------------------------------
 
+// Run job internal
 fn RunJobInternal(
     snapshot: &SketchDocumentSnapshot,
     kind: SketchJobKind,
@@ -232,6 +236,7 @@ fn RunJobInternal(
     }
 }
 
+// Save sketch snapshot
 pub(super) fn SaveSketchSnapshot(snapshot: &SketchDocumentSnapshot, path: &std::path::Path)
                                -> Result<FluxValue, String>
 {
@@ -239,8 +244,11 @@ pub(super) fn SaveSketchSnapshot(snapshot: &SketchDocumentSnapshot, path: &std::
     return PublishSketchFile(file, path);
 }
 
+// Publish sketch file
 fn PublishSketchFile(file: crate::flux::FluxFile, path: &std::path::Path) -> Result<FluxValue, String>
 {
     file.Save(path).map_err(|error| error.to_string())?;
     return Ok(file.Metadata().clone());
 }
+
+//-------------------------------------------------------------------------------------------------

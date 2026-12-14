@@ -10,6 +10,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// Bounded binary/text Flux codecs, metadata inspection, checksums, and file replacement.
+
 const MAGIC: &[u8; 8] = b"TRFLX\r\n\x1a";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -31,6 +33,7 @@ pub struct FluxReadLimits
 
 impl Default for FluxReadLimits
 {
+    // Construct the default FluxReadLimits
     fn default() -> Self
     {
         return Self {
@@ -48,6 +51,7 @@ impl Default for FluxReadLimits
 
 impl FluxReadLimits
 {
+    // Construct FluxReadLimits
     pub const fn New() -> Self
     {
         return Self {
@@ -62,6 +66,7 @@ impl FluxReadLimits
         };
     }
 
+    // Require strict Flux decoding
     pub const fn Strict() -> Self
     {
         return Self {
@@ -76,24 +81,28 @@ impl FluxReadLimits
         };
     }
 
+    // Construct with max file bytes
     pub const fn WithMaxFileBytes(mut self, bytes: u64) -> Self
     {
         self._MaxFileBytes = bytes;
         return self;
     }
 
+    // Construct with max depth
     pub const fn WithMaxDepth(mut self, depth: u32) -> Self
     {
         self._MaxDepth = depth;
         return self;
     }
 
+    // Construct with max total values
     pub const fn WithMaxTotalValues(mut self, count: u32) -> Self
     {
         self._MaxTotalValues = count;
         return self;
     }
 
+    // Construct with max metadata bytes
     pub const fn WithMaxMetadataBytes(mut self, bytes: u32) -> Self
     {
         self._MaxMetadataBytes = bytes;
@@ -201,6 +210,7 @@ impl std::error::Error for FluxFileError {}
 
 impl From<FluxFileError> for String
 {
+    // Convert the source value into the destination representation
     fn from(err: FluxFileError) -> Self
     {
         return err.to_string();
@@ -209,6 +219,7 @@ impl From<FluxFileError> for String
 
 impl From<std::io::Error> for FluxFileError
 {
+    // Convert the source value into the destination representation
     fn from(err: std::io::Error) -> Self
     {
         return Self::Io(err.to_string());
@@ -217,6 +228,7 @@ impl From<std::io::Error> for FluxFileError
 
 impl From<FluxError> for FluxFileError
 {
+    // Convert the source value into the destination representation
     fn from(err: FluxError) -> Self
     {
         return match err {
@@ -278,6 +290,7 @@ impl FluxFileMetadata
     pub fn ProducerName(&self) -> &str { return &self._ProducerName; }
     pub fn ProducerVersion(&self) -> &str { return &self._ProducerVersion; }
 
+    // Extract the encoded value
     pub fn Extract(metadata: &FluxValue) -> Result<Self, FluxFileError>
     {
         let schema = metadata.Get("Schema")?.Text()?;
@@ -374,6 +387,7 @@ pub enum FluxFileFormat
 
 impl FluxFileFormat
 {
+    // Construct from path
     pub fn FromPath(path: &Path) -> Result<Self, FluxFileError>
     {
         let extension = path.extension()
@@ -390,6 +404,7 @@ impl FluxFileFormat
         };
     }
 
+    // Detect the encoded format
     pub fn Detect(bytes: Arr<'_, u8>) -> Result<Self, FluxFileError>
     {
         let raw: &[u8] = bytes.into();
@@ -419,6 +434,7 @@ pub enum FluxValue
 
 impl FluxValue
 {
+    // Record the current values
     pub fn Record(fields: Buff<(&str, Self)>) -> Self
     {
         return Self::Object(Buff::FromDispenser(fields.Size(), |i| {
@@ -426,6 +442,7 @@ impl FluxValue
                             }));
     }
 
+    // Resolve the requested value
     pub fn Get(&self, key: &str) -> Result<&Self, FluxFileError>
     {
         if let Self::Object(fields) = self {
@@ -461,6 +478,7 @@ impl FluxValue
                                                  offset:   0, });
     }
 
+    // Create the real constant expression
     pub fn Real(&self) -> Result<f64, FluxFileError>
     {
         if let Self::F64(value) = self {
@@ -491,11 +509,13 @@ impl FluxValue
                                                  offset:   0, });
     }
 
+    // Construct from source
     pub fn FromSource(source: &dyn IFluxExportSource) -> Result<Self, FluxFileError>
     {
         return Self::FromSourceWithLimits(source, FluxReadLimits::default());
     }
 
+    // Construct from source with limits
     pub fn FromSourceWithLimits(source: &dyn IFluxExportSource, limits: FluxReadLimits)
                                 -> Result<Self, FluxFileError>
     {
@@ -504,6 +524,7 @@ impl FluxValue
         return Self::Collect(field, 0, &mut 0, limits);
     }
 
+    // Collect the exported field descriptors
     fn Collect(field: FieldExp<'_>, depth: u32, count: &mut u32, limits: FluxReadLimits)
                -> Result<Self, FluxFileError>
     {
@@ -586,6 +607,7 @@ impl FluxValue
         });
     }
 
+    // Check the remaining codec resource budget
     fn Budget(depth: u32, count: &mut u32, limits: FluxReadLimits) -> Result<(), FluxFileError>
     {
         *count += 1;
@@ -604,6 +626,7 @@ impl FluxValue
         return Ok(());
     }
 
+    // Apply import
     pub fn ApplyImport(&self, target: &mut dyn IFluxImportSource) -> Result<(), FluxFileError>
     {
         let mut field = FieldImp::Null;
@@ -652,6 +675,7 @@ impl FluxValue
 
 impl IFluxExportSource for FluxValue
 {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'a>(&'a self, field: &mut FieldExp<'a>)
     {
         *field = match self {
@@ -689,6 +713,7 @@ impl IFluxExportSource for FluxValue
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns decoded metadata/payload values and records whether file integrity was verified.
 pub struct FluxFile
 {
     _Metadata:          FluxValue,
@@ -698,6 +723,7 @@ pub struct FluxFile
 
 impl FluxFile
 {
+    // Construct FluxFile
     pub fn New(schema: &str, version: u64, payload: FluxValue) -> Result<Self, FluxFileError>
     {
         let metadata = FluxValue::Record(crate::Buff![
@@ -721,6 +747,7 @@ impl FluxFile
         return Self::FromParts(metadata, payload);
     }
 
+    // Construct from parts
     pub fn FromParts(metadata: FluxValue, payload: FluxValue) -> Result<Self, FluxFileError>
     {
         let _ = FluxFileMetadata::Extract(&metadata)?;
@@ -729,6 +756,7 @@ impl FluxFile
                          _IntegrityVerified: false, });
     }
 
+    // Validate time
     pub fn ValidateTime(value: &FluxValue) -> Result<(), FluxFileError>
     {
         if matches!(value, FluxValue::Null) {
@@ -782,18 +810,21 @@ impl FluxFile
     pub fn Payload(&self) -> &FluxValue { return &self._Payload; }
     pub fn IntegrityVerified(&self) -> bool { return self._IntegrityVerified; }
 
+    // Import payload
     pub fn ImportPayload(&self, target: &mut dyn IFluxImportSource)
                          -> Result<(), FluxFileError>
     {
         return self._Payload.ApplyImport(target);
     }
 
+    // Decode stream
     pub fn DecodeStream(input: Arr<'_, u8>, target: &mut dyn IFluxImportSource)
                         -> Result<FluxFileInfo, FluxFileError>
     {
         return Self::DecodeStreamWithLimits(input, target, FluxReadLimits::default());
     }
 
+    // Decode stream with limits
     pub fn DecodeStreamWithLimits(input: Arr<'_, u8>, target: &mut dyn IFluxImportSource,
                                   limits: FluxReadLimits)
                                   -> Result<FluxFileInfo, FluxFileError>
@@ -814,6 +845,7 @@ impl FluxFile
         return Ok(info);
     }
 
+    // Encode stream binary
     pub fn EncodeStreamBinary(schema: &str, version: u64, source: &dyn IFluxExportSource)
                               -> Result<Buff<u8>, FluxFileError>
     {
@@ -823,6 +855,7 @@ impl FluxFile
                                                   FluxReadLimits::default());
     }
 
+    // Encode stream binary with limits
     pub fn EncodeStreamBinaryWithLimits(schema: &str, version: u64,
                                         source: &dyn IFluxExportSource,
                                         limits: FluxReadLimits)
@@ -880,11 +913,13 @@ impl FluxFile
         }));
     }
 
+    // Encode the supplied value
     pub fn Encode(&self, format: FluxFileFormat) -> Result<Buff<u8>, FluxFileError>
     {
         return self.EncodeWithLimits(format, FluxReadLimits::default());
     }
 
+    // Encode with limits
     pub fn EncodeWithLimits(&self, format: FluxFileFormat, limits: FluxReadLimits)
                             -> Result<Buff<u8>, FluxFileError>
     {
@@ -949,11 +984,13 @@ impl FluxFile
         }));
     }
 
+    // Decode the encoded input
     pub fn Decode(input: Arr<'_, u8>) -> Result<Self, FluxFileError>
     {
         return Self::DecodeWithLimits(input, FluxReadLimits::default());
     }
 
+    // Decode with limits
     pub fn DecodeWithLimits(input: Arr<'_, u8>, limits: FluxReadLimits)
                             -> Result<Self, FluxFileError>
     {
@@ -1099,6 +1136,7 @@ impl FluxFile
         return Ok(file);
     }
 
+    // Inspect bytes
     pub fn InspectBytes(input: Arr<'_, u8>, limits: FluxReadLimits)
                         -> Result<FluxFileInfo, FluxFileError>
     {
@@ -1195,11 +1233,13 @@ impl FluxFile
                                  _Integrity:     integrity, });
     }
 
+    // Build a read-only inspection result
     pub fn Inspect(path: &Path) -> Result<FluxFileInfo, FluxFileError>
     {
         return Self::InspectWithLimits(path, FluxReadLimits::default());
     }
 
+    // Inspect with limits
     pub fn InspectWithLimits(path: &Path, limits: FluxReadLimits)
                              -> Result<FluxFileInfo, FluxFileError>
     {
@@ -1216,11 +1256,13 @@ impl FluxFile
         return Self::InspectBytes(data.Arr(), limits);
     }
 
+    // Verify the encoded file integrity
     pub fn Verify(path: &Path) -> Result<FluxFileInfo, FluxFileError>
     {
         return Self::VerifyWithLimits(path, FluxReadLimits::default());
     }
 
+    // Verify with limits
     pub fn VerifyWithLimits(path: &Path, limits: FluxReadLimits)
                             -> Result<FluxFileInfo, FluxFileError>
     {
@@ -1240,6 +1282,7 @@ impl FluxFile
                                  _Integrity:     integrity, });
     }
 
+    // Convert between binary and text Flux formats
     pub fn Convert(src: &Path, dst: &Path, dst_format: FluxFileFormat)
                    -> Result<(), FluxFileError>
     {
@@ -1268,11 +1311,13 @@ impl FluxFile
         return result;
     }
 
+    // Read from the input source
     pub fn Read(path: &Path) -> Result<Self, FluxFileError>
     {
         return Self::ReadWithLimits(path, FluxReadLimits::default());
     }
 
+    // Read with limits
     pub fn ReadWithLimits(path: &Path, limits: FluxReadLimits) -> Result<Self, FluxFileError>
     {
         let format = FluxFileFormat::FromPath(path)?;
@@ -1297,6 +1342,7 @@ impl FluxFile
         return Self::DecodeWithLimits(data.Arr(), limits);
     }
 
+    // Save the current value
     pub fn Save(&self, path: &Path) -> Result<(), FluxFileError>
     {
         let format = FluxFileFormat::FromPath(path)?;
@@ -1326,6 +1372,7 @@ impl FluxFile
                      });
     }
 
+    // Construct id
     pub fn NewId() -> Result<String, FluxFileError>
     {
         let mut bytes = [0u8; 16];
@@ -1333,6 +1380,7 @@ impl FluxFile
         {
             #[link(name = "bcrypt")]
             unsafe extern "system" {
+                // B crypt gen random
                 fn BCryptGenRandom(algorithm: *mut std::ffi::c_void, buffer: *mut u8, length: u32,
                                    flags: u32)
                                    -> i32;
@@ -1352,6 +1400,7 @@ impl FluxFile
 
 //-------------------------------------------------------------------------------------------------
 
+// Compute the CRC32C checksum
 pub fn Crc32c(bytes: Arr<'_, u8>) -> u32
 {
     let mut crc = u32::MAX;
@@ -1364,6 +1413,7 @@ pub fn Crc32c(bytes: Arr<'_, u8>) -> u32
     return !crc;
 }
 
+// Decode a variable-length integer
 fn Varint(mut value: u64, out: &mut Stash<u8>)
 {
     loop {
@@ -1376,8 +1426,10 @@ fn Varint(mut value: u64, out: &mut Stash<u8>)
     }
 }
 
+// Binary bytes
 fn BinaryBytes(value: &FluxValue, limits: FluxReadLimits) -> Result<Buff<u8>, FluxFileError>
 {
+    // Encode the supplied value
     fn Encode(value: &FluxValue, out: &mut Stash<u8>, depth: u32, count: &mut u32,
               limits: FluxReadLimits)
               -> Result<(), FluxFileError>
@@ -1462,6 +1514,7 @@ pub fn StreamEncodeBinary(source: &dyn IFluxExportSource, out: &mut Stash<u8>,
     return StreamFieldExpBinary(field, out, 0, &mut count, limits);
 }
 
+// Stream field exp binary
 fn StreamFieldExpBinary(field: FieldExp<'_>, out: &mut Stash<u8>, depth: u32, count: &mut u32,
                         limits: FluxReadLimits)
                         -> Result<(), FluxFileError>
@@ -1576,6 +1629,7 @@ fn StreamFieldExpBinary(field: FieldExp<'_>, out: &mut Stash<u8>, depth: u32, co
 
 //-------------------------------------------------------------------------------------------------
 
+// Text string
 fn TextString(value: &str, out: &mut String)
 {
     out.push('"');
@@ -1593,6 +1647,7 @@ fn TextString(value: &str, out: &mut String)
     out.push('"');
 }
 
+// Text value
 fn TextValue(value: &FluxValue, out: &mut String, depth: u32, limits: FluxReadLimits)
              -> Result<(), FluxFileError>
 {
@@ -1652,6 +1707,7 @@ fn TextValue(value: &FluxValue, out: &mut String, depth: u32, limits: FluxReadLi
 
 //-------------------------------------------------------------------------------------------------
 
+/// Borrows encoded input and tracks nesting/item limits while decoding Flux values.
 struct ValueParser<'a>
 {
     _Bytes:      &'a [u8],
@@ -1664,6 +1720,7 @@ struct ValueParser<'a>
 
 impl<'a> ValueParser<'a>
 {
+    // Construct ValueParser
     fn New(bytes: &'a [u8], limits: FluxReadLimits, baseOffset: usize) -> Self
     {
         return Self { _Bytes:      bytes,
@@ -1677,6 +1734,7 @@ impl<'a> ValueParser<'a>
     fn GlobalOffset(&self) -> usize { return self._BaseOffset + self._Pos; }
     fn Remaining(&self) -> &'a [u8] { return &self._Bytes[self._Pos..]; }
 
+    // Charge allocation
     fn ChargeAllocation(&mut self, bytes: usize) -> Result<(), FluxFileError>
     {
         let     total = self._Allocated.saturating_add(bytes);
@@ -1697,6 +1755,7 @@ impl<'a> ValueParser<'a>
                                        message: text.to_string(), };
     }
 
+    // Transfer the selected entry to the caller
     fn Take(&mut self, count: usize) -> Result<&'a [u8], FluxFileError>
     {
         let end = self._Pos
@@ -1710,6 +1769,7 @@ impl<'a> ValueParser<'a>
         return Ok(value);
     }
 
+    // Decode a variable-length integer
     fn Varint(&mut self) -> Result<u64, FluxFileError>
     {
         let mut value = 0u64;
@@ -1733,12 +1793,14 @@ impl<'a> ValueParser<'a>
         }
     }
 
+    // Binary with limits
     fn BinaryWithLimits(bytes: &'a [u8], limits: FluxReadLimits, baseOffset: usize)
                         -> Result<FluxValue, FluxFileError>
     {
         return Self::New(bytes, limits, baseOffset).BinaryRoot();
     }
 
+    // Binary root
     fn BinaryRoot(&mut self) -> Result<FluxValue, FluxFileError>
     {
         let value = self.BinaryValue(0)?;
@@ -1748,6 +1810,7 @@ impl<'a> ValueParser<'a>
         return Ok(value);
     }
 
+    // Binary value
     fn BinaryValue(&mut self, depth: u32) -> Result<FluxValue, FluxFileError>
     {
         FluxValue::Budget(depth, &mut self._Count, self._Limits)?;
@@ -1816,6 +1879,7 @@ impl<'a> ValueParser<'a>
         });
     }
 
+    // Stream import binary
     pub fn StreamImportBinary(&mut self, mut field: FieldImp<'_>, depth: u32)
                               -> Result<(), FluxFileError>
     {
@@ -1963,6 +2027,7 @@ impl<'a> ValueParser<'a>
         }
     }
 
+    // Consume permitted text whitespace
     fn Space(&mut self)
     {
         loop {
@@ -1981,6 +2046,7 @@ impl<'a> ValueParser<'a>
         }
     }
 
+    // Consume the required text token
     fn Token(&mut self, token: &str) -> Result<(), FluxFileError>
     {
         self.Space();
@@ -1991,6 +2057,7 @@ impl<'a> ValueParser<'a>
         return Ok(());
     }
 
+    // Decode the hexadecimal color
     fn Hex(&mut self, count: usize) -> Result<u64, FluxFileError>
     {
         self.Token("0x")?;
@@ -1999,6 +2066,7 @@ impl<'a> ValueParser<'a>
         return u64::from_str_radix(text, 16).map_err(|_| self.Error("Invalid hex"));
     }
 
+    // Decode a quoted text string
     fn Quoted(&mut self) -> Result<String, FluxFileError>
     {
         self.Token("\"")?;
@@ -2067,6 +2135,7 @@ impl<'a> ValueParser<'a>
         }
     }
 
+    // Decode the next structured value
     fn Value(&mut self, depth: u32) -> Result<FluxValue, FluxFileError>
     {
         FluxValue::Budget(depth, &mut self._Count, self._Limits)?;
@@ -2181,6 +2250,7 @@ impl<'a> ValueParser<'a>
 
 //-------------------------------------------------------------------------------------------------
 
+// Float literal
 fn FloatLiteral(value: f64) -> String
 {
     let scientific = format!("{value:e}");
@@ -2213,6 +2283,7 @@ fn FloatLiteral(value: f64) -> String
     return out;
 }
 
+// Decimal number
 fn DecimalNumber(text: &str) -> bool
 {
     let bytes = text.as_bytes();

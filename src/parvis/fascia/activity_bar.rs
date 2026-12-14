@@ -1,8 +1,12 @@
+// activity_bar.rs -----------------------------------------------------------------------------
 // src/fascia/activity_bar.rs
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use iced::widget::{Space, button, column, container, row};
 use iced::{Alignment, Background, Element, Length};
+
+// Workbench activity selection controls and sidebar navigation actions.
+
 /// Side panel tabs in the activity bar.
 #[derive( Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActivityTab {
@@ -22,7 +26,7 @@ impl ActivityTab
             Self::Settings => IconId::Sliders,
         }
     }
-    pub fn	icon( &self) -> &'static str {
+    pub fn  icon( &self) -> &'static str {
         match self {
             Self::Explorer => "📁",
             Self::Examples => "⚡",
@@ -30,7 +34,7 @@ impl ActivityTab
             Self::Settings => "⚙",
         }
     }
-    pub fn	tooltip( &self) -> &'static str {
+    pub fn  tooltip( &self) -> &'static str {
         match self {
             Self::Explorer => "Explorer (Ctrl+Shift+E)",
             Self::Examples => "Examples (Ctrl+Shift+X)",
@@ -39,7 +43,9 @@ impl ActivityTab
         }
     }
 }
-fn	tab_button< 'a, Message: 'static + Clone>( 
+
+// Tab button
+fn  tab_button< 'a, Message: 'static + Clone>(
     tab: ActivityTab, is_active: bool, action: Message, palette: ThemePalette,
 ) -> button::Button< 'a, Message> {
     let icon_color = if is_active { palette.text_primary } else { palette.text_muted };
@@ -71,12 +77,12 @@ fn	tab_button< 'a, Message: 'static + Clone>(
     .on_press(action)
 }
 /// Constructs the vertical Activity Bar widget.
-pub fn	view_activity_bar< 'a, Message: 'static + Clone>( 
+pub fn  view_activity_bar< 'a, Message: 'static + Clone>(
     active_tab: Option< ActivityTab>, palette: ThemePalette,
     on_select_tab: impl Fn( ActivityTab) -> Message + Copy + 'static,
 ) -> Element< 'a, Message> {
-    let  	top_tabs = column![
-        tab_button( 
+    let     top_tabs = column![
+        tab_button(
             ActivityTab::Explorer,
             active_tab == Some( ActivityTab::Explorer),
             on_select_tab( ActivityTab::Explorer),
@@ -88,7 +94,7 @@ pub fn	view_activity_bar< 'a, Message: 'static + Clone>(
             on_select_tab( ActivityTab::Examples),
             palette,
         ),
-        tab_button( 
+        tab_button(
             ActivityTab::Search,
             active_tab == Some( ActivityTab::Search),
             on_select_tab( ActivityTab::Search),
@@ -96,13 +102,13 @@ pub fn	view_activity_bar< 'a, Message: 'static + Clone>(
         ),
     ]
     .spacing( 2);
-    let  	bottom_tabs = column![tab_button( 
+    let     bottom_tabs = column![tab_button(
         ActivityTab::Settings,
         active_tab == Some( ActivityTab::Settings),
         on_select_tab( ActivityTab::Settings),
         palette,
     )];
-    let  	bar = column![top_tabs, Space::new().height( Length::Fill), bottom_tabs]
+    let     bar = column![top_tabs, Space::new().height( Length::Fill), bottom_tabs]
         .width( Length::Fixed( 48.0))
         .height( Length::Fill)
         .align_x( Alignment::Center);
@@ -112,3 +118,5 @@ pub fn	view_activity_bar< 'a, Message: 'static + Clone>(
         .style( move |_| FasciaStyle::activity_bar_container( palette))
         .into()
 }
+
+//-------------------------------------------------------------------------------------------------

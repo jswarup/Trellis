@@ -3,6 +3,8 @@
 
 use crate::fleck::sketch::{LineSegment, SketchPoint};
 
+// Sketch dimension records, measurement, formatting, and annotation geometry.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Standard engineering dimension classification.
@@ -236,6 +238,7 @@ impl SketchDimension
         ([d1, a1_left, a1_right], [d2, a2_left, a2_right])
     }
 
+    // Compute default text position
     pub fn ComputeDefaultTextPos(
         kind: DimensionKind,
         p1: SketchPoint,
@@ -291,6 +294,7 @@ impl SketchDimension
     }
 }
 
+// Point to line segment distance
 fn PointToLineSegmentDistance(p: SketchPoint, line: LineSegment) -> f64
 {
     let l2 = line.LengthSq();

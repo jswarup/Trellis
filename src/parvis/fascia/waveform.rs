@@ -8,19 +8,28 @@ use iced::widget::{Space, button, canvas, column, container, row, scrollable, sl
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, mouse};
 use std::sync::Arc;
 
+// Waveform-tab state, signal selection, trace binding, and timeline rendering.
+
 const K_VISIBLE_SIGNALS: u32 = 64;
 const K_WAVEFORM_ROW_HEIGHT: f32 = 28.0;
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Empty timeline implementation used before a waveform model is available.
 struct EmptyWaveform;
 impl WaveformModel for EmptyWaveform
 {
     fn TimeMin(&self) -> u64 { 0 }
     fn TimeMax(&self) -> u64 { 0 }
+
+    // Signal count
     fn SignalCount(&self) -> u32 { 0 }
+
+    // Resolve the requested waveform signal
     fn Signal(&self, _index: u32) -> Option<&dyn WaveformSignal> { None }
     fn FindSignal(&self, _name: &str) -> u32 { u32::MAX }
+
+    // Next transition
     fn NextTransition(&self, _time: u64) -> Option<u64> { None }
     fn PreviousTransition(&self, _time: u64) -> Option<u64> { None }
 }
@@ -43,6 +52,7 @@ pub enum WaveformAction
     RemoveProbe( u32),
 }
 
+/// Associates a displayed waveform row with its source signal.
 #[derive( Clone)]
 pub(super) struct TraceBinding
 {
@@ -63,6 +73,7 @@ pub struct DaddaRecording
 
 impl DaddaRecording
 {
+    // Prepare resources for the next rendering pass
     pub(super) fn Prepare(trace: DaddaTrace) -> Result<(String, Arc<Self>), DaddaRunError>
     {
         let     model = ParseWaveform("vcd", &trace.vcd).map_err(DaddaRunError::Failed)?;
@@ -74,6 +85,7 @@ impl DaddaRecording
         return Ok((trace.vcd, Arc::new(recording)));
     }
 
+    // Prepare rube
     pub(super) fn PrepareRube(trace: RubeTrace) -> Result<(String, Arc<Self>), DaddaRunError>
     {
         let     model = ParseWaveform("vcd", &trace.vcd).map_err(DaddaRunError::Failed)?;
@@ -98,6 +110,7 @@ impl std::fmt::Debug for DaddaRecording
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Owns waveform-tab selection, visible time range, and recorded signal bindings.
 #[derive(Clone)]
 pub struct WaveformState
 {
@@ -115,6 +128,7 @@ pub struct WaveformState
 
 impl WaveformState
 {
+    // Construct WaveformState
     pub fn New(model: Arc<dyn WaveformModel>) -> Self
     {
         let viewStart = model.TimeMin();
@@ -133,6 +147,7 @@ impl WaveformState
         }
     }
 
+    // Construct from error
     pub fn FromError(error: String) -> Self
     {
         Self {
@@ -151,6 +166,7 @@ impl WaveformState
 
     pub fn Model(&self) -> &dyn WaveformModel { self._Model.as_ref() }
 
+    // Bind the operation inputs
     pub(super) fn   Bind( &mut self, signal: u32, scope: String, net: String)
     {
         if signal >= self._Model.SignalCount() { return; }
@@ -216,6 +232,7 @@ impl WaveformState
         }
     }
 
+    // Apply an input event to the canvas state
     pub fn Update(&mut self, action: WaveformAction)
     {
         match action {
@@ -264,6 +281,7 @@ impl WaveformState
         }
     }
 
+    // Adjust the camera distance or projection scale
     fn Zoom(&mut self, numerator: u64, denominator: u64)
     {
         let span = self._ViewEnd.saturating_sub(self._ViewStart).max(1);
@@ -274,6 +292,7 @@ impl WaveformState
         self._ViewEnd = self._ViewStart.saturating_add(newSpan);
     }
 
+    // Move active cursor
     fn MoveActiveCursor(&mut self, forward: bool)
     {
         let index = self._SelectedSignal;
@@ -293,6 +312,7 @@ impl WaveformState
     }
 }
 
+// Parse timescale seconds
 fn parse_timescale_seconds(ts: &str) -> f64
 {
     let lower = ts.to_lowercase();
@@ -313,6 +333,7 @@ fn parse_timescale_seconds(ts: &str) -> f64
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Canvas program drawing one selected signal over the visible time range.
 struct WaveformLane<'a>
 {
     _Signal:    &'a dyn WaveformSignal,
@@ -334,6 +355,7 @@ impl WaveformLane<'_>
         time.saturating_sub(self._ViewStart) as f32 * width / span
     }
 
+    // Compute the waveform display level
     fn level(value: &str, height: f32) -> f32
     {
         match value {
@@ -343,6 +365,7 @@ impl WaveformLane<'_>
         }
     }
 
+    // Draw single bit
     fn draw_single_bit(&self, frame: &mut canvas::Frame, bounds: Rectangle, stroke: canvas::Stroke)
     {
         let changes = self._Signal.ChangesBetween(self._ViewStart, self._ViewEnd);
@@ -380,6 +403,7 @@ impl WaveformLane<'_>
         );
     }
 
+    // Draw multi bit
     fn draw_multi_bit(&self, frame: &mut canvas::Frame, bounds: Rectangle, stroke: canvas::Stroke)
     {
         let topY = bounds.height * 0.22;
@@ -449,6 +473,7 @@ impl WaveformLane<'_>
         }
     }
 
+    // Draw cursors
     fn draw_cursors(&self, frame: &mut canvas::Frame, bounds: Rectangle)
     {
         if self._CursorA >= self._ViewStart && self._CursorA <= self._ViewEnd {
@@ -469,6 +494,7 @@ impl canvas::Program<WaveformAction> for WaveformLane<'_>
 {
     type State = bool;
 
+    // Apply an input event to the canvas state
     fn  update( &self, dragging: &mut bool, event: &iced::Event, bounds: Rectangle, cursor: mouse::Cursor)
         -> Option<canvas::Action<WaveformAction>>
     {
@@ -506,6 +532,7 @@ impl canvas::Program<WaveformAction> for WaveformLane<'_>
         return if cursor.is_over( bounds) { mouse::Interaction::Crosshair } else { mouse::Interaction::default() };
     }
 
+    // Draw the current canvas contents
     fn draw(
         &self,
         _state: &Self::State,
@@ -536,6 +563,7 @@ impl canvas::Program<WaveformAction> for WaveformLane<'_>
     }
 }
 
+// Build the waveform view
 pub fn view_waveform<'a, Message: 'static + Clone>(
     state: &'a WaveformState,
     palette: ThemePalette,
@@ -675,6 +703,7 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
 
 //-------------------------------------------------------------------------------------------------
 
+// Build the probe dock view
 pub(super) fn   ViewProbeDock<'a, Message: Clone + 'static>(
     state: &'a WaveformState, palette: ThemePalette,
     map: impl Fn( WaveformAction) -> Message + Copy + 'static,

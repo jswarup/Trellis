@@ -3,6 +3,8 @@ use crate::rube::layout::Layout;
 use crate::rube::port::ModuleId;
 use crate::silo::{Buff, IArr, USeg};
 
+// Clock, I/O delay, and path constraint records for static timing analysis.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Represents a clock constraint (`create_clock`).
@@ -18,6 +20,7 @@ pub struct ClockConstraint
 
 impl ClockConstraint
 {
+    // Construct ClockConstraint
     pub fn New(name: impl Into<String>,
                period: f64,
                rise: f64,
@@ -82,6 +85,7 @@ pub struct PortDelayConstraint
 
 impl PortDelayConstraint
 {
+    // Construct PortDelayConstraint
     pub fn New(kind: DelayKind,
                clockName: impl Into<String>,
                delay: f64,
@@ -137,6 +141,7 @@ pub struct PathConstraint
 
 impl PathConstraint
 {
+    // Construct PathConstraint
     pub fn New(kind: PathKind,
                cycles: u32,
                from: Option<String>,
@@ -157,9 +162,11 @@ impl PathConstraint
     #[inline]
     pub const fn Cycles(&self) -> u32 { self._Cycles }
 
+    // Convert the source value into the destination representation
     #[inline]
     pub fn From(&self) -> Option<&str> { self._From.as_deref() }
 
+    // Read the path constraint destination
     #[inline]
     pub fn To(&self) -> Option<&str> { self._To.as_deref() }
 
@@ -180,6 +187,7 @@ pub struct SdcConstraints
 
 impl SdcConstraints
 {
+    // Construct SdcConstraints
     pub fn New(clocks: Buff<ClockConstraint>,
                delays: Buff<PortDelayConstraint>,
                paths: Buff<PathConstraint>)
@@ -199,6 +207,7 @@ impl SdcConstraints
     #[inline]
     pub fn Paths(&self) -> &Buff<PathConstraint> { &self._Paths }
 
+    // Find clock
     pub fn FindClock(&self, name: &str) -> Option<&ClockConstraint>
     {
         let mut found_idx = u32::MAX;
@@ -214,6 +223,7 @@ impl SdcConstraints
         }
     }
 
+    // Find input delay
     pub fn FindInputDelay(&self, port: &str) -> Option<&PortDelayConstraint>
     {
         let mut found_idx = u32::MAX;
@@ -230,6 +240,7 @@ impl SdcConstraints
         }
     }
 
+    // Find output delay
     pub fn FindOutputDelay(&self, port: &str) -> Option<&PortDelayConstraint>
     {
         let mut found_idx = u32::MAX;

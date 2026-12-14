@@ -1,3 +1,4 @@
+// fabric.rs -----------------------------------------------------------------------------------
 // src/karst/fabric.rs
 use crate::heist::Atelier;
 use crate::karst::config::{
@@ -11,6 +12,8 @@ use crate::karst::noc::KarstNocQueueDepths;
 use crate::karst::vpu::Vpu;
 use crate::silo::{Arr, Buff, MutArr, Stash, USeg};
 use crate::swarm::cpu::ComputeDevice;
+
+// Owned multi-die memory fabric, cycle stepping, VPU dispatch, and aggregate diagnostics.
 
 pub const K_CYCLE_TRACE_CAPACITY: u32 = 1024;
 
@@ -34,6 +37,8 @@ pub struct KarstEngineInfo
 {
     pub _CycleCount: u64,
 }
+
+/// Input-signal snapshot supplied to one fabric die for a simulation step.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct DieInputSignals
 {
@@ -44,6 +49,8 @@ pub struct DieInputSignals
     pub egress_valid:  [bool; K_KL_PORTS_PER_HIND],
     pub egress_data:   [u64; K_KL_PORTS_PER_HIND],
 }
+
+/// Dispatch record identifying the VPU, memory channel, and workgroup dimensions.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct VpuDispatchDesc
 {
@@ -90,6 +97,7 @@ pub struct KarstQueueStats
     pub _McResponseHighWater: [[u32; K_MC_PORTS_PER_HIND]; K_HIND_DIES_PER_FABRIC as usize],
 }
 
+// Signal mask
 fn SignalMask(signals: &[bool; K_KL_PORTS_PER_HIND]) -> u16
 {
     let mut mask = 0u16;
@@ -123,6 +131,7 @@ impl crate::rube::ICycleModel for KarstFabric
 {
     type Error = core::convert::Infallible;
 
+    // Advance the model by one simulation cycle
     fn  AdvanceCycle( &mut self) -> Result< (), Self::Error>
     {
         self.step_cycle();
@@ -132,11 +141,15 @@ impl crate::rube::ICycleModel for KarstFabric
 
 impl Default for KarstFabric
 {
+    // Construct the default KarstFabric
     fn default() -> Self { Self::new() }
 }
 impl KarstFabric
 {
+    // Construct KarstFabric
     pub fn new() -> Self { Self::with_workers(1) }
+
+    // Construct with workers
     pub fn with_workers(workers: u32) -> Self
     {
         let compute_device = ComputeDevice::WithWorkers(workers);
@@ -169,9 +182,13 @@ impl KarstFabric
     pub fn CycleCount(&self) -> u64 { self._cycle_count }
     #[inline]
     pub fn workers(&self) -> u32 { self._workers }
+
+    // Enable parallel dies
     pub fn EnableParallelDies(&mut self, enabled: bool) { self._parallel_dies = enabled; }
     #[inline]
     pub fn ParallelDiesEnabled(&self) -> bool { self._parallel_dies }
+
+    // Enable cycle trace
     pub fn EnableCycleTrace(&mut self, enabled: bool)
     {
         if enabled && self._cycle_trace.IsEmpty() {
@@ -179,6 +196,8 @@ impl KarstFabric
         }
         self._cycle_trace_enabled = enabled;
     }
+
+    // Clear cycle trace
     pub fn ClearCycleTrace(&mut self)
     {
         self._cycle_trace_len = 0;
@@ -206,6 +225,8 @@ impl KarstFabric
     {
         crate::karst::circuit_xplr::KarstFabricXplr::New(self)
     }
+
+    // Transfer into circuit
     #[inline]
     pub fn IntoCircuit(self) -> crate::karst::circuit_xplr::KarstFabricCircuit
     {
@@ -215,14 +236,20 @@ impl KarstFabric
     pub fn Engine(&self) -> KarstEngineInfo { self.engine() }
     #[inline]
     pub fn host(&self, id: u32) -> &KarstHostNode { &self._hosts[id as usize] }
+
+    // Host mutable
     #[inline]
     pub fn host_mut(&mut self, id: u32) -> &mut KarstHostNode { &mut self._hosts[id as usize] }
     #[inline]
     pub fn Host(&self, id: u32) -> &KarstHostNode { self.host(id) }
+
+    // Host mutable
     #[inline]
     pub fn HostMut(&mut self, id: u32) -> &mut KarstHostNode { self.host_mut(id) }
     #[inline]
     pub fn fabric_node(&self, die_id: u32) -> &KarstFabricNode { &self._fabrics[die_id as usize] }
+
+    // Fabric node mutable
     #[inline]
     pub fn fabric_node_mut(&mut self, die_id: u32) -> &mut KarstFabricNode
     {
@@ -230,6 +257,8 @@ impl KarstFabric
     }
     #[inline]
     pub fn FabricNode(&self, die_id: u32) -> &KarstFabricNode { self.fabric_node(die_id) }
+
+    // Fabric node mutable
     #[inline]
     pub fn FabricNodeMut(&mut self, die_id: u32) -> &mut KarstFabricNode
     {
@@ -242,6 +271,8 @@ impl KarstFabric
         let mc_idx = global_idx % 4;
         self._fabrics[die_id as usize].mem_chan(mc_idx as usize)
     }
+
+    // Mem chan mutable
     #[inline]
     pub fn mem_chan_mut(&mut self, global_idx: u32) -> &mut MemChan
     {
@@ -251,11 +282,15 @@ impl KarstFabric
     }
     #[inline]
     pub fn MemChan(&self, global_idx: u32) -> &MemChan { self.mem_chan(global_idx) }
+
+    // Mem chan mutable
     #[inline]
     pub fn MemChanMut(&mut self, global_idx: u32) -> &mut MemChan { self.mem_chan_mut(global_idx) }
     // Trellis alias DChan -> MemChan
     #[inline]
     pub fn DChan(&self, global_idx: u32) -> &MemChan { self.mem_chan(global_idx) }
+
+    // D chan mutable
     #[inline]
     pub fn DChanMut(&mut self, global_idx: u32) -> &mut MemChan { self.mem_chan_mut(global_idx) }
     #[inline]
@@ -265,6 +300,8 @@ impl KarstFabric
         let mc_idx = global_idx % 4;
         self._fabrics[die_id as usize].vpu(mc_idx as usize)
     }
+
+    // Vpu mutable
     #[inline]
     pub fn vpu_mut(&mut self, global_idx: u32) -> &mut Vpu
     {
@@ -274,12 +311,20 @@ impl KarstFabric
     }
     #[inline]
     pub fn VPU(&self, global_idx: u32) -> &Vpu { self.vpu(global_idx) }
+
+    // Vpu mutable
     #[inline]
     pub fn VPUMut(&mut self, global_idx: u32) -> &mut Vpu { self.vpu_mut(global_idx) }
+
+    // Vpu mutable
     #[inline]
     pub fn VPU_mut(&mut self, global_idx: u32) -> &mut Vpu { self.vpu_mut(global_idx) }
+
+    // Mem chan mutable
     #[inline]
     pub fn MemChan_mut(&mut self, global_idx: u32) -> &mut MemChan { self.mem_chan_mut(global_idx) }
+
+    // Dispatch vpu
     pub fn dispatch_vpu(&self, vpu_idx: u32, chan_idx: u32,
                         dim: crate::swarm::traits::WorkgroupDim)
                         -> Result<(), crate::swarm::traits::SwarmError>
@@ -288,6 +333,8 @@ impl KarstFabric
         let chan = self.mem_chan(chan_idx);
         vpu.dispatch(&self._compute_device, chan, dim)
     }
+
+    // Dispatch vpu batch
     pub fn dispatch_vpu_batch(&mut self, dispatches: &[VpuDispatchDesc])
                               -> Result<(), crate::swarm::traits::SwarmError>
     {
@@ -373,6 +420,8 @@ impl KarstFabric
         });
         first_error.into_inner().unwrap().map_or(Ok(()), Err)
     }
+
+    // Try to post host write
     pub fn try_post_host_write(&mut self, host_id: u32, addr: u32, data: u32)
                                -> Result<(), &'static str>
     {
@@ -382,16 +431,22 @@ impl KarstFabric
             Err("Invalid host id")
         }
     }
+
+    // Post host write
     pub fn post_host_write(&mut self, host_id: u32, addr: u32, data: u32)
     {
         self.try_post_host_write(host_id, addr, data)
             .expect("Host write rejected");
     }
+
+    // Post host write
     #[inline]
     pub fn PostHostWrite(&mut self, host_id: u32, addr: u32, data: u32)
     {
         self.post_host_write(host_id, addr, data);
     }
+
+    // Try to post host read
     pub fn try_post_host_read(&mut self, host_id: u32, addr: u32) -> Result<(), &'static str>
     {
         if host_id < K_HOSTS_PER_FABRIC {
@@ -400,13 +455,19 @@ impl KarstFabric
             Err("Invalid host id")
         }
     }
+
+    // Post host read
     pub fn post_host_read(&mut self, host_id: u32, addr: u32)
     {
         self.try_post_host_read(host_id, addr)
             .expect("Host read rejected");
     }
+
+    // Post host read
     #[inline]
     pub fn PostHostRead(&mut self, host_id: u32, addr: u32) { self.post_host_read(host_id, addr); }
+
+    // Pop host response
     pub fn pop_host_response(&mut self, host_id: u32, out: &mut HostResponse) -> bool
     {
         if host_id < K_HOSTS_PER_FABRIC {
@@ -415,6 +476,8 @@ impl KarstFabric
             false
         }
     }
+
+    // Pop host response
     #[inline]
     pub fn PopHostResponse(&mut self, host_id: u32, out: &mut HostResponse) -> bool
     {
@@ -443,6 +506,8 @@ impl KarstFabric
     }
     #[inline]
     pub fn Stats(&self) -> KarstStats { self.stats() }
+
+    // Prepare cycle inputs
     fn prepare_cycle_inputs(&mut self) -> (DieInputSignals, DieInputSignals)
     {
         // 1. Sample signals from Die 0 and Die 1 NoCs
@@ -574,6 +639,8 @@ impl KarstFabric
                            egress_data:   d1_kl_tx_data,
                            egress_valid:  d1_kl_tx_valid, })
     }
+
+    // Record link statistics
     fn record_link_stats(&mut self, d0: &DieInputSignals, d1: &DieInputSignals)
     {
         let signals = [d0, d1];
@@ -605,6 +672,8 @@ impl KarstFabric
                                                      });
         });
     }
+
+    // Record queue high water
     fn record_queue_high_water(&mut self)
     {
         let depths: [KarstNocQueueDepths; K_HIND_DIES_PER_FABRIC as usize] =
@@ -631,6 +700,8 @@ impl KarstFabric
             });
         });
     }
+
+    // Capture cycle trace
     fn capture_cycle_trace(&mut self, d0: &DieInputSignals, d1: &DieInputSignals)
     {
         if !self._cycle_trace_enabled {
@@ -661,6 +732,8 @@ impl KarstFabric
                               _HostRxCount:  host_rx_count, };
         self._cycle_trace_len += 1;
     }
+
+    // Step cycle
     pub fn step_cycle(&mut self)
     {
         let (d0, d1) = self.prepare_cycle_inputs();
@@ -673,6 +746,8 @@ impl KarstFabric
         self.capture_cycle_trace(&d0, &d1);
         self._cycle_count += 1;
     }
+
+    // Advance the simulation state
     pub fn advance(&mut self, ticks: u32) -> u64
     {
         USeg::FromLen(ticks).Traverse(|_| {
@@ -699,12 +774,12 @@ impl KarstFabric
         if fabrics.IsEmpty() || ticks == 0 {
             return;
         }
-        let  	fabricLen = fabrics.Len();
+        let     fabricLen = fabrics.Len();
         std::thread::scope( |scope| {
-            let  	mut i = 0u32;
+            let     mut i = 0u32;
             while i < fabricLen {
-                let  	mask = affinities.Get( i).copied().unwrap_or( crate::stalks::affinity::CpuCoreMask::All());
-                let  	( mut current, rest) = fabrics.SplitAt( 1);
+                let     mask = affinities.Get( i).copied().unwrap_or( crate::stalks::affinity::CpuCoreMask::All());
+                let     ( mut current, rest) = fabrics.SplitAt( 1);
                 fabrics = rest;
                 scope.spawn( move || {
                     crate::stalks::affinity::ApplyThreadAffinity( &mask);
@@ -714,6 +789,8 @@ impl KarstFabric
             }
         });
     }
+
+    // Advance partition
     fn AdvancePartition(mut fabrics: MutArr<'_, KarstFabric>, ticks: u32, workers: u32)
     {
         if workers == 1 {
@@ -734,6 +811,7 @@ impl KarstFabric
         });
     }
 
+    // Advance independent coro
     pub fn AdvanceIndependentCoro<'a>(fabrics: MutArr<'a, KarstFabric>, ticks: u32, workers: u32,
                                       chunk_ticks: u32)
     {
@@ -781,6 +859,10 @@ impl KarstFabric
             atelier.DoLaunch();
         }
     }
+
+    // Advance the current execution state
     #[inline]
     pub fn Advance(&mut self, ticks: u32) -> u64 { self.advance(ticks) }
 }
+
+//-------------------------------------------------------------------------------------------------

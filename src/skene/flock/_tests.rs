@@ -1,14 +1,17 @@
-use	crate::{ jeeves_assert_eq, jeeves_test };
-use	crate::flock::CpuOutputPartition;
+// _tests.rs -----------------------------------------------------------------------------------
+use crate::{ jeeves_assert_eq, jeeves_test };
+use crate::flock::CpuOutputPartition;
 use crate::heist::ScopedExecutor;
-use	std::sync::atomic::{ AtomicU32, Ordering };
+use std::sync::atomic::{ AtomicU32, Ordering };
+
+// Flock component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flock, CpuOutputPartitionSplitsDisjointRanges, |ctx| {
-    let  	mut values = [0u32; 6];
-    let  	output = CpuOutputPartition::New( 10, ( &mut values).into());
-    let  	( mut left, mut right) = output.SplitAt( 2);
+    let     mut values = [0u32; 6];
+    let     output = CpuOutputPartition::New( 10, ( &mut values).into());
+    let     ( mut left, mut right) = output.SplitAt( 2);
     jeeves_assert_eq!( ctx, left.GlobalBase(), 10);
     jeeves_assert_eq!( ctx, left.Count(), 2);
     jeeves_assert_eq!( ctx, right.GlobalBase(), 12);
@@ -20,8 +23,8 @@ jeeves_test!( Flock, CpuOutputPartitionSplitsDisjointRanges, |ctx| {
 
 jeeves_test!( Flock, CpuOutputPartitionExecutesInScopedHeistWorkers, XplrExample, |ctx| {
     let executor = ScopedExecutor::New(3);
-    let  	mut values = [0u32; 96];
-    let  	workers = AtomicU32::new( 0);
+    let     mut values = [0u32; 96];
+    let     workers = AtomicU32::new( 0);
     CpuOutputPartition::New(10, (&mut values).into()).ExecuteScoped(&executor, |worker, mut partition| {
         workers.fetch_or( 1 << worker, Ordering::Relaxed);
         partition.ForEach(|index, value| *value = index + worker * 1000);

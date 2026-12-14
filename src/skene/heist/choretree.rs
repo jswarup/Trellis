@@ -5,12 +5,15 @@ use crate::silo::stash::Stash;
 use crate::stalks::work::{IWorker, WorkPtr};
 use std::ops::{BitOr, Shr};
 
+// Chore-tree construction, spawn/join coordination, and erased execution callbacks.
+
 //-------------------------------------------------------------------------------------------------
 // Chore — concrete execution unit in a Heist chore tree.
 // Modeled directly from Trellis heist/choretree.h.
 pub type ChoreFn = Box<dyn Fn(&mut dyn IWorker) + Send + Sync>;
 pub type ChoreSharedFn = Box<dyn Fn(&mut dyn IWorker) + Send + Sync>;
 
+/// Executable job descriptor holding its label, callbacks, and worker placement.
 pub struct Chore
 {
     pub _DocStr:    &'static str,
@@ -20,6 +23,7 @@ pub struct Chore
 }
 impl Chore
 {
+    // Construct Chore
     pub const fn New(f: fn(&mut dyn IWorker)) -> Self
     {
         Self { _DocStr:    "",
@@ -27,6 +31,8 @@ impl Chore
                _Work:      None,
                _Placement: crate::heist::placement::ChorePlacement::Any, }
     }
+
+    // Construct with doc
     pub const fn WithDoc(doc_str: &'static str, f: fn(&mut dyn IWorker)) -> Self
     {
         Self { _DocStr:    doc_str,
@@ -34,6 +40,8 @@ impl Chore
                _Work:      None,
                _Placement: crate::heist::placement::ChorePlacement::Any, }
     }
+
+    // Construct from closure
     pub fn FromClosure<F>(doc_str: &'static str, f: F) -> Self
         where F: Fn(&mut dyn IWorker) + Send + Sync + 'static
     {
@@ -42,28 +50,40 @@ impl Chore
                _Work:      Some(Box::new(f)),
                _Placement: crate::heist::placement::ChorePlacement::Any, }
     }
+
+    // Construct from function
     pub fn FromFn(f: fn(&mut dyn IWorker)) -> Self { Self::New(f) }
+
+    // Require execution on the selected worker
     pub fn Require(mut self, worker: u32) -> Self
     {
         self._Placement = crate::heist::placement::ChorePlacement::Require(worker);
         self
     }
+
+    // Prefer execution on the selected worker
     pub fn Prefer(mut self, worker: u32) -> Self
     {
         self._Placement = crate::heist::placement::ChorePlacement::Prefer(worker);
         self
     }
+
+    // Allow execution on any worker
     pub fn Any(mut self) -> Self
     {
         self._Placement = crate::heist::placement::ChorePlacement::Any;
         self
     }
+
+    // Construct with placement
     pub fn WithPlacement(mut self, placement: crate::heist::placement::ChorePlacement) -> Self
     {
         self._Placement = placement;
         self
     }
     pub fn DocStr(&self) -> &'static str { self._DocStr }
+
+    // Schedule the chore and retain its job ID
     pub fn Post(self, maestro: &Maestro, tails: &mut Stash<u16>) -> u16
     {
         let work = if let Some(closure) = self._Closure {
@@ -89,10 +109,14 @@ impl Chore
         tails.PushBack(job_id);
         job_id
     }
+
+    // Compose chores in sequential order
     pub fn Then(self, other: impl Into<ChoreNode>) -> ChoreNode
     {
         ChoreNode::Leaf(self).Then(other)
     }
+
+    // Compose chores for parallel execution
     pub fn Par(self, other: impl Into<ChoreNode>) -> ChoreNode { ChoreNode::Leaf(self).Par(other) }
 }
 
@@ -104,6 +128,8 @@ pub enum ChoreTarget
     Cpu,
     GpuAuto,
 }
+
+/// Borrowed mutable range and typed spawn/quell callbacks for one chore-tree operation.
 pub struct SpawnQuellNode<'a, T>
 {
     pub _Data:       crate::silo::arr::MutArr<'a, T>,
@@ -115,6 +141,7 @@ pub struct SpawnQuellNode<'a, T>
 }
 impl<'a, T> Clone for SpawnQuellNode<'a, T>
 {
+    // Clone the value
     fn clone(&self) -> Self
     {
         Self { _Data:       unsafe { self._Data.Alias() },
@@ -127,6 +154,7 @@ impl<'a, T> Clone for SpawnQuellNode<'a, T>
 }
 impl<'a, T> SpawnQuellNode<'a, T>
 {
+    // Construct SpawnQuellNode
     pub fn New(data: crate::silo::arr::MutArr<'a, T>, target: ChoreTarget, itemWeight: u32,
                docStr: &'static str,
                spawnFn: fn(crate::silo::arr::MutArr<'a, T>, &mut dyn IWorker),
@@ -143,8 +171,10 @@ impl<'a, T> SpawnQuellNode<'a, T>
 }
 impl<'a, T: Send + Sync> From<SpawnQuellNode<'a, T>> for ChoreNode
 {
+    // Convert the source value into the destination representation
     fn from(val: SpawnQuellNode<'a, T>) -> Self
     {
+        // Restore typed arguments and invoke the spawn callback
         fn spawn_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
         {
             let arr = unsafe { crate::silo::arr::MutArr::FromRaw(ptr as *mut T, len) };
@@ -152,6 +182,8 @@ impl<'a, T: Send + Sync> From<SpawnQuellNode<'a, T>> for ChoreNode
                 unsafe { std::mem::transmute(fn_ptr) };
             f(arr, worker);
         }
+
+        // Restore typed arguments and invoke the quell callback
         fn quell_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
         {
             let arr = unsafe { crate::silo::arr::MutArr::FromRaw(ptr as *mut T, len) };
@@ -221,6 +253,7 @@ macro_rules! GpuSpawnQuell {
 
 //-------------------------------------------------------------------------------------------------
 
+/// Type-erased callbacks and state for a spawn/join operation.
 #[derive(Clone, Copy)]
 pub struct ErasedSpawnQuell
 {
@@ -235,6 +268,8 @@ pub struct ErasedSpawnQuell
     pub _SpawnThunk: fn(usize, u32, usize, &mut dyn IWorker),
     pub _QuellThunk: fn(usize, u32, usize, &mut dyn IWorker),
 }
+
+/// Coroutine callback descriptor retaining its label and worker placement.
 pub struct ErasedCoro
 {
     pub _DocStr:    &'static str,
@@ -252,10 +287,13 @@ pub enum ChoreNode
 }
 impl ChoreNode
 {
+    // Compose chores in sequential order
     pub fn Then(self, other: impl Into<ChoreNode>) -> Self
     {
         ChoreNode::Seq(Box::new(self), Box::new(other.into()))
     }
+
+    // Compose chores for parallel execution
     pub fn Par(self, other: impl Into<ChoreNode>) -> Self
     {
         ChoreNode::Par(Box::new(self), Box::new(other.into()))
@@ -263,12 +301,15 @@ impl ChoreNode
 }
 impl From<Chore> for ChoreNode
 {
+    // Convert the source value into the destination representation
     fn from(chore: Chore) -> Self { ChoreNode::Leaf(chore) }
 }
 // Operator overloads: `>>` for sequential, `|` for parallel composition
 impl BitOr<Chore> for Chore
 {
     type Output = ChoreNode;
+
+    // Compose chores for parallel execution
     fn bitor(self, rhs: Chore) -> ChoreNode
     {
         ChoreNode::Par(Box::new(ChoreNode::Leaf(self)),
@@ -278,6 +319,8 @@ impl BitOr<Chore> for Chore
 impl BitOr<ChoreNode> for Chore
 {
     type Output = ChoreNode;
+
+    // Compose chores for parallel execution
     fn bitor(self, rhs: ChoreNode) -> ChoreNode
     {
         ChoreNode::Par(Box::new(ChoreNode::Leaf(self)), Box::new(rhs))
@@ -286,6 +329,8 @@ impl BitOr<ChoreNode> for Chore
 impl BitOr<Chore> for ChoreNode
 {
     type Output = ChoreNode;
+
+    // Compose chores for parallel execution
     fn bitor(self, rhs: Chore) -> ChoreNode
     {
         ChoreNode::Par(Box::new(self), Box::new(ChoreNode::Leaf(rhs)))
@@ -294,11 +339,15 @@ impl BitOr<Chore> for ChoreNode
 impl BitOr<ChoreNode> for ChoreNode
 {
     type Output = ChoreNode;
+
+    // Compose chores for parallel execution
     fn bitor(self, rhs: ChoreNode) -> ChoreNode { ChoreNode::Par(Box::new(self), Box::new(rhs)) }
 }
 impl Shr<Chore> for Chore
 {
     type Output = ChoreNode;
+
+    // Compose chores in sequential order
     fn shr(self, rhs: Chore) -> ChoreNode
     {
         ChoreNode::Seq(Box::new(ChoreNode::Leaf(self)),
@@ -308,6 +357,8 @@ impl Shr<Chore> for Chore
 impl Shr<ChoreNode> for Chore
 {
     type Output = ChoreNode;
+
+    // Compose chores in sequential order
     fn shr(self, rhs: ChoreNode) -> ChoreNode
     {
         ChoreNode::Seq(Box::new(ChoreNode::Leaf(self)), Box::new(rhs))
@@ -316,6 +367,8 @@ impl Shr<ChoreNode> for Chore
 impl Shr<Chore> for ChoreNode
 {
     type Output = ChoreNode;
+
+    // Compose chores in sequential order
     fn shr(self, rhs: Chore) -> ChoreNode
     {
         ChoreNode::Seq(Box::new(self), Box::new(ChoreNode::Leaf(rhs)))
@@ -324,6 +377,8 @@ impl Shr<Chore> for ChoreNode
 impl Shr<ChoreNode> for ChoreNode
 {
     type Output = ChoreNode;
+
+    // Compose chores in sequential order
     fn shr(self, rhs: ChoreNode) -> ChoreNode { ChoreNode::Seq(Box::new(self), Box::new(rhs)) }
 }
 
@@ -437,3 +492,5 @@ pub fn PostChoreNode(node: ChoreNode, maestro: &Maestro, tails: &mut Stash<u16>)
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

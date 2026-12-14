@@ -7,6 +7,8 @@ use core::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+// Read-only expression evaluation, resource limits, reusable workspaces, and memoization.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Read-only expression repository contract shared by live and compact expression stores.
@@ -15,8 +17,14 @@ pub trait IExprRead
     fn Size(&self) -> u32;
     fn IsValidExprId(&self, id: u32) -> bool;
     fn IsValidVarId(&self, id: u32) -> bool;
+
+    // Resolve the variable name at the requested index
     fn VarNameAt(&self, index: u32) -> &str;
+
+    // Resolve variable attributes at the requested index
     fn VarAttrAt(&self, index: u32) -> &VarAttrib;
+
+    // Build a read-only inspection result
     fn Inspect(&self, id: u32) -> Result<ExprView<'_>, ExprReadError>;
 }
 
@@ -25,8 +33,14 @@ impl IExprRead for ExprRepos
     fn Size(&self) -> u32 { return ExprRepos::Size(self); }
     fn IsValidExprId(&self, id: u32) -> bool { return ExprRepos::IsValidExprId(self, id); }
     fn IsValidVarId(&self, id: u32) -> bool { return ExprRepos::IsValidVarId(self, id); }
+
+    // Resolve the variable name at the requested index
     fn VarNameAt(&self, index: u32) -> &str { return ExprRepos::VarNameAt(self, index); }
+
+    // Resolve variable attributes at the requested index
     fn VarAttrAt(&self, index: u32) -> &VarAttrib { return ExprRepos::VarAttrAt(self, index); }
+
+    // Build a read-only inspection result
     fn Inspect(&self, id: u32) -> Result<ExprView<'_>, ExprReadError> { return ExprRepos::Inspect(self, id); }
 }
 
@@ -35,8 +49,14 @@ impl IExprRead for CompactExprStore
     fn Size(&self) -> u32 { return CompactExprStore::Size(self); }
     fn IsValidExprId(&self, id: u32) -> bool { return id < self.Size(); }
     fn IsValidVarId(&self, id: u32) -> bool { return id < self.SzVar(); }
+
+    // Resolve the variable name at the requested index
     fn VarNameAt(&self, index: u32) -> &str { return CompactExprStore::VarNameAt(self, index); }
+
+    // Resolve variable attributes at the requested index
     fn VarAttrAt(&self, index: u32) -> &VarAttrib { return CompactExprStore::VarAttrAt(self, index); }
+
+    // Build a read-only inspection result
     fn Inspect(&self, id: u32) -> Result<ExprView<'_>, ExprReadError> { return CompactExprStore::Inspect(self, id); }
 }
 
@@ -141,6 +161,7 @@ pub struct EvalLimits<'a>
 
 impl<'a> Default for EvalLimits<'a>
 {
+    // Construct the default EvalLimits
     fn default() -> Self
     {
         Self {
@@ -205,6 +226,7 @@ pub struct EvalMemoOutcome<T>
 const K_MEMO_ACTIVE: u8 = 1;
 const K_MEMO_DONE:   u8 = 2;
 
+/// Cached expression value with generation, visit state, and subtree-depth metadata.
 #[derive(Clone, Copy, Default)]
 struct EvalMemoSlot
 {
@@ -225,11 +247,13 @@ pub struct EvalWorkspace
 
 impl Default for EvalWorkspace
 {
+    // Construct the default EvalWorkspace
     fn default() -> Self { return Self::New(); }
 }
 
 impl EvalWorkspace
 {
+    // Construct EvalWorkspace
     pub fn New() -> Self
     {
         return Self {
@@ -238,6 +262,7 @@ impl EvalWorkspace
         };
     }
 
+    // Begin pass
     fn BeginPass(&mut self, nodeCount: u32) -> u32
     {
         self._Gen = self._Gen.wrapping_add(1);
@@ -249,6 +274,7 @@ impl EvalWorkspace
         return self._Gen;
     }
 
+    // Evaluate the current expression or geometry
     pub fn Evaluate(
         &mut self,
         repos: &ExprRepos,
@@ -289,6 +315,7 @@ impl EvalWorkspace
         return Ok(val);
     }
 
+    // Evaluate with limits
     pub fn EvaluateWithLimits(
         &mut self,
         repos: &ExprRepos,
@@ -309,6 +336,7 @@ impl EvalWorkspace
         };
     }
 
+    // Evaluate outcome with limits
     pub fn EvaluateOutcomeWithLimits(
         &mut self,
         repos: &ExprRepos,
@@ -320,6 +348,7 @@ impl EvalWorkspace
         return self.EvaluateReadOutcomeWithLimits(repos, root, bindings, limits);
     }
 
+    // Evaluate read outcome with limits
     pub fn EvaluateReadOutcomeWithLimits<R: IExprRead>(
         &mut self,
         repos: &R,
@@ -362,6 +391,7 @@ impl EvalWorkspace
         };
     }
 
+    // Evaluate many outcome with limits
     pub fn EvaluateManyOutcomeWithLimits(
         &mut self,
         repos: &ExprRepos,
@@ -420,6 +450,7 @@ impl EvalWorkspace
 
 //-------------------------------------------------------------------------------------------------
 
+/// Per-evaluation limits, counters, and expression-visit counts.
 struct EvalState<'s, 'a>
 {
     limits:      &'s EvalLimits<'a>,
@@ -427,6 +458,7 @@ struct EvalState<'s, 'a>
     visitCounts: Buff<u32>,
 }
 
+/// Per-evaluation state that additionally consults and updates the memo workspace.
 struct MemoEvalState<'s, 'a, 'w>
 {
     limits:   &'s EvalLimits<'a>,
@@ -752,6 +784,7 @@ impl ExprRepos
         return ws.EvaluateManyOutcomeWithLimits(self, roots, bindings, limits);
     }
 
+    // Step child
     fn StepChild<const COLLECT_DIAGNOSTICS: bool>(
         &self,
         childId: u32,
@@ -771,6 +804,7 @@ impl ExprRepos
         return self.EvaluateNode::<COLLECT_DIAGNOSTICS>(childId, bindings, depth + 1, state);
     }
 
+    // Evaluate node
     fn EvaluateNode<const COLLECT_DIAGNOSTICS: bool>(
         &self,
         id: u32,
@@ -1009,6 +1043,7 @@ impl ExprRepos
 
 //-------------------------------------------------------------------------------------------------
 
+// Evaluate compact memoized
 pub(crate) fn EvaluateCompactMemoized(
     compact: &CompactExprStore,
     root: u32,
@@ -1022,6 +1057,7 @@ pub(crate) fn EvaluateCompactMemoized(
 
 //-------------------------------------------------------------------------------------------------
 
+// Evaluate a variable against the supplied expression reader
 fn EvalVarValueOn<R: IExprRead>(
     repos: &R,
     varIndex: u32,
@@ -1052,6 +1088,7 @@ fn EvalVarValueOn<R: IExprRead>(
     return Ok(val);
 }
 
+// Evaluate a child through the supplied reader and memo workspace
 fn StepChildMemoizedOn<R: IExprRead, const COLLECT_DIAGNOSTICS: bool>(
     repos: &R,
     childId: u32,
@@ -1078,6 +1115,7 @@ fn StepChildMemoizedOn<R: IExprRead, const COLLECT_DIAGNOSTICS: bool>(
     return Ok((val, childSubDepth.saturating_add(1)));
 }
 
+// Evaluate a node through the supplied reader and memo workspace
 fn EvaluateNodeMemoizedOn<R: IExprRead, const COLLECT_DIAGNOSTICS: bool>(
     repos: &R,
     id: u32,
@@ -1386,6 +1424,7 @@ fn EvaluateNodeMemoizedOn<R: IExprRead, const COLLECT_DIAGNOSTICS: bool>(
 
 //-------------------------------------------------------------------------------------------------
 
+// Eval power op
 fn EvalPowOp(base: f64, exponent: f64) -> Result<f64, EvalError>
 {
     if base == 0.0 && exponent < 0.0
@@ -1404,6 +1443,7 @@ fn EvalPowOp(base: f64, exponent: f64) -> Result<f64, EvalError>
 
 //-------------------------------------------------------------------------------------------------
 
+// Eval func op
 fn EvalFuncOp(name: &str, arg: f64) -> Result<f64, EvalError>
 {
     return match name

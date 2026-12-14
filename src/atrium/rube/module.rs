@@ -8,6 +8,8 @@ use crate::rube::trigger::TriggerId;
 use crate::silo::{Buff, USeg};
 use std::sync::Arc;
 
+// Module definitions, compiled gate kernels, and scalar/packed evaluation results.
+
 //------------------------------------------------------------------------------------------------------------------
 /// Kernel operation types for fast gate/arithmetic modules.
 /// Modeled directly from Trellis `module.h`.
@@ -29,6 +31,7 @@ pub enum KernelOp
 }
 impl KernelOp
 {
+    // Eval raw
     #[inline]
     pub fn EvalRaw(self, in1: u64, in2: u64, mask: u64) -> u64
     {
@@ -48,10 +51,13 @@ impl KernelOp
         res & mask
     }
 }
+
+// Eval raw
 #[inline]
 pub fn EvalRaw(op: KernelOp, in1: u64, in2: u64, mask: u64) -> u64 { op.EvalRaw(in1, in2, mask) }
 impl IFluxExportSource for KernelOp
 {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'a>(&'a self, field: &mut FieldExp<'a>)
     {
         let s = match self {
@@ -72,6 +78,7 @@ impl IFluxExportSource for KernelOp
 }
 impl IFluxImportSink for KernelOp
 {
+    // Import the supplied Flux field descriptor
     fn FromFieldImp(&mut self, field: FieldImp) -> bool
     {
         let name: &str = match field {
@@ -98,6 +105,7 @@ impl IFluxImportSink for KernelOp
 }
 impl IFluxImportSource for KernelOp
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         *field = FieldImp::FluxSink(self);
@@ -106,6 +114,7 @@ impl IFluxImportSource for KernelOp
 
 //------------------------------------------------------------------------------------------------------------------
 
+/// Packed evaluation result for four-state circuit logic.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Eval4Result
 {
@@ -113,6 +122,8 @@ pub struct Eval4Result
     pub _IsX: bool,
     pub _IsI: bool,
 }
+
+// Eval4 state
 #[inline]
 #[allow(clippy::too_many_arguments)] // Mirrors the compact two-input four-state kernel representation.
 pub fn Eval4State(op: KernelOp, in1: u64, x1: bool, i1: bool, in2: u64, x2: bool, i2: bool,
@@ -256,6 +267,7 @@ pub enum KernelKind
 }
 impl Default for KernelKind
 {
+    // Construct the default KernelKind
     #[inline]
     fn default() -> Self { Self::None }
 }
@@ -265,6 +277,8 @@ impl KernelKind
     pub const fn IsNone(&self) -> bool { matches!(self, Self::None) }
     #[inline]
     pub const fn IsCoro(&self) -> bool { matches!(self, Self::Coro(_)) }
+
+    // Convert to fast op
     #[inline]
     pub const fn ToFastOp(&self) -> Option<KernelOp>
     {
@@ -310,6 +324,7 @@ pub struct FastWarp
 }
 impl FastWarp
 {
+    // Construct FastWarp
     #[inline]
     pub fn New(op: KernelOp, modStart: u32, count: u32, mask: u64, in1: Buff<TriggerId>,
                in2: Buff<TriggerId>, out: Buff<TriggerId>)
@@ -343,6 +358,7 @@ pub struct Module
 }
 impl Module
 {
+    // Construct Module
     pub fn New(id: ModuleId, parent: ModuleId, name: impl Into<String>, inPorts: USeg,
                outPorts: USeg, kernel: KernelKind)
                -> Self
@@ -370,6 +386,8 @@ impl Module
             &self._TypeName
         }
     }
+
+    // Set type name
     #[inline]
     pub fn SetTypeName(&mut self, typeName: impl Into<String>)
     {

@@ -10,6 +10,8 @@ use iced::widget::canvas::{self, Frame, Geometry, Path, Program, Stroke, Text as
 use iced::widget::{Space, button, column, container, row, sensor, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, mouse};
 
+// Scalar-expression sampling and interactive 2D function-plot canvas state.
+
 //-------------------------------------------------------------------------------------------------
 
 /// A single sampled 2D curve $y = f(x)$.
@@ -59,6 +61,7 @@ pub struct Plot2dState
 
 impl Plot2dState
 {
+    // Construct Plot2dState
     pub fn New(title: impl Into<String>, series: Vec<Plot2dSeries>, x_min: f64, x_max: f64) -> Self
     {
         let (y_min, y_max) = compute_y_bounds(&series);
@@ -80,6 +83,7 @@ impl Plot2dState
         };
     }
 
+    // Process action
     pub fn ProcessAction(&mut self, action: Plot2dAction)
     {
         match action {
@@ -184,6 +188,7 @@ impl Plot2dState
     }
 }
 
+// Y bounds
 fn compute_y_bounds(series: &[Plot2dSeries]) -> (f64, f64)
 {
     let mut ymin = f64::INFINITY;
@@ -206,6 +211,7 @@ fn compute_y_bounds(series: &[Plot2dSeries]) -> (f64, f64)
     return (ymin - pad, ymax + pad);
 }
 
+// Screen to world
 fn screen_to_world(
     pt: Point,
     size: Size,
@@ -250,6 +256,7 @@ pub fn SampleFrescoPlot2d(
     return SampleFrescoPlot2dUntilCancelled(doc, x_min, x_max, samples, || false);
 }
 
+// Sample fresco plot2d until cancelled
 pub(super) fn SampleFrescoPlot2dUntilCancelled(
     doc: &FrescoDocument,
     x_min: f64,
@@ -288,6 +295,7 @@ pub(super) fn SampleFrescoPlot2dUntilCancelled(
     return Ok(out);
 }
 
+// Sample scalar 1d
 fn sample_scalar_1d(repos: &ExprRepos, expr_id: u32, x_min: f64, x_max: f64, n: usize,
                     cancelled: &impl Fn() -> bool) -> Result<Vec<[f64; 2]>, String>
 {
@@ -339,6 +347,7 @@ fn sample_scalar_1d(repos: &ExprRepos, expr_id: u32, x_min: f64, x_max: f64, n: 
 
 //-------------------------------------------------------------------------------------------------
 
+/// Borrows sampled plot state to draw curves and process pan/zoom input.
 struct Plot2dProgram<'a>
 {
     _State:   &'a Plot2dState,
@@ -349,6 +358,7 @@ impl<'a> Program<Plot2dAction> for Plot2dProgram<'a>
 {
     type State = Option<Point>;
 
+    // Apply an input event to the canvas state
     fn update(
         &self,
         drag_last: &mut Self::State,
@@ -402,6 +412,7 @@ impl<'a> Program<Plot2dAction> for Plot2dProgram<'a>
         return None;
     }
 
+    // Draw the current canvas contents
     fn draw(
         &self,
         _state: &Self::State,
@@ -596,3 +607,5 @@ pub fn ViewPlot2d<'a, Message: 'static + Clone>(
         .height(Length::Fill)
         .into();
 }
+
+//-------------------------------------------------------------------------------------------------

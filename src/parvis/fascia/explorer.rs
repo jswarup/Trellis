@@ -1,22 +1,24 @@
 // explorer.rs ---------------------------------------------------------------------------------------------------------
 use crate::fascia::icons::{IconId, ViewIcon};
-use	crate::fascia::theme::{ FasciaStyle, ThemePalette };
-use	crate::fenst::{ Xplr, XplrRegistry };
-use	crate::silo::{ IArr, USeg };
-use	iced::widget::{ Space, button, column, container, row, scrollable, text };
-use	iced::{ Alignment, Element, Length };
-use	std::path::{ Path, PathBuf };
+use crate::fascia::theme::{ FasciaStyle, ThemePalette };
+use crate::fenst::{ Xplr, XplrRegistry };
+use crate::silo::{ IArr, USeg };
+use iced::widget::{ Space, button, column, container, row, scrollable, text };
+use iced::{ Alignment, Element, Length };
+use std::path::{ Path, PathBuf };
+
+// Filesystem tree state, expansion, selection, and explorer pane construction.
 
 //-------------------------------------------------------------------------------------------------
 /// Returns a list of available drive roots (on Windows) or root directories.
-pub fn	detect_system_roots() -> Vec< PathBuf>
+pub fn  detect_system_roots() -> Vec< PathBuf>
 {
     #[cfg( target_os = "windows")] {
-        let  	mut drives = Vec::new();
+        let     mut drives = Vec::new();
         USeg::New( b'A' as u32, b'Z' as u32).Traverse( |code| {
-            let  	letter = code as u8;
-            let  	path_str = format!( "{}:\\", letter as char);
-            let  	path = PathBuf::from( &path_str);
+            let     letter = code as u8;
+            let     path_str = format!( "{}:\\", letter as char);
+            let     path = PathBuf::from( &path_str);
             if path.exists() {
                 drives.push( path);
             }
@@ -32,9 +34,9 @@ pub fn	detect_system_roots() -> Vec< PathBuf>
 }
 
 /// Returns default initial directory for the explorer (e.g. current working directory or C:\).
-pub fn	default_initial_dir() -> PathBuf
+pub fn  default_initial_dir() -> PathBuf
 {
-    if let  	Ok( cwd) = std::env::current_dir() {
+    if let      Ok( cwd) = std::env::current_dir() {
         return cwd;
     }
     #[cfg( target_os = "windows")] {
@@ -45,9 +47,9 @@ pub fn	default_initial_dir() -> PathBuf
     }
 }
 /// Checks if a file is likely a readable text file by extension or content header.
-pub fn	is_text_file( path: &Path) -> bool
+pub fn  is_text_file( path: &Path) -> bool
 {
-    let  	ext = path
+    let     ext = path
         .extension()
         .and_then( |e| e.to_str())
         .unwrap_or( "")
@@ -98,14 +100,15 @@ pub struct FileTreeNode
 }
 impl FileTreeNode
 {
-    pub fn	new( path: PathBuf, depth: usize) -> Self
+    // Construct FileTreeNode
+    pub fn  new( path: PathBuf, depth: usize) -> Self
     {
-        let  	name = path
+        let     name = path
             .file_name()
             .and_then( |n| n.to_str())
             .unwrap_or_else( || path.to_str().unwrap_or( "Root"))
             .to_string();
-        let  	is_dir = path.is_dir();
+        let     is_dir = path.is_dir();
         Self {
             path,
             name,
@@ -115,7 +118,9 @@ impl FileTreeNode
             depth,
         }
     }
-    fn	from_xplr( node: &dyn Xplr, depth: usize) -> Self
+
+    // Construct from xplr
+    fn  from_xplr( node: &dyn Xplr, depth: usize) -> Self
     {
         Self {
             path: PathBuf::from( node.Path()),
@@ -164,14 +169,14 @@ impl FileTreeNode
     }
 
     /// Returns an appropriate icon for the file or folder.
-    pub fn	icon( &self) -> &'static str {
-        let  	path_str = self.path.to_string_lossy();
+    pub fn  icon( &self) -> &'static str {
+        let     path_str = self.path.to_string_lossy();
         if path_str.starts_with( "settings://") {
             return if self.is_dir { "⚙" } else { "🔧" };
         }
         if path_str.starts_with( "example://") {
-            let  	sub = path_str.strip_prefix( "example://").unwrap_or( "");
-            let  	is_suite_root = !sub.contains( '/');
+            let     sub = path_str.strip_prefix( "example://").unwrap_or( "");
+            let     is_suite_root = !sub.contains( '/');
             if is_suite_root {
                 return if self.is_dir { "🧪" } else { "⚡" };
             }
@@ -186,7 +191,7 @@ impl FileTreeNode
             }
             if self.is_expanded { "📂" } else { "📁" }
         } else {
-            let  	ext = self
+            let     ext = self
                 .path
                 .extension()
                 .and_then( |e| e.to_str())
@@ -209,10 +214,10 @@ impl FileTreeNode
         }
     }
     /// Toggles expansion of this node or recursively searches children.
-    pub fn	toggle_path( &mut self, target: &Path) -> bool
+    pub fn  toggle_path( &mut self, target: &Path) -> bool
     {
-        let  	path_str = self.path.to_string_lossy();
-        let  	target_str = target.to_string_lossy();
+        let     path_str = self.path.to_string_lossy();
+        let     target_str = target.to_string_lossy();
         if self.path == target || path_str == target_str {
             if self.is_dir {
                 self.is_expanded = !self.is_expanded;
@@ -222,12 +227,12 @@ impl FileTreeNode
             }
             return true;
         }
-        if let  	Some( children) = &mut self.children {
-            let  	mut handled = false;
+        if let      Some( children) = &mut self.children {
+            let     mut handled = false;
             USeg::FromLen( children.len() as u32).Span( |i| {
-                let  	child = &mut children[i as usize];
-                let  	child_str = child.path.to_string_lossy();
-                let  	matches_prefix = target.starts_with( &child.path)
+                let     child = &mut children[i as usize];
+                let     child_str = child.path.to_string_lossy();
+                let     matches_prefix = target.starts_with( &child.path)
                     || ( child_str.contains( "://") && target_str.starts_with( &*child_str));
                 if ( matches_prefix || child.path == target || child_str == target_str)
                     && child.toggle_path( target)
@@ -244,10 +249,10 @@ impl FileTreeNode
         false
     }
     /// Expands the specified node if it is currently collapsed.
-    pub fn	expand_node( &mut self, target: &Path) -> bool
+    pub fn  expand_node( &mut self, target: &Path) -> bool
     {
-        let  	path_str = self.path.to_string_lossy();
-        let  	target_str = target.to_string_lossy();
+        let     path_str = self.path.to_string_lossy();
+        let     target_str = target.to_string_lossy();
         if self.path == target || path_str == target_str {
             if self.is_dir && !self.is_expanded {
                 self.is_expanded = true;
@@ -257,12 +262,12 @@ impl FileTreeNode
             }
             return true;
         }
-        if let  	Some( children) = &mut self.children {
-            let  	mut handled = false;
+        if let      Some( children) = &mut self.children {
+            let     mut handled = false;
             USeg::FromLen( children.len() as u32).Span( |i| {
-                let  	child = &mut children[i as usize];
-                let  	child_str = child.path.to_string_lossy();
-                let  	matches_prefix = target.starts_with( &child.path)
+                let     child = &mut children[i as usize];
+                let     child_str = child.path.to_string_lossy();
+                let     matches_prefix = target.starts_with( &child.path)
                     || ( child_str.contains( "://") && target_str.starts_with( &*child_str));
                 if ( matches_prefix || child.path == target || child_str == target_str)
                     && child.expand_node( target)
@@ -279,25 +284,25 @@ impl FileTreeNode
         false
     }
     /// Loads directory entries from the filesystem into `children`.
-    pub fn	load_children( &mut self)
+    pub fn  load_children( &mut self)
     {
         if !self.is_dir {
             return;
         }
-        let  	mut dirs = Vec::new();
-        let  	mut files = Vec::new();
-        let  	registry = XplrRegistry::New();
-        let  	path_str = self.path.to_string_lossy();
-        let  	uri = if path_str.contains( "://") {
+        let     mut dirs = Vec::new();
+        let     mut files = Vec::new();
+        let     registry = XplrRegistry::New();
+        let     path_str = self.path.to_string_lossy();
+        let     uri = if path_str.contains( "://") {
             path_str.to_string()
         } else {
             format!( "file://{}", self.path.display())
         };
-        if let  	Ok( ( _, branch)) = registry.OpenRoot( &uri)
-            && let  	Ok( children) = branch.Children()
+        if let      Ok( ( _, branch)) = registry.OpenRoot( &uri)
+            && let      Ok( children) = branch.Children()
         {
             children.Arr().Traverse( |child| {
-                let  	node = FileTreeNode::from_xplr( child.as_ref(), self.depth + 1);
+                let     node = FileTreeNode::from_xplr( child.as_ref(), self.depth + 1);
                 if node.is_dir {
                     dirs.push( node);
                 } else {
@@ -311,7 +316,7 @@ impl FileTreeNode
         self.children = Some( dirs);
     }
     /// Recursively expands all directories along the ancestor path to `target`.
-    pub fn	expand_path_ancestors( &mut self, target: &Path) -> bool
+    pub fn  expand_path_ancestors( &mut self, target: &Path) -> bool
     {
         if target.starts_with( &self.path) || self.path == target {
             if self.is_dir {
@@ -319,9 +324,9 @@ impl FileTreeNode
                 if self.children.is_none() {
                     self.load_children();
                 }
-                if let  	Some( children) = &mut self.children {
+                if let      Some( children) = &mut self.children {
                     USeg::FromLen( children.len() as u32).Traverse( |i| {
-                        let  	child = &mut children[i as usize];
+                        let     child = &mut children[i as usize];
                         if target.starts_with( &child.path) || child.path == target {
                             child.expand_path_ancestors( target);
                         }
@@ -333,10 +338,10 @@ impl FileTreeNode
         false
     }
     /// Creates an expanded Filesystem root node with system drives as first-level children.
-    pub fn	root_filesystem() -> Self
+    pub fn  root_filesystem() -> Self
     {
-        let  	registry = XplrRegistry::New();
-        let  	mut root = registry
+        let     registry = XplrRegistry::New();
+        let     mut root = registry
             .OpenRoot( "file://")
             .map( |( _, branch)| FileTreeNode::from_xplr( branch.as_ref(), 0))
             .unwrap_or_else( |_| FileTreeNode::new( PathBuf::from( "file://"), 0));
@@ -346,19 +351,19 @@ impl FileTreeNode
         root
     }
     /// Creates an expanded root directory through the Fenst filesystem provider.
-    fn	root( path: PathBuf) -> Self
+    fn  root( path: PathBuf) -> Self
     {
-        let  	path_str = path.to_string_lossy();
+        let     path_str = path.to_string_lossy();
         if path_str.is_empty() || path_str == "file://" {
             return Self::root_filesystem();
         }
-        let  	registry = XplrRegistry::New();
-        let  	uri = if path_str.contains( "://") {
+        let     registry = XplrRegistry::New();
+        let     uri = if path_str.contains( "://") {
             path_str.to_string()
         } else {
             format!( "file://{}", path.display())
         };
-        let  	mut root = registry
+        let     mut root = registry
             .OpenRoot( &uri)
             .map( |( _, branch)| FileTreeNode::from_xplr( branch.as_ref(), 0))
             .unwrap_or_else( |_| FileTreeNode::new( path, 0));
@@ -367,13 +372,13 @@ impl FileTreeNode
         root
     }
     /// Reloads this folder if already expanded.
-    pub fn	refresh( &mut self)
+    pub fn  refresh( &mut self)
     {
         if self.is_dir && self.is_expanded {
             self.load_children();
-            if let  	Some( children) = &mut self.children {
+            if let      Some( children) = &mut self.children {
                 USeg::FromLen( children.len() as u32).Traverse( |i| {
-                    let  	child = &mut children[i as usize];
+                    let     child = &mut children[i as usize];
                     if child.is_dir && child.is_expanded {
                         child.refresh();
                     }
@@ -392,14 +397,14 @@ pub enum ExplorerTab {
     Settings,
 }
 impl ExplorerTab {
-    pub fn	title( &self) -> &'static str {
+    pub fn  title( &self) -> &'static str {
         match self {
             Self::Filesystem => "Filesystem",
             Self::Examples => "Examples",
             Self::Settings => "Settings",
         }
     }
-    pub fn	icon( &self) -> &'static str {
+    pub fn  icon( &self) -> &'static str {
         match self {
             Self::Filesystem => "📁",
             Self::Examples => "⚡",
@@ -440,13 +445,14 @@ pub struct ExplorerState
 }
 impl ExplorerState
 {
-    pub fn	new( initial_path: PathBuf) -> Self
+    // Construct ExplorerState
+    pub fn  new( initial_path: PathBuf) -> Self
     {
-        let  	roots = detect_system_roots();
-        let  	mut root_node = FileTreeNode::root_filesystem();
-        let  	initial_str = initial_path.to_string_lossy();
-        let  	selected_path = if !initial_str.is_empty() && initial_str != "file://" {
-            if let  	Some( children) = &mut root_node.children {
+        let     roots = detect_system_roots();
+        let     mut root_node = FileTreeNode::root_filesystem();
+        let     initial_str = initial_path.to_string_lossy();
+        let     selected_path = if !initial_str.is_empty() && initial_str != "file://" {
+            if let      Some( children) = &mut root_node.children {
                 USeg::FromLen( children.len() as u32).Span( |i| {
                     if children[i as usize].expand_path_ancestors( &initial_path) {
                         return false;
@@ -471,11 +477,11 @@ impl ExplorerState
             filter_query: String::new(),
         }
     }
-    pub fn	has_visible_roots( &self) -> bool
+    pub fn  has_visible_roots( &self) -> bool
     {
         self.show_filesystem || self.show_examples || self.show_settings
     }
-    pub fn	is_tab_visible( &self, tab: ExplorerTab) -> bool
+    pub fn  is_tab_visible( &self, tab: ExplorerTab) -> bool
     {
         match tab {
             ExplorerTab::Filesystem => self.show_filesystem,
@@ -483,7 +489,9 @@ impl ExplorerState
             ExplorerTab::Settings => self.show_settings,
         }
     }
-    pub fn	ensure_valid_active_tab( &mut self)
+
+    // Ensure valid active tab
+    pub fn  ensure_valid_active_tab( &mut self)
     {
         if self.is_tab_visible( self.active_tab) {
             return;
@@ -498,7 +506,9 @@ impl ExplorerState
             self.ensure_settings();
         }
     }
-    pub fn	select_tab( &mut self, tab: ExplorerTab)
+
+    // Select tab
+    pub fn  select_tab( &mut self, tab: ExplorerTab)
     {
         if self.is_tab_visible( tab) {
             self.active_tab = tab;
@@ -509,31 +519,37 @@ impl ExplorerState
             }
         }
     }
-    pub fn	ensure_examples( &mut self)
+
+    // Ensure examples
+    pub fn  ensure_examples( &mut self)
     {
         if self.examples_root.is_none() {
-            let  	registry = XplrRegistry::New();
-            if let  	Ok( ( _, branch)) = registry.OpenRoot( "example://") {
-                let  	mut node = FileTreeNode::from_xplr( branch.as_ref(), 0);
+            let     registry = XplrRegistry::New();
+            if let      Ok( ( _, branch)) = registry.OpenRoot( "example://") {
+                let     mut node = FileTreeNode::from_xplr( branch.as_ref(), 0);
                 node.is_expanded = true;
                 node.load_children();
                 self.examples_root = Some( node);
             }
         }
     }
-    pub fn	ensure_settings( &mut self)
+
+    // Ensure settings
+    pub fn  ensure_settings( &mut self)
     {
         if self.settings_root.is_none() {
-            let  	registry = XplrRegistry::New();
-            if let  	Ok( ( _, branch)) = registry.OpenRoot( "settings://") {
-                let  	mut node = FileTreeNode::from_xplr( branch.as_ref(), 0);
+            let     registry = XplrRegistry::New();
+            if let      Ok( ( _, branch)) = registry.OpenRoot( "settings://") {
+                let     mut node = FileTreeNode::from_xplr( branch.as_ref(), 0);
                 node.is_expanded = true;
                 node.load_children();
                 self.settings_root = Some( node);
             }
         }
     }
-    pub fn	toggle_filesystem( &mut self)
+
+    // Toggle filesystem
+    pub fn  toggle_filesystem( &mut self)
     {
         self.show_filesystem = !self.show_filesystem;
         if self.show_filesystem {
@@ -542,7 +558,9 @@ impl ExplorerState
             self.ensure_valid_active_tab();
         }
     }
-    pub fn	toggle_examples( &mut self)
+
+    // Toggle examples
+    pub fn  toggle_examples( &mut self)
     {
         self.show_examples = !self.show_examples;
         if self.show_examples {
@@ -552,7 +570,9 @@ impl ExplorerState
             self.ensure_valid_active_tab();
         }
     }
-    pub fn	toggle_settings( &mut self)
+
+    // Toggle settings
+    pub fn  toggle_settings( &mut self)
     {
         self.show_settings = !self.show_settings;
         if self.show_settings {
@@ -562,13 +582,17 @@ impl ExplorerState
             self.ensure_valid_active_tab();
         }
     }
-    pub fn	set_root( &mut self, new_root: PathBuf)
+
+    // Set root
+    pub fn  set_root( &mut self, new_root: PathBuf)
     {
-        let  	root_node = FileTreeNode::root( new_root);
+        let     root_node = FileTreeNode::root( new_root);
         self.root_node = root_node;
         self.selected_path = None;
     }
-    pub fn	toggle_path( &mut self, path: &Path)
+
+    // Toggle path
+    pub fn  toggle_path( &mut self, path: &Path)
     {
         self.selected_path = Some( path.to_path_buf());
         match self.active_tab {
@@ -579,19 +603,21 @@ impl ExplorerState
             }
             ExplorerTab::Examples => {
                 if self.show_examples
-                    && let  	Some( examples) = &mut self.examples_root {
+                    && let      Some( examples) = &mut self.examples_root {
                     examples.toggle_path( path);
                 }
             }
             ExplorerTab::Settings => {
                 if self.show_settings
-                    && let  	Some( settings) = &mut self.settings_root {
+                    && let      Some( settings) = &mut self.settings_root {
                     settings.toggle_path( path);
                 }
             }
         }
     }
-    pub fn	expand_path( &mut self, path: &Path)
+
+    // Expand path
+    pub fn  expand_path( &mut self, path: &Path)
     {
         match self.active_tab {
             ExplorerTab::Filesystem => {
@@ -601,19 +627,21 @@ impl ExplorerState
             }
             ExplorerTab::Examples => {
                 if self.show_examples
-                    && let  	Some( examples) = &mut self.examples_root {
+                    && let      Some( examples) = &mut self.examples_root {
                     examples.expand_node( path);
                 }
             }
             ExplorerTab::Settings => {
                 if self.show_settings
-                    && let  	Some( settings) = &mut self.settings_root {
+                    && let      Some( settings) = &mut self.settings_root {
                     settings.expand_node( path);
                 }
             }
         }
     }
-    pub fn	refresh( &mut self)
+
+    // Refresh the filesystem explorer state
+    pub fn  refresh( &mut self)
     {
         match self.active_tab {
             ExplorerTab::Filesystem => {
@@ -622,18 +650,20 @@ impl ExplorerState
                 }
             }
             ExplorerTab::Examples => {
-                if let  	Some( examples) = &mut self.examples_root {
+                if let      Some( examples) = &mut self.examples_root {
                     examples.refresh();
                 }
             }
             ExplorerTab::Settings => {
-                if let  	Some( settings) = &mut self.settings_root {
+                if let      Some( settings) = &mut self.settings_root {
                     settings.refresh();
                 }
             }
         }
     }
 }
+
+// Node matches filter
 fn node_matches_filter(node: &FileTreeNode, filter_lower: &str) -> bool
 {
     if filter_lower.is_empty() {
@@ -655,7 +685,7 @@ fn node_matches_filter(node: &FileTreeNode, filter_lower: &str) -> bool
 }
 
 /// Renders a single row in the explorer tree.
-fn	render_tree_node< 'a, Message: 'static + Clone>(
+fn  render_tree_node< 'a, Message: 'static + Clone>(
     node: &'a FileTreeNode, selected_path: Option<&'a PathBuf>,
     filter_lower: &str,
     palette: ThemePalette,
@@ -690,13 +720,13 @@ fn	render_tree_node< 'a, Message: 'static + Clone>(
         }),
     ]
     .align_y(Alignment::Center);
-    let  	path_clone = node.path.clone();
-    let  	action_msg = if node.is_dir {
+    let     path_clone = node.path.clone();
+    let     action_msg = if node.is_dir {
         map_action( ExplorerAction::ToggleFolder( path_clone.clone()))
     } else {
         map_action( ExplorerAction::OpenFile( path_clone.clone()))
     };
-    let  	btn = button( content)
+    let     btn = button( content)
         .width( Length::Fill)
         .padding( [3, 6])
         .style( move |_, status| FasciaStyle::tree_row_button( palette, is_selected, status))
@@ -704,7 +734,7 @@ fn	render_tree_node< 'a, Message: 'static + Clone>(
     items.push( btn.into());
 
     if node.is_dir && expanded
-        && let  	Some( children) = &node.children {
+        && let      Some( children) = &node.children {
         USeg::FromLen( children.len() as u32).Traverse( |i| {
             render_tree_node(
                 &children[i as usize],
@@ -718,6 +748,7 @@ fn	render_tree_node< 'a, Message: 'static + Clone>(
     }
 }
 
+// Build the filter bar view
 fn view_filter_bar<'a, Message: 'static + Clone>(
     filter_query: &'a str,
     palette: ThemePalette,
@@ -756,13 +787,13 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
                                                    + 'static)
                                                    -> Element<'a, Message>
 {
-    let  	mut tab_buttons = Vec::new();
+    let     mut tab_buttons = Vec::new();
     let     filter_lower = state.filter_query.trim().to_lowercase();
 
     if state.show_filesystem {
-        let  	is_active = state.active_tab == ExplorerTab::Filesystem;
+        let     is_active = state.active_tab == ExplorerTab::Filesystem;
         let     fs_color = if is_active { palette.accent } else { palette.text_secondary };
-        let  	btn = button(
+        let     btn = button(
             row![
                 ViewIcon(IconId::FolderClosed, 12.0, fs_color),
                 Space::new().width( Length::Fixed( 4.0)),
@@ -779,9 +810,9 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
     }
 
     if state.show_settings {
-        let  	is_active = state.active_tab == ExplorerTab::Settings;
+        let     is_active = state.active_tab == ExplorerTab::Settings;
         let     st_color = if is_active { palette.accent } else { palette.text_secondary };
-        let  	btn = button(
+        let     btn = button(
             row![
                 ViewIcon(IconId::Sliders, 12.0, st_color),
                 Space::new().width( Length::Fixed( 4.0)),
@@ -802,12 +833,12 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
         .style( move |_, status| FasciaStyle::tree_row_button( palette, false, status))
         .on_press( map_action( ExplorerAction::OpenWorkspace));
 
-    let  	refresh_btn = button( ViewIcon( IconId::Refresh, 12.0, palette.text_secondary))
+    let     refresh_btn = button( ViewIcon( IconId::Refresh, 12.0, palette.text_secondary))
         .padding( [3, 6])
         .style( move |_, status| FasciaStyle::toolbar_button( palette, status))
         .on_press( map_action( ExplorerAction::Refresh));
 
-    let  	header_row = row![
+    let     header_row = row![
         row( tab_buttons).spacing( 2).align_y( Alignment::Center),
         Space::new().width( Length::Fill),
         refresh_btn,
@@ -817,7 +848,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
     .padding( [4, 6]);
 
     let     filter_bar = view_filter_bar( &state.filter_query, palette, map_action);
-    let  	mut tree_elements = Vec::new();
+    let     mut tree_elements = Vec::new();
     match state.active_tab {
         ExplorerTab::Filesystem => {
             if state.show_filesystem {
@@ -832,7 +863,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
             }
         }
         ExplorerTab::Examples => {
-            if state.show_examples && let  	Some( examples_root) = &state.examples_root {
+            if state.show_examples && let   Some( examples_root) = &state.examples_root {
                 render_tree_node(
                     examples_root,
                     state.selected_path.as_ref(),
@@ -844,7 +875,7 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
             }
         }
         ExplorerTab::Settings => {
-            if state.show_settings && let  	Some( settings_root) = &state.settings_root {
+            if state.show_settings && let   Some( settings_root) = &state.settings_root {
                 render_tree_node(
                     settings_root,
                     state.selected_path.as_ref(),
@@ -857,8 +888,8 @@ pub fn view_explorer<'a, Message: 'static + Clone>( state: &'a ExplorerState,
         }
     }
 
-    let  	tree_column = column( tree_elements).spacing( 1).width( Length::Fill);
-    let  	scroll = scrollable( tree_column).height( Length::Fill);
+    let     tree_column = column( tree_elements).spacing( 1).width( Length::Fill);
+    let     scroll = scrollable( tree_column).height( Length::Fill);
     let explorer_layout = column![workspace, header_row, filter_bar, scroll]
         .spacing( 2)
         .width( Length::Fill)

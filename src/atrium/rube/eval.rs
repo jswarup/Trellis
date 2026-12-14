@@ -3,11 +3,16 @@ use crate::rube::trigger::{FUTR_MASK, TriggerId, TriggerWad};
 use crate::silo::Arr;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
+// Trigger-evaluation contracts and parallel dispatch of ready simulation work.
+
 //-------------------------------------------------------------------------------------------------
+/// Contract for reading current trigger values/flags and writing future signal state.
 pub(super) trait ITriggerEval
 {
     fn Current(&self, id: TriggerId) -> u64;
     fn Flags(&self, id: TriggerId) -> u8;
+
+    // Write future
     fn WriteFuture(&mut self, id: TriggerId, value: u64, flags: u8);
 }
 
@@ -25,6 +30,7 @@ impl ITriggerEval for TriggerWad<u64>
         self.Flags(id)
     }
 
+    // Write future
     #[inline]
     fn WriteFuture(&mut self, id: TriggerId, value: u64, flags: u8)
     {
@@ -48,6 +54,7 @@ impl<'a> ParallelTriggers<'a>
     pub const SUPPORTED: bool = std::mem::align_of::<AtomicU64>()
         <= std::mem::align_of::<u64>();
 
+    // Construct ParallelTriggers
     pub fn New(triggers: &'a mut TriggerWad<u64>) -> Self
     {
         const { assert!(Self::SUPPORTED, "parallel trigger storage requires atomic alignment") };
@@ -78,6 +85,7 @@ impl ITriggerEval for ParallelTriggers<'_>
         self._Flags[id].load(Ordering::Relaxed)
     }
 
+    // Write future
     #[inline]
     fn WriteFuture(&mut self, id: TriggerId, value: u64, flags: u8)
     {

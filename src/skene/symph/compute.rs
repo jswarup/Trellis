@@ -2,6 +2,9 @@
 
 //-------------------------------------------------------------------------------------------------
 // Operations shared by the CPU fallback and GPU shader entry points.
+
+// Standard compute-operation identifiers shared by host and shader implementations.
+
 #[derive( Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum StandardOp
 {
@@ -11,7 +14,9 @@ pub enum StandardOp
     PointCloud,
     CameraTransform,
 }
-pub const fn	StandardOpLabel( op: StandardOp) -> &'static str
+
+// Standard op label
+pub const fn    StandardOpLabel( op: StandardOp) -> &'static str
 {
     match op {
         StandardOp::Double => "double_kernel",

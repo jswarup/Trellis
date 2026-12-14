@@ -1,7 +1,10 @@
+// _tests.rs -----------------------------------------------------------------------------------
 use crate::fenst::cask::Cask;
 use crate::fenst::cask_scene::{CaskScene, ViewBox};
 use crate::fenst::{BranchXplr, FsBranch, FsLeaf, LeafXplr, Xplr, XplrRegistry};
 use crate::{jeeves_assert, jeeves_assert_eq, jeeves_test};
+
+// Fenst component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
@@ -163,6 +166,7 @@ jeeves_test!(Fenst, ExamplesXplrHierarchy, |ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Leaf explorer fixture with predictable metadata and content.
 struct MockLeaf(&'static str);
 impl Xplr for MockLeaf
 {
@@ -178,6 +182,7 @@ impl LeafXplr for MockLeaf
 
     fn Extension(&self) -> &str { return "txt"; }
 
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<crate::fenst::StreamChunk, String>
     {
         let start = usize::try_from(offset).unwrap_or(usize::MAX)
@@ -190,6 +195,7 @@ impl LeafXplr for MockLeaf
     }
 }
 
+/// Branch explorer fixture with a fixed set of children.
 struct MockBranch
 {
     name:        &'static str,
@@ -211,8 +217,10 @@ impl BranchXplr for MockBranch
     fn ChildCount(&self) -> Result<u32, String> { Ok((self.children_fn)().Len()) }
 }
 
+// Build mock tree
 fn BuildMockTree() -> MockBranch
 {
+    // Make dir a
     fn make_dir_a() -> crate::silo::Buff<Box<dyn Xplr>>
     {
         let mut s = crate::silo::Stash::New();
@@ -220,12 +228,16 @@ fn BuildMockTree() -> MockBranch
         s.Push(Box::new(MockLeaf("FileA2")) as Box<dyn Xplr>);
         s.IntoBuff()
     }
+
+    // Make dir b
     fn make_dir_b() -> crate::silo::Buff<Box<dyn Xplr>>
     {
         let mut s = crate::silo::Stash::New();
         s.Push(Box::new(MockLeaf("FileB1")) as Box<dyn Xplr>);
         s.IntoBuff()
     }
+
+    // Make root
     fn make_root() -> crate::silo::Buff<Box<dyn Xplr>>
     {
         let mut s = crate::silo::Stash::New();
@@ -323,15 +335,21 @@ jeeves_test!(Fenst, XplrExampleRegistrationAndFailure, |ctx| {
                            jeeves_assert!(ctx, (a.suite, a.name) <= (b.suite, b.name));
                        }
                    });
+
+    // Failed assertion
     fn FailedAssertion(ctx: &mut TestContext) -> XplrExampleResult
     {
         jeeves_assert!(ctx, false);
         return Ok(Box::new(BuildMockTree()));
     }
+
+    // Failed result
     fn FailedResult(_ctx: &mut TestContext) -> XplrExampleResult
     {
         return Err("Example error".into());
     }
+
+    // Report the captured worker panic
     fn Panicked(_ctx: &mut TestContext) -> XplrExampleResult
     {
         panic!("Example panic");
@@ -409,15 +427,15 @@ jeeves_test!(Fenst, TraverseDepthAbortOnExit, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!(Fenst, CaskLabelIntrinsicMeasurement, |ctx| {
-    use crate::fenst::cask::{Cask, LayoutAndRenderCask, Rect};
+    use crate::fenst::cask::{Cask, LayoutAndRenderCaskMut, Rect};
 
-    let label = Cask::NewLabel("msg", "Hello").WithFontSize(10.0);
+    let mut label = Cask::NewLabel("msg", "Hello").WithFontSize(10.0);
     let (w, h) = label.MeasureIntrinsic();
     // 5 chars * 10.0 * 0.55 = 27.5, line height = 10.0 * 1.25 = 12.5
     jeeves_assert_eq!(ctx, w, 27.5);
     jeeves_assert_eq!(ctx, h, 12.5);
 
-    let commands = LayoutAndRenderCask(&label, 50.0, 100.0);
+    let commands = LayoutAndRenderCaskMut(&mut label, 50.0, 100.0);
     jeeves_assert_eq!(ctx, commands.len(), 1);
     jeeves_assert_eq!(ctx, label.Bounds(), Rect::New(50.0, 100.0, 27.5, 12.5));
 });
@@ -425,9 +443,9 @@ jeeves_test!(Fenst, CaskLabelIntrinsicMeasurement, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!(Fenst, CaskHorizontalLayoutWithPaddingAndGap, |ctx| {
-    use crate::fenst::cask::{Cask, LayoutAndRenderCask, LayoutDirection, Padding, Rect, Sizing};
+    use crate::fenst::cask::{Cask, LayoutAndRenderCaskMut, LayoutDirection, Padding, Rect, Sizing};
 
-    let root =
+    let mut root =
         Cask::NewWindow("row").WithDirection(LayoutDirection::LeftToRight)
                               .WithPadding(Padding::Axes(10.0, 5.0))
                               .WithChildGap(8.0)
@@ -436,7 +454,7 @@ jeeves_test!(Fenst, CaskHorizontalLayoutWithPaddingAndGap, |ctx| {
                               .WithChild(Cask::NewWindow("c2").WithSize(Sizing::Fixed(200.0),
                                                                         Sizing::Fixed(60.0)));
 
-    let _ = LayoutAndRenderCask(&root, 0.0, 0.0);
+    let _ = LayoutAndRenderCaskMut(&mut root, 0.0, 0.0);
 
     // Parent fit: width = 100 + 200 + 8 (gap) + 20 (padding) = 328.0
     // Parent fit: height = max(50, 60) + 10 (padding) = 70.0
@@ -454,9 +472,9 @@ jeeves_test!(Fenst, CaskHorizontalLayoutWithPaddingAndGap, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!(Fenst, CaskVerticalLayoutWithPaddingAndGap, |ctx| {
-    use crate::fenst::cask::{Cask, LayoutAndRenderCask, LayoutDirection, Padding, Rect, Sizing};
+    use crate::fenst::cask::{Cask, LayoutAndRenderCaskMut, LayoutDirection, Padding, Rect, Sizing};
 
-    let  	root = Cask::NewWindow( "column")
+    let mut root = Cask::NewWindow( "column")
         .WithDirection( LayoutDirection::TopToBottom)
         .WithPadding( Padding::All( 12.0))
         .WithChildGap( 4.0)
@@ -469,7 +487,7 @@ jeeves_test!(Fenst, CaskVerticalLayoutWithPaddingAndGap, |ctx| {
                 .WithSize( Sizing::Fixed( 180.0), Sizing::Fixed( 40.0))
         );
 
-    let _ = LayoutAndRenderCask(&root, 100.0, 50.0);
+    let _ = LayoutAndRenderCaskMut(&mut root, 100.0, 50.0);
 
     // Parent fit: width = max(150, 180) + 24 (padding) = 204.0
     // Parent fit: height = 30 + 40 + 4 (gap) + 24 (padding) = 98.0
@@ -489,9 +507,9 @@ jeeves_test!(Fenst, CaskVerticalLayoutWithPaddingAndGap, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!(Fenst, CaskGrowDistribution, |ctx| {
-    use crate::fenst::cask::{Cask, LayoutAndRenderCask, LayoutDirection, Padding, Rect, Sizing};
+    use crate::fenst::cask::{Cask, LayoutAndRenderCaskMut, LayoutDirection, Padding, Rect, Sizing};
 
-    let  	root = Cask::NewWindow( "grow_container")
+    let mut root = Cask::NewWindow( "grow_container")
         .WithDirection( LayoutDirection::LeftToRight)
         .WithPadding( Padding::All( 10.0))
         .WithChildGap( 10.0)
@@ -509,7 +527,7 @@ jeeves_test!(Fenst, CaskGrowDistribution, |ctx| {
                 .WithSize( Sizing::Grow, Sizing::Fixed( 60.0))
         );
 
-    let _ = LayoutAndRenderCask(&root, 0.0, 0.0);
+    let _ = LayoutAndRenderCaskMut(&mut root, 0.0, 0.0);
 
     // Inner width = 500 - 20 = 480.
     // Non-grow width = 100. Gaps = 2 * 10 = 20.
@@ -537,7 +555,7 @@ jeeves_test!(Fenst, CaskGrowDistribution, |ctx| {
 
 jeeves_test!(Fenst, CaskNestedClayWindowRenderCommands, |ctx| {
     use crate::fenst::cask::{
-        Cask, CaskRenderCommand, Color, LayoutAndRenderCask, LayoutDirection, Padding, Rect, Sizing,
+        Cask, CaskRenderCommand, Color, LayoutAndRenderCaskMut, LayoutDirection, Padding, Rect, Sizing,
     };
 
     // Multi-level Clay-style window layout:
@@ -551,7 +569,7 @@ jeeves_test!(Fenst, CaskNestedClayWindowRenderCommands, |ctx| {
     //         └── Content (TopToBottom)
     //               └── Content Label
 
-    let  	root = Cask::NewWindow( "Window")
+    let mut root = Cask::NewWindow( "Window")
         .WithDirection( LayoutDirection::TopToBottom)
         .WithSize( Sizing::Fixed( 400.0), Sizing::Fixed( 300.0))
         .WithPadding( Padding::All( 4.0))
@@ -599,7 +617,7 @@ jeeves_test!(Fenst, CaskNestedClayWindowRenderCommands, |ctx| {
                 )
         );
 
-    let commands = LayoutAndRenderCask(&root, 10.0, 20.0);
+    let commands = LayoutAndRenderCaskMut(&mut root, 10.0, 20.0);
 
     // Verify root window bounds
     jeeves_assert_eq!(ctx, root.Bounds(), Rect::New(10.0, 20.0, 400.0, 300.0));
@@ -724,6 +742,7 @@ jeeves_test!(Fenst, CaskSceneReadsAllDepths, |ctx| {
     struct Fixture(std::path::PathBuf);
     impl Drop for Fixture
     {
+        // Release owned resources and finish scoped cleanup
         fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
     }
     let path = std::env::temp_dir().join(format!(
@@ -769,13 +788,13 @@ jeeves_test!(Fenst, CaskSceneCancellationAndBudget, |ctx| {
     use crate::fenst::cask::Cask;
     use crate::fenst::cask_scene::{CaskScene, ICaskHierarchy};
     use crate::silo::USeg;
-    use std::cell::Cell;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+    /// Fixed hierarchy fixture used to check traversal and placement.
     struct Hierarchy<'a>
     {
         _Cancelled: &'a AtomicBool,
-        _Visited:   Cell<u32>,
+        _Visited:   AtomicU32,
         _CancelAt:  u32,
         _Width:     u32,
     }
@@ -786,13 +805,14 @@ jeeves_test!(Fenst, CaskSceneCancellationAndBudget, |ctx| {
 
         fn Label(&self, node: u32) -> String
         {
-            self._Visited.set(self._Visited.get() + 1);
+            self._Visited.fetch_add(1, Ordering::Relaxed);
             if node == self._CancelAt {
                 self._Cancelled.store(true, Ordering::Release);
             }
             "node".into()
         }
 
+        // Span children
         fn SpanChildren(&self, node: u32, mut visit: impl FnMut(u32) -> bool)
         {
             if node == 0 {
@@ -803,22 +823,22 @@ jeeves_test!(Fenst, CaskSceneCancellationAndBudget, |ctx| {
 
     let cancelled = AtomicBool::new(false);
     let source = Hierarchy { _Cancelled: &cancelled,
-                             _Visited:   Cell::new(0),
+                             _Visited:   AtomicU32::new(0),
                              _CancelAt:  2,
                              _Width:     100, };
     let result = CaskScene::FromHierarchy(&source, 0, &cancelled);
     jeeves_assert_eq!(ctx, result.unwrap_err(), "Loading cancelled.");
-    jeeves_assert_eq!(ctx, source._Visited.get(), 3);
+    jeeves_assert_eq!(ctx, source._Visited.load(Ordering::Relaxed), 3);
     cancelled.store(false, Ordering::Release);
     let source = Hierarchy { _Cancelled: &cancelled,
-                             _Visited:   Cell::new(0),
+                             _Visited:   AtomicU32::new(0),
                              _CancelAt:  u32::MAX,
                              _Width:     100_000, };
     let result = CaskScene::FromHierarchy(&source, 0, &cancelled);
     jeeves_assert!(ctx, result.unwrap_err().contains("100,000"));
-    jeeves_assert_eq!(ctx, source._Visited.get(), 100_000);
+    jeeves_assert_eq!(ctx, source._Visited.load(Ordering::Relaxed), 100_000);
     let atLimit = Hierarchy { _Cancelled: &cancelled,
-                              _Visited:   Cell::new(0),
+                              _Visited:   AtomicU32::new(0),
                               _CancelAt:  u32::MAX,
                               _Width:     99_999, };
     let scene = CaskScene::FromHierarchy(&atLimit, 0, &cancelled).unwrap();
@@ -844,7 +864,7 @@ jeeves_test!(Fenst, CaskSceneCancellationAndBudget, |ctx| {
     cancelled.store(true, Ordering::Release);
     let result = CaskScene::FromHierarchy(&source, 0, &cancelled);
     jeeves_assert_eq!(ctx, result.unwrap_err(), "Loading cancelled.");
-    jeeves_assert_eq!(ctx, source._Visited.get(), 100_000);
+    jeeves_assert_eq!(ctx, source._Visited.load(Ordering::Relaxed), 100_000);
 });
 
 jeeves_test!(Fenst, CaskSceneViewBoxAndUnfurling, |ctx| {
@@ -1053,6 +1073,7 @@ jeeves_test!(
                  };
                  use std::sync::atomic::AtomicBool;
 
+                 /// Small gate fixture used to exercise circuit inspection and layout.
                  struct MockGate
     {
                      name: &'static str,
@@ -1077,6 +1098,7 @@ jeeves_test!(
         fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>> { Vec::new() }
     }
 
+                 /// Circuit fixture exposing deterministic ports and connections.
                  struct MockCircuit;
                  impl Xplr for MockCircuit
                  {
@@ -2347,6 +2369,7 @@ jeeves_test!(Fenst, FrescoLayoutInkCoordinatesAndTextBudgets, |ctx| {
     // Independent font fixture: ink extends left, right, above and below its advance box.
     struct OverhangMetrics;
     impl IMathFontMetrics for OverhangMetrics {
+        // Measure atom
         fn MeasureAtom(&self, text: &str, size: f32, bold: bool, italic: bool) -> MathTextMetrics {
             let mut metrics = MockFontMetrics.MeasureAtom(text, size, bold, italic);
             metrics.inkBounds = Rect::New(-3.0, -metrics.ascent - 2.0,
@@ -2391,6 +2414,7 @@ jeeves_test!(Fenst, FrescoLayoutInkCoordinatesAndTextBudgets, |ctx| {
     // A rejected name must never reach the shaper, including UTF-8 byte limits.
     struct NoShaping;
     impl IMathFontMetrics for NoShaping {
+        // Measure atom
         fn MeasureAtom(&self, _: &str, _: f32, _: bool, _: bool) -> MathTextMetrics {
             panic!("Rejected text reached the shaper");
         }
@@ -2915,6 +2939,7 @@ struct DemoProtocolLeaf
 
 impl DemoProtocolLeaf
 {
+    // Construct DemoProtocolLeaf
     fn new(name: impl Into<String>, path: impl Into<String>, content: impl Into<String>, extension: impl Into<String>) -> Self
     {
         Self {
@@ -2938,6 +2963,8 @@ impl LeafXplr for DemoProtocolLeaf
 {
     fn Size(&self) -> u64 { self.content.len() as u64 }
     fn Extension(&self) -> &str { &self.extension }
+
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<crate::fenst::StreamChunk, String>
     {
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self.content.len());
@@ -2951,6 +2978,7 @@ impl LeafXplr for DemoProtocolLeaf
     }
 }
 
+/// Intermediate protocol branch used by the explorer demonstration.
 #[derive(Clone)]
 struct DemoProtocolSubsystemBranch
 {
@@ -2988,6 +3016,7 @@ impl BranchXplr for DemoProtocolSubsystemBranch
     fn ChildCount(&self) -> Result<u32, String> { Ok(2) }
 }
 
+/// Root explorer for the protocol demonstration hierarchy.
 #[derive(Clone)]
 struct DemoProtocolRoot
 {

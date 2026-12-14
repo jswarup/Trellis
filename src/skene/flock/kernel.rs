@@ -1,8 +1,10 @@
 // kernel.rs ------------------------------------------------------------------------------------------------------
 use crate::heist::ScopedExecutor;
 use crate::silo::{Arr, IArrMut, MutArr};
-use	crate::symph::{ Collatz, HashToFloat, StandardOp, WangHash };
-use	std::sync::Arc;
+use crate::symph::{ Collatz, HashToFloat, StandardOp, WangHash };
+use std::sync::Arc;
+
+// Disjoint mutable CPU output partitions and standard operation kernel closures.
 
 //-------------------------------------------------------------------------------------------------
 // Owned, disjoint output region for a standard CPU operation. It is deliberately
@@ -14,7 +16,8 @@ pub struct CpuOutputPartition< 'a, T>
 }
 impl< 'a, T> CpuOutputPartition< 'a, T>
 {
-    pub fn	New( global_base: u32, output: MutArr< 'a, T>) -> Self
+    // Construct CpuOutputPartition
+    pub fn  New( global_base: u32, output: MutArr< 'a, T>) -> Self
     {
         Self {
             _GlobalBase: global_base,
@@ -22,19 +25,21 @@ impl< 'a, T> CpuOutputPartition< 'a, T>
         }
     }
     #[inline]
-    pub fn	GlobalBase( &self) -> u32
+    pub fn  GlobalBase( &self) -> u32
     {
         self._GlobalBase
     }
     #[inline]
-    pub fn	Count( &self) -> u32
+    pub fn  Count( &self) -> u32
     {
         self._Output.Len()
     }
-    pub fn	SplitAt( self, count: u32) -> ( Self, Self)
+
+    // Split ownership into non-overlapping regions
+    pub fn  SplitAt( self, count: u32) -> ( Self, Self)
     {
-        let  	( left, right) = self._Output.SplitAt( count);
-        let  	right_base = self
+        let     ( left, right) = self._Output.SplitAt( count);
+        let     right_base = self
             ._GlobalBase
             .checked_add( left.Len())
             .expect( "CPU output partition index overflow");
@@ -45,7 +50,7 @@ impl< 'a, T> CpuOutputPartition< 'a, T>
     }
     /// Execute disjoint output partitions in a caller-owned Heist scope.
     /// Every worker joins before this returns, so `action` may borrow caller data.
-    pub fn	ExecuteScoped< F>( self, executor: &ScopedExecutor, action: F)
+    pub fn  ExecuteScoped< F>( self, executor: &ScopedExecutor, action: F)
     where
         T: Send,
         F: Fn( u32, CpuOutputPartition< 'a, T>) + Sync,
@@ -56,11 +61,13 @@ impl< 'a, T> CpuOutputPartition< 'a, T>
             action(worker, Self::New(global, output));
         });
     }
-    pub fn	ForEach( &mut self, mut action: impl FnMut( u32, &mut T))
+
+    // Visit each assigned element
+    pub fn  ForEach( &mut self, mut action: impl FnMut( u32, &mut T))
     {
-        let  	base = self._GlobalBase;
+        let     base = self._GlobalBase;
         self._Output.USeg().Traverse( |local| {
-            let  	global = base.checked_add( local).expect( "CPU output partition index overflow");
+            let     global = base.checked_add( local).expect( "CPU output partition index overflow");
             action( global, self._Output.GetMut( local).unwrap());
         });
     }
@@ -72,7 +79,9 @@ impl< 'a, T> CpuOutputPartition< 'a, T>
         CpuOutputPartition::New( self._GlobalBase, self._Output.MutArr())
             .ExecuteScoped( executor, |_, mut partition| partition.ForEach( &action));
     }
-    pub fn	IntoOutput( self) -> MutArr< 'a, T>
+
+    // Return ownership of the writable output view
+    pub fn  IntoOutput( self) -> MutArr< 'a, T>
     {
         self._Output
     }
@@ -85,7 +94,8 @@ pub type CpuKernelFn = Arc< dyn for< 'i, 'o> Fn(
 ) + Send + Sync>;
 
 //-------------------------------------------------------------------------------------------------
-pub fn	StandardOpCpuKernelFn( op: StandardOp) -> CpuKernelFn
+// Build the CPU closure for a standard compute operation
+pub fn  StandardOpCpuKernelFn( op: StandardOp) -> CpuKernelFn
 {
     match op {
         StandardOp::Double => Arc::new( |_inputs, outputs, gid_x, _gid_y, _gid_z| {

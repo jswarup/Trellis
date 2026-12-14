@@ -2,6 +2,9 @@
 
 //-----------------------------------------------------------------------------------------------------------------------------
 // TestKind — categorizes the test case execution target.
+
+// Per-run assertion counters, test categories, and static test registration records.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestKind {
     Test,
@@ -26,6 +29,7 @@ pub struct TestContext {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl TestContext {
+    // Construct TestContext
     pub fn new(
         suite: &'static str, name: &'static str, kind: TestKind, verbosity: i32,
         asserts_enabled: bool, console_output: bool,

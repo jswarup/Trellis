@@ -1,8 +1,11 @@
+// vpu.rs --------------------------------------------------------------------------------------
 // src/karst/vpu.rs
-use	crate::karst::memchan::MemChan;
-use	crate::swarm::cpu::ComputeDevice;
-use	crate::swarm::traits::{ ComputeKernel, SwarmError, WorkgroupDim };
-use	std::sync::atomic::{ AtomicU32, Ordering };
+use crate::karst::memchan::MemChan;
+use crate::swarm::cpu::ComputeDevice;
+use crate::swarm::traits::{ ComputeKernel, SwarmError, WorkgroupDim };
+use std::sync::atomic::{ AtomicU32, Ordering };
+
+// Near-memory compute execution over channel buffers through Swarm kernels.
 
 //-------------------------------------------------------------------------------------------------
 // Vpu — Vector / Near-Memory Processing Unit for compute on DDR5 channels via Swarm kernels.
@@ -15,7 +18,8 @@ pub struct Vpu
 }
 impl Vpu
 {
-    pub fn	new( vpu_idx: u32) -> Self
+    // Construct Vpu
+    pub fn  new( vpu_idx: u32) -> Self
     {
         Self {
             _vpu_idx: vpu_idx,
@@ -24,24 +28,28 @@ impl Vpu
         }
     }
     #[inline]
-    pub fn	vpu_idx( &self) -> u32
+    pub fn  vpu_idx( &self) -> u32
     {
         self._vpu_idx
     }
     #[inline]
-    pub fn	dispatches( &self) -> u32
+    pub fn  dispatches( &self) -> u32
     {
         self._dispatches.load( Ordering::Acquire)
     }
-    pub fn	dispatch( 
+
+    // Dispatch the prepared compute work
+    pub fn  dispatch(
         &self, device: &ComputeDevice, chan: &MemChan, dim: WorkgroupDim,
     ) -> Result< (), SwarmError>
     {
-        let  	bufs = [chan.buffer()];
-        let  	res = device.Dispatch( &self._kernel, ( &bufs).into(), dim);
+        let     bufs = [chan.buffer()];
+        let     res = device.Dispatch( &self._kernel, ( &bufs).into(), dim);
         if res.is_ok() {
             self._dispatches.fetch_add( 1, Ordering::Release);
         }
         res
     }
 }
+
+//-------------------------------------------------------------------------------------------------

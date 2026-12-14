@@ -6,6 +6,8 @@ use crate::fenst::fresco_document::{FrescoDocument, FrescoRootKind};
 use crate::fresco::{ExprReadError, ExprView, LogicOp};
 use crate::silo::{Arr, Buff, Stash, USeg};
 
+// Backend-neutral formula measurement, baseline layout, hit testing, and export.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Semantic colors resolved by the active rendering palette.
@@ -36,6 +38,7 @@ pub struct MathTextMetrics
 /// Abstract font metrics provider for measuring math text.
 pub trait IMathFontMetrics
 {
+    // Measure atom
     fn MeasureAtom(&self, text: &str, fontSize: f32, isBold: bool, isItalic: bool)
                    -> MathTextMetrics;
 }
@@ -48,6 +51,7 @@ pub struct MockFontMetrics;
 
 impl IMathFontMetrics for MockFontMetrics
 {
+    // Measure atom
     fn MeasureAtom(&self, text: &str, fontSize: f32, _is_bold: bool, is_italic: bool)
                    -> MathTextMetrics
     {
@@ -120,11 +124,14 @@ pub struct MathCoordinates
 
 impl MathCoordinates
 {
+    // Construct a vector-shaped value
     pub fn Vector(index: u32) -> Self
     {
         return Self { _Indices: [index, 0],
                       _Rank:    1, };
     }
+
+    // Construct a matrix layout
     pub fn Matrix(row: u32, col: u32) -> Self
     {
         return Self { _Indices: [row, col],
@@ -251,6 +258,7 @@ pub struct MathLayoutLimits
 
 impl Default for MathLayoutLimits
 {
+    // Construct the default MathLayoutLimits
     fn default() -> Self
     {
         Self { _MaxDepth:          64,
@@ -461,6 +469,7 @@ pub struct MathExportOptions
 
 impl Default for MathExportOptions
 {
+    // Construct the default MathExportOptions
     fn default() -> Self
     {
         Self {
@@ -471,6 +480,7 @@ impl Default for MathExportOptions
     }
 }
 
+// Escape math XML
 fn EscapeMathXml(s: &str) -> String
 {
     let mut out = String::with_capacity(s.len());
@@ -506,6 +516,7 @@ pub struct MathLayoutBuilder<'a, M: IMathFontMetrics>
 
 impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
 {
+    // Construct MathLayoutBuilder
     pub fn New(doc: &'a FrescoDocument, metrics: &'a M, rootIndex: u32, baseFontSize: f32) -> Self
     {
         Self { _Document:       doc,
@@ -520,12 +531,14 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
                _TotalTextBytes: 0, }
     }
 
+    // Construct with limits
     pub fn WithLimits(mut self, limits: MathLayoutLimits) -> Self
     {
         self._Limits = limits;
         self
     }
 
+    // Check text budget
     fn CheckTextBudget(&mut self, text: &str) -> Result<(), String>
     {
         let len =
@@ -543,6 +556,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         Ok(())
     }
 
+    // Build the completed value
     pub fn Build(mut self) -> Result<MathLayout, String>
     {
         if !self._BaseFontSize.is_finite() || self._BaseFontSize <= 0.0 {
@@ -588,6 +602,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
                         _TotalBounds:  totalBounds, })
     }
 
+    // Register occurrence
     fn RegisterOccurrence(&mut self, exprId: u32, coords: Option<MathCoordinates>)
                           -> Result<u32, String>
     {
@@ -603,6 +618,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         return Ok(id);
     }
 
+    // Add box
     fn AddBox(&mut self, kind: MathBoxKind, fontSize: f32, occId: u32) -> Result<u32, String>
     {
         if self._Boxes.Size() >= self._Limits._MaxBoxes {
@@ -624,6 +640,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         Ok(id)
     }
 
+    // Set box children
     fn SetBoxChildren(&mut self, parentId: u32, children: Arr<'_, u32>)
     {
         let start = self._ChildIndices.Size();
@@ -632,6 +649,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         self._Boxes[parentId]._ChildrenCount = children.Size();
     }
 
+    // Build tensor grid
     fn BuildTensorGrid(&mut self, _name: &str, shape: &crate::fresco::TensorShape,
                        elems: &Buff<u32>, fontSize: f32)
                        -> Result<u32, String>
@@ -709,6 +727,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         Ok(gridBoxId)
     }
 
+    // Build tensor op intent
     fn BuildTensorOpIntent(&mut self, name: &str, _shape: &crate::fresco::TensorShape,
                            intent: &crate::fenst::fresco_document::TensorOpIntent,
                            _elems: &Buff<u32>, fontSize: f32)
@@ -808,6 +827,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         return Ok(rowBoxId);
     }
 
+    // Build expression box
     fn BuildExprBox(&mut self, exprId: u32, fontSize: f32, depth: u32,
                     coords: Option<MathCoordinates>)
                     -> Result<u32, String>
@@ -1311,6 +1331,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         }
     }
 
+    // Wrap in delimiters
     fn WrapInDelimiters(&mut self, innerBox: u32, left: DelimiterKind, right: DelimiterKind,
                         fontSize: f32)
                         -> Result<u32, String>
@@ -1325,6 +1346,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         Ok(delimBox)
     }
 
+    // Measure box
     fn MeasureBox(&mut self, boxId: u32)
     {
         // Bottom-up: measure all children first
@@ -1546,6 +1568,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         }
     }
 
+    // Place box
     fn PlaceBox(&mut self, boxId: u32, absX: f32, absBaselineY: f32)
     {
         let start = self._Boxes[boxId]._ChildrenStart;
@@ -1813,3 +1836,5 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -1,7 +1,9 @@
 //-- vcdio.rs -------------------------------------------------------------------------------------------------------
-use	crate::ShardTree;
-use	crate::shard::{ Charset, IGrammar, Int, Parser };
-use	crate::silo::{ Arr, Buff, IArr, Stash };
+use crate::ShardTree;
+use crate::shard::{ Charset, IGrammar, Int, Parser };
+use crate::silo::{ Arr, Buff, IArr, Stash };
+
+// Owned VCD scopes, variables, value changes, and text grammar/import state.
 
 //-------------------------------------------------------------------------------------------------
 /// Represents a variable declaration in a VCD file ($var).
@@ -15,7 +17,8 @@ pub struct VcdVar
 }
 impl VcdVar
 {
-    pub fn	New( 
+    // Construct VcdVar
+    pub fn  New(
         vType: impl Into< String>, bits: u32, id: impl Into< String>, name: impl Into< String>,
     ) -> Self
     {
@@ -40,7 +43,8 @@ pub struct VcdScope
 }
 impl VcdScope
 {
-    pub fn	New( 
+    // Construct VcdScope
+    pub fn  New(
         sType: impl Into< String>, name: impl Into< String>, vars: Buff< VcdVar>,
         scopes: Buff< VcdScope>,
     ) -> Self
@@ -64,7 +68,8 @@ pub struct VcdValue
 }
 impl VcdValue
 {
-    pub fn	New( id: impl Into< String>, valStr: impl Into< String>) -> Self
+    // Construct VcdValue
+    pub fn  New( id: impl Into< String>, valStr: impl Into< String>) -> Self
     {
         Self {
             _Id: id.into(),
@@ -83,7 +88,8 @@ pub struct VcdTimeStep
 }
 impl VcdTimeStep
 {
-    pub fn	New( time: u64, values: Buff< VcdValue>) -> Self
+    // Construct VcdTimeStep
+    pub fn  New( time: u64, values: Buff< VcdValue>) -> Self
     {
         Self {
             _Time: time,
@@ -104,14 +110,16 @@ pub struct VcdModel
     pub _TimeSteps: Buff< VcdTimeStep>,
 }
 impl Default for VcdModel {
-    fn	default() -> Self
+    // Construct the default VcdModel
+    fn  default() -> Self
     {
         Self::New()
     }
 }
 impl VcdModel
 {
-    pub fn	New() -> Self
+    // Construct VcdModel
+    pub fn  New() -> Self
     {
         Self {
             _Version: String::new(),
@@ -122,7 +130,7 @@ impl VcdModel
         }
     }
     /// Serializes this VcdModel into standard IEEE-1364 VCD text format.
-    pub fn	Serialize( &self, out: &mut String)
+    pub fn  Serialize( &self, out: &mut String)
     {
         if !self._Version.is_empty() {
             out.push_str( "$version\n   ");
@@ -141,9 +149,9 @@ impl VcdModel
         }
         Self::SerializeScopes( self._Scopes.Arr(), out);
         out.push_str( "$enddefinitions $end\n");
-        let  	stepCount = self._TimeSteps.Size();
+        let     stepCount = self._TimeSteps.Size();
         if stepCount > 0 {
-            let  	firstTs = &self._TimeSteps[0];
+            let     firstTs = &self._TimeSteps[0];
             if firstTs._Time == 0 && !firstTs._Values.IsEmpty() {
                 out.push_str( "$dumpvars\n");
                 firstTs._Values.Arr().Traverse( |val| {
@@ -161,11 +169,13 @@ impl VcdModel
             });
         }
     }
-    fn	SerializeScopes( scopes: Arr< '_, VcdScope>, out: &mut String) {
+
+    // Serialize scopes
+    fn  SerializeScopes( scopes: Arr< '_, VcdScope>, out: &mut String) {
         scopes.Traverse( |scope| {
             out.push_str( &format!( "$scope {} {} $end\n", scope._Type, scope._Name));
             scope._Vars.Arr().Traverse( |var| {
-                out.push_str( &format!( 
+                out.push_str( &format!(
                     "$var {} {} {} {} $end\n",
                     var._Type, var._Bits, var._Id, var._Name
                 ));
@@ -174,9 +184,11 @@ impl VcdModel
             out.push_str( "$upscope $end\n");
         });
     }
-    fn	FormatValue( val: &VcdValue, out: &mut String)
+
+    // Format value
+    fn  FormatValue( val: &VcdValue, out: &mut String)
     {
-        let  	s = &val._ValStr;
+        let     s = &val._ValStr;
         if s.len() <= 1 {
             out.push_str( s);
             out.push_str( &val._Id);
@@ -197,13 +209,14 @@ impl VcdModel
 
 //-------------------------------------------------------------------------------------------------
 /// Serializes a VcdModel into the target output string.
-pub fn	SerializeVcd( model: &VcdModel, out: &mut String)
+pub fn  SerializeVcd( model: &VcdModel, out: &mut String)
 {
     model.Serialize( out);
 }
 
 //-------------------------------------------------------------------------------------------------
 
+/// Accumulates a VCD scope's declarations before installing it in the parsed model.
 struct ScopeBuilder
 {
     _Type: String,
@@ -211,6 +224,8 @@ struct ScopeBuilder
     _Vars: Stash< VcdVar>,
     _ChildScopes: Stash< VcdScope>,
 }
+
+/// Tracks active scopes, signal declarations, and time steps during VCD parsing.
 pub struct VcdParserCtx
 {
     _Version: String,
@@ -225,7 +240,8 @@ pub struct VcdParserCtx
 }
 impl VcdParserCtx
 {
-    fn	New() -> Self
+    // Construct VcdParserCtx
+    fn  New() -> Self
     {
         Self {
             _Version: String::new(),
@@ -239,18 +255,20 @@ impl VcdParserCtx
             _TempStash: Stash::New(),
         }
     }
-    fn	DrainScopeStack( &mut self)
+
+    // Drain scope stack
+    fn  DrainScopeStack( &mut self)
     {
         while self._ScopeStack.Size() > 0 {
-            let  	popped = self._ScopeStack.Pop().unwrap();
-            let  	scope = VcdScope {
+            let     popped = self._ScopeStack.Pop().unwrap();
+            let     scope = VcdScope {
                 _Type: popped._Type,
                 _Name: popped._Name,
                 _Vars: popped._Vars.IntoBuff(),
                 _Scopes: popped._ChildScopes.IntoBuff(),
             };
             if self._ScopeStack.Size() > 0 {
-                let  	parentIdx = self._ScopeStack.Size() - 1;
+                let     parentIdx = self._ScopeStack.Size() - 1;
                 self._ScopeStack[parentIdx]._ChildScopes.Push( scope);
             } else {
                 self._RootScopes.Push( scope);
@@ -265,16 +283,19 @@ impl VcdParserCtx
 
 impl VcdParserCtx
 {
+    // Push temp
     #[inline( always)]
-    pub fn	PushTemp( &mut self, arr: Arr< '_, u8>) -> bool {
+    pub fn  PushTemp( &mut self, arr: Arr< '_, u8>) -> bool {
         self._TempStash.Push( arr.Str().to_string());
         true
     }
+
+    // Set version
     #[inline( always)]
-    pub fn	SetVersion( &mut self) -> bool
+    pub fn  SetVersion( &mut self) -> bool
     {
         if self._TempStash.Size() > 0 {
-            let  	mut joined = String::new();
+            let     mut joined = String::new();
             self._TempStash.Arr().Traverse( |s| {
                 if !joined.is_empty() {
                     joined.push( ' ');
@@ -286,11 +307,13 @@ impl VcdParserCtx
         }
         true
     }
+
+    // Set timescale
     #[inline( always)]
-    pub fn	SetTimescale( &mut self) -> bool
+    pub fn  SetTimescale( &mut self) -> bool
     {
         if self._TempStash.Size() > 0 {
-            let  	mut joined = String::new();
+            let     mut joined = String::new();
             self._TempStash.Arr().Traverse( |s| {
                 if !joined.is_empty() {
                     joined.push( ' ');
@@ -302,11 +325,13 @@ impl VcdParserCtx
         }
         true
     }
+
+    // Set date
     #[inline( always)]
-    pub fn	SetDate( &mut self) -> bool
+    pub fn  SetDate( &mut self) -> bool
     {
         if self._TempStash.Size() > 0 {
-            let  	mut joined = String::new();
+            let     mut joined = String::new();
             self._TempStash.Arr().Traverse( |s| {
                 if !joined.is_empty() {
                     joined.push( ' ');
@@ -318,11 +343,13 @@ impl VcdParserCtx
         }
         true
     }
+
+    // Push scope
     #[inline( always)]
-    pub fn	PushScope( &mut self) -> bool
+    pub fn  PushScope( &mut self) -> bool
     {
         if self._TempStash.Size() >= 2 {
-            let  	builder = ScopeBuilder {
+            let     builder = ScopeBuilder {
                 _Type: self._TempStash[0].clone(),
                 _Name: self._TempStash[1].clone(),
                 _Vars: Stash::New(),
@@ -333,37 +360,41 @@ impl VcdParserCtx
         self._TempStash.Clear();
         true
     }
+
+    // Push variable
     #[inline( always)]
-    pub fn	PushVar( &mut self) -> bool
+    pub fn  PushVar( &mut self) -> bool
     {
         if self._TempStash.Size() >= 4 {
-            let  	v = VcdVar {
+            let     v = VcdVar {
                 _Type: self._TempStash[0].clone(),
                 _Bits: self._TempStash[1].parse().unwrap_or( 1),
                 _Id: self._TempStash[2].clone(),
                 _Name: self._TempStash[3].clone(),
             };
             if self._ScopeStack.Size() > 0 {
-                let  	topIdx = self._ScopeStack.Size() - 1;
+                let     topIdx = self._ScopeStack.Size() - 1;
                 self._ScopeStack[topIdx]._Vars.Push( v);
             }
         }
         self._TempStash.Clear();
         true
     }
+
+    // Pop scope
     #[inline( always)]
-    pub fn	PopScope( &mut self) -> bool
+    pub fn  PopScope( &mut self) -> bool
     {
         if self._ScopeStack.Size() > 0 {
-            let  	popped = self._ScopeStack.Pop().unwrap();
-            let  	scope = VcdScope {
+            let     popped = self._ScopeStack.Pop().unwrap();
+            let     scope = VcdScope {
                 _Type: popped._Type,
                 _Name: popped._Name,
                 _Vars: popped._Vars.IntoBuff(),
                 _Scopes: popped._ChildScopes.IntoBuff(),
             };
             if self._ScopeStack.Size() > 0 {
-                let  	parentIdx = self._ScopeStack.Size() - 1;
+                let     parentIdx = self._ScopeStack.Size() - 1;
                 self._ScopeStack[parentIdx]._ChildScopes.Push( scope);
             } else {
                 self._RootScopes.Push( scope);
@@ -371,17 +402,21 @@ impl VcdParserCtx
         }
         true
     }
+
+    // End definitions
     #[inline( always)]
-    pub fn	EndDefinitions( &mut self) -> bool
+    pub fn  EndDefinitions( &mut self) -> bool
     {
         self.DrainScopeStack();
         true
     }
+
+    // Add time
     #[inline( always)]
-    pub fn	AddTime( &mut self, arr: Arr< '_, u8>) -> bool {
+    pub fn  AddTime( &mut self, arr: Arr< '_, u8>) -> bool {
         // Push previous time step if it has values or at time 0
         if self._CurrentValues.Size() > 0 || self._CurrentTime == 0 {
-            let  	ts = VcdTimeStep {
+            let     ts = VcdTimeStep {
                 _Time: self._CurrentTime,
                 _Values: self._CurrentValues.TakeBuff(),
             };
@@ -390,12 +425,14 @@ impl VcdParserCtx
         self._CurrentTime = arr.Str().parse().unwrap_or( 0);
         true
     }
+
+    // Add scalar value
     #[inline( always)]
-    pub fn	AddScalarVal( &mut self, arr: Arr< '_, u8>) -> bool {
-        let  	s = arr.Str();
+    pub fn  AddScalarVal( &mut self, arr: Arr< '_, u8>) -> bool {
+        let     s = arr.Str();
         if s.len() >= 2 {
-            let  	valStr = s[0..1].to_string();
-            let  	idStr = s[1..].to_string();
+            let     valStr = s[0..1].to_string();
+            let     idStr = s[1..].to_string();
             self._CurrentValues.Push( VcdValue {
                 _Id: idStr,
                 _ValStr: valStr,
@@ -403,16 +440,20 @@ impl VcdParserCtx
         }
         true
     }
+
+    // Push vector value
     #[inline( always)]
-    pub fn	PushVectorVal( &mut self, arr: Arr< '_, u8>) -> bool {
+    pub fn  PushVectorVal( &mut self, arr: Arr< '_, u8>) -> bool {
         self._TempStash.Push( arr.Str().to_string());
         true
     }
+
+    // Push vector id
     #[inline( always)]
-    pub fn	PushVectorId( &mut self, arr: Arr< '_, u8>) -> bool {
+    pub fn  PushVectorId( &mut self, arr: Arr< '_, u8>) -> bool {
         if self._TempStash.Size() > 0 {
-            let  	valStr = self._TempStash[0].clone();
-            let  	idStr = arr.Str().to_string();
+            let     valStr = self._TempStash[0].clone();
+            let     idStr = arr.Str().to_string();
             self._CurrentValues.Push( VcdValue {
                 _Id: idStr,
                 _ValStr: valStr,
@@ -430,15 +471,16 @@ pub type VcdShard = VcdGrammar;
 
 impl IGrammar< VcdParserCtx> for VcdGrammar
 {
-    fn	Match( &self, parser: &mut Parser, ctx: &mut VcdParserCtx) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut Parser, ctx: &mut VcdParserCtx) -> bool
     {
-        let  	nonWs = *Charset::NonSpace();
-        let  	notDollar = Charset::from( &b"$"[..]).Negative();
-        let  	notDollarWs = notDollar & nonWs;
-        let  	vcdGrammar = ShardTree!( 
-            *( 
+        let     nonWs = *Charset::NonSpace();
+        let     notDollar = Charset::from( &b"$"[..]).Negative();
+        let     notDollarWs = notDollar & nonWs;
+        let     vcdGrammar = ShardTree!(
+            *(
                 *[ " \t\r\n" ]
-                < ( 
+                < (
                     ( "$version" < *( notDollar )[ |arr, ctx: &mut VcdParserCtx| ctx.PushTemp( arr) ] < "$end"[ |_arr, ctx: &mut VcdParserCtx| ctx.SetVersion() ] )
                     | ( "$timescale" < *( notDollar )[ |arr, ctx: &mut VcdParserCtx| ctx.PushTemp( arr) ] < "$end"[ |_arr, ctx: &mut VcdParserCtx| ctx.SetTimescale() ] )
                     | ( "$date" < *( notDollar )[ |arr, ctx: &mut VcdParserCtx| ctx.PushTemp( arr) ] < "$end"[ |_arr, ctx: &mut VcdParserCtx| ctx.SetDate() ] )
@@ -464,22 +506,22 @@ impl IGrammar< VcdParserCtx> for VcdGrammar
 
 //-------------------------------------------------------------------------------------------------
 /// Parses a VCD formatted string into an in-memory VcdModel using Shard grammar combinators.
-pub fn	ParseVcd( input: &str) -> Result< VcdModel, String>
+pub fn  ParseVcd( input: &str) -> Result< VcdModel, String>
 {
-    let  	mut ctx = VcdParserCtx::New();
+    let     mut ctx = VcdParserCtx::New();
     VcdGrammar
         .ParseStr( input, &mut ctx)
         .map_err( |_| "Failed to parse VCD stream".to_string())?;
     ctx.DrainScopeStack();
     // An explicit final timestamp sets the trace duration even when every signal is stable.
     if ctx._CurrentValues.Size() > 0 || ctx._CurrentTime > 0 {
-        let  	ts = VcdTimeStep {
+        let     ts = VcdTimeStep {
             _Time: ctx._CurrentTime,
             _Values: ctx._CurrentValues.TakeBuff(),
         };
         ctx._TimeSteps.Push( ts);
     }
-    let  	mut model = VcdModel::New();
+    let     mut model = VcdModel::New();
     model._Version = ctx._Version;
     model._Date = ctx._Date;
     model._Timescale = ctx._Timescale;
@@ -487,3 +529,5 @@ pub fn	ParseVcd( input: &str) -> Result< VcdModel, String>
     model._TimeSteps = ctx._TimeSteps.IntoBuff();
     Ok( model)
 }
+
+//-------------------------------------------------------------------------------------------------

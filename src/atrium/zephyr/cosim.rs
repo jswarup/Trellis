@@ -1,11 +1,13 @@
 //-- cosim.rs --------------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------
 
-use	crate::crew::hub::CrewHub;
-use	crate::rube::engine::SimEngine;
-use	crate::rube::port::PortId;
+use crate::crew::hub::CrewHub;
+use crate::rube::engine::SimEngine;
+use crate::rube::port::PortId;
 use crate::rube::ICycleModel;
 use crate::zephyr::runtime::{ IZephyrRuntime, StepBudget, ZephyrError };
+
+// Port mapping and synchronized stepping between guest runtimes and digital simulation.
 
 //--------------------------------------------------------------------------------------------------
 /// Hardware port mapping bridging digital logic simulation with Zephyr VM co-simulation.
@@ -23,7 +25,8 @@ pub struct CosimPortMap
 
 impl CosimPortMap
 {
-    pub fn	New(
+    // Construct CosimPortMap
+    pub fn  New(
         clk: PortId, dataIn: PortId, dataOut: PortId,
         writeEnable: PortId, readEnable: PortId, irq: PortId, status: PortId,
     ) -> Self
@@ -39,7 +42,8 @@ impl CosimPortMap
         }
     }
 
-    pub fn	Empty() -> Self
+    // Construct an empty value
+    pub fn  Empty() -> Self
     {
         Self {
             _Clk:         PortId::Invalid(),
@@ -53,43 +57,43 @@ impl CosimPortMap
     }
 
     #[inline]
-    pub const fn	Clk( &self) -> PortId
+    pub const fn    Clk( &self) -> PortId
     {
         self._Clk
     }
 
     #[inline]
-    pub const fn	DataIn( &self) -> PortId
+    pub const fn    DataIn( &self) -> PortId
     {
         self._DataIn
     }
 
     #[inline]
-    pub const fn	DataOut( &self) -> PortId
+    pub const fn    DataOut( &self) -> PortId
     {
         self._DataOut
     }
 
     #[inline]
-    pub const fn	WriteEnable( &self) -> PortId
+    pub const fn    WriteEnable( &self) -> PortId
     {
         self._WriteEnable
     }
 
     #[inline]
-    pub const fn	ReadEnable( &self) -> PortId
+    pub const fn    ReadEnable( &self) -> PortId
     {
         self._ReadEnable
     }
 
     #[inline]
-    pub const fn	Irq( &self) -> PortId
+    pub const fn    Irq( &self) -> PortId
     {
         self._Irq
     }
 
     #[inline]
-    pub const fn	Status( &self) -> PortId
+    pub const fn    Status( &self) -> PortId
     {
         self._Status
     }
@@ -108,7 +112,8 @@ pub struct CosimStepSummary
 
 impl CosimStepSummary
 {
-    pub fn	New( cycles: u64, instructions: u64, mmio: u32, irq: u32) -> Self
+    // Construct CosimStepSummary
+    pub fn  New( cycles: u64, instructions: u64, mmio: u32, irq: u32) -> Self
     {
         Self {
             _TotalCycles:      cycles,
@@ -119,25 +124,25 @@ impl CosimStepSummary
     }
 
     #[inline]
-    pub const fn	TotalCycles( &self) -> u64
+    pub const fn    TotalCycles( &self) -> u64
     {
         self._TotalCycles
     }
 
     #[inline]
-    pub const fn	VmInstructions( &self) -> u64
+    pub const fn    VmInstructions( &self) -> u64
     {
         self._VmInstructions
     }
 
     #[inline]
-    pub const fn	MmioTransactions( &self) -> u32
+    pub const fn    MmioTransactions( &self) -> u32
     {
         self._MmioTransactions
     }
 
     #[inline]
-    pub const fn	IrqEvents( &self) -> u32
+    pub const fn    IrqEvents( &self) -> u32
     {
         self._IrqEvents
     }
@@ -160,7 +165,8 @@ pub struct ZephyrCosimHarness< 'a>
 
 impl< 'a> ZephyrCosimHarness< 'a>
 {
-    pub fn	New(
+    // Construct ZephyrCosimHarness
+    pub fn  New(
         runtime: Box< dyn IZephyrRuntime>,
         engine: SimEngine,
         hub: &'a CrewHub,
@@ -182,25 +188,26 @@ impl< 'a> ZephyrCosimHarness< 'a>
     }
 
     #[inline]
-    pub fn	Engine( &self) -> &SimEngine
+    pub fn  Engine( &self) -> &SimEngine
     {
         &self._Engine
     }
 
     #[inline]
-    pub fn	EngineMut( &mut self) -> &mut SimEngine
+    pub fn  EngineMut( &mut self) -> &mut SimEngine
     {
         &mut self._Engine
     }
 
     #[inline]
-    pub fn	Runtime( &self) -> &dyn IZephyrRuntime
+    pub fn  Runtime( &self) -> &dyn IZephyrRuntime
     {
         &*self._Runtime
     }
 
+    // Runtime mutable
     #[inline]
-    pub fn	RuntimeMut( &mut self) -> &mut ( dyn IZephyrRuntime + 'static)
+    pub fn  RuntimeMut( &mut self) -> &mut ( dyn IZephyrRuntime + 'static)
     {
         &mut *self._Runtime
     }
@@ -212,43 +219,43 @@ impl< 'a> ZephyrCosimHarness< 'a>
     }
 
     #[inline]
-    pub const fn	NodeId( &self) -> u32
+    pub const fn    NodeId( &self) -> u32
     {
         self._NodeId
     }
 
     #[inline]
-    pub const fn	PortMap( &self) -> &CosimPortMap
+    pub const fn    PortMap( &self) -> &CosimPortMap
     {
         &self._PortMap
     }
 
     #[inline]
-    pub const fn	CycleCount( &self) -> u64
+    pub const fn    CycleCount( &self) -> u64
     {
         self._CycleCount
     }
 
     #[inline]
-    pub const fn	MmioCount( &self) -> u32
+    pub const fn    MmioCount( &self) -> u32
     {
         self._MmioCount
     }
 
     #[inline]
-    pub const fn	IrqCount( &self) -> u32
+    pub const fn    IrqCount( &self) -> u32
     {
         self._IrqCount
     }
 
     #[inline]
-    pub const fn	IsIrqActive( &self) -> bool
+    pub const fn    IsIrqActive( &self) -> bool
     {
         self._IrqActive
     }
 
     /// Performs an MMIO write to hardware simulation ports.
-    pub fn	WriteHardwareMmio( &mut self, val: u32)
+    pub fn  WriteHardwareMmio( &mut self, val: u32)
     {
         if self._PortMap._DataIn.IsValid()
         {
@@ -264,7 +271,7 @@ impl< 'a> ZephyrCosimHarness< 'a>
     }
 
     /// Performs an MMIO read from hardware simulation ports.
-    pub fn	ReadHardwareMmio( &mut self) -> u32
+    pub fn  ReadHardwareMmio( &mut self) -> u32
     {
         if self._PortMap._ReadEnable.IsValid()
         {
@@ -284,10 +291,10 @@ impl< 'a> ZephyrCosimHarness< 'a>
     }
 
     /// Executes lockstep co-simulation for the requested number of hardware cycles.
-    pub fn	StepLockstep( &mut self, cycles: u32) -> Result< CosimStepSummary, ZephyrError>
+    pub fn  StepLockstep( &mut self, cycles: u32) -> Result< CosimStepSummary, ZephyrError>
     {
-        let  	mut instructionsExecuted = 0u64;
-        let  	mut stepIdx = 0u32;
+        let     mut instructionsExecuted = 0u64;
+        let     mut stepIdx = 0u32;
         while stepIdx < cycles
         {
             instructionsExecuted += self.StepEdge()?;
@@ -302,6 +309,7 @@ impl< 'a> ZephyrCosimHarness< 'a>
         ))
     }
 
+    // Step edge
     fn  StepEdge( &mut self) -> Result< u64, ZephyrError>
     {
         self._Engine.StepCycle();
@@ -328,6 +336,7 @@ impl ICycleModel for ZephyrCosimHarness< '_>
 {
     type Error = ZephyrError;
 
+    // Advance the model by one simulation cycle
     fn  AdvanceCycle( &mut self) -> Result< (), ZephyrError>
     {
         self.StepEdge()?;

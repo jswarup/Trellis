@@ -1,18 +1,21 @@
 //-- sdc_shard.rs ------------------------------------------------------------------------------------------------
-use	crate::ShardTree;
-use	crate::rube::sdc::
+use crate::ShardTree;
+use crate::rube::sdc::
 {
     ClockConstraint, DelayKind, DelayType, PathConstraint, PathKind, PortDelayConstraint,
     SdcConstraints,
 };
-use	crate::shard::
+use crate::shard::
 {
     Charset, IGrammar, Real, UInt,
 };
-use	crate::silo::{ Arr, Stash };
+use crate::silo::{ Arr, Stash };
+
+// SDC command grammar and staged construction of timing constraints.
 
 //-------------------------------------------------------------------------------------------------
 
+/// Accumulates clock, port-delay, and path constraints while parsing SDC commands.
 pub struct SdcParseCtx
 {
     pub _Clocks:      Stash< ClockConstraint>,
@@ -36,7 +39,8 @@ pub struct SdcParseCtx
 
 impl Default for SdcParseCtx
 {
-    fn	default() -> Self
+    // Construct the default SdcParseCtx
+    fn  default() -> Self
     {
         Self::New()
     }
@@ -44,7 +48,8 @@ impl Default for SdcParseCtx
 
 impl SdcParseCtx
 {
-    pub fn	New() -> Self
+    // Construct SdcParseCtx
+    pub fn  New() -> Self
     {
         Self {
             _Clocks:      Stash::New(),
@@ -67,7 +72,8 @@ impl SdcParseCtx
         }
     }
 
-    pub fn	ClearWorking( &mut self)
+    // Clear working
+    pub fn  ClearWorking( &mut self)
     {
         self._Name.clear();
         self._ClockName.clear();
@@ -85,44 +91,49 @@ impl SdcParseCtx
         self._Through = None;
     }
 
-    pub fn	ExtractTarget( bytes: Arr< '_, u8>) -> String
+    // Extract target
+    pub fn  ExtractTarget( bytes: Arr< '_, u8>) -> String
     {
-        let  	raw: &[u8] = bytes.into();
-        let  	s = std::str::from_utf8( raw).unwrap_or( "").trim();
-        let  	trimmed = s.trim_matches( |c| c == '[' || c == ']').trim();
-        if let  	Some( target) = trimmed.strip_prefix( "get_ports ") {
+        let     raw: &[u8] = bytes.into();
+        let     s = std::str::from_utf8( raw).unwrap_or( "").trim();
+        let     trimmed = s.trim_matches( |c| c == '[' || c == ']').trim();
+        if let      Some( target) = trimmed.strip_prefix( "get_ports ") {
             target.trim_matches( |c| c == '{' || c == '}' || c == '"').trim().to_string()
-        } else if let  	Some( target) = trimmed.strip_prefix( "get_pins ") {
+        } else if let   Some( target) = trimmed.strip_prefix( "get_pins ") {
             target.trim_matches( |c| c == '{' || c == '}' || c == '"').trim().to_string()
-        } else if let  	Some( target) = trimmed.strip_prefix( "get_clocks ") {
+        } else if let   Some( target) = trimmed.strip_prefix( "get_clocks ") {
             target.trim_matches( |c| c == '{' || c == '}' || c == '"').trim().to_string()
         } else {
             trimmed.trim_matches( |c| c == '{' || c == '}' || c == '"').trim().to_string()
         }
     }
 
-    pub fn	SetName( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set name
+    pub fn  SetName( &mut self, bytes: Arr< '_, u8>) -> bool
     {
         self._Name = Self::ExtractTarget( bytes);
         true
     }
 
-    pub fn	SetClockName( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set clock name
+    pub fn  SetClockName( &mut self, bytes: Arr< '_, u8>) -> bool
     {
         self._ClockName = Self::ExtractTarget( bytes);
         true
     }
 
-    pub fn	SetPortName( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set port name
+    pub fn  SetPortName( &mut self, bytes: Arr< '_, u8>) -> bool
     {
         self._PortName = Self::ExtractTarget( bytes);
         true
     }
 
-    pub fn	SetPeriod( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set period
+    pub fn  SetPeriod( &mut self, bytes: Arr< '_, u8>) -> bool
     {
-        let  	raw: &[u8] = bytes.into();
-        if let  	Ok( s) = std::str::from_utf8( raw) {
+        let     raw: &[u8] = bytes.into();
+        if let      Ok( s) = std::str::from_utf8( raw) {
             self._Period = s.parse::< f64>().unwrap_or( 0.0);
             true
         } else {
@@ -130,10 +141,11 @@ impl SdcParseCtx
         }
     }
 
-    pub fn	SetRise( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set rise
+    pub fn  SetRise( &mut self, bytes: Arr< '_, u8>) -> bool
     {
-        let  	raw: &[u8] = bytes.into();
-        if let  	Ok( s) = std::str::from_utf8( raw) {
+        let     raw: &[u8] = bytes.into();
+        if let      Ok( s) = std::str::from_utf8( raw) {
             self._Rise = s.parse::< f64>().unwrap_or( 0.0);
             true
         } else {
@@ -141,10 +153,11 @@ impl SdcParseCtx
         }
     }
 
-    pub fn	SetFall( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set fall
+    pub fn  SetFall( &mut self, bytes: Arr< '_, u8>) -> bool
     {
-        let  	raw: &[u8] = bytes.into();
-        if let  	Ok( s) = std::str::from_utf8( raw) {
+        let     raw: &[u8] = bytes.into();
+        if let      Ok( s) = std::str::from_utf8( raw) {
             self._Fall = s.parse::< f64>().unwrap_or( 0.0);
             self._HasWaveform = true;
             true
@@ -153,10 +166,11 @@ impl SdcParseCtx
         }
     }
 
-    pub fn	SetDelay( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set delay
+    pub fn  SetDelay( &mut self, bytes: Arr< '_, u8>) -> bool
     {
-        let  	raw: &[u8] = bytes.into();
-        if let  	Ok( s) = std::str::from_utf8( raw) {
+        let     raw: &[u8] = bytes.into();
+        if let      Ok( s) = std::str::from_utf8( raw) {
             self._Delay = s.parse::< f64>().unwrap_or( 0.0);
             true
         } else {
@@ -164,16 +178,18 @@ impl SdcParseCtx
         }
     }
 
-    pub fn	SetDelayType( &mut self, dt: DelayType) -> bool
+    // Set delay type
+    pub fn  SetDelayType( &mut self, dt: DelayType) -> bool
     {
         self._DelayType = dt;
         true
     }
 
-    pub fn	SetCycles( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set cycles
+    pub fn  SetCycles( &mut self, bytes: Arr< '_, u8>) -> bool
     {
-        let  	raw: &[u8] = bytes.into();
-        if let  	Ok( s) = std::str::from_utf8( raw) {
+        let     raw: &[u8] = bytes.into();
+        if let      Ok( s) = std::str::from_utf8( raw) {
             self._Cycles = s.parse::< u32>().unwrap_or( 2);
             true
         } else {
@@ -181,37 +197,41 @@ impl SdcParseCtx
         }
     }
 
-    pub fn	SetFrom( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set the path constraint source
+    pub fn  SetFrom( &mut self, bytes: Arr< '_, u8>) -> bool
     {
         self._From = Some( Self::ExtractTarget( bytes));
         true
     }
 
-    pub fn	SetTo( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set the path constraint destination
+    pub fn  SetTo( &mut self, bytes: Arr< '_, u8>) -> bool
     {
         self._To = Some( Self::ExtractTarget( bytes));
         true
     }
 
-    pub fn	SetThrough( &mut self, bytes: Arr< '_, u8>) -> bool
+    // Set through
+    pub fn  SetThrough( &mut self, bytes: Arr< '_, u8>) -> bool
     {
         self._Through = Some( Self::ExtractTarget( bytes));
         true
     }
 
-    pub fn	CommitClock( &mut self) -> bool
+    // Commit clock
+    pub fn  CommitClock( &mut self) -> bool
     {
         if !self._HasWaveform && self._Period > 0.0 {
             self._Fall = self._Period / 2.0;
         }
-        let  	name = if !self._Name.is_empty() {
+        let     name = if !self._Name.is_empty() {
             std::mem::take( &mut self._Name)
         } else if !self._PortName.is_empty() {
             self._PortName.clone()
         } else {
             "clk".to_string()
         };
-        let  	clk = ClockConstraint::New( 
+        let     clk = ClockConstraint::New(
             name,
             self._Period,
             self._Rise,
@@ -223,15 +243,17 @@ impl SdcParseCtx
         true
     }
 
-    pub fn	SetDelayKind( &mut self, kind: DelayKind) -> bool
+    // Set delay kind
+    pub fn  SetDelayKind( &mut self, kind: DelayKind) -> bool
     {
         self._DelayKind = kind;
         true
     }
 
-    pub fn	CommitDelay( &mut self) -> bool
+    // Commit delay
+    pub fn  CommitDelay( &mut self) -> bool
     {
-        let  	delay = PortDelayConstraint::New( 
+        let     delay = PortDelayConstraint::New(
             self._DelayKind,
             std::mem::take( &mut self._ClockName),
             self._Delay,
@@ -243,9 +265,10 @@ impl SdcParseCtx
         true
     }
 
-    pub fn	CommitFalsePath( &mut self) -> bool
+    // Commit false path
+    pub fn  CommitFalsePath( &mut self) -> bool
     {
-        let  	path = PathConstraint::New( 
+        let     path = PathConstraint::New(
             PathKind::FalsePath,
             0,
             self._From.take(),
@@ -257,9 +280,10 @@ impl SdcParseCtx
         true
     }
 
-    pub fn	CommitMulticyclePath( &mut self) -> bool
+    // Commit multicycle path
+    pub fn  CommitMulticyclePath( &mut self) -> bool
     {
-        let  	path = PathConstraint::New( 
+        let     path = PathConstraint::New(
             PathKind::MulticyclePath,
             self._Cycles,
             self._From.take(),
@@ -274,34 +298,36 @@ impl SdcParseCtx
 
 //-------------------------------------------------------------------------------------------------
 
+/// Composes the supported SDC command grammar.
 pub struct SdcGrammar;
 pub type SdcShard = SdcGrammar;
 
 impl IGrammar< SdcParseCtx> for SdcGrammar
 {
-    fn	Match( &self, parser: &mut crate::shard::Parser, ctx: &mut SdcParseCtx) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut crate::shard::Parser, ctx: &mut SdcParseCtx) -> bool
     {
-        let  	notBracket = Charset::from( &b"[]\r\n"[..]).Negative();
-        let  	notBrace = Charset::from( &b"{}\r\n"[..]).Negative();
-        let  	notQuote = Charset::from( &b"\"\r\n"[..]).Negative();
-        let  	notDelim = Charset::from( &b" \t\r\n;{}[]#\""[..]).Negative();
-        let  	notEol = Charset::EndLine().Negative();
+        let     notBracket = Charset::from( &b"[]\r\n"[..]).Negative();
+        let     notBrace = Charset::from( &b"{}\r\n"[..]).Negative();
+        let     notQuote = Charset::from( &b"\"\r\n"[..]).Negative();
+        let     notDelim = Charset::from( &b" \t\r\n;{}[]#\""[..]).Negative();
+        let     notEol = Charset::EndLine().Negative();
 
-        let  	target = ShardTree!( 
+        let     target = ShardTree!(
             ( "[" < *notBracket < "]" )
             | ( "{" < *notBrace < "}" )
             | ( "\"" < *notQuote < "\"" )
             | ( +notDelim )
         );
 
-        let  	clockOpt = ShardTree!( 
+        let     clockOpt = ShardTree!(
             ( "-name" < +[ " \t" ] < target[ |arr, ctx: &mut SdcParseCtx| ctx.SetName( arr) ] )
             | ( "-period" < +[ " \t" ] < Real[ |arr, ctx: &mut SdcParseCtx| ctx.SetPeriod( arr) ] )
             | ( "-waveform" < +[ " \t" ] < ?( "{" < *[ " \t" ] ) < Real[ |arr, ctx: &mut SdcParseCtx| ctx.SetRise( arr) ] < +[ " \t" ] < Real[ |arr, ctx: &mut SdcParseCtx| ctx.SetFall( arr) ] < ?( *[ " \t" ] < "}" ) )
             | ( target[ |arr, ctx: &mut SdcParseCtx| ctx.SetPortName( arr) ] )
         );
 
-        let  	delayOpt = ShardTree!( 
+        let     delayOpt = ShardTree!(
             ( "-clock" < +[ " \t" ] < target[ |arr, ctx: &mut SdcParseCtx| ctx.SetClockName( arr) ] )
             | ( "-max"[ |_arr, ctx: &mut SdcParseCtx| ctx.SetDelayType( DelayType::Max) ] )
             | ( "-min"[ |_arr, ctx: &mut SdcParseCtx| ctx.SetDelayType( DelayType::Min) ] )
@@ -309,21 +335,21 @@ impl IGrammar< SdcParseCtx> for SdcGrammar
             | ( target[ |arr, ctx: &mut SdcParseCtx| ctx.SetPortName( arr) ] )
         );
 
-        let  	falsePathOpt = ShardTree!( 
+        let     falsePathOpt = ShardTree!(
             ( "-from" < +[ " \t" ] < target[ |arr, ctx: &mut SdcParseCtx| ctx.SetFrom( arr) ] )
             | ( "-to" < +[ " \t" ] < target[ |arr, ctx: &mut SdcParseCtx| ctx.SetTo( arr) ] )
             | ( "-through" < +[ " \t" ] < target[ |arr, ctx: &mut SdcParseCtx| ctx.SetThrough( arr) ] )
         );
 
-        let  	multicycleOpt = ShardTree!( 
+        let     multicycleOpt = ShardTree!(
             ( "-from" < +[ " \t" ] < target[ |arr, ctx: &mut SdcParseCtx| ctx.SetFrom( arr) ] )
             | ( "-to" < +[ " \t" ] < target[ |arr, ctx: &mut SdcParseCtx| ctx.SetTo( arr) ] )
             | ( UInt[ |arr, ctx: &mut SdcParseCtx| ctx.SetCycles( arr) ] )
         );
 
-        let  	sdcLine = ShardTree!( 
+        let     sdcLine = ShardTree!(
             *[ " \t" ]
-            < ( 
+            < (
                 ( "create_clock" < *( +[ " \t" ] < clockOpt ) )[ |_arr, ctx: &mut SdcParseCtx| ctx.CommitClock() ]
                 | ( ( ( "set_input_delay"[ |_arr, ctx: &mut SdcParseCtx| ctx.SetDelayKind( DelayKind::Input) ] )
                       | ( "set_output_delay"[ |_arr, ctx: &mut SdcParseCtx| ctx.SetDelayKind( DelayKind::Output) ] ) )
@@ -337,18 +363,20 @@ impl IGrammar< SdcParseCtx> for SdcGrammar
             < ?( ( ?'\r' < '\n' ) | '\r' )
         );
 
-        let  	sdcScript = ShardTree!( *( sdcLine ) );
+        let     sdcScript = ShardTree!( *( sdcLine ) );
         parser.ParseGrammar( &sdcScript, ctx, parser.CurrMark() ).is_some()
     }
 }
 
 //-------------------------------------------------------------------------------------------------
 /// Parses an SDC constraints script into structured `SdcConstraints` using Shard grammar combinators.
-pub fn	ParseSdc( sdc_text: &str) -> Result< SdcConstraints, String>
+pub fn  ParseSdc( sdc_text: &str) -> Result< SdcConstraints, String>
 {
-    let  	mut ctx = SdcParseCtx::New();
+    let     mut ctx = SdcParseCtx::New();
     SdcGrammar
         .ParseStr( sdc_text, &mut ctx)
         .map_err( |e| e.to_string())?;
     Ok( SdcConstraints::New( ctx._Clocks.IntoBuff(), ctx._Delays.IntoBuff(), ctx._Paths.IntoBuff()))
 }
+
+//-------------------------------------------------------------------------------------------------

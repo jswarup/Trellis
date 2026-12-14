@@ -7,6 +7,8 @@ use crate::fleck::sketch::{SketchDocument, SketchPoint};
 use crate::fleck::sketch_extrude::SketchExtrude;
 use crate::silo::{Arr, Buff, IArr, Stash, USeg};
 
+// Solid mesh generation by transporting a closed profile along a 3D guide path.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Frame basis consisting of origin and two orthonormal normal/binormal axes.
@@ -18,6 +20,7 @@ struct SweepFrame
     _Binormal: [f64; 3],
 }
 
+/// Groups solid-mesh construction by transporting a profile along a guide path.
 pub struct SketchSweep;
 
 impl SketchSweep
@@ -140,6 +143,7 @@ impl SketchSweep
         });
     }
 
+    // Compute sweep frames
     fn ComputeSweepFrames(guide: Arr<'_, [f64; 3]>) -> Stash<SweepFrame>
     {
         let count = guide.Size();
@@ -188,6 +192,7 @@ impl SketchSweep
         frames
     }
 
+    // Normalize the vector in place
     fn Normalize(v: [f64; 3]) -> [f64; 3]
     {
         let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
@@ -198,6 +203,7 @@ impl SketchSweep
         }
     }
 
+    // Compute the vector cross product
     fn Cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3]
     {
         [
@@ -207,11 +213,13 @@ impl SketchSweep
         ]
     }
 
+    // Length squared
     fn LengthSq(v: [f64; 3]) -> f64
     {
         v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
     }
 
+    // Compute bounds f64
     fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
     {
         let mut min = [f64::INFINITY; 3];
@@ -227,3 +235,5 @@ impl SketchSweep
         (min, max)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

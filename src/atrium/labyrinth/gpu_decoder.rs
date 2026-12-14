@@ -2,23 +2,25 @@
 //! Device-resident transformer decoder sessions (`CudaOxide` and `Wgpu`) for training and KV-cached
 //! token inference with transactional candidate publish/discard and `IStagedWork` cycle slots.
 
-use	core::num::NonZeroU64;
-use	std::time::Instant;
+use core::num::NonZeroU64;
+use std::time::Instant;
 
-use	crate::heist::CancellationToken;
-use	crate::labyrinth::corpus::K_IGNORE_TARGET;
-use	crate::labyrinth::decoder::{
+use crate::heist::CancellationToken;
+use crate::labyrinth::corpus::K_IGNORE_TARGET;
+use crate::labyrinth::decoder::{
     DecoderRun, DecoderStepReport, DecoderStopReason, MapHandoffError, PreparedBatch,
     PreparedDecoderModel, ValidateTokens,
 };
-use	crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
-use	crate::labyrinth::tensor::ValidateFiniteF32;
-use	crate::rube::{ IStagedWork, OrderedHandoffQueue, PollStatus };
-use	crate::silo::{ Arr, Buff, Stash, USeg };
-use	crate::swarm::{
+use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
+use crate::labyrinth::tensor::ValidateFiniteF32;
+use crate::rube::{ IStagedWork, OrderedHandoffQueue, PollStatus };
+use crate::silo::{ Arr, Buff, Stash, USeg };
+use crate::swarm::{
     BufferUsage, CudaArg, CudaBuffer, CudaOxideEngine, CudaProgram, CudaStream,
     IComputeBackend, WgpuComputeEngine, WgpuReadback,
 };
+
+// Device-resident decoder training/inference and transactional cycle work slots.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -32,6 +34,7 @@ const K_MAX_TOKEN_PASSES: u32 = 256;
 
 //-------------------------------------------------------------------------------------------------
 
+/// Metric record tracking GPU decoder work and host/device transfers.
 #[derive( Clone, Copy, Debug, Default, PartialEq)]
 pub struct GpuStepTelemetry
 {
@@ -59,6 +62,7 @@ enum SlotState
 
 impl SlotState
 {
+    // Discard CUDA
     fn  DiscardCuda( &mut self, stream: &CudaStream< '_>)
     {
         if *self == Self::DrainFailed { return; }
@@ -70,6 +74,7 @@ impl SlotState
         *self = Self::Idle;
     }
 
+    // Discard WGPU
     fn  DiscardWgpu( &mut self, readback: &mut Option< WgpuReadback>, engine: &WgpuComputeEngine)
     {
         if *self == Self::DrainFailed { return; }
@@ -162,6 +167,7 @@ enum BufSlot
     InferArgmax,
 }
 
+/// Prepared compute-dispatch description with its bindings and workgroup dimensions.
 #[derive( Clone, Copy, Debug)]
 struct DispatchSpec
 {
@@ -175,15 +181,16 @@ struct DispatchSpec
 
 impl DispatchSpec
 {
-    fn	New(
+    // Construct DispatchSpec
+    fn  New(
         kind: KernelKind, totalThreads: u32, blockSize: u32, metaU: [u32; 12], metaF: f32,
         bufs: &[BufSlot],
     ) -> Self
     {
-        let  	gridX = if totalThreads == 0 { 1 } else { totalThreads.div_ceil( blockSize) };
-        let  	mut arr = [BufSlot::Params; 7];
-        let  	count = bufs.len().min( 7);
-        let  	mut i = 0usize;
+        let     gridX = if totalThreads == 0 { 1 } else { totalThreads.div_ceil( blockSize) };
+        let     mut arr = [BufSlot::Params; 7];
+        let     count = bufs.len().min( 7);
+        let     mut i = 0usize;
         while i < count
         {
             arr[i] = bufs[i];
@@ -199,21 +206,21 @@ impl DispatchSpec
         };
     }
 
-    fn	MetaBytes( &self) -> [u8; 64]
+    fn  MetaBytes( &self) -> [u8; 64]
     {
-        let  	mut out = [0u8; 64];
-        let  	mut idx = 0usize;
+        let     mut out = [0u8; 64];
+        let     mut idx = 0usize;
         while idx < 12
         {
-            let  	bytes = self.meta_u[idx].to_ne_bytes();
-            let  	base = idx * 4;
+            let     bytes = self.meta_u[idx].to_ne_bytes();
+            let     base = idx * 4;
             out[base] = bytes[0];
             out[base + 1] = bytes[1];
             out[base + 2] = bytes[2];
             out[base + 3] = bytes[3];
             idx += 1;
         }
-        let  	fBytes = self.meta_f.to_ne_bytes();
+        let     fBytes = self.meta_f.to_ne_bytes();
         out[48] = fBytes[0];
         out[49] = fBytes[1];
         out[50] = fBytes[2];
@@ -224,19 +231,21 @@ impl DispatchSpec
 
 //-------------------------------------------------------------------------------------------------
 
-fn	MapSwarmErr( err: crate::swarm::SwarmError) -> LabyrinthError
+// Map swarm err
+fn  MapSwarmErr( err: crate::swarm::SwarmError) -> LabyrinthError
 {
     return LabyrinthError::from( err);
 }
 
-fn	F32SliceToBytes( src: Arr< '_, f32>) -> Buff< u8>
+// F32 slice to bytes
+fn  F32SliceToBytes( src: Arr< '_, f32>) -> Buff< u8>
 {
-    let  	n = src.Len();
-    let  	mut out = Buff::FromDispenser( n * 4, |_| 0u8);
-    let  	mut dst = out.MutArr();
+    let     n = src.Len();
+    let     mut out = Buff::FromDispenser( n * 4, |_| 0u8);
+    let     mut dst = out.MutArr();
     USeg::FromLen( n).Traverse( |i| {
-        let  	b = src[i].to_ne_bytes();
-        let  	off = i * 4;
+        let     b = src[i].to_ne_bytes();
+        let     off = i * 4;
         dst[off] = b[0];
         dst[off + 1] = b[1];
         dst[off + 2] = b[2];
@@ -245,14 +254,15 @@ fn	F32SliceToBytes( src: Arr< '_, f32>) -> Buff< u8>
     return out;
 }
 
-fn	U32SliceToBytes( src: Arr< '_, u32>) -> Buff< u8>
+// U32 slice to bytes
+fn  U32SliceToBytes( src: Arr< '_, u32>) -> Buff< u8>
 {
-    let  	n = src.Len();
-    let  	mut out = Buff::FromDispenser( n * 4, |_| 0u8);
-    let  	mut dst = out.MutArr();
+    let     n = src.Len();
+    let     mut out = Buff::FromDispenser( n * 4, |_| 0u8);
+    let     mut dst = out.MutArr();
     USeg::FromLen( n).Traverse( |i| {
-        let  	b = src[i].to_ne_bytes();
-        let  	off = i * 4;
+        let     b = src[i].to_ne_bytes();
+        let     off = i * 4;
         dst[off] = b[0];
         dst[off + 1] = b[1];
         dst[off + 2] = b[2];
@@ -261,15 +271,17 @@ fn	U32SliceToBytes( src: Arr< '_, u32>) -> Buff< u8>
     return out;
 }
 
-fn	DecodeStatusU32( status: Arr< '_, u32>) -> ( f32, u32, u32)
+// Decode status u32
+fn  DecodeStatusU32( status: Arr< '_, u32>) -> ( f32, u32, u32)
 {
-    let  	meanLoss = f32::from_bits( status[0]);
-    let  	validCount = status[2];
-    let  	flags = status[3];
+    let     meanLoss = f32::from_bits( status[0]);
+    let     validCount = status[2];
+    let     flags = status[3];
     return ( meanLoss, validCount, flags);
 }
 
-fn	CheckStatusResult(
+// Check status result
+fn  CheckStatusResult(
     meanLoss: f32, validCount: u32, flags: u32, cancelled: bool,
 ) -> Result< ( f32, u32), LabyrinthError>
 {
@@ -307,7 +319,7 @@ fn	CheckStatusResult(
 //-------------------------------------------------------------------------------------------------
 // Shared forward / backward / SGD dispatch plan builder
 
-fn	PushForwardLayerPasses(
+fn  PushForwardLayerPasses(
     out: &mut Stash< DispatchSpec>,
     model: &PreparedDecoderModel,
     layer: u32,
@@ -315,23 +327,23 @@ fn	PushForwardLayerPasses(
     seqLen: u32,
 )
 {
-    let  	cfg = model.Config();
-    let  	blk = &model.Blocks()[layer];
-    let  	totalToks = batchSize * seqLen;
-    let  	d = cfg.model_width;
-    let  	h = cfg.num_heads;
-    let  	f = cfg.ffn_width;
-    let  	eps = cfg.layer_norm_eps;
-    let  	actStride = totalToks * d;
-    let  	rstdStride = totalToks;
-    let  	probStride = batchSize * h * seqLen * seqLen;
-    let  	ffnStride = totalToks * f;
-    let  	actOff = layer * actStride;
-    let  	nextOff = ( layer + 1) * actStride;
-    let  	rstdOff = layer * rstdStride;
-    let  	probOff = layer * probStride;
-    let  	ffnOff = layer * ffnStride;
-    let  	w = K_WORKGROUP_WIDTH;
+    let     cfg = model.Config();
+    let     blk = &model.Blocks()[layer];
+    let     totalToks = batchSize * seqLen;
+    let     d = cfg.model_width;
+    let     h = cfg.num_heads;
+    let     f = cfg.ffn_width;
+    let     eps = cfg.layer_norm_eps;
+    let     actStride = totalToks * d;
+    let     rstdStride = totalToks;
+    let     probStride = batchSize * h * seqLen * seqLen;
+    let     ffnStride = totalToks * f;
+    let     actOff = layer * actStride;
+    let     nextOff = ( layer + 1) * actStride;
+    let     rstdOff = layer * rstdStride;
+    let     probOff = layer * probStride;
+    let     ffnOff = layer * ffnStride;
+    let     w = K_WORKGROUP_WIDTH;
 
     // LN1
     out.Push( DispatchSpec::New(
@@ -437,7 +449,8 @@ fn	PushForwardLayerPasses(
     ));
 }
 
-fn	PushBackwardLayerPasses(
+// Push backward layer passes
+fn  PushBackwardLayerPasses(
     out: &mut Stash< DispatchSpec>,
     model: &PreparedDecoderModel,
     layer: u32,
@@ -445,21 +458,21 @@ fn	PushBackwardLayerPasses(
     seqLen: u32,
 )
 {
-    let  	cfg = model.Config();
-    let  	blk = &model.Blocks()[layer];
-    let  	totalToks = batchSize * seqLen;
-    let  	d = cfg.model_width;
-    let  	h = cfg.num_heads;
-    let  	f = cfg.ffn_width;
-    let  	actStride = totalToks * d;
-    let  	rstdStride = totalToks;
-    let  	probStride = batchSize * h * seqLen * seqLen;
-    let  	ffnStride = totalToks * f;
-    let  	actOff = layer * actStride;
-    let  	rstdOff = layer * rstdStride;
-    let  	probOff = layer * probStride;
-    let  	ffnOff = layer * ffnStride;
-    let  	w = K_WORKGROUP_WIDTH;
+    let     cfg = model.Config();
+    let     blk = &model.Blocks()[layer];
+    let     totalToks = batchSize * seqLen;
+    let     d = cfg.model_width;
+    let     h = cfg.num_heads;
+    let     f = cfg.ffn_width;
+    let     actStride = totalToks * d;
+    let     rstdStride = totalToks;
+    let     probStride = batchSize * h * seqLen * seqLen;
+    let     ffnStride = totalToks * f;
+    let     actOff = layer * actStride;
+    let     rstdOff = layer * rstdStride;
+    let     probOff = layer * probStride;
+    let     ffnOff = layer * ffnStride;
+    let     w = K_WORKGROUP_WIDTH;
 
     // FFN backward: gradNextH holds d(layerOut).
     out.Push( DispatchSpec::New(
@@ -696,21 +709,22 @@ fn	PushBackwardLayerPasses(
     ));
 }
 
-fn	BuildDecoderPlan(
+// Build decoder plan
+fn  BuildDecoderPlan(
     model: &PreparedDecoderModel, batchSize: u32, seqLen: u32, lr: f32, includeTrain: bool,
 ) -> Buff< DispatchSpec>
 {
-    let  	cfg = model.Config();
-    let  	totalToks = batchSize * seqLen;
-    let  	d = cfg.model_width;
-    let  	v = cfg.vocab_size;
-    let  	numLayers = cfg.num_layers;
-    let  	eps = cfg.layer_norm_eps;
-    let  	actStride = totalToks * d;
-    let  	logitsCount = totalToks * v;
-    let  	w = K_WORKGROUP_WIDTH;
+    let     cfg = model.Config();
+    let     totalToks = batchSize * seqLen;
+    let     d = cfg.model_width;
+    let     v = cfg.vocab_size;
+    let     numLayers = cfg.num_layers;
+    let     eps = cfg.layer_norm_eps;
+    let     actStride = totalToks * d;
+    let     logitsCount = totalToks * v;
+    let     w = K_WORKGROUP_WIDTH;
 
-    let  	mut plan = Stash::WithCapacity( K_MAX_TRAIN_PASSES);
+    let     mut plan = Stash::WithCapacity( K_MAX_TRAIN_PASSES);
 
     // 1. Token + Position embedding -> LayerInput[0]
     plan.Push( DispatchSpec::New(
@@ -723,7 +737,7 @@ fn	BuildDecoderPlan(
     ));
 
     // 2. Layers 0..L-1
-    let  	mut l = 0u32;
+    let     mut l = 0u32;
     while l < numLayers
     {
         PushForwardLayerPasses( &mut plan, model, l, batchSize, seqLen);
@@ -731,7 +745,7 @@ fn	BuildDecoderPlan(
     }
 
     // 3. Final LayerNorm + Vocab Projection
-    let  	finalOff = numLayers * actStride;
+    let     finalOff = numLayers * actStride;
     plan.Push( DispatchSpec::New(
         KernelKind::LayerNormFwd,
         totalToks,
@@ -849,7 +863,7 @@ fn	BuildDecoderPlan(
     ));
 
     // 7. Reverse layers L-1..0
-    let  	mut layer = numLayers;
+    let     mut layer = numLayers;
     while layer > 0
     {
         layer -= 1;
@@ -887,21 +901,22 @@ fn	BuildDecoderPlan(
     return plan.IntoBuff();
 }
 
-fn	BuildInferTokenPlan(
+// Build infer token plan
+fn  BuildInferTokenPlan(
     model: &PreparedDecoderModel, token: u32, pos: u32,
 ) -> Buff< DispatchSpec>
 {
-    let  	cfg = model.Config();
-    let  	d = cfg.model_width;
-    let  	h = cfg.num_heads;
-    let  	f = cfg.ffn_width;
-    let  	v = cfg.vocab_size;
-    let  	cap = cfg.context_len;
-    let  	eps = cfg.layer_norm_eps;
-    let  	blocks = model.Blocks();
-    let  	w = K_WORKGROUP_WIDTH;
+    let     cfg = model.Config();
+    let     d = cfg.model_width;
+    let     h = cfg.num_heads;
+    let     f = cfg.ffn_width;
+    let     v = cfg.vocab_size;
+    let     cap = cfg.context_len;
+    let     eps = cfg.layer_norm_eps;
+    let     blocks = model.Blocks();
+    let     w = K_WORKGROUP_WIDTH;
 
-    let  	mut plan = Stash::WithCapacity( K_MAX_TOKEN_PASSES);
+    let     mut plan = Stash::WithCapacity( K_MAX_TOKEN_PASSES);
 
     plan.Push( DispatchSpec::New(
         KernelKind::KvEmbedTok,
@@ -912,12 +927,12 @@ fn	BuildInferTokenPlan(
         &[BufSlot::Params, BufSlot::LayerInput],
     ));
 
-    let  	mut l = 0u32;
+    let     mut l = 0u32;
     while l < cfg.num_layers
     {
-        let  	blk = blocks[l];
-        let  	kvLayerOff = l * cap * d + pos * d;
-        let  	kvLayerBase = l * cap * d;
+        let     blk = blocks[l];
+        let     kvLayerOff = l * cap * d + pos * d;
+        let     kvLayerBase = l * cap * d;
 
         plan.Push( DispatchSpec::New(
             KernelKind::LayerNormFwd,
@@ -1115,38 +1130,39 @@ pub struct CudaDecoderTrainingSession< 'a>
 
 impl< 'a> CudaDecoderTrainingSession< 'a>
 {
-    pub fn	NewFromRun( engine: &'a CudaOxideEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
+    // Construct from run
+    pub fn  NewFromRun( engine: &'a CudaOxideEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
     {
-        let  	model = run.Model().clone();
-        let  	cfg = model.Config();
-        let  	stream = CudaStream::New( engine).map_err( MapSwarmErr)?;
-        let  	program = engine
+        let     model = run.Model().clone();
+        let     cfg = model.Config();
+        let     stream = CudaStream::New( engine).map_err( MapSwarmErr)?;
+        let     program = engine
             .CompileCudaModule( "labyrinth_decoder_cuda", K_DECODER_CUDA_SOURCE)
             .map_err( MapSwarmErr)?;
 
-        let  	maxToks = cfg.batch_size * cfg.context_len;
-        let  	actLen = maxToks * cfg.model_width;
-        let  	probLen = cfg.batch_size * cfg.num_heads * cfg.context_len * cfg.context_len;
-        let  	ffnLen = maxToks * cfg.ffn_width;
-        let  	logitsLen = maxToks * cfg.vocab_size;
-        let  	layers = cfg.num_layers;
-        let  	rw = BufferUsage::ReadWrite();
+        let     maxToks = cfg.batch_size * cfg.context_len;
+        let     actLen = maxToks * cfg.model_width;
+        let     probLen = cfg.batch_size * cfg.num_heads * cfg.context_len * cfg.context_len;
+        let     ffnLen = maxToks * cfg.ffn_width;
+        let     logitsLen = maxToks * cfg.vocab_size;
+        let     layers = cfg.num_layers;
+        let     rw = BufferUsage::ReadWrite();
 
-        let  	mut resident = 0u64;
-        let  	mut allocF32 = |label: &str, count: u32| -> Result< CudaBuffer, LabyrinthError> {
-            let  	bytes = ( count as usize).max( 1) * 4;
+        let     mut resident = 0u64;
+        let     mut allocF32 = |label: &str, count: u32| -> Result< CudaBuffer, LabyrinthError> {
+            let     bytes = ( count as usize).max( 1) * 4;
             resident += bytes as u64;
             return <CudaOxideEngine as IComputeBackend>::CreateBuffer( engine, label, bytes, rw)
                 .map_err( MapSwarmErr);
         };
 
-        let  	paramBytes = F32SliceToBytes( run.Params());
-        let  	liveParams = allocF32( "dec.live_params", model.TotalParams())?;
+        let     paramBytes = F32SliceToBytes( run.Params());
+        let     liveParams = allocF32( "dec.live_params", model.TotalParams())?;
         engine.WriteBuffer( &liveParams, paramBytes.Arr()).map_err( MapSwarmErr)?;
-        let  	candParams = allocF32( "dec.cand_params", model.TotalParams())?;
+        let     candParams = allocF32( "dec.cand_params", model.TotalParams())?;
         engine.WriteBuffer( &candParams, paramBytes.Arr()).map_err( MapSwarmErr)?;
 
-        let  	session = Self {
+        let     session = Self {
             _Stream:               stream,
             _Engine:               engine,
             _Program:              program,
@@ -1203,13 +1219,13 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
     }
 
     #[inline]
-    pub fn	Model( &self) -> &PreparedDecoderModel
+    pub fn  Model( &self) -> &PreparedDecoderModel
     {
         return &self._Model;
     }
 
     #[inline]
-    pub fn	Telemetry( &self) -> GpuStepTelemetry
+    pub fn  Telemetry( &self) -> GpuStepTelemetry
     {
         return GpuStepTelemetry {
             step_count:            self._Step,
@@ -1224,25 +1240,27 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         };
     }
 
-    pub fn	ExportParams( &mut self) -> Result< Buff< f32>, LabyrinthError>
+    // Export parameters
+    pub fn  ExportParams( &mut self) -> Result< Buff< f32>, LabyrinthError>
     {
         self._Stream.Synchronize().map_err( MapSwarmErr)?;
-        let  	count = self._Model.TotalParams() as usize;
-        let  	out = self._Engine.ReadbackF32( &self._LiveParams, count).map_err( MapSwarmErr)?;
+        let     count = self._Model.TotalParams() as usize;
+        let     out = self._Engine.ReadbackF32( &self._LiveParams, count).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += ( count * 4) as u64;
         return Ok( out);
     }
 
-    pub fn	ExportGrad( &mut self) -> Result< Buff< f32>, LabyrinthError>
+    // Export gradient
+    pub fn  ExportGrad( &mut self) -> Result< Buff< f32>, LabyrinthError>
     {
         self._Stream.Synchronize().map_err( MapSwarmErr)?;
-        let  	count = self._Model.TotalParams() as usize;
-        let  	out = self._Engine.ReadbackF32( &self._Grad, count).map_err( MapSwarmErr)?;
+        let     count = self._Model.TotalParams() as usize;
+        let     out = self._Engine.ReadbackF32( &self._Grad, count).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += ( count * 4) as u64;
         return Ok( out);
     }
 
-    fn	BufferRef( &self, slot: BufSlot) -> &CudaBuffer
+    fn  BufferRef( &self, slot: BufSlot) -> &CudaBuffer
     {
         return match slot
         {
@@ -1287,11 +1305,12 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         };
     }
 
-    fn	LaunchPlanAsync( &self, plan: Arr< '_, DispatchSpec>) -> Result< (), LabyrinthError>
+    // Launch plan async
+    fn  LaunchPlanAsync( &self, plan: Arr< '_, DispatchSpec>) -> Result< (), LabyrinthError>
     {
-        let  	mut launchErr = Ok( ());
+        let     mut launchErr = Ok( ());
         USeg::FromLen( plan.Len()).Span( |idx| {
-            let  	spec = &plan[idx];
+            let     spec = &plan[idx];
             if let Err( err) = self.LaunchSingle( spec)
             {
                 launchErr = Err( err);
@@ -1304,26 +1323,27 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         return Ok( ());
     }
 
-    fn	LaunchSingle( &self, spec: &DispatchSpec) -> Result< (), LabyrinthError>
+    // Launch single
+    fn  LaunchSingle( &self, spec: &DispatchSpec) -> Result< (), LabyrinthError>
     {
-        let  	entry = KernelEntryName( spec.kind);
-        let  	func = self._Program.Function( entry).map_err( MapSwarmErr)?;
-        let  	u = spec.meta_u;
-        let  	b0 = self.BufferRef( spec.bufs[0]);
-        let  	b1 = self.BufferRef( spec.bufs[1]);
-        let  	b2 = self.BufferRef( spec.bufs[2]);
-        let  	b3 = self.BufferRef( spec.bufs[3]);
-        let  	b4 = self.BufferRef( spec.bufs[4]);
-        let  	b5 = self.BufferRef( spec.bufs[5]);
+        let     entry = KernelEntryName( spec.kind);
+        let     func = self._Program.Function( entry).map_err( MapSwarmErr)?;
+        let     u = spec.meta_u;
+        let     b0 = self.BufferRef( spec.bufs[0]);
+        let     b1 = self.BufferRef( spec.bufs[1]);
+        let     b2 = self.BufferRef( spec.bufs[2]);
+        let     b3 = self.BufferRef( spec.bufs[3]);
+        let     b4 = self.BufferRef( spec.bufs[4]);
+        let     b5 = self.BufferRef( spec.bufs[5]);
 
-        let  	res = match spec.kind
+        let     res = match spec.kind
         {
             KernelKind::FillZero | KernelKind::FillZeroU32 => unsafe {
-                let  	args = [CudaArg::Buffer( b0), CudaArg::U32( u[0])];
+                let     args = [CudaArg::Buffer( b0), CudaArg::U32( u[0])];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::EmbedFwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]),
@@ -1331,21 +1351,21 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::EmbedTokBwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]), CudaArg::U32( u[3]),
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::EmbedPosBwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]), CudaArg::U32( u[3]),
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LayerNormFwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3), CudaArg::Buffer( b4),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -1355,7 +1375,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LayerNormBwdStats => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -1364,7 +1384,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LayerNormBwdX => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3), CudaArg::Buffer( b4), CudaArg::Buffer( b5),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -1374,7 +1394,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LayerNormBwdParams => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]), CudaArg::U32( u[5]),
@@ -1382,7 +1402,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LinearFwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]), CudaArg::U32( u[5]), CudaArg::U32( u[6]),
@@ -1390,7 +1410,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LinearBwdX => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]), CudaArg::U32( u[5]), CudaArg::U32( u[6]),
@@ -1398,7 +1418,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LinearBwdW => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]), CudaArg::U32( u[5]),
@@ -1406,28 +1426,28 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LinearBwdB => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]), CudaArg::U32( u[3]),
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::ReluFwd | KernelKind::ReluBwdInplace => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::VecAdd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]), CudaArg::U32( u[3]),
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::AttnFwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3), CudaArg::Buffer( b4),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -1436,7 +1456,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::AttnBwdDScores => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -1445,7 +1465,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::AttnBwdQ => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]),
@@ -1453,7 +1473,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::AttnBwdKV => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3), CudaArg::Buffer( b4), CudaArg::Buffer( b5),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -1462,7 +1482,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::CrossEntropyRows => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3), CudaArg::Buffer( b4),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -1470,15 +1490,15 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::CrossEntropyReduce => unsafe {
-                let  	args = [CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0])];
+                let     args = [CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0])];
                 self._Stream.Launch( &func, ( 1, 1, 1), ( 1, 1, 1), Arr::from( &args))
             },
             KernelKind::CrossEntropyScale => unsafe {
-                let  	args = [CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0])];
+                let     args = [CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0])];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::SgdCandidate => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3), CudaArg::U32( u[0]), CudaArg::F32( spec.meta_f),
                 ];
@@ -1489,11 +1509,12 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         return res.map_err( MapSwarmErr);
     }
 
-    pub fn	ForwardLogits(
+    // Forward logits
+    pub fn  ForwardLogits(
         &mut self, tokens: Arr< '_, u32>, batchSize: u32, seqLen: u32,
     ) -> Result< Buff< f32>, LabyrinthError>
     {
-        let  	cfg = self._Model.Config();
+        let     cfg = self._Model.Config();
         if batchSize == 0 || batchSize > cfg.batch_size || seqLen == 0 || seqLen > cfg.context_len
         {
             return Err( LabyrinthError::New(
@@ -1501,7 +1522,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 "Forward batchSize/seqLen out of prepared decoder bounds",
             ));
         }
-        let  	totalToks = batchSize * seqLen;
+        let     totalToks = batchSize * seqLen;
         if tokens.Len() != totalToks
         {
             return Err( LabyrinthError::New(
@@ -1511,21 +1532,22 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         }
         ValidateTokens( tokens, cfg.vocab_size, false)?;
 
-        let  	tokBytes = U32SliceToBytes( tokens);
+        let     tokBytes = U32SliceToBytes( tokens);
         self._Engine.WriteBuffer( &self._Tokens, tokBytes.Arr()).map_err( MapSwarmErr)?;
         self._HostToDeviceBytes += tokBytes.Len() as u64;
 
-        let  	plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, cfg.learning_rate, false);
+        let     plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, cfg.learning_rate, false);
         self.LaunchPlanAsync( plan.Arr())?;
         self._Stream.Synchronize().map_err( MapSwarmErr)?;
 
-        let  	logitsCount = ( totalToks * cfg.vocab_size) as usize;
-        let  	logits = self._Engine.ReadbackF32( &self._Logits, logitsCount).map_err( MapSwarmErr)?;
+        let     logitsCount = ( totalToks * cfg.vocab_size) as usize;
+        let     logits = self._Engine.ReadbackF32( &self._Logits, logitsCount).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += ( logitsCount * 4) as u64;
         return Ok( logits);
     }
 
-    pub fn	SubmitStep(
+    // Submit step
+    pub fn  SubmitStep(
         &mut self,
         tokens: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -1534,7 +1556,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         learningRate: Option< f32>,
     ) -> Result< (), LabyrinthError>
     {
-        let  	cfg = self._Model.Config();
+        let     cfg = self._Model.Config();
         if batchSize == 0 || batchSize > cfg.batch_size || seqLen == 0 || seqLen > cfg.context_len
         {
             return Err( LabyrinthError::New(
@@ -1542,7 +1564,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 "Training step batchSize/seqLen out of prepared decoder bounds",
             ));
         }
-        let  	totalToks = batchSize * seqLen;
+        let     totalToks = batchSize * seqLen;
         if tokens.Len() != totalToks || targets.Len() != totalToks
         {
             return Err( LabyrinthError::New(
@@ -1553,7 +1575,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         ValidateTokens( tokens, cfg.vocab_size, false)?;
         ValidateTokens( targets, cfg.vocab_size, true)?;
 
-        let  	lr = learningRate.unwrap_or( cfg.learning_rate);
+        let     lr = learningRate.unwrap_or( cfg.learning_rate);
         if !lr.is_finite() || lr <= 0.0
         {
             return Err( LabyrinthError::New(
@@ -1562,30 +1584,31 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
             ));
         }
 
-        let  	tokBytes = U32SliceToBytes( tokens);
-        let  	tgtBytes = U32SliceToBytes( targets);
+        let     tokBytes = U32SliceToBytes( tokens);
+        let     tgtBytes = U32SliceToBytes( targets);
         self._Engine.WriteBuffer( &self._Tokens, tokBytes.Arr()).map_err( MapSwarmErr)?;
         self._Engine.WriteBuffer( &self._Targets, tgtBytes.Arr()).map_err( MapSwarmErr)?;
         self._HostToDeviceBytes += ( tokBytes.Len() + tgtBytes.Len()) as u64;
 
-        let  	plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, lr, true);
+        let     plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, lr, true);
         self._SubmittedBatches += 1;
         return self.LaunchPlanAsync( plan.Arr());
     }
 
-    fn	PollDecoded( &mut self, cancelled: bool) -> PollStatus< Result< ( f32, u32), LabyrinthError>>
+    // Poll decoded
+    fn  PollDecoded( &mut self, cancelled: bool) -> PollStatus< Result< ( f32, u32), LabyrinthError>>
     {
         return match self._Stream.QueryEvent()
         {
             Ok( false) => PollStatus::Pending,
             Ok( true) => {
-                let  	status = match self._Engine.ReadbackU32( &self._Status, 4)
+                let     status = match self._Engine.ReadbackU32( &self._Status, 4)
                 {
                     Ok( s) => s,
                     Err( err) => return PollStatus::CompletedErr( Err( MapSwarmErr( err))),
                 };
                 self._DeviceToHostBytes += 16;
-                let  	( loss, valid, flags) = DecodeStatusU32( status.Arr());
+                let     ( loss, valid, flags) = DecodeStatusU32( status.Arr());
                 match CheckStatusResult( loss, valid, flags, cancelled)
                 {
                     Ok( ok) => PollStatus::CompletedErr( Ok( ok)),
@@ -1596,7 +1619,8 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         };
     }
 
-    pub fn	CommitCandidate(
+    // Commit candidate
+    pub fn  CommitCandidate(
         &mut self, loss: f32, nextCursor: u32, nextRngState: u64,
     )
     {
@@ -1608,7 +1632,8 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         self._LastLoss = loss;
     }
 
-    pub fn	TrainStep(
+    // Train step
+    pub fn  TrainStep(
         &mut self,
         tokens: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -1618,13 +1643,13 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         learningRate: Option< f32>,
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
-        let  	start = Instant::now();
+        let     start = Instant::now();
         self.SubmitStep( tokens, targets, batchSize, seqLen, learningRate)?;
         self._Stream.Synchronize().map_err( MapSwarmErr)?;
-        let  	status = self._Engine.ReadbackU32( &self._Status, 4).map_err( MapSwarmErr)?;
+        let     status = self._Engine.ReadbackU32( &self._Status, 4).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += 16;
-        let  	( loss, validCount, flags) = DecodeStatusU32( status.Arr());
-        let  	( meanLoss, validTokens) = CheckStatusResult( loss, validCount, flags, false)?;
+        let     ( loss, validCount, flags) = DecodeStatusU32( status.Arr());
+        let     ( meanLoss, validTokens) = CheckStatusResult( loss, validCount, flags, false)?;
         self.CommitCandidate( meanLoss, nextCursor, self._RngState);
         self._LastStepNanos = start.elapsed().as_nanos() as u64;
 
@@ -1640,18 +1665,20 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         });
     }
 
-    pub fn	Synchronize( &self) -> Result< (), LabyrinthError>
+    // Wait for submitted device work to complete
+    pub fn  Synchronize( &self) -> Result< (), LabyrinthError>
     {
         return self._Stream.Synchronize().map_err( MapSwarmErr);
     }
 
+    // Probe device non finite SGD rejects candidate
     #[cfg( feature = "tests")]
-    pub fn	ProbeDeviceNonFiniteSgdRejectsCandidate( &mut self) -> Result< (), LabyrinthError>
+    pub fn  ProbeDeviceNonFiniteSgdRejectsCandidate( &mut self) -> Result< (), LabyrinthError>
     {
-        let  	nanBytes = f32::NAN.to_ne_bytes();
+        let     nanBytes = f32::NAN.to_ne_bytes();
         self._Engine.WriteBuffer( &self._Grad, Arr::from( &nanBytes)).map_err( MapSwarmErr)?;
-        let  	totalParams = self._Model.TotalParams();
-        let  	plan = [
+        let     totalParams = self._Model.TotalParams();
+        let     plan = [
             DispatchSpec::New(
                 KernelKind::FillZeroU32,
                 4,
@@ -1671,9 +1698,9 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
         ];
         self.LaunchPlanAsync( Arr::from( &plan))?;
         self._Stream.Synchronize().map_err( MapSwarmErr)?;
-        let  	status = self._Engine.ReadbackU32( &self._Status, 4).map_err( MapSwarmErr)?;
-        let  	flags = status[3];
-        let  	_ = CheckStatusResult( 1.0, 1, flags, false)?;
+        let     status = self._Engine.ReadbackU32( &self._Status, 4).map_err( MapSwarmErr)?;
+        let     flags = status[3];
+        let     _ = CheckStatusResult( 1.0, 1, flags, false)?;
         return Ok( ());
     }
 }
@@ -1700,14 +1727,15 @@ pub struct CudaDecoderBatchSlot< 'a, 'b>
 
 impl< 'a, 'b> CudaDecoderBatchSlot< 'a, 'b>
 {
-    pub fn	New(
+    // Construct CudaDecoderBatchSlot
+    pub fn  New(
         session: &'b mut CudaDecoderTrainingSession< 'a>,
         tokens: Arr< '_, u32>,
         targets: Arr< '_, u32>,
         nextCursor: u32,
     ) -> Self
     {
-        let  	cfg = *session.Model().Config();
+        let     cfg = *session.Model().Config();
         return Self {
             _Session:         session,
             _Tokens:          Buff::FromArr( tokens),
@@ -1725,24 +1753,26 @@ impl< 'a, 'b> CudaDecoderBatchSlot< 'a, 'b>
         };
     }
 
-    pub fn	WithCancel( mut self, token: &'b CancellationToken) -> Self
+    // Construct with cancel
+    pub fn  WithCancel( mut self, token: &'b CancellationToken) -> Self
     {
         self._Cancel = Some( token);
         return self;
     }
 
-    pub fn	WithLearningRate( mut self, lr: f32) -> Self
+    // Construct with learning rate
+    pub fn  WithLearningRate( mut self, lr: f32) -> Self
     {
         self._LearningRate = Some( lr);
         return self;
     }
 
-    pub fn	Session( &self) -> &CudaDecoderTrainingSession< 'a>
+    pub fn  Session( &self) -> &CudaDecoderTrainingSession< 'a>
     {
         return self._Session;
     }
 
-    pub fn	LastReport( &self) -> Option< DecoderStepReport>
+    pub fn  LastReport( &self) -> Option< DecoderStepReport>
     {
         if self._State != SlotState::Idle
         {
@@ -1765,12 +1795,13 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
 {
     type Error = LabyrinthError;
 
-    fn	CanSubmit( &self) -> bool
+    fn  CanSubmit( &self) -> bool
     {
         return self._State == SlotState::Idle;
     }
 
-    fn	Submit( &mut self) -> Result< (), LabyrinthError>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Idle
         {
@@ -1799,7 +1830,8 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< LabyrinthError>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._State != SlotState::Pending
         {
@@ -1808,7 +1840,7 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
                 "CudaDecoderBatchSlot polled when not Pending",
             ));
         }
-        let  	cancelled = self._CancelRequested
+        let     cancelled = self._CancelRequested
             || self._Cancel.is_some_and( |c| c.IsCancelled());
         return match self._Session.PollDecoded( cancelled)
         {
@@ -1827,7 +1859,8 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
         };
     }
 
-    fn	CancelPending( &mut self)
+    // Request cancellation of pending work
+    fn  CancelPending( &mut self)
     {
         if self._State == SlotState::Pending
         {
@@ -1835,7 +1868,8 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
         }
     }
 
-    fn	Publish( &mut self) -> Result< (), LabyrinthError>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Ready
         {
@@ -1852,13 +1886,14 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
                 "CUDA batch cancelled before publish",
             ));
         }
-        let  	rng = self._Session._RngState;
+        let     rng = self._Session._RngState;
         self._Session.CommitCandidate( self._StagedLoss, self._NextCursor, rng);
         self._Session._LastStepNanos = self._Start.elapsed().as_nanos() as u64;
         self._State = SlotState::Idle;
         return Ok( ());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         self._State.DiscardCuda( &self._Session._Stream);
@@ -1868,6 +1903,7 @@ impl IStagedWork for CudaDecoderBatchSlot< '_, '_>
 
 impl Drop for CudaDecoderBatchSlot< '_, '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { self.Discard(); }
 }
 
@@ -1890,7 +1926,8 @@ pub struct CudaDecoderPreparedBatchSlot< 'a, 'b>
 
 impl< 'a, 'b> CudaDecoderPreparedBatchSlot< 'a, 'b>
 {
-    pub fn	New( session: &'b mut CudaDecoderTrainingSession< 'a>, recycleInit: PreparedBatch) -> Self
+    // Construct CudaDecoderPreparedBatchSlot
+    pub fn  New( session: &'b mut CudaDecoderTrainingSession< 'a>, recycleInit: PreparedBatch) -> Self
     {
         return Self {
             _Session:         session,
@@ -1905,46 +1942,50 @@ impl< 'a, 'b> CudaDecoderPreparedBatchSlot< 'a, 'b>
         };
     }
 
-    pub fn	WithLearningRate( mut self, lr: f32) -> Self
+    // Construct with learning rate
+    pub fn  WithLearningRate( mut self, lr: f32) -> Self
     {
         self._LearningRate = Some( lr);
         return self;
     }
 
-    pub fn	AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
+    // Accept batch
+    pub fn  AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
     {
         return self._Queue
             .Accept( self._State != SlotState::Idle, batch.SeqId(), batch)
             .map_err( MapHandoffError);
     }
 
-    pub fn	TakeRecycled( &mut self) -> Option< PreparedBatch>
+    // Take recycled
+    pub fn  TakeRecycled( &mut self) -> Option< PreparedBatch>
     {
         return self._Queue.TakeRecycled();
     }
 
-    pub fn	LastReport( &self) -> Option< &DecoderStepReport>
+    pub fn  LastReport( &self) -> Option< &DecoderStepReport>
     {
         return self._LastReport.as_ref();
     }
 
     #[inline]
-    pub fn	ExpectedSeq( &self) -> u32 { return self._Queue.ExpectedSeq(); }
+    pub fn  ExpectedSeq( &self) -> u32 { return self._Queue.ExpectedSeq(); }
 
     #[inline]
-    pub fn	CommittedCursor( &self) -> u32 { return self._Session._Cursor; }
+    pub fn  CommittedCursor( &self) -> u32 { return self._Session._Cursor; }
 }
 
 impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
 {
     type Error = LabyrinthError;
 
-    fn	CanSubmit( &self) -> bool
+    fn  CanSubmit( &self) -> bool
     {
         return self._State == SlotState::Idle && self._Queue.HasActive();
     }
 
-    fn	Submit( &mut self) -> Result< (), LabyrinthError>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Idle
         {
@@ -1953,8 +1994,8 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
                 "CudaDecoderPreparedBatchSlot can only submit when Idle",
             ));
         }
-        let  	cfg = *self._Session.Model().Config();
-        let  	batch = self._Queue.Active().ok_or_else( || {
+        let     cfg = *self._Session.Model().Config();
+        let     batch = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "No prepared batch handed off to CudaDecoderPreparedBatchSlot",
@@ -1973,7 +2014,8 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< LabyrinthError>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._State != SlotState::Pending
         {
@@ -1999,7 +2041,8 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
         };
     }
 
-    fn	CancelPending( &mut self)
+    // Request cancellation of pending work
+    fn  CancelPending( &mut self)
     {
         if self._State == SlotState::Pending
         {
@@ -2007,7 +2050,8 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
         }
     }
 
-    fn	Publish( &mut self) -> Result< (), LabyrinthError>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Ready
         {
@@ -2016,13 +2060,13 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
                 "CudaDecoderPreparedBatchSlot cannot publish before Ready",
             ));
         }
-        let  	nextCursor = self._Queue.Active().ok_or_else( || {
+        let     nextCursor = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "Missing active PreparedBatch at publish",
             )
         })?.NextCursor();
-        let  	rng = self._Session._RngState;
+        let     rng = self._Session._RngState;
         self._Session.CommitCandidate( self._StagedLoss, nextCursor, rng);
         self._Session._LastStepNanos = self._Start.elapsed().as_nanos() as u64;
         self._LastReport = Some( DecoderStepReport {
@@ -2040,6 +2084,7 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
         return Ok( ());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         self._State.DiscardCuda( &self._Session._Stream);
@@ -2050,6 +2095,7 @@ impl IStagedWork for CudaDecoderPreparedBatchSlot< '_, '_>
 
 impl Drop for CudaDecoderPreparedBatchSlot< '_, '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { self.Discard(); }
 }
 
@@ -2070,7 +2116,8 @@ pub struct WgpuDecoderPreparedBatchSlot< 'a, 'b>
 
 impl< 'a, 'b> WgpuDecoderPreparedBatchSlot< 'a, 'b>
 {
-    pub fn	New( session: &'b mut WgpuDecoderTrainingSession< 'a>, recycleInit: PreparedBatch) -> Self
+    // Construct WgpuDecoderPreparedBatchSlot
+    pub fn  New( session: &'b mut WgpuDecoderTrainingSession< 'a>, recycleInit: PreparedBatch) -> Self
     {
         return Self {
             _Session:         session,
@@ -2086,46 +2133,50 @@ impl< 'a, 'b> WgpuDecoderPreparedBatchSlot< 'a, 'b>
         };
     }
 
-    pub fn	WithLearningRate( mut self, lr: f32) -> Self
+    // Construct with learning rate
+    pub fn  WithLearningRate( mut self, lr: f32) -> Self
     {
         self._LearningRate = Some( lr);
         return self;
     }
 
-    pub fn	AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
+    // Accept batch
+    pub fn  AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
     {
         return self._Queue
             .Accept( self._State != SlotState::Idle, batch.SeqId(), batch)
             .map_err( MapHandoffError);
     }
 
-    pub fn	TakeRecycled( &mut self) -> Option< PreparedBatch>
+    // Take recycled
+    pub fn  TakeRecycled( &mut self) -> Option< PreparedBatch>
     {
         return self._Queue.TakeRecycled();
     }
 
-    pub fn	LastReport( &self) -> Option< &DecoderStepReport>
+    pub fn  LastReport( &self) -> Option< &DecoderStepReport>
     {
         return self._LastReport.as_ref();
     }
 
     #[inline]
-    pub fn	ExpectedSeq( &self) -> u32 { return self._Queue.ExpectedSeq(); }
+    pub fn  ExpectedSeq( &self) -> u32 { return self._Queue.ExpectedSeq(); }
 
     #[inline]
-    pub fn	CommittedCursor( &self) -> u32 { return self._Session._Cursor; }
+    pub fn  CommittedCursor( &self) -> u32 { return self._Session._Cursor; }
 }
 
 impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
 {
     type Error = LabyrinthError;
 
-    fn	CanSubmit( &self) -> bool
+    fn  CanSubmit( &self) -> bool
     {
         return self._State == SlotState::Idle && self._Queue.HasActive();
     }
 
-    fn	Submit( &mut self) -> Result< (), LabyrinthError>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Idle
         {
@@ -2134,8 +2185,8 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
                 "WgpuDecoderPreparedBatchSlot can only submit when Idle",
             ));
         }
-        let  	cfg = *self._Session.Model().Config();
-        let  	batch = self._Queue.Active().ok_or_else( || {
+        let     cfg = *self._Session.Model().Config();
+        let     batch = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "No prepared batch handed off to WgpuDecoderPreparedBatchSlot",
@@ -2143,7 +2194,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
         })?;
         self._CancelRequested = false;
         self._Start = Instant::now();
-        let  	rb = self._Session.SubmitStep(
+        let     rb = self._Session.SubmitStep(
             batch.Inputs(),
             batch.Targets(),
             cfg.batch_size,
@@ -2155,7 +2206,8 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< LabyrinthError>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._State != SlotState::Pending
         {
@@ -2164,8 +2216,8 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
                 "WgpuDecoderPreparedBatchSlot polled when not Pending",
             ));
         }
-        let  	engine = self._Session._Engine;
-        let  	Some( rb) = self._Readback.as_mut() else
+        let     engine = self._Session._Engine;
+        let     Some( rb) = self._Readback.as_mut() else
         {
             self._State = SlotState::Failed;
             return PollStatus::CompletedErr( LabyrinthError::New(
@@ -2179,8 +2231,8 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
             Ok( Some( bytes)) => {
                 self._Readback = None;
                 self._Session._DeviceToHostBytes += 16;
-                let  	status = BytesToU32( bytes.Arr());
-                let  	( loss, valid, flags) = DecodeStatusU32( status.Arr());
+                let     status = BytesToU32( bytes.Arr());
+                let     ( loss, valid, flags) = DecodeStatusU32( status.Arr());
                 match CheckStatusResult( loss, valid, flags, self._CancelRequested)
                 {
                     Ok( ( l, v)) => {
@@ -2203,7 +2255,8 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
         };
     }
 
-    fn	CancelPending( &mut self)
+    // Request cancellation of pending work
+    fn  CancelPending( &mut self)
     {
         if self._State == SlotState::Pending
         {
@@ -2211,7 +2264,8 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
         }
     }
 
-    fn	Publish( &mut self) -> Result< (), LabyrinthError>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Ready
         {
@@ -2220,13 +2274,13 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
                 "WgpuDecoderPreparedBatchSlot cannot publish before Ready",
             ));
         }
-        let  	nextCursor = self._Queue.Active().ok_or_else( || {
+        let     nextCursor = self._Queue.Active().ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::BackendExecution,
                 "Missing active PreparedBatch at publish",
             )
         })?.NextCursor();
-        let  	rng = self._Session._RngState;
+        let     rng = self._Session._RngState;
         self._Session.CommitCandidate( self._StagedLoss, nextCursor, rng);
         self._Session._LastStepNanos = self._Start.elapsed().as_nanos() as u64;
         self._LastReport = Some( DecoderStepReport {
@@ -2244,6 +2298,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
         return Ok( ());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         self._State.DiscardWgpu( &mut self._Readback, self._Session._Engine);
@@ -2254,6 +2309,7 @@ impl IStagedWork for WgpuDecoderPreparedBatchSlot< '_, '_>
 
 impl Drop for WgpuDecoderPreparedBatchSlot< '_, '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { self.Discard(); }
 }
 
@@ -2292,7 +2348,8 @@ pub struct CudaDecoderInferenceSession< 'a>
 
 impl< 'a> CudaDecoderInferenceSession< 'a>
 {
-    pub fn	NewFromParams(
+    // Construct from parameters
+    pub fn  NewFromParams(
         engine: &'a CudaOxideEngine, model: &PreparedDecoderModel, params: Arr< '_, f32>,
     ) -> Result< Self, LabyrinthError>
     {
@@ -2304,28 +2361,28 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
             ));
         }
         ValidateFiniteF32( params, "gpu_infer_params")?;
-        let  	cfg = model.Config();
-        let  	stream = CudaStream::New( engine).map_err( MapSwarmErr)?;
-        let  	program = engine
+        let     cfg = model.Config();
+        let     stream = CudaStream::New( engine).map_err( MapSwarmErr)?;
+        let     program = engine
             .CompileCudaModule( "labyrinth_decoder_infer_cuda", K_DECODER_CUDA_SOURCE)
             .map_err( MapSwarmErr)?;
-        let  	rw = BufferUsage::ReadWrite();
+        let     rw = BufferUsage::ReadWrite();
 
-        let  	mut resident = 0u64;
-        let  	mut allocF32 = |label: &str, count: u32| -> Result< CudaBuffer, LabyrinthError> {
-            let  	bytes = ( count as usize).max( 1) * 4;
+        let     mut resident = 0u64;
+        let     mut allocF32 = |label: &str, count: u32| -> Result< CudaBuffer, LabyrinthError> {
+            let     bytes = ( count as usize).max( 1) * 4;
             resident += bytes as u64;
             return <CudaOxideEngine as IComputeBackend>::CreateBuffer( engine, label, bytes, rw)
                 .map_err( MapSwarmErr);
         };
 
-        let  	paramBytes = F32SliceToBytes( params);
-        let  	paramBuf = allocF32( "infer.params", model.TotalParams())?;
+        let     paramBytes = F32SliceToBytes( params);
+        let     paramBuf = allocF32( "infer.params", model.TotalParams())?;
         engine.WriteBuffer( &paramBuf, paramBytes.Arr()).map_err( MapSwarmErr)?;
 
-        let  	d = cfg.model_width;
-        let  	f = cfg.ffn_width;
-        let  	kvTotal = cfg.num_layers * cfg.context_len * d;
+        let     d = cfg.model_width;
+        let     f = cfg.ffn_width;
+        let     kvTotal = cfg.num_layers * cfg.context_len * d;
         return Ok( Self {
             _Stream:              stream,
             _Engine:              engine,
@@ -2356,42 +2413,43 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
         });
     }
 
-    pub fn	NewFromRun( engine: &'a CudaOxideEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
+    // Construct from run
+    pub fn  NewFromRun( engine: &'a CudaOxideEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
     {
         return Self::NewFromParams( engine, run.Model(), run.Params());
     }
 
     #[inline]
-    pub fn	CommittedLen( &self) -> u32
+    pub fn  CommittedLen( &self) -> u32
     {
         return self._CommittedLen;
     }
 
     #[inline]
-    pub fn	Tokens( &self) -> Arr< '_, u32>
+    pub fn  Tokens( &self) -> Arr< '_, u32>
     {
         return self._Tokens.Arr();
     }
 
     #[inline]
-    pub fn	LastLogits( &self) -> Arr< '_, f32>
+    pub fn  LastLogits( &self) -> Arr< '_, f32>
     {
         return self._LastLogits.Arr();
     }
 
     #[inline]
-    pub fn	ResidentDeviceBytes( &self) -> u64
+    pub fn  ResidentDeviceBytes( &self) -> u64
     {
         return self._ResidentDeviceBytes;
     }
 
     #[inline]
-    pub fn	DeviceToHostBytes( &self) -> u64
+    pub fn  DeviceToHostBytes( &self) -> u64
     {
         return self._DeviceToHostBytes;
     }
 
-    fn	InferBufferRef( &self, slot: BufSlot) -> &CudaBuffer
+    fn  InferBufferRef( &self, slot: BufSlot) -> &CudaBuffer
     {
         return match slot
         {
@@ -2415,21 +2473,22 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
         };
     }
 
-    fn	LaunchInferSingle( &self, spec: &DispatchSpec) -> Result< (), LabyrinthError>
+    // Launch infer single
+    fn  LaunchInferSingle( &self, spec: &DispatchSpec) -> Result< (), LabyrinthError>
     {
-        let  	entry = KernelEntryName( spec.kind);
-        let  	func = self._Program.Function( entry).map_err( MapSwarmErr)?;
-        let  	u = spec.meta_u;
-        let  	b0 = self.InferBufferRef( spec.bufs[0]);
-        let  	b1 = self.InferBufferRef( spec.bufs[1]);
-        let  	b2 = self.InferBufferRef( spec.bufs[2]);
-        let  	b3 = self.InferBufferRef( spec.bufs[3]);
-        let  	b4 = self.InferBufferRef( spec.bufs[4]);
+        let     entry = KernelEntryName( spec.kind);
+        let     func = self._Program.Function( entry).map_err( MapSwarmErr)?;
+        let     u = spec.meta_u;
+        let     b0 = self.InferBufferRef( spec.bufs[0]);
+        let     b1 = self.InferBufferRef( spec.bufs[1]);
+        let     b2 = self.InferBufferRef( spec.bufs[2]);
+        let     b3 = self.InferBufferRef( spec.bufs[3]);
+        let     b4 = self.InferBufferRef( spec.bufs[4]);
 
-        let  	res = match spec.kind
+        let     res = match spec.kind
         {
             KernelKind::KvEmbedTok => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]),
@@ -2437,7 +2496,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::KvAttnScores | KernelKind::KvAttnOut => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]),
@@ -2445,13 +2504,13 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::KvArgmaxLogits => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0]),
                 ];
                 self._Stream.Launch( &func, ( 1, 1, 1), ( 1, 1, 1), Arr::from( &args))
             },
             KernelKind::LayerNormFwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::Buffer( b3), CudaArg::Buffer( b4),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
@@ -2461,7 +2520,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::LinearFwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                     CudaArg::U32( u[3]), CudaArg::U32( u[4]), CudaArg::U32( u[5]), CudaArg::U32( u[6]),
@@ -2469,14 +2528,14 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::ReluFwd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]),
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
             KernelKind::VecAdd => unsafe {
-                let  	args = [
+                let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
                     CudaArg::U32( u[0]), CudaArg::U32( u[1]), CudaArg::U32( u[2]), CudaArg::U32( u[3]),
                 ];
@@ -2487,9 +2546,10 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
         return res.map_err( MapSwarmErr);
     }
 
-    pub fn	SubmitToken( &mut self, token: u32) -> Result< (), LabyrinthError>
+    // Submit token
+    pub fn  SubmitToken( &mut self, token: u32) -> Result< (), LabyrinthError>
     {
-        let  	cfg = self._Model.Config();
+        let     cfg = self._Model.Config();
         if token >= cfg.vocab_size
         {
             return Err( LabyrinthError::New(
@@ -2504,8 +2564,8 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 "KV-cache context capacity reached",
             ));
         }
-        let  	plan = BuildInferTokenPlan( &self._Model, token, self._CommittedLen);
-        let  	mut launchErr = Ok( ());
+        let     plan = BuildInferTokenPlan( &self._Model, token, self._CommittedLen);
+        let     mut launchErr = Ok( ());
         USeg::FromLen( plan.Len()).Span( |idx| {
             if let Err( err) = self.LaunchInferSingle( &plan[idx])
             {
@@ -2519,22 +2579,24 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
         return Ok( ());
     }
 
-    pub fn	StepTokenSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
+    // Step token sync
+    pub fn  StepTokenSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
     {
         self.SubmitToken( token)?;
         self._Stream.Synchronize().map_err( MapSwarmErr)?;
-        let  	v = self._Model.Config().vocab_size as usize;
-        let  	logits = self._Engine.ReadbackF32( &self._Logits, v).map_err( MapSwarmErr)?;
+        let     v = self._Model.Config().vocab_size as usize;
+        let     logits = self._Engine.ReadbackF32( &self._Logits, v).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += ( v * 4) as u64;
         ValidateFiniteF32( logits.Arr(), "cuda_infer_logits")?;
-        let  	next = ArgmaxToken( logits.Arr());
+        let     next = ArgmaxToken( logits.Arr());
         self._LastLogits = logits;
         self._Tokens.Push( token);
         self._CommittedLen += 1;
         return Ok( next);
     }
 
-    pub fn	PrefillSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
+    // Prefill sync
+    pub fn  PrefillSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
     {
         if prompt.Len() == 0
         {
@@ -2543,8 +2605,8 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 "Prefill prompt must be non-empty",
             ));
         }
-        let  	mut next = 0u32;
-        let  	mut idx = 0u32;
+        let     mut next = 0u32;
+        let     mut idx = 0u32;
         while idx < prompt.Len()
         {
             next = self.StepTokenSync( prompt[idx])?;
@@ -2554,13 +2616,13 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
     }
 
     /// Greedy single-token step reading back only the 4-byte device-side argmax token ID.
-    pub fn	StepTokenFastSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
+    pub fn  StepTokenFastSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
     {
         self.SubmitToken( token)?;
         self._Stream.Synchronize().map_err( MapSwarmErr)?;
-        let  	tok = self._Engine.ReadbackU32( &self._InferArgmax, 1).map_err( MapSwarmErr)?;
+        let     tok = self._Engine.ReadbackU32( &self._InferArgmax, 1).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += 4;
-        let  	next = tok[0];
+        let     next = tok[0];
         if next >= self._Model.Config().vocab_size
         {
             return Err( LabyrinthError::New(
@@ -2573,7 +2635,8 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
         return Ok( next);
     }
 
-    pub fn	PrefillFastSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
+    // Prefill fast sync
+    pub fn  PrefillFastSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
     {
         if prompt.Len() == 0
         {
@@ -2582,8 +2645,8 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 "Prefill prompt must be non-empty",
             ));
         }
-        let  	mut next = 0u32;
-        let  	mut idx = 0u32;
+        let     mut next = 0u32;
+        let     mut idx = 0u32;
         while idx < prompt.Len()
         {
             next = self.StepTokenFastSync( prompt[idx])?;
@@ -2593,6 +2656,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
     }
 }
 
+/// Owns one CUDA token candidate until completion is published or discarded.
 pub struct CudaDecoderTokenSlot< 'a, 'b>
 {
     _Session:         &'b mut CudaDecoderInferenceSession< 'a>,
@@ -2607,7 +2671,8 @@ pub struct CudaDecoderTokenSlot< 'a, 'b>
 
 impl< 'a, 'b> CudaDecoderTokenSlot< 'a, 'b>
 {
-    pub fn	New( session: &'b mut CudaDecoderInferenceSession< 'a>, token: u32) -> Self
+    // Construct CudaDecoderTokenSlot
+    pub fn  New( session: &'b mut CudaDecoderInferenceSession< 'a>, token: u32) -> Self
     {
         return Self {
             _Session:         session,
@@ -2621,14 +2686,16 @@ impl< 'a, 'b> CudaDecoderTokenSlot< 'a, 'b>
         };
     }
 
-    pub fn	WithExternalInput( mut self) -> Self
+    // Construct with external input
+    pub fn  WithExternalInput( mut self) -> Self
     {
         self._ExternalInput = true;
         self._HasToken = false;
         return self;
     }
 
-    pub fn	TrySupplyToken( &mut self, position: u32, token: u32) -> Result< bool, LabyrinthError>
+    // Try to supply token
+    pub fn  TrySupplyToken( &mut self, position: u32, token: u32) -> Result< bool, LabyrinthError>
     {
         if self._State != SlotState::Idle || self._HasToken || position != self._Session.CommittedLen()
         {
@@ -2646,12 +2713,12 @@ impl< 'a, 'b> CudaDecoderTokenSlot< 'a, 'b>
         return Ok( true);
     }
 
-    pub fn	NextToken( &self) -> u32
+    pub fn  NextToken( &self) -> u32
     {
         return self._NextToken;
     }
 
-    pub fn	Session( &self) -> &CudaDecoderInferenceSession< 'a>
+    pub fn  Session( &self) -> &CudaDecoderInferenceSession< 'a>
     {
         return self._Session;
     }
@@ -2661,12 +2728,13 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
 {
     type Error = LabyrinthError;
 
-    fn	CanSubmit( &self) -> bool
+    fn  CanSubmit( &self) -> bool
     {
         return self._State == SlotState::Idle && self._HasToken;
     }
 
-    fn	Submit( &mut self) -> Result< (), LabyrinthError>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if !self.CanSubmit()
         {
@@ -2681,7 +2749,8 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< LabyrinthError>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._State != SlotState::Pending
         {
@@ -2702,7 +2771,7 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
                         "CUDA token step cancelled",
                     ));
                 }
-                let  	v = self._Session._Model.Config().vocab_size as usize;
+                let     v = self._Session._Model.Config().vocab_size as usize;
                 match self._Session._Engine.ReadbackF32( &self._Session._Logits, v)
                 {
                     Ok( logits) => {
@@ -2730,7 +2799,8 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
         };
     }
 
-    fn	CancelPending( &mut self)
+    // Request cancellation of pending work
+    fn  CancelPending( &mut self)
     {
         if self._State == SlotState::Pending
         {
@@ -2738,7 +2808,8 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
         }
     }
 
-    fn	Publish( &mut self) -> Result< (), LabyrinthError>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Ready
         {
@@ -2756,6 +2827,7 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
         return Ok( ());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         self._State.DiscardCuda( &self._Session._Stream);
@@ -2766,6 +2838,7 @@ impl IStagedWork for CudaDecoderTokenSlot< '_, '_>
 
 impl Drop for CudaDecoderTokenSlot< '_, '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { self.Discard(); }
 }
 
@@ -2806,10 +2879,11 @@ struct WgpuDecoderPipelines
 
 impl WgpuDecoderPipelines
 {
-    fn	Compile( engine: &WgpuComputeEngine) -> Self
+    // Compile the decoder compute pipelines
+    fn  Compile( engine: &WgpuComputeEngine) -> Self
     {
-        let  	module = engine.CreateShaderModule( "labyrinth_decoder_wgsl", K_DECODER_WGSL_SOURCE);
-        let  	mk = |name: &str| engine.CreatePipelineFromModule( &module, name, name);
+        let     module = engine.CreateShaderModule( "labyrinth_decoder_wgsl", K_DECODER_WGSL_SOURCE);
+        let     mk = |name: &str| engine.CreatePipelineFromModule( &module, name, name);
         return Self {
             fill_zero:            mk( "fill_zero"),
             fill_zero_u32:        mk( "fill_zero_u32"),
@@ -2842,7 +2916,7 @@ impl WgpuDecoderPipelines
         };
     }
 
-    fn	PipelineFor( &self, kind: KernelKind) -> &wgpu::ComputePipeline
+    fn  PipelineFor( &self, kind: KernelKind) -> &wgpu::ComputePipeline
     {
         return match kind
         {
@@ -2878,7 +2952,8 @@ impl WgpuDecoderPipelines
     }
 }
 
-fn	WgpuBindingSlots( kind: KernelKind) -> &'static [u32]
+// WGPU binding slots
+fn  WgpuBindingSlots( kind: KernelKind) -> &'static [u32]
 {
     return match kind
     {
@@ -2913,6 +2988,7 @@ fn	WgpuBindingSlots( kind: KernelKind) -> &'static [u32]
     };
 }
 
+/// Retains a compute-pass kind, dispatch count, and prepared WGPU bindings.
 struct WgpuBoundPass
 {
     kind:       KernelKind,
@@ -2920,17 +2996,18 @@ struct WgpuBoundPass
     bind_group: wgpu::BindGroup,
 }
 
-fn	UploadPlanMeta(
+// Upload plan meta
+fn  UploadPlanMeta(
     engine: &WgpuComputeEngine, metaBuf: &wgpu::Buffer, plan: Arr< '_, DispatchSpec>,
 ) -> u64
 {
-    let  	totalBytes = ( plan.Len() as usize) * K_META_STRIDE_BYTES;
-    let  	mut packed = Buff::FromDispenser( totalBytes as u32, |_| 0u8);
-    let  	mut dst = packed.MutArr();
+    let     totalBytes = ( plan.Len() as usize) * K_META_STRIDE_BYTES;
+    let     mut packed = Buff::FromDispenser( totalBytes as u32, |_| 0u8);
+    let     mut dst = packed.MutArr();
     USeg::FromLen( plan.Len()).Traverse( |passIdx| {
-        let  	meta = plan[passIdx].MetaBytes();
-        let  	base = passIdx * ( K_META_STRIDE_BYTES as u32);
-        let  	mut j = 0u32;
+        let     meta = plan[passIdx].MetaBytes();
+        let     base = passIdx * ( K_META_STRIDE_BYTES as u32);
+        let     mut j = 0u32;
         while j < 64
         {
             dst[base + j] = meta[j as usize];
@@ -2941,6 +3018,7 @@ fn	UploadPlanMeta(
     return totalBytes as u64;
 }
 
+/// Owns WGPU model, optimizer, and scratch storage for transactional training steps.
 pub struct WgpuDecoderTrainingSession< 'a>
 {
     _Engine:               &'a WgpuComputeEngine,
@@ -3001,35 +3079,36 @@ pub struct WgpuDecoderTrainingSession< 'a>
 
 impl< 'a> WgpuDecoderTrainingSession< 'a>
 {
-    pub fn	NewFromRun( engine: &'a WgpuComputeEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
+    // Construct from run
+    pub fn  NewFromRun( engine: &'a WgpuComputeEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
     {
-        let  	model = run.Model().clone();
-        let  	cfg = model.Config();
-        let  	pipelines = WgpuDecoderPipelines::Compile( engine);
+        let     model = run.Model().clone();
+        let     cfg = model.Config();
+        let     pipelines = WgpuDecoderPipelines::Compile( engine);
 
-        let  	maxToks = cfg.batch_size * cfg.context_len;
-        let  	actLen = maxToks * cfg.model_width;
-        let  	probLen = cfg.batch_size * cfg.num_heads * cfg.context_len * cfg.context_len;
-        let  	ffnLen = maxToks * cfg.ffn_width;
-        let  	logitsLen = maxToks * cfg.vocab_size;
-        let  	layers = cfg.num_layers;
-        let  	rw = wgpu::BufferUsages::STORAGE
+        let     maxToks = cfg.batch_size * cfg.context_len;
+        let     actLen = maxToks * cfg.model_width;
+        let     probLen = cfg.batch_size * cfg.num_heads * cfg.context_len * cfg.context_len;
+        let     ffnLen = maxToks * cfg.ffn_width;
+        let     logitsLen = maxToks * cfg.vocab_size;
+        let     layers = cfg.num_layers;
+        let     rw = wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::COPY_DST
             | wgpu::BufferUsages::COPY_SRC;
 
-        let  	paramBytes = F32SliceToBytes( run.Params());
-        let  	liveParams = engine.CreateBufferInit( "dec.wgpu.live_params", paramBytes.Arr().into(), rw);
-        let  	candParams = engine.CreateBufferInit( "dec.wgpu.cand_params", paramBytes.Arr().into(), rw);
-        let  	metaSize = ( K_MAX_TRAIN_PASSES as u64) * ( K_META_STRIDE_BYTES as u64);
-        let  	metaBuf = engine.CreateBuffer(
+        let     paramBytes = F32SliceToBytes( run.Params());
+        let     liveParams = engine.CreateBufferInit( "dec.wgpu.live_params", paramBytes.Arr().into(), rw);
+        let     candParams = engine.CreateBufferInit( "dec.wgpu.cand_params", paramBytes.Arr().into(), rw);
+        let     metaSize = ( K_MAX_TRAIN_PASSES as u64) * ( K_META_STRIDE_BYTES as u64);
+        let     metaBuf = engine.CreateBuffer(
             "dec.wgpu.meta",
             metaSize,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
 
-        let  	mut resident = ( paramBytes.Len() as u64) * 2 + metaSize;
-        let  	mut allocF32 = |label: &str, count: u32| -> wgpu::Buffer {
-            let  	bytes = ( ( count as u64).max( 1) * 4 + 3) & !3u64;
+        let     mut resident = ( paramBytes.Len() as u64) * 2 + metaSize;
+        let     mut allocF32 = |label: &str, count: u32| -> wgpu::Buffer {
+            let     bytes = ( ( count as u64).max( 1) * 4 + 3) & !3u64;
             resident += bytes;
             return engine.CreateBuffer( label, bytes, rw);
         };
@@ -3096,13 +3175,13 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
     }
 
     #[inline]
-    pub fn	Model( &self) -> &PreparedDecoderModel
+    pub fn  Model( &self) -> &PreparedDecoderModel
     {
         return &self._Model;
     }
 
     #[inline]
-    pub fn	Telemetry( &self) -> GpuStepTelemetry
+    pub fn  Telemetry( &self) -> GpuStepTelemetry
     {
         return GpuStepTelemetry {
             step_count:            self._Step,
@@ -3117,23 +3196,25 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         };
     }
 
-    pub fn	ExportParams( &mut self) -> Result< Buff< f32>, LabyrinthError>
+    // Export parameters
+    pub fn  ExportParams( &mut self) -> Result< Buff< f32>, LabyrinthError>
     {
-        let  	count = self._Model.TotalParams() as usize;
-        let  	out = self._Engine.ReadbackF32( &self._LiveParams, count).map_err( MapSwarmErr)?;
+        let     count = self._Model.TotalParams() as usize;
+        let     out = self._Engine.ReadbackF32( &self._LiveParams, count).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += ( count * 4) as u64;
         return Ok( out);
     }
 
-    pub fn	ExportGrad( &mut self) -> Result< Buff< f32>, LabyrinthError>
+    // Export gradient
+    pub fn  ExportGrad( &mut self) -> Result< Buff< f32>, LabyrinthError>
     {
-        let  	count = self._Model.TotalParams() as usize;
-        let  	out = self._Engine.ReadbackF32( &self._Grad, count).map_err( MapSwarmErr)?;
+        let     count = self._Model.TotalParams() as usize;
+        let     out = self._Engine.ReadbackF32( &self._Grad, count).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += ( count * 4) as u64;
         return Ok( out);
     }
 
-    fn	BufferRef( &self, slot: BufSlot) -> &wgpu::Buffer
+    fn  BufferRef( &self, slot: BufSlot) -> &wgpu::Buffer
     {
         return match slot
         {
@@ -3178,7 +3259,8 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         };
     }
 
-    fn	BuildBoundPasses(
+    // Build bound passes
+    fn  BuildBoundPasses(
         &self, plan: Arr< '_, DispatchSpec>,
     ) -> Result< Buff< WgpuBoundPass>, LabyrinthError>
     {
@@ -3189,12 +3271,12 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
                 "Decoder plan dispatch count exceeds WGPU meta table capacity",
             ));
         }
-        let  	mut passes = Stash::WithCapacity( plan.Len());
+        let     mut passes = Stash::WithCapacity( plan.Len());
         USeg::FromLen( plan.Len()).Traverse( |passIdx| {
-            let  	spec = &plan[passIdx];
-            let  	pipeline = self._Pipelines.PipelineFor( spec.kind);
-            let  	bindings = WgpuBindingSlots( spec.kind);
-            let  	mut entries = Stash::WithCapacity( ( bindings.len() + 1) as u32);
+            let     spec = &plan[passIdx];
+            let     pipeline = self._Pipelines.PipelineFor( spec.kind);
+            let     bindings = WgpuBindingSlots( spec.kind);
+            let     mut entries = Stash::WithCapacity( ( bindings.len() + 1) as u32);
             entries.Push( wgpu::BindGroupEntry {
                 binding:  0,
                 resource: wgpu::BindingResource::Buffer( wgpu::BufferBinding {
@@ -3203,19 +3285,19 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
                     size:   NonZeroU64::new( 64),
                 }),
             });
-            let  	mut bi = 0usize;
+            let     mut bi = 0usize;
             while bi < bindings.len()
             {
-                let  	buf = self.BufferRef( spec.bufs[bi]);
+                let     buf = self.BufferRef( spec.bufs[bi]);
                 entries.Push( wgpu::BindGroupEntry {
                     binding:  bindings[bi],
                     resource: buf.as_entire_binding(),
                 });
                 bi += 1;
             }
-            let  	entriesBuff = entries.IntoBuff();
-            let  	entriesSlice: &[wgpu::BindGroupEntry< '_>] = entriesBuff.Arr().into();
-            let  	bindGroup = self._Engine.Device().create_bind_group( &wgpu::BindGroupDescriptor {
+            let     entriesBuff = entries.IntoBuff();
+            let     entriesSlice: &[wgpu::BindGroupEntry< '_>] = entriesBuff.Arr().into();
+            let     bindGroup = self._Engine.Device().create_bind_group( &wgpu::BindGroupDescriptor {
                 label:   Some( KernelEntryName( spec.kind)),
                 layout:  &pipeline.get_bind_group_layout( 0),
                 entries: entriesSlice,
@@ -3229,11 +3311,12 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         return Ok( passes.IntoBuff());
     }
 
-    pub fn	ForwardLogits(
+    // Forward logits
+    pub fn  ForwardLogits(
         &mut self, tokens: Arr< '_, u32>, batchSize: u32, seqLen: u32,
     ) -> Result< Buff< f32>, LabyrinthError>
     {
-        let  	cfg = self._Model.Config();
+        let     cfg = self._Model.Config();
         if batchSize == 0 || batchSize > cfg.batch_size || seqLen == 0 || seqLen > cfg.context_len
         {
             return Err( LabyrinthError::New(
@@ -3241,7 +3324,7 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
                 "Forward batchSize/seqLen out of prepared decoder bounds",
             ));
         }
-        let  	totalToks = batchSize * seqLen;
+        let     totalToks = batchSize * seqLen;
         if tokens.Len() != totalToks
         {
             return Err( LabyrinthError::New(
@@ -3251,23 +3334,23 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         }
         ValidateTokens( tokens, cfg.vocab_size, false)?;
 
-        let  	tokBytes = U32SliceToBytes( tokens);
+        let     tokBytes = U32SliceToBytes( tokens);
         self._Engine.Queue().write_buffer( &self._Tokens, 0, tokBytes.Arr().into());
-        let  	plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, cfg.learning_rate, false);
-        let  	metaBytes = UploadPlanMeta( self._Engine, &self._Meta, plan.Arr());
+        let     plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, cfg.learning_rate, false);
+        let     metaBytes = UploadPlanMeta( self._Engine, &self._Meta, plan.Arr());
         self._HostToDeviceBytes += ( tokBytes.Len() as u64) + metaBytes;
 
-        let  	passes = self.BuildBoundPasses( plan.Arr())?;
-        let  	logitsBytes = ( ( totalToks * cfg.vocab_size) as u64) * 4;
-        let  	staging = self._Engine.CreateBuffer(
+        let     passes = self.BuildBoundPasses( plan.Arr())?;
+        let     logitsBytes = ( ( totalToks * cfg.vocab_size) as u64) * 4;
+        let     staging = self._Engine.CreateBuffer(
             "dec.wgpu.logits_staging",
             logitsBytes,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
-        let  	mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
+        let     mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
         USeg::FromLen( passes.Len()).Traverse( |i| {
-            let  	bp = &passes[i];
-            let  	mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
+            let     bp = &passes[i];
+            let     mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
             pass.set_pipeline( self._Pipelines.PipelineFor( bp.kind));
             pass.set_bind_group( 0, &bp.bind_group, &[]);
             pass.dispatch_workgroups( bp.grid_x, 1, 1);
@@ -3275,13 +3358,14 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         encoder.copy_buffer_to_buffer( &self._Logits, 0, &staging, 0, logitsBytes);
         self._Engine.Queue().submit( [encoder.finish()]);
 
-        let  	readback = self._Engine.BeginMappedReadback( staging, logitsBytes);
-        let  	raw = readback.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
+        let     readback = self._Engine.BeginMappedReadback( staging, logitsBytes);
+        let     raw = readback.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += logitsBytes;
         return Ok( BytesToF32( raw.Arr()));
     }
 
-    pub fn	SubmitStep(
+    // Submit step
+    pub fn  SubmitStep(
         &mut self,
         tokens: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -3290,7 +3374,7 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         learningRate: Option< f32>,
     ) -> Result< WgpuReadback, LabyrinthError>
     {
-        let  	cfg = self._Model.Config();
+        let     cfg = self._Model.Config();
         if batchSize == 0 || batchSize > cfg.batch_size || seqLen == 0 || seqLen > cfg.context_len
         {
             return Err( LabyrinthError::New(
@@ -3298,7 +3382,7 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
                 "Training step batchSize/seqLen out of prepared decoder bounds",
             ));
         }
-        let  	totalToks = batchSize * seqLen;
+        let     totalToks = batchSize * seqLen;
         if tokens.Len() != totalToks || targets.Len() != totalToks
         {
             return Err( LabyrinthError::New(
@@ -3309,7 +3393,7 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         ValidateTokens( tokens, cfg.vocab_size, false)?;
         ValidateTokens( targets, cfg.vocab_size, true)?;
 
-        let  	lr = learningRate.unwrap_or( cfg.learning_rate);
+        let     lr = learningRate.unwrap_or( cfg.learning_rate);
         if !lr.is_finite() || lr <= 0.0
         {
             return Err( LabyrinthError::New(
@@ -3318,17 +3402,17 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
             ));
         }
 
-        let  	tokBytes = U32SliceToBytes( tokens);
-        let  	tgtBytes = U32SliceToBytes( targets);
+        let     tokBytes = U32SliceToBytes( tokens);
+        let     tgtBytes = U32SliceToBytes( targets);
         self._Engine.Queue().write_buffer( &self._Tokens, 0, tokBytes.Arr().into());
         self._Engine.Queue().write_buffer( &self._Targets, 0, tgtBytes.Arr().into());
 
-        let  	plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, lr, true);
-        let  	metaBytes = UploadPlanMeta( self._Engine, &self._Meta, plan.Arr());
+        let     plan = BuildDecoderPlan( &self._Model, batchSize, seqLen, lr, true);
+        let     metaBytes = UploadPlanMeta( self._Engine, &self._Meta, plan.Arr());
         self._HostToDeviceBytes += ( tokBytes.Len() + tgtBytes.Len()) as u64 + metaBytes;
 
-        let  	shapeKey = ( batchSize, seqLen);
-        let  	parityIdx = usize::from( self._Parity);
+        let     shapeKey = ( batchSize, seqLen);
+        let     parityIdx = usize::from( self._Parity);
         if self._CachedTrainShape != shapeKey
         {
             self._CachedTrainPasses = [
@@ -3342,15 +3426,15 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
             self._CachedTrainPasses[parityIdx] = self.BuildBoundPasses( plan.Arr())?;
         }
 
-        let  	staging = self._Engine.CreateBuffer(
+        let     staging = self._Engine.CreateBuffer(
             "dec.wgpu.status_staging",
             16,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
-        let  	mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
+        let     mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
         USeg::FromLen( self._CachedTrainPasses[parityIdx].Len()).Traverse( |i| {
-            let  	bp = &self._CachedTrainPasses[parityIdx][i];
-            let  	mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
+            let     bp = &self._CachedTrainPasses[parityIdx][i];
+            let     mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
             pass.set_pipeline( self._Pipelines.PipelineFor( bp.kind));
             pass.set_bind_group( 0, &bp.bind_group, &[]);
             pass.dispatch_workgroups( bp.grid_x, 1, 1);
@@ -3362,7 +3446,8 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         return Ok( self._Engine.BeginMappedReadback( staging, 16));
     }
 
-    pub fn	CommitCandidate(
+    // Commit candidate
+    pub fn  CommitCandidate(
         &mut self, loss: f32, nextCursor: u32, nextRngState: u64,
     )
     {
@@ -3375,7 +3460,8 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         self._LastLoss = loss;
     }
 
-    pub fn	TrainStep(
+    // Train step
+    pub fn  TrainStep(
         &mut self,
         tokens: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -3385,13 +3471,13 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         learningRate: Option< f32>,
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
-        let  	start = Instant::now();
-        let  	readback = self.SubmitStep( tokens, targets, batchSize, seqLen, learningRate)?;
-        let  	bytes = readback.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
+        let     start = Instant::now();
+        let     readback = self.SubmitStep( tokens, targets, batchSize, seqLen, learningRate)?;
+        let     bytes = readback.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
         self._DeviceToHostBytes += 16;
-        let  	status = BytesToU32( bytes.Arr());
-        let  	( loss, validCount, flags) = DecodeStatusU32( status.Arr());
-        let  	( meanLoss, validTokens) = CheckStatusResult( loss, validCount, flags, false)?;
+        let     status = BytesToU32( bytes.Arr());
+        let     ( loss, validCount, flags) = DecodeStatusU32( status.Arr());
+        let     ( meanLoss, validTokens) = CheckStatusResult( loss, validCount, flags, false)?;
         self.CommitCandidate( meanLoss, nextCursor, self._RngState);
         self._LastStepNanos = start.elapsed().as_nanos() as u64;
 
@@ -3407,13 +3493,14 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
         });
     }
 
+    // Probe device non finite SGD rejects candidate
     #[cfg( feature = "tests")]
-    pub fn	ProbeDeviceNonFiniteSgdRejectsCandidate( &mut self) -> Result< (), LabyrinthError>
+    pub fn  ProbeDeviceNonFiniteSgdRejectsCandidate( &mut self) -> Result< (), LabyrinthError>
     {
-        let  	nanBytes = f32::NAN.to_ne_bytes();
+        let     nanBytes = f32::NAN.to_ne_bytes();
         self._Engine.Queue().write_buffer( &self._Grad, 0, &nanBytes);
-        let  	totalParams = self._Model.TotalParams();
-        let  	plan = [
+        let     totalParams = self._Model.TotalParams();
+        let     plan = [
             DispatchSpec::New(
                 KernelKind::FillZeroU32,
                 4,
@@ -3431,26 +3518,26 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
                 &[BufSlot::Params, BufSlot::Grad, BufSlot::Candidate, BufSlot::Status],
             ),
         ];
-        let  	_ = UploadPlanMeta( self._Engine, &self._Meta, Arr::from( &plan));
-        let  	passes = self.BuildBoundPasses( Arr::from( &plan))?;
-        let  	staging = self._Engine.CreateBuffer(
+        let     _ = UploadPlanMeta( self._Engine, &self._Meta, Arr::from( &plan));
+        let     passes = self.BuildBoundPasses( Arr::from( &plan))?;
+        let     staging = self._Engine.CreateBuffer(
             "dec.wgpu.probe_staging",
             16,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
-        let  	mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
+        let     mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
         USeg::FromLen( passes.Len()).Traverse( |i| {
-            let  	bp = &passes[i];
-            let  	mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
+            let     bp = &passes[i];
+            let     mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
             pass.set_pipeline( self._Pipelines.PipelineFor( bp.kind));
             pass.set_bind_group( 0, &bp.bind_group, &[]);
             pass.dispatch_workgroups( bp.grid_x, 1, 1);
         });
         encoder.copy_buffer_to_buffer( &self._Status, 0, &staging, 0, 16);
         self._Engine.Queue().submit( [encoder.finish()]);
-        let  	bytes = self._Engine.BeginMappedReadback( staging, 16).WaitBytes( self._Engine).map_err( MapSwarmErr)?;
-        let  	status = BytesToU32( bytes.Arr());
-        let  	_ = CheckStatusResult( 1.0, 1, status[3], false)?;
+        let     bytes = self._Engine.BeginMappedReadback( staging, 16).WaitBytes( self._Engine).map_err( MapSwarmErr)?;
+        let     status = BytesToU32( bytes.Arr());
+        let     _ = CheckStatusResult( 1.0, 1, status[3], false)?;
         return Ok( ());
     }
 }
@@ -3478,14 +3565,15 @@ pub struct WgpuDecoderBatchSlot< 'a, 'b>
 
 impl< 'a, 'b> WgpuDecoderBatchSlot< 'a, 'b>
 {
-    pub fn	New(
+    // Construct WgpuDecoderBatchSlot
+    pub fn  New(
         session: &'b mut WgpuDecoderTrainingSession< 'a>,
         tokens: Arr< '_, u32>,
         targets: Arr< '_, u32>,
         nextCursor: u32,
     ) -> Self
     {
-        let  	cfg = *session.Model().Config();
+        let     cfg = *session.Model().Config();
         return Self {
             _Session:         session,
             _Tokens:          Buff::FromArr( tokens),
@@ -3504,19 +3592,21 @@ impl< 'a, 'b> WgpuDecoderBatchSlot< 'a, 'b>
         };
     }
 
-    pub fn	WithCancel( mut self, token: &'b CancellationToken) -> Self
+    // Construct with cancel
+    pub fn  WithCancel( mut self, token: &'b CancellationToken) -> Self
     {
         self._Cancel = Some( token);
         return self;
     }
 
-    pub fn	WithLearningRate( mut self, lr: f32) -> Self
+    // Construct with learning rate
+    pub fn  WithLearningRate( mut self, lr: f32) -> Self
     {
         self._LearningRate = Some( lr);
         return self;
     }
 
-    pub fn	Session( &self) -> &WgpuDecoderTrainingSession< 'a>
+    pub fn  Session( &self) -> &WgpuDecoderTrainingSession< 'a>
     {
         return self._Session;
     }
@@ -3526,12 +3616,13 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
 {
     type Error = LabyrinthError;
 
-    fn	CanSubmit( &self) -> bool
+    fn  CanSubmit( &self) -> bool
     {
         return self._State == SlotState::Idle;
     }
 
-    fn	Submit( &mut self) -> Result< (), LabyrinthError>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Idle
         {
@@ -3550,7 +3641,7 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
         }
         self._CancelRequested = false;
         self._Start = Instant::now();
-        let  	rb = self._Session.SubmitStep(
+        let     rb = self._Session.SubmitStep(
             self._Tokens.Arr(),
             self._Targets.Arr(),
             self._BatchSize,
@@ -3562,7 +3653,8 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< LabyrinthError>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._State != SlotState::Pending
         {
@@ -3571,8 +3663,8 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
                 "WgpuDecoderBatchSlot polled when not Pending",
             ));
         }
-        let  	engine = self._Session._Engine;
-        let  	Some( rb) = self._Readback.as_mut() else
+        let     engine = self._Session._Engine;
+        let     Some( rb) = self._Readback.as_mut() else
         {
             self._State = SlotState::Failed;
             return PollStatus::CompletedErr( LabyrinthError::New(
@@ -3586,9 +3678,9 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
             Ok( Some( bytes)) => {
                 self._Readback = None;
                 self._Session._DeviceToHostBytes += 16;
-                let  	status = BytesToU32( bytes.Arr());
-                let  	( loss, valid, flags) = DecodeStatusU32( status.Arr());
-                let  	cancelled = self._CancelRequested
+                let     status = BytesToU32( bytes.Arr());
+                let     ( loss, valid, flags) = DecodeStatusU32( status.Arr());
+                let     cancelled = self._CancelRequested
                     || self._Cancel.is_some_and( |c| c.IsCancelled());
                 match CheckStatusResult( loss, valid, flags, cancelled)
                 {
@@ -3612,7 +3704,8 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
         };
     }
 
-    fn	CancelPending( &mut self)
+    // Request cancellation of pending work
+    fn  CancelPending( &mut self)
     {
         if self._State == SlotState::Pending
         {
@@ -3620,7 +3713,8 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
         }
     }
 
-    fn	Publish( &mut self) -> Result< (), LabyrinthError>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Ready
         {
@@ -3637,13 +3731,14 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
                 "WGPU batch cancelled before publish",
             ));
         }
-        let  	rng = self._Session._RngState;
+        let     rng = self._Session._RngState;
         self._Session.CommitCandidate( self._StagedLoss, self._NextCursor, rng);
         self._Session._LastStepNanos = self._Start.elapsed().as_nanos() as u64;
         self._State = SlotState::Idle;
         return Ok( ());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         self._State.DiscardWgpu( &mut self._Readback, self._Session._Engine);
@@ -3653,6 +3748,7 @@ impl IStagedWork for WgpuDecoderBatchSlot< '_, '_>
 
 impl Drop for WgpuDecoderBatchSlot< '_, '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { self.Discard(); }
 }
 
@@ -3691,7 +3787,8 @@ pub struct WgpuDecoderInferenceSession< 'a>
 
 impl< 'a> WgpuDecoderInferenceSession< 'a>
 {
-    pub fn	NewFromParams(
+    // Construct from parameters
+    pub fn  NewFromParams(
         engine: &'a WgpuComputeEngine, model: &PreparedDecoderModel, params: Arr< '_, f32>,
     ) -> Result< Self, LabyrinthError>
     {
@@ -3703,31 +3800,31 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
             ));
         }
         ValidateFiniteF32( params, "wgpu_infer_params")?;
-        let  	cfg = model.Config();
-        let  	pipelines = WgpuDecoderPipelines::Compile( engine);
-        let  	rw = wgpu::BufferUsages::STORAGE
+        let     cfg = model.Config();
+        let     pipelines = WgpuDecoderPipelines::Compile( engine);
+        let     rw = wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::COPY_DST
             | wgpu::BufferUsages::COPY_SRC;
 
-        let  	paramBytes = F32SliceToBytes( params);
-        let  	paramBuf = engine.CreateBufferInit( "infer.wgpu.params", paramBytes.Arr().into(), rw);
-        let  	metaSize = ( K_MAX_TOKEN_PASSES as u64) * ( K_META_STRIDE_BYTES as u64);
-        let  	metaBuf = engine.CreateBuffer(
+        let     paramBytes = F32SliceToBytes( params);
+        let     paramBuf = engine.CreateBufferInit( "infer.wgpu.params", paramBytes.Arr().into(), rw);
+        let     metaSize = ( K_MAX_TOKEN_PASSES as u64) * ( K_META_STRIDE_BYTES as u64);
+        let     metaBuf = engine.CreateBuffer(
             "infer.wgpu.meta",
             metaSize,
             wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         );
 
-        let  	mut resident = ( paramBytes.Len() as u64) + metaSize;
-        let  	mut allocF32 = |label: &str, count: u32| -> wgpu::Buffer {
-            let  	bytes = ( ( count as u64).max( 1) * 4 + 3) & !3u64;
+        let     mut resident = ( paramBytes.Len() as u64) + metaSize;
+        let     mut allocF32 = |label: &str, count: u32| -> wgpu::Buffer {
+            let     bytes = ( ( count as u64).max( 1) * 4 + 3) & !3u64;
             resident += bytes;
             return engine.CreateBuffer( label, bytes, rw);
         };
 
-        let  	d = cfg.model_width;
-        let  	f = cfg.ffn_width;
-        let  	kvTotal = cfg.num_layers * cfg.context_len * d;
+        let     d = cfg.model_width;
+        let     f = cfg.ffn_width;
+        let     kvTotal = cfg.num_layers * cfg.context_len * d;
         return Ok( Self {
             _Engine:              engine,
             _Pipelines:           pipelines,
@@ -3758,36 +3855,37 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
         });
     }
 
-    pub fn	NewFromRun( engine: &'a WgpuComputeEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
+    // Construct from run
+    pub fn  NewFromRun( engine: &'a WgpuComputeEngine, run: &DecoderRun) -> Result< Self, LabyrinthError>
     {
         return Self::NewFromParams( engine, run.Model(), run.Params());
     }
 
     #[inline]
-    pub fn	CommittedLen( &self) -> u32
+    pub fn  CommittedLen( &self) -> u32
     {
         return self._CommittedLen;
     }
 
     #[inline]
-    pub fn	Tokens( &self) -> Arr< '_, u32>
+    pub fn  Tokens( &self) -> Arr< '_, u32>
     {
         return self._Tokens.Arr();
     }
 
     #[inline]
-    pub fn	LastLogits( &self) -> Arr< '_, f32>
+    pub fn  LastLogits( &self) -> Arr< '_, f32>
     {
         return self._LastLogits.Arr();
     }
 
     #[inline]
-    pub fn	DeviceToHostBytes( &self) -> u64
+    pub fn  DeviceToHostBytes( &self) -> u64
     {
         return self._DeviceToHostBytes;
     }
 
-    fn	InferBufferRef( &self, slot: BufSlot) -> &wgpu::Buffer
+    fn  InferBufferRef( &self, slot: BufSlot) -> &wgpu::Buffer
     {
         return match slot
         {
@@ -3811,14 +3909,16 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
         };
     }
 
-    pub fn	SubmitToken( &mut self, token: u32) -> Result< WgpuReadback, LabyrinthError>
+    // Submit token
+    pub fn  SubmitToken( &mut self, token: u32) -> Result< WgpuReadback, LabyrinthError>
     {
         return self.SubmitTokenWithReadback( token, false);
     }
 
-    fn	SubmitTokenWithReadback( &mut self, token: u32, fastArgmax: bool) -> Result< WgpuReadback, LabyrinthError>
+    // Submit token with readback
+    fn  SubmitTokenWithReadback( &mut self, token: u32, fastArgmax: bool) -> Result< WgpuReadback, LabyrinthError>
     {
-        let  	cfg = self._Model.Config();
+        let     cfg = self._Model.Config();
         if token >= cfg.vocab_size
         {
             return Err( LabyrinthError::New(
@@ -3833,22 +3933,22 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
                 "KV-cache context capacity reached",
             ));
         }
-        let  	plan = BuildInferTokenPlan( &self._Model, token, self._CommittedLen);
-        let  	metaBytes = UploadPlanMeta( self._Engine, &self._Meta, plan.Arr());
+        let     plan = BuildInferTokenPlan( &self._Model, token, self._CommittedLen);
+        let     metaBytes = UploadPlanMeta( self._Engine, &self._Meta, plan.Arr());
         self._HostToDeviceBytes += metaBytes;
 
-        let  	readBytes = if fastArgmax { 4u64 } else { ( cfg.vocab_size as u64) * 4 };
-        let  	staging = self._Engine.CreateBuffer(
+        let     readBytes = if fastArgmax { 4u64 } else { ( cfg.vocab_size as u64) * 4 };
+        let     staging = self._Engine.CreateBuffer(
             "infer.wgpu.readback_staging",
             readBytes,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
-        let  	mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
+        let     mut encoder = self._Engine.Device().create_command_encoder( &Default::default());
         USeg::FromLen( plan.Len()).Traverse( |passIdx| {
-            let  	spec = &plan[passIdx];
-            let  	pipeline = self._Pipelines.PipelineFor( spec.kind);
-            let  	bindings = WgpuBindingSlots( spec.kind);
-            let  	mut entries = Stash::WithCapacity( ( bindings.len() + 1) as u32);
+            let     spec = &plan[passIdx];
+            let     pipeline = self._Pipelines.PipelineFor( spec.kind);
+            let     bindings = WgpuBindingSlots( spec.kind);
+            let     mut entries = Stash::WithCapacity( ( bindings.len() + 1) as u32);
             entries.Push( wgpu::BindGroupEntry {
                 binding:  0,
                 resource: wgpu::BindingResource::Buffer( wgpu::BufferBinding {
@@ -3857,49 +3957,51 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
                     size:   NonZeroU64::new( 64),
                 }),
             });
-            let  	mut bi = 0usize;
+            let     mut bi = 0usize;
             while bi < bindings.len()
             {
-                let  	buf = self.InferBufferRef( spec.bufs[bi]);
+                let     buf = self.InferBufferRef( spec.bufs[bi]);
                 entries.Push( wgpu::BindGroupEntry {
                     binding:  bindings[bi],
                     resource: buf.as_entire_binding(),
                 });
                 bi += 1;
             }
-            let  	entriesBuff = entries.IntoBuff();
-            let  	entriesSlice: &[wgpu::BindGroupEntry< '_>] = entriesBuff.Arr().into();
-            let  	bindGroup = self._Engine.Device().create_bind_group( &wgpu::BindGroupDescriptor {
+            let     entriesBuff = entries.IntoBuff();
+            let     entriesSlice: &[wgpu::BindGroupEntry< '_>] = entriesBuff.Arr().into();
+            let     bindGroup = self._Engine.Device().create_bind_group( &wgpu::BindGroupDescriptor {
                 label:   Some( KernelEntryName( spec.kind)),
                 layout:  &pipeline.get_bind_group_layout( 0),
                 entries: entriesSlice,
             });
-            let  	mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
+            let     mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
             pass.set_pipeline( pipeline);
             pass.set_bind_group( 0, &bindGroup, &[]);
             pass.dispatch_workgroups( spec.grid_x.min( K_MAX_WGPU_WORKGROUPS), 1, 1);
         });
-        let  	srcBuf = if fastArgmax { &self._InferArgmax } else { &self._Logits };
+        let     srcBuf = if fastArgmax { &self._InferArgmax } else { &self._Logits };
         encoder.copy_buffer_to_buffer( srcBuf, 0, &staging, 0, readBytes);
         self._Engine.Queue().submit( [encoder.finish()]);
         return Ok( self._Engine.BeginMappedReadback( staging, readBytes));
     }
 
-    pub fn	StepTokenSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
+    // Step token sync
+    pub fn  StepTokenSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
     {
-        let  	rb = self.SubmitToken( token)?;
-        let  	bytes = rb.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
-        let  	logits = BytesToF32( bytes.Arr());
+        let     rb = self.SubmitToken( token)?;
+        let     bytes = rb.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
+        let     logits = BytesToF32( bytes.Arr());
         self._DeviceToHostBytes += bytes.Len() as u64;
         ValidateFiniteF32( logits.Arr(), "wgpu_infer_logits")?;
-        let  	next = ArgmaxToken( logits.Arr());
+        let     next = ArgmaxToken( logits.Arr());
         self._LastLogits = logits;
         self._Tokens.Push( token);
         self._CommittedLen += 1;
         return Ok( next);
     }
 
-    pub fn	PrefillSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
+    // Prefill sync
+    pub fn  PrefillSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
     {
         if prompt.Len() == 0
         {
@@ -3908,8 +4010,8 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
                 "Prefill prompt must be non-empty",
             ));
         }
-        let  	mut next = 0u32;
-        let  	mut idx = 0u32;
+        let     mut next = 0u32;
+        let     mut idx = 0u32;
         while idx < prompt.Len()
         {
             next = self.StepTokenSync( prompt[idx])?;
@@ -3919,13 +4021,13 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
     }
 
     /// Greedy single-token step reading back only the 4-byte device-side argmax token ID.
-    pub fn	StepTokenFastSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
+    pub fn  StepTokenFastSync( &mut self, token: u32) -> Result< u32, LabyrinthError>
     {
-        let  	rb = self.SubmitTokenWithReadback( token, true)?;
-        let  	bytes = rb.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
-        let  	tok = BytesToU32( bytes.Arr());
+        let     rb = self.SubmitTokenWithReadback( token, true)?;
+        let     bytes = rb.WaitBytes( self._Engine).map_err( MapSwarmErr)?;
+        let     tok = BytesToU32( bytes.Arr());
         self._DeviceToHostBytes += 4;
-        let  	next = tok[0];
+        let     next = tok[0];
         if next >= self._Model.Config().vocab_size
         {
             return Err( LabyrinthError::New(
@@ -3938,7 +4040,8 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
         return Ok( next);
     }
 
-    pub fn	PrefillFastSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
+    // Prefill fast sync
+    pub fn  PrefillFastSync( &mut self, prompt: Arr< '_, u32>) -> Result< u32, LabyrinthError>
     {
         if prompt.Len() == 0
         {
@@ -3947,8 +4050,8 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
                 "Prefill prompt must be non-empty",
             ));
         }
-        let  	mut next = 0u32;
-        let  	mut idx = 0u32;
+        let     mut next = 0u32;
+        let     mut idx = 0u32;
         while idx < prompt.Len()
         {
             next = self.StepTokenFastSync( prompt[idx])?;
@@ -3958,6 +4061,7 @@ impl< 'a> WgpuDecoderInferenceSession< 'a>
     }
 }
 
+/// Owns one WGPU token candidate until completion is published or discarded.
 pub struct WgpuDecoderTokenSlot< 'a, 'b>
 {
     _Session:         &'b mut WgpuDecoderInferenceSession< 'a>,
@@ -3973,7 +4077,8 @@ pub struct WgpuDecoderTokenSlot< 'a, 'b>
 
 impl< 'a, 'b> WgpuDecoderTokenSlot< 'a, 'b>
 {
-    pub fn	New( session: &'b mut WgpuDecoderInferenceSession< 'a>, token: u32) -> Self
+    // Construct WgpuDecoderTokenSlot
+    pub fn  New( session: &'b mut WgpuDecoderInferenceSession< 'a>, token: u32) -> Self
     {
         return Self {
             _Session:         session,
@@ -3988,14 +4093,16 @@ impl< 'a, 'b> WgpuDecoderTokenSlot< 'a, 'b>
         };
     }
 
-    pub fn	WithExternalInput( mut self) -> Self
+    // Construct with external input
+    pub fn  WithExternalInput( mut self) -> Self
     {
         self._ExternalInput = true;
         self._HasToken = false;
         return self;
     }
 
-    pub fn	TrySupplyToken( &mut self, position: u32, token: u32) -> Result< bool, LabyrinthError>
+    // Try to supply token
+    pub fn  TrySupplyToken( &mut self, position: u32, token: u32) -> Result< bool, LabyrinthError>
     {
         if self._State != SlotState::Idle || self._HasToken || position != self._Session.CommittedLen()
         {
@@ -4013,12 +4120,12 @@ impl< 'a, 'b> WgpuDecoderTokenSlot< 'a, 'b>
         return Ok( true);
     }
 
-    pub fn	NextToken( &self) -> u32
+    pub fn  NextToken( &self) -> u32
     {
         return self._NextToken;
     }
 
-    pub fn	Session( &self) -> &WgpuDecoderInferenceSession< 'a>
+    pub fn  Session( &self) -> &WgpuDecoderInferenceSession< 'a>
     {
         return self._Session;
     }
@@ -4028,12 +4135,13 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
 {
     type Error = LabyrinthError;
 
-    fn	CanSubmit( &self) -> bool
+    fn  CanSubmit( &self) -> bool
     {
         return self._State == SlotState::Idle && self._HasToken;
     }
 
-    fn	Submit( &mut self) -> Result< (), LabyrinthError>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if !self.CanSubmit()
         {
@@ -4048,7 +4156,8 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< LabyrinthError>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._State != SlotState::Pending
         {
@@ -4057,8 +4166,8 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
                 "WgpuDecoderTokenSlot polled when not Pending",
             ));
         }
-        let  	engine = self._Session._Engine;
-        let  	Some( rb) = self._Readback.as_mut() else
+        let     engine = self._Session._Engine;
+        let     Some( rb) = self._Readback.as_mut() else
         {
             self._State = SlotState::Failed;
             return PollStatus::CompletedErr( LabyrinthError::New(
@@ -4080,7 +4189,7 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
                         "WGPU token step cancelled",
                     ));
                 }
-                let  	logits = BytesToF32( bytes.Arr());
+                let     logits = BytesToF32( bytes.Arr());
                 if let Err( err) = ValidateFiniteF32( logits.Arr(), "wgpu_slot_logits")
                 {
                     self._State = SlotState::Failed;
@@ -4099,7 +4208,8 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
         };
     }
 
-    fn	CancelPending( &mut self)
+    // Request cancellation of pending work
+    fn  CancelPending( &mut self)
     {
         if self._State == SlotState::Pending
         {
@@ -4107,7 +4217,8 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
         }
     }
 
-    fn	Publish( &mut self) -> Result< (), LabyrinthError>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if self._State != SlotState::Ready
         {
@@ -4125,6 +4236,7 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
         return Ok( ());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         self._State.DiscardWgpu( &mut self._Readback, self._Session._Engine);
@@ -4135,13 +4247,14 @@ impl IStagedWork for WgpuDecoderTokenSlot< '_, '_>
 
 impl Drop for WgpuDecoderTokenSlot< '_, '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { self.Discard(); }
 }
 
 //-------------------------------------------------------------------------------------------------
 // Utility helpers
 
-fn	KernelEntryName( kind: KernelKind) -> &'static str
+fn  KernelEntryName( kind: KernelKind) -> &'static str
 {
     return match kind
     {
@@ -4176,30 +4289,33 @@ fn	KernelEntryName( kind: KernelKind) -> &'static str
     };
 }
 
-fn	BytesToU32( bytes: Arr< '_, u8>) -> Buff< u32>
+// Bytes to u32
+fn  BytesToU32( bytes: Arr< '_, u8>) -> Buff< u32>
 {
-    let  	count = bytes.Len() / 4;
+    let     count = bytes.Len() / 4;
     return Buff::FromDispenser( count, |i| {
-        let  	off = i * 4;
+        let     off = i * 4;
         u32::from_ne_bytes( [bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
     });
 }
 
-fn	BytesToF32( bytes: Arr< '_, u8>) -> Buff< f32>
+// Bytes to f32
+fn  BytesToF32( bytes: Arr< '_, u8>) -> Buff< f32>
 {
-    let  	count = bytes.Len() / 4;
+    let     count = bytes.Len() / 4;
     return Buff::FromDispenser( count, |i| {
-        let  	off = i * 4;
+        let     off = i * 4;
         f32::from_ne_bytes( [bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
     });
 }
 
-fn	ArgmaxToken( logits: Arr< '_, f32>) -> u32
+// Argmax token
+fn  ArgmaxToken( logits: Arr< '_, f32>) -> u32
 {
-    let  	mut bestIdx = 0u32;
-    let  	mut bestVal = f32::NEG_INFINITY;
+    let     mut bestIdx = 0u32;
+    let     mut bestVal = f32::NEG_INFINITY;
     USeg::FromLen( logits.Len()).Traverse( |i| {
-        let  	v = logits[i];
+        let     v = logits[i];
         if v > bestVal
         {
             bestVal = v;
@@ -4208,3 +4324,5 @@ fn	ArgmaxToken( logits: Arr< '_, f32>) -> u32
     });
     return bestIdx;
 }
+
+//-------------------------------------------------------------------------------------------------

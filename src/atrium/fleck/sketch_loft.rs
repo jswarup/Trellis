@@ -6,6 +6,8 @@ use crate::fleck::sketch::{SketchPlane, SketchPoint};
 use crate::fleck::sketch_extrude::SketchExtrude;
 use crate::silo::{Arr, Buff, IArr, Stash, USeg};
 
+// Solid mesh generation by joining successive closed profile sections.
+
 //-------------------------------------------------------------------------------------------------
 
 /// A section profile in 3D space ready for loft skinning.
@@ -17,6 +19,7 @@ pub struct LoftSection
 
 impl LoftSection
 {
+    // Construct a section from world-space profile points
     pub fn From3dPoints(pts: Arr<'_, [f64; 3]>) -> Self
     {
         let mut stash = Stash::WithCapacity(pts.Size());
@@ -24,6 +27,7 @@ impl LoftSection
         Self { _Points: stash.IntoBuff() }
     }
 
+    // Construct from planar profile
     pub fn FromPlanarProfile(profile: Arr<'_, SketchPoint>, plane: &SketchPlane) -> Self
     {
         let mut stash = Stash::WithCapacity(profile.Size());
@@ -35,6 +39,7 @@ impl LoftSection
 
     pub fn Points(&self) -> Arr<'_, [f64; 3]> { self._Points.Arr() }
 
+    // Resample the profile at uniformly spaced perimeter positions
     pub fn Resample(&self, target_count: u32) -> Self
     {
         let orig = self.Points();
@@ -91,6 +96,7 @@ impl LoftSection
 
 //-------------------------------------------------------------------------------------------------
 
+/// Groups solid-mesh construction across a sequence of closed profile sections.
 pub struct SketchLoft;
 
 impl SketchLoft
@@ -186,6 +192,7 @@ impl SketchLoft
         )
     }
 
+    // Project to centroid plane
     fn ProjectToCentroidPlane(pts: Arr<'_, [f64; 3]>) -> Buff<SketchPoint>
     {
         let count = pts.Size();
@@ -210,6 +217,7 @@ impl SketchLoft
         stash.IntoBuff()
     }
 
+    // Compute bounds f64
     fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
     {
         let mut min = [f64::INFINITY; 3];
@@ -225,3 +233,5 @@ impl SketchLoft
         (min, max)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

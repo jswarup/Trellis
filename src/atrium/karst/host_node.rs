@@ -1,9 +1,12 @@
+// host_node.rs --------------------------------------------------------------------------------
 // src/karst/host_node.rs
 use crate::karst::address::{ DecodeLocalWord, MemoryFault };
 use crate::karst::config::K_MEM_CHAN_CAPACITY;
-use	crate::karst::config::{ K_DIE_ADDR_BIT, K_HOSTS_PER_HIND };
-use	crate::karst::link::{ KarstFlit, KarstLinkChannel };
-use	crate::silo::fifo::Fifo;
+use crate::karst::config::{ K_DIE_ADDR_BIT, K_HOSTS_PER_HIND };
+use crate::karst::link::{ KarstFlit, KarstLinkChannel };
+use crate::silo::fifo::Fifo;
+
+// Host request/response queues, outstanding transactions, and traffic counters.
 
 //-------------------------------------------------------------------------------------------------
 // Host request transaction.
@@ -27,6 +30,7 @@ pub struct HostResponse
 
 impl HostResponse
 {
+    // Construct from flit
     pub fn FromFlit( flit: KarstFlit) -> Self
     {
         let fault = flit.ResponseFault();
@@ -86,7 +90,8 @@ pub struct KarstHostNode
 }
 impl KarstHostNode
 {
-    pub fn	new( host_id: u32) -> Self
+    // Construct KarstHostNode
+    pub fn  new( host_id: u32) -> Self
     {
         Self {
             _host_id: host_id,
@@ -106,7 +111,7 @@ impl KarstHostNode
         }
     }
     #[inline]
-    pub fn	link0( &self) -> KarstLinkChannel
+    pub fn  link0( &self) -> KarstLinkChannel
     {
         KarstLinkChannel::new_with(
             self._L0TxValid,
@@ -115,7 +120,7 @@ impl KarstHostNode
         )
     }
     #[inline]
-    pub fn	link1( &self) -> KarstLinkChannel
+    pub fn  link1( &self) -> KarstLinkChannel
     {
         KarstLinkChannel::new_with(
             self._L1TxValid,
@@ -124,16 +129,18 @@ impl KarstHostNode
         )
     }
     #[inline]
-    pub fn	host_id( &self) -> u32
+    pub fn  host_id( &self) -> u32
     {
         self._host_id
     }
     #[inline]
-    pub fn	stats( &self) -> HostStats
+    pub fn  stats( &self) -> HostStats
     {
         self._stats
     }
-    pub fn	post_write( &mut self, addr: u32, data: u32) -> Result< (), &'static str> {
+
+    // Post write
+    pub fn  post_write( &mut self, addr: u32, data: u32) -> Result< (), &'static str> {
         DecodeLocalWord( addr, K_MEM_CHAN_CAPACITY).map_err( MemoryFault::Message)?;
         if !self._tx_queue.IsFull() {
             self._tx_queue.PushBack( HostTransaction {
@@ -147,7 +154,9 @@ impl KarstHostNode
             Err( "Host TX queue is full")
         }
     }
-    pub fn	post_read( &mut self, addr: u32) -> Result< (), &'static str> {
+
+    // Post read
+    pub fn  post_read( &mut self, addr: u32) -> Result< (), &'static str> {
         DecodeLocalWord( addr, K_MEM_CHAN_CAPACITY).map_err( MemoryFault::Message)?;
         if !self._tx_queue.IsFull() {
             self._tx_queue.PushBack( HostTransaction {
@@ -161,21 +170,25 @@ impl KarstHostNode
             Err( "Host TX queue is full")
         }
     }
-    pub fn	has_responses( &self) -> bool
+    pub fn  has_responses( &self) -> bool
     {
         !self._rx_queue.IsEmpty()
     }
-    pub fn	pop_response( &mut self, out: &mut HostResponse) -> bool
+
+    // Pop response
+    pub fn  pop_response( &mut self, out: &mut HostResponse) -> bool
     {
         if !self._rx_queue.IsEmpty()
-            && let  	Some( resp) = self._rx_queue.PopFront()
+            && let      Some( resp) = self._rx_queue.PopFront()
         {
             *out = resp;
             return true;
         }
         false
     }
-    pub fn	step(
+
+    // Execute one bounded step
+    pub fn  step(
         &mut self, l0_tx_ready: bool, l0_rx_valid: bool, l0_rx_data: u64, l1_tx_ready: bool,
         l1_rx_valid: bool, l1_rx_data: u64,
     )
@@ -197,31 +210,31 @@ impl KarstHostNode
         }
         // 2. Sample incoming responses from Link0
         if l0_rx_valid && self._L0RxReady {
-            let  	flit = KarstFlit::Unpack( l0_rx_data);
+            let     flit = KarstFlit::Unpack( l0_rx_data);
             assert!( self._rx_queue.PushBack( HostResponse::FromFlit( flit)));
             self._stats._RxCount += 1;
         }
         // 3. Sample incoming responses from Link1
         if l1_rx_valid && self._L1RxReady {
-            let  	flit = KarstFlit::Unpack( l1_rx_data);
+            let     flit = KarstFlit::Unpack( l1_rx_data);
             assert!( self._rx_queue.PushBack( HostResponse::FromFlit( flit)));
             self._stats._RxCount += 1;
         }
         // 4. Fetch new transactions from staging queue
         while !self._tx_queue.IsEmpty() && !self._active_queue.IsFull() {
-            let  	tx = self._tx_queue.PopFront().unwrap();
+            let     tx = self._tx_queue.PopFront().unwrap();
             self._active_queue.PushBack( tx);
         }
         // 5. Present outgoing request
-        let  	mut l0_tx_valid = false;
-        let  	mut l0_tx_data = 0u64;
-        let  	mut l1_tx_valid = false;
-        let  	mut l1_tx_data = 0u64;
+        let     mut l0_tx_valid = false;
+        let     mut l0_tx_data = 0u64;
+        let     mut l1_tx_valid = false;
+        let     mut l1_tx_data = 0u64;
         if !self._active_queue.IsEmpty() {
-            let  	tx = *self._active_queue.Front().unwrap();
-            let  	raw = KarstFlit::Pack( tx._Addr, tx._Data, self._host_id as u8, tx._IsWrite);
-            let  	target_die = ( tx._Addr >> K_DIE_ADDR_BIT) & 1;
-            let  	primary_die = if self._host_id < ( K_HOSTS_PER_HIND as u32) {
+            let     tx = *self._active_queue.Front().unwrap();
+            let     raw = KarstFlit::Pack( tx._Addr, tx._Data, self._host_id as u8, tx._IsWrite);
+            let     target_die = ( tx._Addr >> K_DIE_ADDR_BIT) & 1;
+            let     primary_die = if self._host_id < ( K_HOSTS_PER_HIND as u32) {
                 0
             } else {
                 1
@@ -240,10 +253,12 @@ impl KarstHostNode
         self._last_l1_tx_presented = l1_tx_valid;
         self._L0TxValid = l0_tx_valid;
         self._L0TxData = l0_tx_data;
-        let  	rx_slots = self._rx_queue.Capacity() - self._rx_queue.Size();
+        let     rx_slots = self._rx_queue.Capacity() - self._rx_queue.Size();
         self._L0RxReady = rx_slots >= 2;
         self._L1TxValid = l1_tx_valid;
         self._L1TxData = l1_tx_data;
         self._L1RxReady = rx_slots >= 2;
     }
 }
+
+//-------------------------------------------------------------------------------------------------

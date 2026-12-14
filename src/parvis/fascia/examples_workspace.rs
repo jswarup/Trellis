@@ -23,6 +23,8 @@ use iced::{Alignment, Background, Element, Length};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+// Example catalog snapshots, execution history, review panels, and split-pane state.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Curated presentation metadata for known `XplrExample` registrations.
@@ -241,6 +243,7 @@ pub struct CatalogItem
     pub featured_rank: Option<u8>,
 }
 
+// Build catalog
 fn build_catalog(examples: &[&'static XplrExample]) -> Vec<CatalogItem>
 {
     let mut items = Vec::with_capacity(examples.len());
@@ -321,7 +324,7 @@ pub struct ExampleRunRecord
     pub job_id:          JobId,
     pub status:          ExampleRunStatus,
     pub nodes:           Vec<RunTreeNode>,
-    pub selected_node:   Option<u32>,
+    pub selected_node:   u32,
     pub inspector_open:  bool,
     pub view_mode:       DetailViewMode,
     pub schematic:       Option<RunSchematic>,
@@ -353,6 +356,7 @@ impl ExampleRunRecord
 
     pub(super) fn SetSimRounds(&mut self, rounds: u32) { self._SimRounds = rounds; }
 
+    // Adjust split
     pub(super) fn AdjustSplit(&mut self, delta: f32)
     {
         self._SplitRatio = (self._SplitRatio + delta).clamp(0.20, 0.80);
@@ -360,12 +364,14 @@ impl ExampleRunRecord
 
     pub(super) fn PendingRecording(&self) -> Option<JobId> { return self._PendingRecording; }
 
+    // Begin recording
     pub(super) fn BeginRecording(&mut self, jobId: JobId)
     {
         self._PendingRecording = Some(jobId);
         self._RecordingError = None;
     }
 
+    // Finish recording
     pub(super) fn FinishRecording(&mut self, jobId: JobId, error: Option<String>) -> bool
     {
         if self._PendingRecording != Some(jobId) {
@@ -376,6 +382,7 @@ impl ExampleRunRecord
         return true;
     }
 
+    // Show recording
     pub(super) fn ShowRecording(&mut self, jobId: JobId, recording: Arc<DaddaRecording>)
     {
         let     isNew = self._Recording.as_ref().is_none_or(|(current, _)| *current != jobId);
@@ -424,6 +431,7 @@ impl ExampleRunRecord
         return Some((signal, waveform.CursorTime()));
     }
 
+    // Seed top level probes
     fn  SeedTopLevelProbes( &mut self)
     {
         let     mut seeds: Vec<(u32, String, String)> = Vec::new();
@@ -481,6 +489,7 @@ impl ExampleRunRecord
         }
     }
 
+    // Probe selection
     fn  ProbeSelection( &mut self)
     {
         let     binding = (|| {
@@ -505,6 +514,7 @@ impl ExampleRunRecord
         self.SyncReadouts();
     }
 
+    // Update waveform
     pub(super) fn   UpdateWaveform( &mut self, action: WaveformAction)
     {
         let     select = matches!( action, WaveformAction::SelectSignal( _));
@@ -521,6 +531,7 @@ impl ExampleRunRecord
         self.SyncReadouts();
     }
 
+    // Sync readouts
     fn  SyncReadouts( &mut self)
     {
         if let Some( schematic) = &mut self.schematic
@@ -587,11 +598,13 @@ pub struct ExamplesWorkspaceState
 
 impl Default for ExamplesWorkspaceState
 {
+    // Construct the default ExamplesWorkspaceState
     fn default() -> Self { return Self::New(); }
 }
 
 impl ExamplesWorkspaceState
 {
+    // Construct ExamplesWorkspaceState
     pub fn New() -> Self
     {
         let reg = XplrExample::Registered();
@@ -623,6 +636,7 @@ impl ExamplesWorkspaceState
 
     pub fn IsBusy(&self) -> bool { return self.active_run_id.is_some(); }
 
+    // Allocate run
     pub fn AllocateRun(&mut self, catalog_idx: usize, job_id: JobId) -> Option<(u64, &'static XplrExample)>
     {
         if self.active_run_id.is_some() {
@@ -640,7 +654,7 @@ impl ExamplesWorkspaceState
             job_id,
             status: ExampleRunStatus::Running,
             nodes: Vec::new(),
-            selected_node: None,
+            selected_node: u32::MAX,
             inspector_open: false,
             view_mode: DetailViewMode::ResultTree,
             schematic: None,
@@ -661,6 +675,7 @@ impl ExamplesWorkspaceState
         return Some((run_id, ex));
     }
 
+    // Complete run
     pub fn CompleteRun(&mut self, run_id: u64, completion: ExampleCompletion, palette: &ThemePalette) -> bool
     {
         if self.active_run_id != Some(run_id) {
@@ -719,7 +734,7 @@ impl ExamplesWorkspaceState
                     expanded: !has_circuit,
                     preview,
                 });
-                rec.selected_node = Some(0);
+                rec.selected_node = 0;
                 rec.status = ExampleRunStatus::Passed;
                 if rec.schematic.is_some() && rec.waveform.is_some() {
                     rec.SeedTopLevelProbes();
@@ -748,6 +763,7 @@ impl ExamplesWorkspaceState
         };
     }
 
+    // Select run
     pub(super) fn SelectRun(&mut self, runId: u64) -> bool
     {
         if !self.runs.contains_key(&runId) {
@@ -766,6 +782,7 @@ impl ExamplesWorkspaceState
         };
     }
 
+    // Update schematic
     pub(super) fn  UpdateSchematic( &mut self, runId: u64, action: Cask2dAction)
     {
         let     probing = matches!( &action, Cask2dAction::SelectNet( Some( _)) | Cask2dAction::SelectPin( Some( _)));
@@ -778,6 +795,7 @@ impl ExamplesWorkspaceState
         }
     }
 
+    // Set schematic palette
     pub(super) fn  SetSchematicPalette( &mut self, runId: u64, palette: ThemePalette)
     {
         if let Some(run) = self.runs.get_mut(&runId)
@@ -788,6 +806,7 @@ impl ExamplesWorkspaceState
         }
     }
 
+    // Inspect schematic
     pub(super) fn  InspectSchematic( &self, runId: u64, properties: &mut PropertiesState)
     {
         if properties.IsPinned()
@@ -834,6 +853,7 @@ impl ExamplesWorkspaceState
         }
     }
 
+    // Toggle or expand node
     pub fn ToggleOrExpandNode(&mut self, run_id: u64, node_id: u32)
     {
         let Some(rec) = self.runs.get_mut(&run_id) else { return; };
@@ -879,17 +899,19 @@ impl ExamplesWorkspaceState
         }
     }
 
+    // Select node
     pub fn SelectNode(&mut self, run_id: u64, node_id: u32)
     {
         let Some(rec) = self.runs.get_mut(&run_id) else { return; };
         if (node_id as usize) < rec.nodes.len() {
-            rec.selected_node = Some(node_id);
+            rec.selected_node = node_id;
             rec.inspector_open = true;
         }
     }
 
 }
 
+// Read node preview
 fn read_node_preview(node: &dyn Xplr) -> Option<String>
 {
     let leaf = node.Leaf()?;
@@ -905,6 +927,7 @@ fn read_node_preview(node: &dyn Xplr) -> Option<String>
     }
 }
 
+// Unpack xplr children
 fn unpack_xplr_children(children: Buff<Box<dyn Xplr>>) -> Vec<Box<dyn Xplr>>
 {
     let (ptr, len) = children.IntoRawParts();
@@ -1054,6 +1077,7 @@ pub fn ViewExamplesWorkspace<'a, Message: 'static + Clone>(
     return view_detail(state, index, state.VisibleRun(), palette, on_action);
 }
 
+// Build the gallery view
 fn view_gallery<'a, Message: 'static + Clone>(
     state: &'a ExamplesWorkspaceState,
     palette: ThemePalette,
@@ -1205,6 +1229,7 @@ fn view_gallery<'a, Message: 'static + Clone>(
     .into();
 }
 
+// Build the featured card view
 fn view_featured_card<'a, Message: 'static + Clone>(
     item: &CatalogItem,
     latest_run: Option<&ExampleRunRecord>,
@@ -1249,6 +1274,7 @@ fn view_featured_card<'a, Message: 'static + Clone>(
         .into();
 }
 
+// Build the catalog row view
 fn view_catalog_row<'a, Message: 'static + Clone>(
     item: &CatalogItem,
     latest_run: Option<&ExampleRunRecord>,
@@ -1289,6 +1315,7 @@ fn view_catalog_row<'a, Message: 'static + Clone>(
         .into();
 }
 
+// Build the detail view
 fn view_detail<'a, Message: 'static + Clone>(
     state: &'a ExamplesWorkspaceState,
     catalog_idx: usize,
@@ -1500,7 +1527,7 @@ fn view_detail<'a, Message: 'static + Clone>(
     .height(Length::Fill);
 
     if rec.view_mode == DetailViewMode::ResultTree && rec.inspector_open
-        && let Some(sel) = rec.selected_node && let Some(node) = rec.nodes.get(sel as usize)
+        && rec.selected_node != u32::MAX && let Some(node) = rec.nodes.get(rec.selected_node as usize)
     {
         let mut insp = column![
             row![
@@ -1589,6 +1616,7 @@ fn view_detail<'a, Message: 'static + Clone>(
     .into();
 }
 
+// Build the recording samples view
 fn  view_recording_samples<'a, Message: 'static + Clone>(
     rid: u64,
     rec: &'a ExampleRunRecord,
@@ -1623,6 +1651,7 @@ fn  view_recording_samples<'a, Message: 'static + Clone>(
         .into());
 }
 
+/// Canvas program drawing and handling the examples-workspace splitter.
 struct SplitHandle
 {
     _Palette: ThemePalette,
@@ -1632,6 +1661,7 @@ impl iced::widget::canvas::Program<f32> for SplitHandle
 {
     type State = Option<f32>;
 
+    // Apply an input event to the canvas state
     fn update(
         &self,
         dragY: &mut Self::State,
@@ -1675,6 +1705,7 @@ impl iced::widget::canvas::Program<f32> for SplitHandle
         return iced::mouse::Interaction::default();
     }
 
+    // Draw the current canvas contents
     fn draw(
         &self,
         dragY: &Self::State,
@@ -1698,6 +1729,7 @@ impl iced::widget::canvas::Program<f32> for SplitHandle
     }
 }
 
+// Build the circuit and timing view
 fn  view_circuit_and_timing<'a, Message: 'static + Clone>(
     rid: u64,
     rec: &'a ExampleRunRecord,
@@ -1729,6 +1761,7 @@ fn  view_circuit_and_timing<'a, Message: 'static + Clone>(
         .height(Length::Fill).into();
 }
 
+// Mode tab
 fn mode_tab<'a, Message: 'static + Clone>(
     label: &'static str,
     mode: DetailViewMode,
@@ -1759,6 +1792,7 @@ fn mode_tab<'a, Message: 'static + Clone>(
     .into();
 }
 
+// Build the operation review view
 fn ViewOperationReview<Message: 'static>(result: &ExampleOperationReview) -> Element<'_, Message>
 {
     let     review = result.Review();
@@ -1782,6 +1816,7 @@ fn ViewOperationReview<Message: 'static>(result: &ExampleOperationReview) -> Ele
     ].spacing(14).padding(16)).width(Length::Fill).height(Length::Fill).into();
 }
 
+// Build the result tree view
 fn view_result_tree<'a, Message: 'static + Clone>(
     rec: &'a ExampleRunRecord,
     palette: ThemePalette,
@@ -1795,7 +1830,7 @@ fn view_result_tree<'a, Message: 'static + Clone>(
     let mut stack: Vec<(u32, u32)> = vec![(0, 0)];
     while let Some((nid, depth)) = stack.pop() {
         let Some(node) = rec.nodes.get(nid as usize) else { continue; };
-        let is_selected = rec.selected_node == Some(nid);
+        let is_selected = rec.selected_node == nid;
         let is_branch = node.xplr.Branch().is_some();
         let disclosure: Element<'a, Message> = if is_branch {
             button(ViewIcon(
@@ -1845,3 +1880,5 @@ fn view_result_tree<'a, Message: 'static + Clone>(
         .height(Length::Fill)
         .into();
 }
+
+//-------------------------------------------------------------------------------------------------

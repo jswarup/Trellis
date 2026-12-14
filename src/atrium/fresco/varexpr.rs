@@ -1,6 +1,8 @@
 // varexpr.rs -------------------------------------------------------------------------------------
-use	crate::fresco::{ BaseExpr, TensorShape };
-use	core::any::Any;
+use crate::fresco::{ BaseExpr, TensorShape };
+use core::any::Any;
+
+// Variable metadata and expression nodes referring to repository variable IDs.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -16,6 +18,7 @@ pub enum VarKind
 
 //-------------------------------------------------------------------------------------------------
 
+/// Variable metadata record describing its name and domain role.
 #[derive( Clone, Debug)]
 pub struct VarAttrib
 {
@@ -32,7 +35,8 @@ pub struct VarAttrib
 
 impl VarAttrib
 {
-    pub fn	New( name: String) -> Self
+    // Construct VarAttrib
+    pub fn  New( name: String) -> Self
     {
         Self {
             _Name:         name,
@@ -45,7 +49,8 @@ impl VarAttrib
         }
     }
 
-    pub fn	WithShape( name: String, shape: TensorShape) -> Self
+    // Construct with shape
+    pub fn  WithShape( name: String, shape: TensorShape) -> Self
     {
         Self {
             _Name:         name,
@@ -58,7 +63,8 @@ impl VarAttrib
         }
     }
 
-    pub fn	SubVar( name: String, aggrIndex: u32, offset: u32) -> Self
+    // Resolve a tensor subvariable
+    pub fn  SubVar( name: String, aggrIndex: u32, offset: u32) -> Self
     {
         Self {
             _Name:         name,
@@ -71,7 +77,8 @@ impl VarAttrib
         }
     }
 
-    pub fn	SubTensorVar( name: String, aggrIndex: u32, offset: u32, shape: TensorShape) -> Self
+    // Sub tensor variable
+    pub fn  SubTensorVar( name: String, aggrIndex: u32, offset: u32, shape: TensorShape) -> Self
     {
         Self {
             _Name:         name,
@@ -84,72 +91,73 @@ impl VarAttrib
         }
     }
 
-    pub fn	Name( &self) -> &str
+    pub fn  Name( &self) -> &str
     { &self._Name }
 
-    pub fn	DepExpr( &self) -> u32
+    pub fn  DepExpr( &self) -> u32
     { self._DepExpr }
 
-    pub fn	SetDepExpr( &mut self, depExpr: u32)
+    pub fn  SetDepExpr( &mut self, depExpr: u32)
     { self._DepExpr = depExpr; }
 
-    pub fn	HasDepExpr( &self) -> bool
+    pub fn  HasDepExpr( &self) -> bool
     { self._DepExpr != u32::MAX }
 
-    pub fn	AggrIndex( &self) -> u32
+    pub fn  AggrIndex( &self) -> u32
     { self._AggrIndex }
 
-    pub fn	SetAggrIndex( &mut self, aggrIndex: u32)
+    pub fn  SetAggrIndex( &mut self, aggrIndex: u32)
     { self._AggrIndex = aggrIndex; }
 
-    pub fn	SubVarOffset( &self) -> u32
+    pub fn  SubVarOffset( &self) -> u32
     { self._SubVarOffset }
 
-    pub fn	SetSubVarOffset( &mut self, offset: u32)
+    pub fn  SetSubVarOffset( &mut self, offset: u32)
     { self._SubVarOffset = offset; }
 
-    pub fn	SubVarStart( &self) -> u32
+    pub fn  SubVarStart( &self) -> u32
     { self._SubVarStart }
 
-    pub fn	SetSubVarStart( &mut self, start: u32)
+    pub fn  SetSubVarStart( &mut self, start: u32)
     { self._SubVarStart = start; }
 
-    pub fn	Shape( &self) -> &TensorShape
+    pub fn  Shape( &self) -> &TensorShape
     { &self._Shape }
 
-    pub fn	SetShape( &mut self, shape: TensorShape)
+    pub fn  SetShape( &mut self, shape: TensorShape)
     { self._Shape = shape; }
 
-    pub fn	IsAggregate( &self) -> bool
+    pub fn  IsAggregate( &self) -> bool
     { !self._Shape.IsScalar() }
 
-    pub fn	IsRootAggregate( &self) -> bool
+    pub fn  IsRootAggregate( &self) -> bool
     { !self._Shape.IsScalar() && self._AggrIndex == u32::MAX }
 
-    pub fn	IsSubTensor( &self) -> bool
+    pub fn  IsSubTensor( &self) -> bool
     { !self._Shape.IsScalar() && self._AggrIndex != u32::MAX }
 
-    pub fn	IsLeafSubVar( &self) -> bool
+    pub fn  IsLeafSubVar( &self) -> bool
     { self._Shape.IsScalar() && self._AggrIndex != u32::MAX }
 
-    pub fn	IsSubVar( &self) -> bool
+    pub fn  IsSubVar( &self) -> bool
     { self._AggrIndex != u32::MAX }
 
-    pub fn	IsIndependent( &self) -> bool
+    pub fn  IsIndependent( &self) -> bool
     { !self.IsAggregate() && !self.IsSubVar() && self._DepExpr == u32::MAX }
 
-    pub fn	IsDependent( &self) -> bool
+    pub fn  IsDependent( &self) -> bool
     { !self.IsAggregate() && !self.IsSubVar() && self._DepExpr != u32::MAX }
 
-    pub fn	Flags( &self) -> u32
+    pub fn  Flags( &self) -> u32
     { self._Flags }
 
-    pub fn	HasBits( &self, kind: VarKind) -> bool
+    pub fn  HasBits( &self, kind: VarKind) -> bool
     { self._Flags & ( 1 << kind as u32) != 0 }
 
-    pub fn	SetBit( &mut self, kind: VarKind, enabled: bool)
+    // Set bit
+    pub fn  SetBit( &mut self, kind: VarKind, enabled: bool)
     {
-        let  	mask = 1 << kind as u32;
+        let     mask = 1 << kind as u32;
         if enabled
         {
             self._Flags |= mask;
@@ -165,12 +173,14 @@ impl VarAttrib
 
 impl Default for VarAttrib
 {
-    fn	default() -> Self
+    // Construct the default VarAttrib
+    fn  default() -> Self
     { Self::New( String::new()) }
 }
 
 //-------------------------------------------------------------------------------------------------
 
+/// Expression node referring to one variable by repository index.
 #[derive( Clone)]
 pub struct VarExpr
 {
@@ -181,10 +191,11 @@ pub struct VarExpr
 
 impl VarExpr
 {
-    pub fn	New( varIndex: impl Into< u32>) -> Self
+    // Construct VarExpr
+    pub fn  New( varIndex: impl Into< u32>) -> Self
     { Self { _VarIndex: varIndex.into() } }
 
-    pub fn	VarIndex( &self) -> u32
+    pub fn  VarIndex( &self) -> u32
     { self._VarIndex }
 }
 
@@ -192,13 +203,14 @@ impl VarExpr
 
 impl BaseExpr for VarExpr
 {
-    fn	CloneBox( &self) -> Box< dyn BaseExpr>
+    // Clone the value behind its boxed interface
+    fn  CloneBox( &self) -> Box< dyn BaseExpr>
     { Box::new( self.clone()) }
 
     fn View( &self) -> Option< crate::fresco::ExprView< '_>>
     { return Some( crate::fresco::ExprView::Var( self.VarIndex())); }
 
-    fn	Any( &self) -> &dyn Any
+    fn  Any( &self) -> &dyn Any
     { self }
 }
 

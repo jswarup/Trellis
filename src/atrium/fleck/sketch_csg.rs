@@ -5,6 +5,8 @@
 use crate::fleck::geometry::GeometryAsset;
 use crate::silo::{Arr, Buff, IArr, Stash};
 
+// Boolean solid operations over sketch-derived triangle meshes.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Boolean operation kind for Constructive Solid Geometry.
@@ -16,6 +18,7 @@ pub enum CsgOp
     Intersection,
 }
 
+/// Groups Boolean solid-mesh operations over sketch-derived geometry.
 pub struct SketchCsg;
 
 impl SketchCsg
@@ -119,12 +122,14 @@ impl SketchCsg
         )
     }
 
+    // Vertex position
     fn VertexPos(v: &crate::fleck::geometry::GeometryVertex) -> [f64; 3]
     {
         let p = v.Position();
         [p[0] as f64, p[1] as f64, p[2] as f64]
     }
 
+    // Emit triangle
     fn EmitTriangle(
         pts: [[f64; 3]; 3],
         color: [f32; 4],
@@ -216,6 +221,7 @@ impl SketchCsg
         t > 1e-9
     }
 
+    // Compute bounds f64
     fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
     {
         let mut min = [f64::INFINITY; 3];
@@ -231,3 +237,5 @@ impl SketchCsg
         (min, max)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

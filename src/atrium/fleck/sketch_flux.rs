@@ -5,10 +5,14 @@ use crate::fleck::sketch::*;
 use crate::flux::{FluxFile, FluxValue as V};
 use crate::silo::{Buff, Stash};
 
+// Analytic sketch schema import/export through native Flux field descriptors.
+
+/// Groups native Flux schema encoding and decoding for analytic sketch documents.
 pub struct SketchFlux;
 
 impl SketchFlux
 {
+    // Validate the schema field names
     fn Fields(value: &V, names: &[&str]) -> Result<(), String>
     {
         let V::Object(fields) = value else {
@@ -23,16 +27,20 @@ impl SketchFlux
         }
         return Ok(());
     }
+
+    // Encode a sketch point record
     fn Point(point: SketchPoint) -> V
     {
         return V::Array(crate::Buff![V::F64(point._X), V::F64(point._Y)]);
     }
 
+    // Construct a vector-shaped value
     fn Vector(vector: [f64; 3]) -> V
     {
         return V::Array(Buff::FromDispenser(3, |i| V::F64(vector[i as usize])));
     }
 
+    // Build the sketch payload
     pub fn Payload(doc: &SketchDocument) -> V
     {
         let plane = doc.Plane();
@@ -142,6 +150,7 @@ impl SketchFlux
                                       ("Dimensions", dimensions),]);
     }
 
+    // Build the native sketch file
     pub fn File(doc: &SketchDocument, previous: Option<&V>) -> Result<FluxFile, String>
     {
         if doc.EntityCount() > 50_000 {
@@ -181,6 +190,7 @@ impl SketchFlux
         Ok(FluxFile::FromParts(metadata, payload)?)
     }
 
+    // Validate and decode the stable sketch identifier
     fn Id(value: &V) -> Result<u32, String>
     {
         let id = u32::try_from(value.UInt()?).map_err(|_| "Sketch ID exceeds u32")?;
@@ -190,6 +200,7 @@ impl SketchFlux
         return Ok(id);
     }
 
+    // Read point
     fn ReadPoint(value: &V) -> Result<SketchPoint, String>
     {
         let points = value.Items()?;
@@ -203,6 +214,7 @@ impl SketchFlux
         return Ok(point);
     }
 
+    // Read vector
     fn ReadVector(value: &V) -> Result<[f64; 3], String>
     {
         let values = value.Items()?;
@@ -212,6 +224,7 @@ impl SketchFlux
         return Ok([values[0].Real()?, values[1].Real()?, values[2].Real()?]);
     }
 
+    // Decode the sketch document
     pub fn Document(file: &FluxFile) -> Result<SketchDocument, String>
     {
         if file.Metadata().Get("Schema")?.Text()? != "trellis.sketch"

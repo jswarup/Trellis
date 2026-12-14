@@ -1,6 +1,8 @@
 // arith.rs ---------------------------------------------------------------------------------------
-use	crate::metron::{ Lit, SatLimits, UnknownReason };
-use	crate::silo::{ Arr, Buff, Stash, USeg };
+use crate::metron::{ Lit, SatLimits, UnknownReason };
+use crate::silo::{ Arr, Buff, Stash, USeg };
+
+// Exact integer difference constraints, active graph edges, and reusable theory-solver storage.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -22,17 +24,20 @@ pub struct DiffConstraint
 
 impl DiffConstraint
 {
+    // Complement bound
     pub fn  ComplementBound( bound: i128) -> i128
     {
         // -1 - bound is representable even when bound is i128::MIN.
         return -1i128 - bound;
     }
 
+    // Strict bound
     pub fn  StrictBound( bound: i128) -> Option< i128>
     {
         return bound.checked_sub( 1);
     }
 
+    // Validate the supplied data and limits
     pub(crate) fn  Validate( &self, ints: u32, bools: u32) -> Result< (), crate::metron::SmtPrepError>
     {
         use crate::metron::{ SatPrepError, SmtPrepError };
@@ -55,6 +60,7 @@ impl DiffConstraint
     }
 }
 
+/// Directed difference-constraint edge activated by the current Boolean assignment.
 #[derive( Copy, Clone)]
 struct ActiveEdge
 {
@@ -84,11 +90,13 @@ pub struct ArithWorkspace
 
 impl Default for ArithWorkspace
 {
+    // Construct the default ArithWorkspace
     fn  default() -> Self { return Self::New(); }
 }
 
 impl ArithWorkspace
 {
+    // Construct ArithWorkspace
     pub fn  New() -> Self
     {
         return Self {
@@ -96,11 +104,13 @@ impl ArithWorkspace
         };
     }
 
+    // Node index
     fn  NodeIndex( var: u32) -> u32
     {
         return if var == K_ZERO_INT_VAR { 0 } else { var + 1 };
     }
 
+    // Check the current input and operation state
     pub fn  Check(
         &mut self,
         numIntVars:  u32,
@@ -111,6 +121,7 @@ impl ArithWorkspace
         return self.CheckWithLimits( numIntVars, constraints, boolModel, &SatLimits::default());
     }
 
+    // Check with limits
     pub fn  CheckWithLimits(
         &mut self,
         numIntVars:  u32,

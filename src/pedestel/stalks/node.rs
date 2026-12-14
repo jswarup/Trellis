@@ -1,5 +1,8 @@
+// node.rs -------------------------------------------------------------------------------------
 //-- stalks/node.rs ---------------------------------------------------------------------------------------------------------------------
 //---------------------------------------------------------------------------------------------------------------------------------
+
+// Generic unary and binary operation nodes used by composable expression trees.
 
 #[derive( Copy, Clone, Debug, PartialEq, Eq)]
 #[repr( u64)]
@@ -16,6 +19,7 @@ pub enum BinOp {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Generic binary expression node retaining left/right children and an operation marker.
 #[derive( Copy, Clone, PartialEq, Eq)]
 pub struct BinNode< L, R, Op = BinOp>
 {
@@ -26,6 +30,7 @@ pub struct BinNode< L, R, Op = BinOp>
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Generic unary expression node retaining its child and an operation marker.
 #[derive( Copy, Clone, PartialEq, Eq)]
 pub struct UniNode< C, Op>
 {
@@ -273,7 +278,7 @@ where
     L: std::fmt::Display,
     R: std::fmt::Display,
 {
-    fn	fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result {
+    fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result {
         match self._Op {
             BinOp::Sum => write!( f, "({} + {})", self._Left, self._Right),
             BinOp::Prod => write!( f, "({} * {})", self._Left, self._Right),
@@ -294,7 +299,7 @@ where
     L: std::fmt::Display,
     R: std::fmt::Display,
 {
-    fn	fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result {
+    fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result {
         std::fmt::Display::fmt( self, f)
     }
 }

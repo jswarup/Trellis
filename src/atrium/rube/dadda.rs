@@ -7,6 +7,8 @@ use crate::rube::module::KernelKind;
 use crate::rube::port::{ ModuleId, PortDesc, PortId };
 use crate::silo::USeg;
 
+// Structural 4x4 Dadda multiplier construction from reduction and carry-adder stages.
+
 //------------------------------------------------------------------------------------------------------------------
 // Structural 4x4 Dadda Multiplier (Reduction Tree + Carry Propagate Adder).
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -20,12 +22,14 @@ pub struct DaddaMult4x4
 
 impl DaddaMult4x4
 {
+    // Construct DaddaMult4x4
     #[inline]
     pub fn  New( layout: &mut Layout, name: &str) -> Self
     {
         Self::WithParent( layout, name, ModuleId::None())
     }
 
+    // Construct with parent
     pub fn  WithParent( layout: &mut Layout, name: &str, parent: ModuleId) -> Self
     {
         let     inDescs = [

@@ -21,6 +21,8 @@ pub use generation::{
     GenerationReport, GenerationRequest, GenerationStopReason,
 };
 
+// Prepared transformer layouts, batch staging, training workspaces, and owned decoder runs.
+
 //-------------------------------------------------------------------------------------------------
 
 pub const K_DEFAULT_LAYER_NORM_EPS: f32 = 1e-5;
@@ -41,12 +43,14 @@ pub enum OptimizerKind
 
 impl OptimizerKind
 {
-    pub const fn	DefaultAdam() -> Self
+    // Default Adam
+    pub const fn    DefaultAdam() -> Self
     {
         return Self::Adam { beta1: 0.9, beta2: 0.999, eps: 1e-8 };
     }
 
-    pub fn	Validate( self) -> Result< (), LabyrinthError>
+    // Validate the supplied data and limits
+    pub fn  Validate( self) -> Result< (), LabyrinthError>
     {
         if let Self::Adam { beta1, beta2, eps } = self
             && (!beta1.is_finite() || !beta2.is_finite() || !eps.is_finite()
@@ -75,6 +79,7 @@ pub struct DecoderBatchSlot< 'a>
 
 impl< 'a> DecoderBatchSlot< 'a>
 {
+    // Construct DecoderBatchSlot
     pub fn  New( run: &'a mut DecoderRun, inputs: Arr< 'a, u32>, targets: Arr< 'a, u32>, nextCursor: u32) -> Self
     {
         return Self {
@@ -83,6 +88,7 @@ impl< 'a> DecoderBatchSlot< 'a>
         };
     }
 
+    // Construct with cancel
     pub fn  WithCancel(
         run: &'a mut DecoderRun, inputs: Arr< 'a, u32>, targets: Arr< 'a, u32>,
         nextCursor: u32, cancel: &'a CancellationToken,
@@ -103,6 +109,7 @@ impl IStagedWork for DecoderBatchSlot< '_>
 
     fn  CanSubmit( &self) -> bool { return !self._Staged && self._Report.is_none() && !self._Run.HasStaged(); }
 
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if !self.CanSubmit()
@@ -118,6 +125,7 @@ impl IStagedWork for DecoderBatchSlot< '_>
         return Ok(());
     }
 
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._Staged
@@ -127,6 +135,7 @@ impl IStagedWork for DecoderBatchSlot< '_>
         return PollStatus::Pending;
     }
 
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if !self._Staged
@@ -144,6 +153,7 @@ impl IStagedWork for DecoderBatchSlot< '_>
         return Ok(());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         if self._Staged
@@ -156,6 +166,7 @@ impl IStagedWork for DecoderBatchSlot< '_>
 
 impl Drop for DecoderBatchSlot< '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { IStagedWork::Discard( self); }
 }
 
@@ -172,6 +183,7 @@ pub struct PreparedBatch
 
 impl PreparedBatch
 {
+    // Construct PreparedBatch
     fn  New( tokens: u32) -> Self
     {
         return Self {
@@ -194,6 +206,7 @@ impl PreparedBatch
     #[inline]
     pub(super) fn  Targets( &self) -> Arr< '_, u32> { return self._Targets.Arr(); }
 
+    // Construct with seq for test
     #[cfg( feature = "tests")]
     pub(super) fn  WithSeqForTest( mut self, seqId: u32) -> Self
     {
@@ -202,6 +215,7 @@ impl PreparedBatch
     }
 }
 
+/// Owned batch-preparation request passed to a background worker.
 struct PrepJobRequest
 {
     _SeqId:      u32,
@@ -237,6 +251,7 @@ pub struct CorpusBatchPrepSlot
 
 impl CorpusBatchPrepSlot
 {
+    // Construct CorpusBatchPrepSlot
     pub fn  New( corpus: ByteCorpus, batchSize: u32, startCursor: u32, maxBatches: u32) -> Result< Self, LabyrinthError>
     {
         let     tokens = batchSize.checked_mul( corpus.ContextLen()).ok_or_else( || {
@@ -289,6 +304,7 @@ impl CorpusBatchPrepSlot
         });
     }
 
+    // Make execute buffer
     pub fn  MakeExecuteBuffer( corpus: &ByteCorpus, batchSize: u32) -> Result< PreparedBatch, LabyrinthError>
     {
         let     tokens = batchSize.checked_mul( corpus.ContextLen()).ok_or_else( || {
@@ -297,8 +313,10 @@ impl CorpusBatchPrepSlot
         return Ok( PreparedBatch::New( tokens));
     }
 
+    // Take published
     pub fn  TakePublished( &mut self) -> Option< PreparedBatch> { return self._Published.take(); }
 
+    // Recycle spare
     pub fn  RecycleSpare( &mut self, spare: PreparedBatch)
     {
         if self._Spare.is_none()
@@ -340,6 +358,7 @@ impl IStagedWork for CorpusBatchPrepSlot
             && self._Published.is_none();
     }
 
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if !self.CanSubmit()
@@ -360,6 +379,7 @@ impl IStagedWork for CorpusBatchPrepSlot
         return Ok(());
     }
 
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         match self._State
@@ -405,6 +425,7 @@ impl IStagedWork for CorpusBatchPrepSlot
         }
     }
 
+    // Request cancellation of pending work
     fn  CancelPending( &mut self)
     {
         match self._State
@@ -415,6 +436,7 @@ impl IStagedWork for CorpusBatchPrepSlot
         }
     }
 
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         let     batch = self._Candidate.take().ok_or_else( || {
@@ -427,6 +449,7 @@ impl IStagedWork for CorpusBatchPrepSlot
         return Ok(());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         if let Some( batch) = self._Candidate.take()
@@ -440,6 +463,7 @@ impl IStagedWork for CorpusBatchPrepSlot
 
 impl Drop for CorpusBatchPrepSlot
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self)
     {
         drop( self._Request.take());
@@ -449,6 +473,7 @@ impl Drop for CorpusBatchPrepSlot
     }
 }
 
+// Map handoff error
 pub(super) fn  MapHandoffError( err: OrderedHandoffError) -> LabyrinthError
 {
     return match err
@@ -475,6 +500,7 @@ pub struct DecoderPreparedBatchSlot< 'a>
 
 impl< 'a> DecoderPreparedBatchSlot< 'a>
 {
+    // Construct DecoderPreparedBatchSlot
     pub fn  New( run: &'a mut DecoderRun, recycleInit: PreparedBatch) -> Self
     {
         return Self {
@@ -485,6 +511,7 @@ impl< 'a> DecoderPreparedBatchSlot< 'a>
         };
     }
 
+    // Accept batch
     pub fn  AcceptBatch( &mut self, batch: PreparedBatch) -> Result< (), LabyrinthError>
     {
         return self._Queue
@@ -492,6 +519,7 @@ impl< 'a> DecoderPreparedBatchSlot< 'a>
             .map_err( MapHandoffError);
     }
 
+    // Take recycled
     pub fn  TakeRecycled( &mut self) -> Option< PreparedBatch> { return self._Queue.TakeRecycled(); }
 
     pub fn  LastReport( &self) -> Option< &DecoderStepReport> { return self._LastReport.as_ref(); }
@@ -512,6 +540,7 @@ impl IStagedWork for DecoderPreparedBatchSlot< '_>
         return !self._Staged && self._Queue.HasActive() && !self._Run.HasStaged();
     }
 
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         let     batch = self._Queue.Active().ok_or_else( || {
@@ -522,6 +551,7 @@ impl IStagedWork for DecoderPreparedBatchSlot< '_>
         return Ok(());
     }
 
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         if self._Staged
@@ -531,6 +561,7 @@ impl IStagedWork for DecoderPreparedBatchSlot< '_>
         return PollStatus::Pending;
     }
 
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         if !self._Staged
@@ -544,6 +575,7 @@ impl IStagedWork for DecoderPreparedBatchSlot< '_>
         return Ok(());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         if self._Staged
@@ -557,6 +589,7 @@ impl IStagedWork for DecoderPreparedBatchSlot< '_>
 
 impl Drop for DecoderPreparedBatchSlot< '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self) { IStagedWork::Discard( self); }
 }
 
@@ -579,7 +612,8 @@ pub struct DecoderConfig
 
 impl DecoderConfig
 {
-    pub fn	FixtureDefault( batchSize: u32, learningRate: f32) -> Self
+    // Fixture default
+    pub fn  FixtureDefault( batchSize: u32, learningRate: f32) -> Self
     {
         return Self {
             vocab_size:     crate::labyrinth::corpus::K_BYTE_VOCAB_SIZE,
@@ -631,6 +665,7 @@ pub struct ParamRegionInfo
 
 //-------------------------------------------------------------------------------------------------
 
+/// Parameter-region offsets for one transformer block within flat model storage.
 #[derive( Clone, Copy, Debug)]
 pub(super) struct BlockOffsets
 {
@@ -676,11 +711,13 @@ pub struct PreparedDecoderModel
 
 impl PreparedDecoderModel
 {
-    pub fn	Prepare( config: DecoderConfig) -> Result< Self, LabyrinthError>
+    // Prepare resources for the next rendering pass
+    pub fn  Prepare( config: DecoderConfig) -> Result< Self, LabyrinthError>
     {
         return Self::PrepareWithAllocationLimit( config, 512 * 1024 * 1024);
     }
 
+    // Prepare with allocation limit
     pub(super) fn  PrepareWithAllocationLimit( config: DecoderConfig, maxBytes: usize) -> Result< Self, LabyrinthError>
     {
         if config.num_heads == 0
@@ -708,25 +745,25 @@ impl PreparedDecoderModel
             ));
         }
 
-        let  	headDim = config.model_width / config.num_heads;
-        let  	batchTokenDesc = TensorDesc::Matrix( config.batch_size, config.context_len)?;
-        let  	seqTokens = batchTokenDesc.ElementCount();
-        let  	activationDesc = TensorDesc::Matrix( seqTokens, config.model_width)?;
-        let  	attnHeadsBatch = config.batch_size.checked_mul( config.num_heads).ok_or_else( || {
+        let     headDim = config.model_width / config.num_heads;
+        let     batchTokenDesc = TensorDesc::Matrix( config.batch_size, config.context_len)?;
+        let     seqTokens = batchTokenDesc.ElementCount();
+        let     activationDesc = TensorDesc::Matrix( seqTokens, config.model_width)?;
+        let     attnHeadsBatch = config.batch_size.checked_mul( config.num_heads).ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::ShapeOverflow,
                 "Attention batch * heads overflows u32",
             )
         })?;
-        let  	attnPairs = attnHeadsBatch.checked_mul( config.context_len).ok_or_else( || {
+        let     attnPairs = attnHeadsBatch.checked_mul( config.context_len).ok_or_else( || {
             LabyrinthError::New(
                 LabyrinthErrorKind::ShapeOverflow,
                 "Attention batch * heads * context overflows u32",
             )
         })?;
-        let  	attnProbDesc = TensorDesc::Matrix( attnPairs, config.context_len)?;
-        let  	ffnHiddenDesc = TensorDesc::Matrix( seqTokens, config.ffn_width)?;
-        let  	logitsDesc = TensorDesc::Matrix( seqTokens, config.vocab_size)?;
+        let     attnProbDesc = TensorDesc::Matrix( attnPairs, config.context_len)?;
+        let     ffnHiddenDesc = TensorDesc::Matrix( seqTokens, config.ffn_width)?;
+        let     logitsDesc = TensorDesc::Matrix( seqTokens, config.vocab_size)?;
 
         let     regionCount = config.num_layers.checked_mul( 16).and_then( |count| count.checked_add( 6))
             .ok_or_else( || LabyrinthError::New( LabyrinthErrorKind::ShapeOverflow, "Decoder tensor count overflows u32"))?;
@@ -755,19 +792,19 @@ impl PreparedDecoderModel
                 format!( "Decoder needs {bytes} bytes of model and working storage, limit is {maxBytes}")));
         }
         let     mut regions = Stash::WithCapacity( regionCount);
-        let  	mut cursor = 0u32;
+        let     mut cursor = 0u32;
 
-        let  	mut pushRegion = |name: String, desc: TensorDesc| -> Result< u32, LabyrinthError> {
-            let  	offset = cursor;
-            let  	len = desc.ElementCount();
-            let  	next = cursor.checked_add( len).ok_or_else( || {
+        let     mut pushRegion = |name: String, desc: TensorDesc| -> Result< u32, LabyrinthError> {
+            let     offset = cursor;
+            let     len = desc.ElementCount();
+            let     next = cursor.checked_add( len).ok_or_else( || {
                 LabyrinthError::New(
                     LabyrinthErrorKind::ShapeOverflow,
                     "Total parameter count overflows u32",
                 )
             })?;
             let _ = CheckedF32Bytes( next)?;
-            let  	id = regions.Size();
+            let     id = regions.Size();
             regions.Push( ParamRegionInfo {
                 id,
                 name,
@@ -779,32 +816,32 @@ impl PreparedDecoderModel
             return Ok( offset);
         };
 
-        let  	d = config.model_width;
-        let  	f = config.ffn_width;
-        let  	v = config.vocab_size;
-        let  	c = config.context_len;
+        let     d = config.model_width;
+        let     f = config.ffn_width;
+        let     v = config.vocab_size;
+        let     c = config.context_len;
 
-        let  	tokEmbOffset = pushRegion(
+        let     tokEmbOffset = pushRegion(
             String::from( "tok_emb"),
             TensorDesc::Matrix( v, d)?,
         )?;
-        let  	posEmbOffset = pushRegion(
+        let     posEmbOffset = pushRegion(
             String::from( "pos_emb"),
             TensorDesc::Matrix( c, d)?,
         )?;
 
-        let  	mut blocks = Stash::WithCapacity( config.num_layers);
-        let  	mut layer = 0u32;
+        let     mut blocks = Stash::WithCapacity( config.num_layers);
+        let     mut layer = 0u32;
         while layer < config.num_layers
         {
-            let  	prefix = format!( "b{}.", layer);
-            let  	vecD = TensorDesc::Vector( d)?;
-            let  	matDD = TensorDesc::Matrix( d, d)?;
-            let  	matFD = TensorDesc::Matrix( f, d)?;
-            let  	vecF = TensorDesc::Vector( f)?;
-            let  	matDF = TensorDesc::Matrix( d, f)?;
+            let     prefix = format!( "b{}.", layer);
+            let     vecD = TensorDesc::Vector( d)?;
+            let     matDD = TensorDesc::Matrix( d, d)?;
+            let     matFD = TensorDesc::Matrix( f, d)?;
+            let     vecF = TensorDesc::Vector( f)?;
+            let     matDF = TensorDesc::Matrix( d, f)?;
 
-            let  	offsets = BlockOffsets {
+            let     offsets = BlockOffsets {
                 ln1_gamma: pushRegion( format!( "{}ln1.gamma", prefix), vecD)?,
                 ln1_beta:  pushRegion( format!( "{}ln1.beta", prefix), vecD)?,
                 wq:        pushRegion( format!( "{}attn.wq", prefix), matDD)?,
@@ -826,10 +863,10 @@ impl PreparedDecoderModel
             layer += 1;
         }
 
-        let  	lnFGammaOffset = pushRegion( String::from( "ln_f.gamma"), TensorDesc::Vector( d)?)?;
-        let  	lnFBetaOffset = pushRegion( String::from( "ln_f.beta"), TensorDesc::Vector( d)?)?;
-        let  	wVocabOffset = pushRegion( String::from( "vocab.w"), TensorDesc::Matrix( v, d)?)?;
-        let  	bVocabOffset = pushRegion( String::from( "vocab.b"), TensorDesc::Vector( v)?)?;
+        let     lnFGammaOffset = pushRegion( String::from( "ln_f.gamma"), TensorDesc::Vector( d)?)?;
+        let     lnFBetaOffset = pushRegion( String::from( "ln_f.beta"), TensorDesc::Vector( d)?)?;
+        let     wVocabOffset = pushRegion( String::from( "vocab.w"), TensorDesc::Matrix( v, d)?)?;
+        let     bVocabOffset = pushRegion( String::from( "vocab.b"), TensorDesc::Vector( v)?)?;
 
         return Ok( Self {
             _Config:         config,
@@ -852,37 +889,37 @@ impl PreparedDecoderModel
     }
 
     #[inline]
-    pub fn	Config( &self) -> &DecoderConfig
+    pub fn  Config( &self) -> &DecoderConfig
     {
         return &self._Config;
     }
 
     #[inline]
-    pub fn	HeadDim( &self) -> u32
+    pub fn  HeadDim( &self) -> u32
     {
         return self._HeadDim;
     }
 
     #[inline]
-    pub fn	TotalParams( &self) -> u32
+    pub fn  TotalParams( &self) -> u32
     {
         return self._TotalParams;
     }
 
     #[inline]
-    pub fn	ParamRegions( &self) -> Arr< '_, ParamRegionInfo>
+    pub fn  ParamRegions( &self) -> Arr< '_, ParamRegionInfo>
     {
         return self._ParamRegions.Arr();
     }
 
     #[inline]
-    pub fn	BatchTokenDesc( &self) -> &TensorDesc
+    pub fn  BatchTokenDesc( &self) -> &TensorDesc
     {
         return &self._BatchTokenDesc;
     }
 
     #[inline]
-    pub fn	LogitsDesc( &self) -> &TensorDesc
+    pub fn  LogitsDesc( &self) -> &TensorDesc
     {
         return &self._LogitsDesc;
     }
@@ -930,15 +967,15 @@ impl PreparedDecoderModel
     }
 
     /// Allocate a training run initialized deterministically from `seed`.
-    pub fn	AllocInit( &self, seed: u64) -> Result< DecoderRun, LabyrinthError>
+    pub fn  AllocInit( &self, seed: u64) -> Result< DecoderRun, LabyrinthError>
     {
-        let  	mut rng = SplitMix64::New( seed);
-        let  	mut params = Buff::FromDispenser( self._TotalParams, |_| 0.0f32);
+        let     mut rng = SplitMix64::New( seed);
+        let     mut params = Buff::FromDispenser( self._TotalParams, |_| 0.0f32);
 
         self._ParamRegions.Traverse( |region| {
-            let  	name = region.name.as_str();
-            let  	mut paramsMut = params.MutArr();
-            let  	mut slice = paramsMut.Slice( region.offset, region.len);
+            let     name = region.name.as_str();
+            let     mut paramsMut = params.MutArr();
+            let     mut slice = paramsMut.Slice( region.offset, region.len);
             if name.ends_with( ".gamma")
             {
                 USeg::FromLen( region.len).Traverse( |i| slice[i] = 1.0f32);
@@ -956,7 +993,7 @@ impl PreparedDecoderModel
             }
             else
             {
-                let  	fanIn = if region.shape.Shape().Rank() == 2
+                let     fanIn = if region.shape.Shape().Rank() == 2
                 {
                     region.shape.Shape().Dim( 1)
                 }
@@ -964,7 +1001,7 @@ impl PreparedDecoderModel
                 {
                     self._Config.model_width
                 };
-                let  	scale = ( 1.0f32 / ( fanIn as f32).sqrt()).min( 0.25f32);
+                let     scale = ( 1.0f32 / ( fanIn as f32).sqrt()).min( 0.25f32);
                 USeg::FromLen( region.len).Traverse( |i| {
                     slice[i] = rng.NextSignedF32( scale);
                 });
@@ -974,7 +1011,8 @@ impl PreparedDecoderModel
         return self.AllocWithParams( params.Arr(), 0, 0, 0, rng.State());
     }
 
-    pub fn	AllocWithParams(
+    // Allocate with parameters
+    pub fn  AllocWithParams(
         &self,
         params: Arr< '_, f32>,
         step: u64,
@@ -996,10 +1034,10 @@ impl PreparedDecoderModel
         }
         ValidateFiniteF32( params, "decoder_params")?;
 
-        let  	live = Buff::FromArr( params);
-        let  	candidate = Buff::FromArr( params);
-        let  	grad = Buff::FromDispenser( self._TotalParams, |_| 0.0f32);
-        let  	workspace = DecoderWorkspace::New( self);
+        let     live = Buff::FromArr( params);
+        let     candidate = Buff::FromArr( params);
+        let     grad = Buff::FromDispenser( self._TotalParams, |_| 0.0f32);
+        let     workspace = DecoderWorkspace::New( self);
 
         return Ok( DecoderRun {
             _Model:             self.clone(),
@@ -1025,7 +1063,8 @@ impl PreparedDecoderModel
         });
     }
 
-    pub fn	AllocInitWithOptimizer(
+    // Allocate init with optimizer
+    pub fn  AllocInitWithOptimizer(
         &self, seed: u64, optimizer: OptimizerKind,
     ) -> Result< DecoderRun, LabyrinthError>
     {
@@ -1035,6 +1074,7 @@ impl PreparedDecoderModel
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns reusable forward-pass activation buffers for one transformer layer.
 struct LayerWorkspace
 {
     input:    Buff< f32>,
@@ -1056,7 +1096,8 @@ struct LayerWorkspace
 
 impl LayerWorkspace
 {
-    fn	New( actLen: u32, seqTokens: u32, probLen: u32, ffnLen: u32) -> Self
+    // Construct LayerWorkspace
+    fn  New( actLen: u32, seqTokens: u32, probLen: u32, ffnLen: u32) -> Self
     {
         return Self {
             input:    Buff::FromDispenser( actLen, |_| 0.0f32),
@@ -1078,6 +1119,7 @@ impl LayerWorkspace
     }
 }
 
+/// Owns reusable buffers for a decoder training step across all layers.
 struct DecoderWorkspace
 {
     layers:      Buff< LayerWorkspace>,
@@ -1098,16 +1140,17 @@ struct DecoderWorkspace
 
 impl DecoderWorkspace
 {
-    fn	New( model: &PreparedDecoderModel) -> Self
+    // Construct DecoderWorkspace
+    fn  New( model: &PreparedDecoderModel) -> Self
     {
-        let  	cfg = model.Config();
-        let  	seqTokens = model._BatchTokenDesc.ElementCount();
-        let  	actLen = model._ActivationDesc.ElementCount();
-        let  	probLen = model._AttnProbDesc.ElementCount();
-        let  	ffnLen = model._FfnHiddenDesc.ElementCount();
-        let  	logitsLen = model._LogitsDesc.ElementCount();
+        let     cfg = model.Config();
+        let     seqTokens = model._BatchTokenDesc.ElementCount();
+        let     actLen = model._ActivationDesc.ElementCount();
+        let     probLen = model._AttnProbDesc.ElementCount();
+        let     ffnLen = model._FfnHiddenDesc.ElementCount();
+        let     logitsLen = model._LogitsDesc.ElementCount();
 
-        let  	layers = Buff::FromDispenser( cfg.num_layers, |_| {
+        let     layers = Buff::FromDispenser( cfg.num_layers, |_| {
             LayerWorkspace::New( actLen, seqTokens, probLen, ffnLen)
         });
         return Self {
@@ -1159,102 +1202,104 @@ pub struct DecoderRun
 impl DecoderRun
 {
     #[inline]
-    pub fn	Model( &self) -> &PreparedDecoderModel
+    pub fn  Model( &self) -> &PreparedDecoderModel
     {
         return &self._Model;
     }
 
     #[inline]
-    pub fn	Params( &self) -> Arr< '_, f32>
+    pub fn  Params( &self) -> Arr< '_, f32>
     {
         return self._Params.Arr();
     }
 
     #[inline]
-    pub fn	Grad( &self) -> Arr< '_, f32>
+    pub fn  Grad( &self) -> Arr< '_, f32>
     {
         return self._Grad.Arr();
     }
 
     #[inline]
-    pub fn	ParamSlice( &self, region: &ParamRegionInfo) -> Arr< '_, f32>
+    pub fn  ParamSlice( &self, region: &ParamRegionInfo) -> Arr< '_, f32>
     {
         return self._Params.Arr().Slice( region.offset, region.len);
     }
 
     #[inline]
-    pub fn	GradSlice( &self, region: &ParamRegionInfo) -> Arr< '_, f32>
+    pub fn  GradSlice( &self, region: &ParamRegionInfo) -> Arr< '_, f32>
     {
         return self._Grad.Arr().Slice( region.offset, region.len);
     }
 
     #[inline]
-    pub fn	StepCount( &self) -> u64
+    pub fn  StepCount( &self) -> u64
     {
         return self._Step;
     }
 
     #[inline]
-    pub fn	Revision( &self) -> u64
+    pub fn  Revision( &self) -> u64
     {
         return self._Revision;
     }
 
     #[inline]
-    pub fn	Cursor( &self) -> u32
+    pub fn  Cursor( &self) -> u32
     {
         return self._Cursor;
     }
 
     #[inline]
-    pub fn	HasStaged( &self) -> bool
+    pub fn  HasStaged( &self) -> bool
     {
         return self._HasStaged;
     }
 
+    // Discard staged
     #[inline]
-    pub fn	DiscardStaged( &mut self)
+    pub fn  DiscardStaged( &mut self)
     {
         self._HasStaged = false;
     }
 
     #[inline]
-    pub fn	RngState( &self) -> u64
+    pub fn  RngState( &self) -> u64
     {
         return self._Rng.State();
     }
 
     #[inline]
-    pub fn	LastLoss( &self) -> f32
+    pub fn  LastLoss( &self) -> f32
     {
         return self._LastLoss;
     }
 
     #[inline]
-    pub fn	Optimizer( &self) -> OptimizerKind
+    pub fn  Optimizer( &self) -> OptimizerKind
     {
         return self._Optimizer;
     }
 
     #[inline]
-    pub fn	Moment1( &self) -> Arr< '_, f32>
+    pub fn  Moment1( &self) -> Arr< '_, f32>
     {
         return self._Moment1.Arr();
     }
 
     #[inline]
-    pub fn	Moment2( &self) -> Arr< '_, f32>
+    pub fn  Moment2( &self) -> Arr< '_, f32>
     {
         return self._Moment2.Arr();
     }
 
-    pub fn	WithOptimizer( mut self, optimizer: OptimizerKind) -> Result< Self, LabyrinthError>
+    // Construct with optimizer
+    pub fn  WithOptimizer( mut self, optimizer: OptimizerKind) -> Result< Self, LabyrinthError>
     {
         optimizer.Validate()?;
         self._Optimizer = optimizer;
         if matches!( optimizer, OptimizerKind::Adam { .. }) && self._Moment1.IsEmpty()
         {
-            let  	total = self._Model.TotalParams();
+            let     total = self._Model.TotalParams();
             self._Moment1 = Buff::FromDispenser( total, |_| 0.0f32);
             self._Moment2 = Buff::FromDispenser( total, |_| 0.0f32);
             self._CandidateM1 = Buff::FromDispenser( total, |_| 0.0f32);
@@ -1263,12 +1308,13 @@ impl DecoderRun
         return Ok( self);
     }
 
-    pub(super) fn	RestoreAdamState(
+    // Restore Adam state
+    pub(super) fn   RestoreAdamState(
         &mut self, optimizer: OptimizerKind, m1: Arr< '_, f32>, m2: Arr< '_, f32>,
     ) -> Result< (), LabyrinthError>
     {
         optimizer.Validate()?;
-        let  	total = self._Model.TotalParams();
+        let     total = self._Model.TotalParams();
         if m1.Len() != total || m2.Len() != total
         {
             return Err( LabyrinthError::New(
@@ -1286,13 +1332,14 @@ impl DecoderRun
         return Ok( ());
     }
 
-    pub fn	SetCursorAndRng( &mut self, cursor: u32, rngState: u64)
+    // Set cursor and rng
+    pub fn  SetCursorAndRng( &mut self, cursor: u32, rngState: u64)
     {
         self._Cursor = cursor;
         self._Rng = SplitMix64::New( rngState);
     }
 
-    pub(crate) fn	SetLastLoss( &mut self, loss: f32)
+    pub(crate) fn   SetLastLoss( &mut self, loss: f32)
     {
         self._LastLoss = loss;
     }
@@ -1302,13 +1349,14 @@ impl DecoderRun
         return self._CorpusFingerprint;
     }
 
+    // Bind corpus
     pub(super) fn  BindCorpus( &mut self, fingerprint: u64)
     {
         self._CorpusFingerprint = Some( fingerprint);
     }
 
     /// Run forward pass on `[batchSize, seqLen]` token IDs and return `[batchSize * seqLen * vocab_size]` logits.
-    pub fn	ForwardLogits(
+    pub fn  ForwardLogits(
         &mut self, tokens: Arr< '_, u32>, batchSize: u32, seqLen: u32,
     ) -> Result< Arr< '_, f32>, LabyrinthError>
     {
@@ -1316,7 +1364,7 @@ impl DecoderRun
     }
 
     /// Run forward pass with `workers` parallel CPU threads via `CpuOutputPartition`.
-    pub fn	ForwardLogitsWithWorkers(
+    pub fn  ForwardLogitsWithWorkers(
         &mut self, tokens: Arr< '_, u32>, batchSize: u32, seqLen: u32, workers: u32,
     ) -> Result< Arr< '_, f32>, LabyrinthError>
     {
@@ -1324,7 +1372,7 @@ impl DecoderRun
     }
 
     /// Run forward pass over packed documents with per-token positions and document-boundary masks.
-    pub fn	ForwardLogitsPacked(
+    pub fn  ForwardLogitsPacked(
         &mut self,
         tokens: Arr< '_, u32>,
         positions: Arr< '_, u32>,
@@ -1336,7 +1384,8 @@ impl DecoderRun
         return self.ForwardLogitsCore( tokens, Some( positions), Some( docIds), batchSize, seqLen, 1);
     }
 
-    fn	ForwardLogitsCore(
+    // Forward logits core
+    fn  ForwardLogitsCore(
         &mut self,
         tokens: Arr< '_, u32>,
         positions: Option< Arr< '_, u32>>,
@@ -1346,7 +1395,7 @@ impl DecoderRun
         workers: u32,
     ) -> Result< Arr< '_, f32>, LabyrinthError>
     {
-        let  	cfg = *self._Model.Config();
+        let     cfg = *self._Model.Config();
         if batchSize == 0
             || batchSize > cfg.batch_size
             || seqLen == 0
@@ -1357,7 +1406,7 @@ impl DecoderRun
                 "Forward batchSize/seqLen must be non-zero and within prepared model bounds",
             ));
         }
-        let  	totalToks = batchSize * seqLen;
+        let     totalToks = batchSize * seqLen;
         if tokens.Len() != totalToks
             || positions.is_some_and( |p| p.Len() != totalToks)
             || docIds.is_some_and( |d| d.Len() != totalToks)
@@ -1369,7 +1418,7 @@ impl DecoderRun
         }
         if let Some( pos) = positions
         {
-            let  	mut badPos = false;
+            let     mut badPos = false;
             pos.USeg().Span( |idx| {
                 if pos[idx] >= cfg.context_len
                 {
@@ -1388,13 +1437,13 @@ impl DecoderRun
         }
         ValidateTokens( tokens, cfg.vocab_size, false)?;
 
-        let  	params = self._Params.Arr();
-        let  	tokEmb = params.Slice( self._Model._TokEmbOffset, cfg.vocab_size * cfg.model_width);
-        let  	posEmb = params.Slice( self._Model._PosEmbOffset, cfg.context_len * cfg.model_width);
+        let     params = self._Params.Arr();
+        let     tokEmb = params.Slice( self._Model._TokEmbOffset, cfg.vocab_size * cfg.model_width);
+        let     posEmb = params.Slice( self._Model._PosEmbOffset, cfg.context_len * cfg.model_width);
 
         // Embedding lookup -> layer 0 input
         {
-            let  	mut firstIn = self._Workspace.layers[0].input.MutArr();
+            let     mut firstIn = self._Workspace.layers[0].input.MutArr();
             EmbeddingForward(
                 tokens,
                 positions,
@@ -1407,20 +1456,20 @@ impl DecoderRun
             );
         }
 
-        let  	d = cfg.model_width;
-        let  	f = cfg.ffn_width;
-        let  	eps = cfg.layer_norm_eps;
-        let  	heads = cfg.num_heads;
-        let  	numLayers = cfg.num_layers;
+        let     d = cfg.model_width;
+        let     f = cfg.ffn_width;
+        let     eps = cfg.layer_norm_eps;
+        let     heads = cfg.num_heads;
+        let     numLayers = cfg.num_layers;
 
-        let  	mut l = 0u32;
+        let     mut l = 0u32;
         while l < numLayers
         {
-            let  	blk = self._Model._Blocks[l];
-            let  	( mut lwSlice, mut rest) = self._Workspace.layers.MutArr().SplitAt( l + 1);
-            let  	lw = lwSlice.GetMut( l).unwrap();
+            let     blk = self._Model._Blocks[l];
+            let     ( mut lwSlice, mut rest) = self._Workspace.layers.MutArr().SplitAt( l + 1);
+            let     lw = lwSlice.GetMut( l).unwrap();
 
-            let  	actLen = totalToks * d;
+            let     actLen = totalToks * d;
             LayerNormForward(
                 lw.input.Arr().Slice( 0, actLen),
                 params.Slice( blk.ln1_gamma, d),
@@ -1432,7 +1481,7 @@ impl DecoderRun
                 d,
                 eps,
             );
-            let  	ln1Out = lw.ln1_out.Arr().Slice( 0, actLen);
+            let     ln1Out = lw.ln1_out.Arr().Slice( 0, actLen);
             LinearForward( ln1Out, params.Slice( blk.wq, d * d), params.Slice( blk.bq, d), lw.q.MutArr().Slice( 0, actLen), totalToks, d, d, workers);
             LinearForward( ln1Out, params.Slice( blk.wk, d * d), params.Slice( blk.bk, d), lw.k.MutArr().Slice( 0, actLen), totalToks, d, d, workers);
             LinearForward( ln1Out, params.Slice( blk.wv, d * d), params.Slice( blk.bv, d), lw.v.MutArr().Slice( 0, actLen), totalToks, d, d, workers);
@@ -1487,7 +1536,7 @@ impl DecoderRun
                 lw.ffn_act.MutArr().Slice( 0, totalToks * f),
             );
 
-            let  	mut nextBuf = if l + 1 < numLayers
+            let     mut nextBuf = if l + 1 < numLayers
             {
                 rest.GetMut( 0).unwrap().input.MutArr()
             }
@@ -1510,7 +1559,7 @@ impl DecoderRun
             l += 1;
         }
 
-        let  	actLen = totalToks * d;
+        let     actLen = totalToks * d;
         LayerNormForward(
             self._Workspace.final_in.Arr().Slice( 0, actLen),
             params.Slice( self._Model._LnFGammaOffset, d),
@@ -1522,7 +1571,7 @@ impl DecoderRun
             d,
             eps,
         );
-        let  	logitsLen = totalToks * cfg.vocab_size;
+        let     logitsLen = totalToks * cfg.vocab_size;
         LinearForward(
             self._Workspace.lnf_out.Arr().Slice( 0, actLen),
             params.Slice( self._Model._WVocabOffset, cfg.vocab_size * d),
@@ -1534,17 +1583,17 @@ impl DecoderRun
             workers,
         );
 
-        let  	outLogits = self._Workspace.logits.Arr().Slice( 0, logitsLen);
+        let     outLogits = self._Workspace.logits.Arr().Slice( 0, logitsLen);
         ValidateFiniteF32( outLogits, "decoder_logits")?;
         return Ok( outLogits);
     }
 
     /// Evaluate cross-entropy loss on `[batchSize, seqLen]` without modifying live weights, step, or cursor.
-    pub fn	EvaluateLoss(
+    pub fn  EvaluateLoss(
         &mut self, inputs: Arr< '_, u32>, targets: Arr< '_, u32>, batchSize: u32, seqLen: u32,
     ) -> Result< ( f32, u32), LabyrinthError>
     {
-        let  	cfg = *self._Model.Config();
+        let     cfg = *self._Model.Config();
         if targets.Len() != batchSize * seqLen
         {
             return Err( LabyrinthError::New(
@@ -1553,9 +1602,9 @@ impl DecoderRun
             ));
         }
         ValidateTokens( targets, cfg.vocab_size, true)?;
-        let  	_ = self.ForwardLogits( inputs, batchSize, seqLen)?;
-        let  	totalToks = batchSize * seqLen;
-        let  	logitsLen = totalToks * cfg.vocab_size;
+        let     _ = self.ForwardLogits( inputs, batchSize, seqLen)?;
+        let     totalToks = batchSize * seqLen;
+        let     logitsLen = totalToks * cfg.vocab_size;
         return CrossEntropyLossAndGrad(
             self._Workspace.logits.Arr().Slice( 0, logitsLen),
             targets,
@@ -1566,11 +1615,11 @@ impl DecoderRun
     }
 
     /// Evaluate average cross-entropy loss across all windows of the validation split of `corpus`.
-    pub fn	EvaluateCorpus(
+    pub fn  EvaluateCorpus(
         &mut self, corpus: &ByteCorpus, isValidation: bool,
     ) -> Result< f32, LabyrinthError>
     {
-        let  	cfg = *self._Model.Config();
+        let     cfg = *self._Model.Config();
         if corpus.ContextLen() != cfg.context_len
         {
             return Err( LabyrinthError::New(
@@ -1578,22 +1627,23 @@ impl DecoderRun
                 "Corpus context length does not match model context_len",
             ));
         }
-        let  	totalWins = if isValidation { corpus.ValWindowCount() } else { corpus.TrainWindowCount() };
-        let  	mut winIn = Buff::FromDispenser( cfg.context_len, |_| 0u32);
-        let  	mut winTgt = Buff::FromDispenser( cfg.context_len, |_| 0u32);
-        let  	mut sumLoss = 0.0f64;
-        let  	mut w = 0u32;
+        let     totalWins = if isValidation { corpus.ValWindowCount() } else { corpus.TrainWindowCount() };
+        let     mut winIn = Buff::FromDispenser( cfg.context_len, |_| 0u32);
+        let     mut winTgt = Buff::FromDispenser( cfg.context_len, |_| 0u32);
+        let     mut sumLoss = 0.0f64;
+        let     mut w = 0u32;
         while w < totalWins
         {
             corpus.ReadWindow( isValidation, w, winIn.MutArr(), winTgt.MutArr())?;
-            let  	( loss, _) = self.EvaluateLoss( winIn.Arr(), winTgt.Arr(), 1, cfg.context_len)?;
+            let     ( loss, _) = self.EvaluateLoss( winIn.Arr(), winTgt.Arr(), 1, cfg.context_len)?;
             sumLoss += f64::from( loss);
             w += 1;
         }
         return Ok( ( sumLoss / f64::from( totalWins)) as f32);
     }
 
-    pub fn	StageStep(
+    // Stage step
+    pub fn  StageStep(
         &mut self,
         inputs: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -1604,7 +1654,8 @@ impl DecoderRun
         return self.StageStepCore( inputs, targets, None, None, nextCursor, 1, cancel);
     }
 
-    pub fn	StageStepWithWorkers(
+    // Stage step with workers
+    pub fn  StageStepWithWorkers(
         &mut self,
         inputs: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -1616,7 +1667,8 @@ impl DecoderRun
         return self.StageStepCore( inputs, targets, None, None, nextCursor, workers.max( 1), cancel);
     }
 
-    pub fn	StageStepPacked(
+    // Stage step packed
+    pub fn  StageStepPacked(
         &mut self,
         inputs: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -1631,8 +1683,9 @@ impl DecoderRun
         );
     }
 
+    // Stage step core
     #[allow( clippy::too_many_arguments)]
-    fn	StageStepCore(
+    fn  StageStepCore(
         &mut self,
         inputs: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -1644,8 +1697,8 @@ impl DecoderRun
     ) -> Result< DecoderStopReason, LabyrinthError>
     {
         self._HasStaged = false;
-        let  	cfg = *self._Model.Config();
-        let  	expectedToks = self._Model._BatchTokenDesc.ElementCount();
+        let     cfg = *self._Model.Config();
+        let     expectedToks = self._Model._BatchTokenDesc.ElementCount();
         if inputs.Len() != expectedToks || targets.Len() != expectedToks
         {
             return Err( LabyrinthError::New(
@@ -1659,11 +1712,11 @@ impl DecoderRun
             return Ok( DecoderStopReason::Cancelled);
         }
 
-        let  	_ = self.ForwardLogitsCore(
+        let     _ = self.ForwardLogitsCore(
             inputs, positions, docIds, cfg.batch_size, cfg.context_len, workers,
         )?;
-        let  	logitsLen = expectedToks * cfg.vocab_size;
-        let  	( loss, validCount) = CrossEntropyLossAndGrad(
+        let     logitsLen = expectedToks * cfg.vocab_size;
+        let     ( loss, validCount) = CrossEntropyLossAndGrad(
             self._Workspace.logits.Arr().Slice( 0, logitsLen),
             targets,
             self._Workspace.grad_logits.MutArr().Slice( 0, logitsLen),
@@ -1686,17 +1739,17 @@ impl DecoderRun
         // Zero parameter gradients before reverse traversal.
         ZeroMut( self._Grad.MutArr());
 
-        let  	d = cfg.model_width;
-        let  	f = cfg.ffn_width;
-        let  	v = cfg.vocab_size;
-        let  	actLen = expectedToks * d;
-        let  	ffnLen = expectedToks * f;
-        let  	eps = cfg.layer_norm_eps;
-        let  	params = self._Params.Arr();
+        let     d = cfg.model_width;
+        let     f = cfg.ffn_width;
+        let     v = cfg.vocab_size;
+        let     actLen = expectedToks * d;
+        let     ffnLen = expectedToks * f;
+        let     eps = cfg.layer_norm_eps;
+        let     params = self._Params.Arr();
 
         // Vocabulary projection + final LayerNorm backward.
         ZeroMut( self._Workspace.grad_sub.MutArr().Slice( 0, actLen));
-        let  	( gWVocab, gBVocab) = SplitDisjointGradMut(
+        let     ( gWVocab, gBVocab) = SplitDisjointGradMut(
             &mut self._Grad,
             self._Model._WVocabOffset,
             v * d,
@@ -1715,7 +1768,7 @@ impl DecoderRun
             v,
             workers,
         );
-        let  	( gLnfGamma, gLnfBeta) = SplitDisjointGradMut(
+        let     ( gLnfGamma, gLnfBeta) = SplitDisjointGradMut(
             &mut self._Grad,
             self._Model._LnFGammaOffset,
             d,
@@ -1734,12 +1787,12 @@ impl DecoderRun
             d,
         );
 
-        let  	mut l = cfg.num_layers;
+        let     mut l = cfg.num_layers;
         while l > 0
         {
             l -= 1;
-            let  	blk = self._Model._Blocks[l];
-            let  	lw = &self._Workspace.layers[l];
+            let     blk = self._Model._Blocks[l];
+            let     lw = &self._Workspace.layers[l];
 
             // grad_next_h holds dL/d(block_out). Split into FFN residual branch and h_mid.
             CopySlice(
@@ -1748,7 +1801,7 @@ impl DecoderRun
             );
 
             ZeroMut( self._Workspace.grad_ffn.MutArr().Slice( 0, ffnLen));
-            let  	( gW2, gB2) = SplitDisjointGradMut( &mut self._Grad, blk.w2, d * f, blk.b2, d);
+            let     ( gW2, gB2) = SplitDisjointGradMut( &mut self._Grad, blk.w2, d * f, blk.b2, d);
             LinearBackward(
                 lw.ffn_act.Arr().Slice( 0, ffnLen),
                 params.Slice( blk.w2, d * f),
@@ -1766,7 +1819,7 @@ impl DecoderRun
                 self._Workspace.grad_ffn.MutArr().Slice( 0, ffnLen),
             );
             ZeroMut( self._Workspace.grad_sub.MutArr().Slice( 0, actLen));
-            let  	( gW1, gB1) = SplitDisjointGradMut( &mut self._Grad, blk.w1, f * d, blk.b1, f);
+            let     ( gW1, gB1) = SplitDisjointGradMut( &mut self._Grad, blk.w1, f * d, blk.b1, f);
             LinearBackward(
                 lw.ln2_out.Arr().Slice( 0, actLen),
                 params.Slice( blk.w1, f * d),
@@ -1779,7 +1832,7 @@ impl DecoderRun
                 f,
                 workers,
             );
-            let  	( gLn2Gamma, gLn2Beta) = SplitDisjointGradMut(
+            let     ( gLn2Gamma, gLn2Beta) = SplitDisjointGradMut(
                 &mut self._Grad,
                 blk.ln2_gamma,
                 d,
@@ -1809,7 +1862,7 @@ impl DecoderRun
                 self._Workspace.grad_next_h.MutArr().Slice( 0, actLen),
             );
             ZeroMut( self._Workspace.grad_sub.MutArr().Slice( 0, actLen));
-            let  	( gWo, gBo) = SplitDisjointGradMut( &mut self._Grad, blk.wo, d * d, blk.bo, d);
+            let     ( gWo, gBo) = SplitDisjointGradMut( &mut self._Grad, blk.wo, d * d, blk.bo, d);
             LinearBackward(
                 lw.attn_out.Arr().Slice( 0, actLen),
                 params.Slice( blk.wo, d * d),
@@ -1841,7 +1894,7 @@ impl DecoderRun
                 cfg.num_heads,
             );
             ZeroMut( self._Workspace.grad_sub.MutArr().Slice( 0, actLen));
-            let  	( gWq, gBq) = SplitDisjointGradMut( &mut self._Grad, blk.wq, d * d, blk.bq, d);
+            let     ( gWq, gBq) = SplitDisjointGradMut( &mut self._Grad, blk.wq, d * d, blk.bq, d);
             LinearBackward(
                 lw.ln1_out.Arr().Slice( 0, actLen),
                 params.Slice( blk.wq, d * d),
@@ -1854,7 +1907,7 @@ impl DecoderRun
                 d,
                 workers,
             );
-            let  	( gWk, gBk) = SplitDisjointGradMut( &mut self._Grad, blk.wk, d * d, blk.bk, d);
+            let     ( gWk, gBk) = SplitDisjointGradMut( &mut self._Grad, blk.wk, d * d, blk.bk, d);
             LinearBackward(
                 lw.ln1_out.Arr().Slice( 0, actLen),
                 params.Slice( blk.wk, d * d),
@@ -1867,7 +1920,7 @@ impl DecoderRun
                 d,
                 workers,
             );
-            let  	( gWv, gBv) = SplitDisjointGradMut( &mut self._Grad, blk.wv, d * d, blk.bv, d);
+            let     ( gWv, gBv) = SplitDisjointGradMut( &mut self._Grad, blk.wv, d * d, blk.bv, d);
             LinearBackward(
                 lw.ln1_out.Arr().Slice( 0, actLen),
                 params.Slice( blk.wv, d * d),
@@ -1880,7 +1933,7 @@ impl DecoderRun
                 d,
                 workers,
             );
-            let  	( gLn1Gamma, gLn1Beta) = SplitDisjointGradMut(
+            let     ( gLn1Gamma, gLn1Beta) = SplitDisjointGradMut(
                 &mut self._Grad,
                 blk.ln1_gamma,
                 d,
@@ -1907,7 +1960,7 @@ impl DecoderRun
         }
 
         // Token & position embedding scatter-add backward.
-        let  	( gTokEmb, gPosEmb) = SplitDisjointGradMut(
+        let     ( gTokEmb, gPosEmb) = SplitDisjointGradMut(
             &mut self._Grad,
             self._Model._TokEmbOffset,
             v * d,
@@ -1927,16 +1980,16 @@ impl DecoderRun
 
         ValidateFiniteF32( self._Grad.Arr(), "decoder_grad")?;
 
-        let  	lr = cfg.learning_rate;
-        let  	paramArr = self._Params.Arr();
-        let  	gradArr = self._Grad.Arr();
-        let  	mut candMut = self._Candidate.MutArr();
+        let     lr = cfg.learning_rate;
+        let     paramArr = self._Params.Arr();
+        let     gradArr = self._Grad.Arr();
+        let     mut candMut = self._Candidate.MutArr();
         match self._Optimizer
         {
             OptimizerKind::Sgd => {
                 if workers > 1
                 {
-                    let  	exec = ScopedExecutor::New( workers);
+                    let     exec = ScopedExecutor::New( workers);
                     CpuOutputPartition::New( 0, candMut).ForEachScoped( &exec, |i, out| {
                         *out = paramArr[i] - lr * gradArr[i];
                     });
@@ -1949,21 +2002,21 @@ impl DecoderRun
                 }
             }
             OptimizerKind::Adam { beta1, beta2, eps } => {
-                let  	stepNum = ( self._Step + 1) as f64;
-                let  	biasCorr1 = ( 1.0 - f64::from( beta1).powf( stepNum)) as f32;
-                let  	biasCorr2 = ( 1.0 - f64::from( beta2).powf( stepNum)) as f32;
-                let  	m1Prev = self._Moment1.Arr();
-                let  	m2Prev = self._Moment2.Arr();
-                let  	mut m1Cand = self._CandidateM1.MutArr();
-                let  	mut m2Cand = self._CandidateM2.MutArr();
+                let     stepNum = ( self._Step + 1) as f64;
+                let     biasCorr1 = ( 1.0 - f64::from( beta1).powf( stepNum)) as f32;
+                let     biasCorr2 = ( 1.0 - f64::from( beta2).powf( stepNum)) as f32;
+                let     m1Prev = self._Moment1.Arr();
+                let     m2Prev = self._Moment2.Arr();
+                let     mut m1Cand = self._CandidateM1.MutArr();
+                let     mut m2Cand = self._CandidateM2.MutArr();
                 USeg::FromLen( self._Model._TotalParams).Traverse( |i| {
-                    let  	g = gradArr[i];
-                    let  	m = beta1 * m1Prev[i] + ( 1.0 - beta1) * g;
-                    let  	v = beta2 * m2Prev[i] + ( 1.0 - beta2) * ( g * g);
+                    let     g = gradArr[i];
+                    let     m = beta1 * m1Prev[i] + ( 1.0 - beta1) * g;
+                    let     v = beta2 * m2Prev[i] + ( 1.0 - beta2) * ( g * g);
                     m1Cand[i] = m;
                     m2Cand[i] = v;
-                    let  	mHat = m / biasCorr1;
-                    let  	vHat = v / biasCorr2;
+                    let     mHat = m / biasCorr1;
+                    let     vHat = v / biasCorr2;
                     candMut[i] = paramArr[i] - lr * mHat / ( vHat.sqrt() + eps);
                 });
                 ValidateFiniteF32( self._CandidateM1.Arr(), "decoder_candidate_m1")?;
@@ -1979,7 +2032,8 @@ impl DecoderRun
         return Ok( DecoderStopReason::Completed);
     }
 
-    pub fn	CommitStaged(
+    // Commit staged
+    pub fn  CommitStaged(
         &mut self, cancel: Option< &CancellationToken>,
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
@@ -2013,7 +2067,7 @@ impl DecoderRun
         self._CorpusFingerprint = None;
         self._LastLoss = self._StagedLoss;
         self._Cursor = self._StagedCursor;
-        let  	_ = self._Rng.NextU64();
+        let     _ = self._Rng.NextU64();
         self._HasStaged = false;
         return Ok( self.BuildReport(
             self._LastLoss,
@@ -2022,7 +2076,8 @@ impl DecoderRun
         ));
     }
 
-    pub fn	StepBatch(
+    // Step batch
+    pub fn  StepBatch(
         &mut self,
         inputs: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -2030,7 +2085,7 @@ impl DecoderRun
         cancel: Option< &CancellationToken>,
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
-        let  	status = self.StageStep( inputs, targets, nextCursor, cancel)?;
+        let     status = self.StageStep( inputs, targets, nextCursor, cancel)?;
         if status == DecoderStopReason::Cancelled
         {
             return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
@@ -2038,7 +2093,8 @@ impl DecoderRun
         return self.CommitStaged( cancel);
     }
 
-    pub fn	StepBatchWithWorkers(
+    // Step batch with workers
+    pub fn  StepBatchWithWorkers(
         &mut self,
         inputs: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -2047,7 +2103,7 @@ impl DecoderRun
         cancel: Option< &CancellationToken>,
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
-        let  	status = self.StageStepWithWorkers( inputs, targets, nextCursor, workers, cancel)?;
+        let     status = self.StageStepWithWorkers( inputs, targets, nextCursor, workers, cancel)?;
         if status == DecoderStopReason::Cancelled
         {
             return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
@@ -2055,7 +2111,8 @@ impl DecoderRun
         return self.CommitStaged( cancel);
     }
 
-    pub fn	StepBatchPacked(
+    // Step batch packed
+    pub fn  StepBatchPacked(
         &mut self,
         inputs: Arr< '_, u32>,
         targets: Arr< '_, u32>,
@@ -2065,7 +2122,7 @@ impl DecoderRun
         cancel: Option< &CancellationToken>,
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
-        let  	status = self.StageStepPacked( inputs, targets, positions, docIds, nextCursor, cancel)?;
+        let     status = self.StageStepPacked( inputs, targets, positions, docIds, nextCursor, cancel)?;
         if status == DecoderStopReason::Cancelled
         {
             return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
@@ -2073,14 +2130,15 @@ impl DecoderRun
         return self.CommitStaged( cancel);
     }
 
-    pub fn	TrainCorpus(
+    // Train corpus
+    pub fn  TrainCorpus(
         &mut self,
         corpus: &ByteCorpus,
         maxUpdates: u32,
         cancel: Option< &CancellationToken>,
     ) -> Result< DecoderStepReport, LabyrinthError>
     {
-        let  	cfg = *self._Model.Config();
+        let     cfg = *self._Model.Config();
         if corpus.ContextLen() != cfg.context_len
         {
             return Err( LabyrinthError::New(
@@ -2100,24 +2158,24 @@ impl DecoderRun
             return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::BudgetReached));
         }
 
-        let  	mut batchIn = Buff::FromDispenser( self._Model._BatchTokenDesc.ElementCount(), |_| 0u32);
-        let  	mut batchTgt = Buff::FromDispenser( self._Model._BatchTokenDesc.ElementCount(), |_| 0u32);
-        let  	mut lastReport = self.BuildReport( self._LastLoss, 0, DecoderStopReason::BudgetReached);
-        let  	mut updates = 0u32;
+        let     mut batchIn = Buff::FromDispenser( self._Model._BatchTokenDesc.ElementCount(), |_| 0u32);
+        let     mut batchTgt = Buff::FromDispenser( self._Model._BatchTokenDesc.ElementCount(), |_| 0u32);
+        let     mut lastReport = self.BuildReport( self._LastLoss, 0, DecoderStopReason::BudgetReached);
+        let     mut updates = 0u32;
         while updates < maxUpdates
         {
             if cancel.is_some_and( |token| token.IsCancelled())
             {
                 return Ok( self.BuildReport( self._LastLoss, 0, DecoderStopReason::Cancelled));
             }
-            let  	nextCursor = corpus.FillOrderedBatch(
+            let     nextCursor = corpus.FillOrderedBatch(
                 false,
                 self._Cursor,
                 cfg.batch_size,
                 batchIn.MutArr(),
                 batchTgt.MutArr(),
             )?;
-            let  	report = self.StepBatch(
+            let     report = self.StepBatch(
                 batchIn.Arr(),
                 batchTgt.Arr(),
                 nextCursor,
@@ -2135,7 +2193,8 @@ impl DecoderRun
         return Ok( lastReport);
     }
 
-    fn	BuildReport(
+    // Build report
+    fn  BuildReport(
         &self, loss: f32, validTokens: u32, stopReason: DecoderStopReason,
     ) -> DecoderStepReport
     {
@@ -2154,37 +2213,39 @@ impl DecoderRun
 
 //-------------------------------------------------------------------------------------------------
 
-fn	SplitDisjointGradMut< 'a>(
+// Split disjoint gradient mutable
+fn  SplitDisjointGradMut< 'a>(
     grad: &'a mut Buff< f32>, offA: u32, lenA: u32, offB: u32, lenB: u32,
 ) -> ( MutArr< 'a, f32>, MutArr< 'a, f32>)
 {
-    let  	arr = grad.MutArr();
+    let     arr = grad.MutArr();
     if offA + lenA <= offB
     {
-        let  	( left, right) = arr.SplitAt( offB);
-        let  	( _, mid) = left.SplitAt( offA);
-        let  	( sliceA, _) = mid.SplitAt( lenA);
-        let  	( sliceB, _) = right.SplitAt( lenB);
+        let     ( left, right) = arr.SplitAt( offB);
+        let     ( _, mid) = left.SplitAt( offA);
+        let     ( sliceA, _) = mid.SplitAt( lenA);
+        let     ( sliceB, _) = right.SplitAt( lenB);
         return ( sliceA, sliceB);
     }
     assert!( offB + lenB <= offA, "Gradient regions overlap");
-    let  	( left, right) = arr.SplitAt( offA);
-    let  	( _, mid) = left.SplitAt( offB);
-    let  	( sliceB, _) = mid.SplitAt( lenB);
-    let  	( sliceA, _) = right.SplitAt( lenA);
+    let     ( left, right) = arr.SplitAt( offA);
+    let     ( _, mid) = left.SplitAt( offB);
+    let     ( sliceB, _) = mid.SplitAt( lenB);
+    let     ( sliceA, _) = right.SplitAt( lenA);
     return ( sliceA, sliceB);
 }
 
 //-------------------------------------------------------------------------------------------------
 
+// Validate tokens
 pub(super) fn  ValidateTokens(
     tokens: Arr< '_, u32>, vocabSize: u32, allowIgnore: bool,
 ) -> Result< (), LabyrinthError>
 {
-    let  	mut bad = u32::MAX;
-    let  	mut hasInvalid = false;
+    let     mut bad = u32::MAX;
+    let     mut hasInvalid = false;
     tokens.USeg().Span( |idx| {
-        let  	tok = tokens[idx];
+        let     tok = tokens[idx];
         if tok == K_IGNORE_TARGET && allowIgnore
         {
             return true;
@@ -2207,23 +2268,27 @@ pub(super) fn  ValidateTokens(
     return Ok( ());
 }
 
-fn	ZeroMut( mut dst: MutArr< '_, f32>)
+// Zero mutable
+fn  ZeroMut( mut dst: MutArr< '_, f32>)
 {
     USeg::FromLen( dst.Len()).Traverse( |i| dst[i] = 0.0f32);
 }
 
-fn	CopySlice( src: Arr< '_, f32>, mut dst: MutArr< '_, f32>)
+// Copy slice
+fn  CopySlice( src: Arr< '_, f32>, mut dst: MutArr< '_, f32>)
 {
     USeg::FromLen( src.Len()).Traverse( |i| dst[i] = src[i]);
 }
 
-fn	AddIntoMut( src: Arr< '_, f32>, mut dst: MutArr< '_, f32>)
+// Add into mutable
+fn  AddIntoMut( src: Arr< '_, f32>, mut dst: MutArr< '_, f32>)
 {
     USeg::FromLen( src.Len()).Traverse( |i| dst[i] += src[i]);
 }
 
+// Embedding forward
 #[allow( clippy::too_many_arguments)]
-fn	EmbeddingForward(
+fn  EmbeddingForward(
     tokens: Arr< '_, u32>,
     positions: Option< Arr< '_, u32>>,
     tokEmb: Arr< '_, f32>,
@@ -2234,10 +2299,10 @@ fn	EmbeddingForward(
     width: u32,
 )
 {
-    let  	mut b = 0u32;
+    let     mut b = 0u32;
     while b < batchSize
     {
-        let  	mut s = 0u32;
+        let     mut s = 0u32;
         while s < seqLen
         {
             let     row = b * seqLen + s;
@@ -2253,13 +2318,15 @@ fn	EmbeddingForward(
     }
 }
 
+// Embed token
 fn  EmbedToken( tokenEmbedding: Arr< '_, f32>, positionEmbedding: Arr< '_, f32>, mut out: MutArr< '_, f32>)
 {
     out.USeg().Traverse( |index| out[index] = tokenEmbedding[index] + positionEmbedding[index]);
 }
 
+// Embedding backward
 #[allow( clippy::too_many_arguments)]
-fn	EmbeddingBackward(
+fn  EmbeddingBackward(
     tokens: Arr< '_, u32>,
     positions: Option< Arr< '_, u32>>,
     gradOut: Arr< '_, f32>,
@@ -2270,20 +2337,20 @@ fn	EmbeddingBackward(
     width: u32,
 )
 {
-    let  	mut b = 0u32;
+    let     mut b = 0u32;
     while b < batchSize
     {
-        let  	mut s = 0u32;
+        let     mut s = 0u32;
         while s < seqLen
         {
-            let  	row = b * seqLen + s;
-            let  	tokIdx = tokens[row];
-            let  	posIdx = positions.map_or( s, |p| p[row]);
-            let  	tBase = tokIdx * width;
-            let  	pBase = posIdx * width;
-            let  	gBase = row * width;
+            let     row = b * seqLen + s;
+            let     tokIdx = tokens[row];
+            let     posIdx = positions.map_or( s, |p| p[row]);
+            let     tBase = tokIdx * width;
+            let     pBase = posIdx * width;
+            let     gBase = row * width;
             USeg::FromLen( width).Traverse( |d| {
-                let  	g = gradOut[gBase + d];
+                let     g = gradOut[gBase + d];
                 gradTokEmb[tBase + d] += g;
                 gradPosEmb[pBase + d] += g;
             });
@@ -2293,8 +2360,9 @@ fn	EmbeddingBackward(
     }
 }
 
+// Layer norm forward
 #[allow( clippy::too_many_arguments)]
-fn	LayerNormForward(
+fn  LayerNormForward(
     x: Arr< '_, f32>,
     gamma: Arr< '_, f32>,
     beta: Arr< '_, f32>,
@@ -2314,6 +2382,7 @@ fn	LayerNormForward(
     });
 }
 
+// Layer norm row
 fn  LayerNormRow(
     x: Arr< '_, f32>, gamma: Arr< '_, f32>, beta: Arr< '_, f32>,
     mut y: MutArr< '_, f32>, mut xHat: MutArr< '_, f32>, eps: f32,
@@ -2338,8 +2407,9 @@ fn  LayerNormRow(
     return invStd;
 }
 
+// Layer norm backward
 #[allow( clippy::too_many_arguments)]
-fn	LayerNormBackward(
+fn  LayerNormBackward(
     gradY: Arr< '_, f32>,
     xHat: Arr< '_, f32>,
     rstd: Arr< '_, f32>,
@@ -2351,36 +2421,37 @@ fn	LayerNormBackward(
     width: u32,
 )
 {
-    let  	invWidth = 1.0f64 / f64::from( width);
-    let  	mut r = 0u32;
+    let     invWidth = 1.0f64 / f64::from( width);
+    let     mut r = 0u32;
     while r < rows
     {
-        let  	base = r * width;
-        let  	invStd = rstd[r];
-        let  	mut sumDxHat = 0.0f64;
-        let  	mut sumDxHatX = 0.0f64;
+        let     base = r * width;
+        let     invStd = rstd[r];
+        let     mut sumDxHat = 0.0f64;
+        let     mut sumDxHatX = 0.0f64;
         USeg::FromLen( width).Traverse( |d| {
-            let  	gy = gradY[base + d];
-            let  	xh = xHat[base + d];
+            let     gy = gradY[base + d];
+            let     xh = xHat[base + d];
             gradGamma[d] += gy * xh;
             gradBeta[d] += gy;
-            let  	dxh = f64::from( gy) * f64::from( gamma[d]);
+            let     dxh = f64::from( gy) * f64::from( gamma[d]);
             sumDxHat += dxh;
             sumDxHatX += dxh * f64::from( xh);
         });
-        let  	meanDxHat = sumDxHat * invWidth;
-        let  	meanDxHatX = sumDxHatX * invWidth;
+        let     meanDxHat = sumDxHat * invWidth;
+        let     meanDxHatX = sumDxHatX * invWidth;
         USeg::FromLen( width).Traverse( |d| {
-            let  	dxh = f64::from( gradY[base + d]) * f64::from( gamma[d]);
-            let  	xh = f64::from( xHat[base + d]);
+            let     dxh = f64::from( gradY[base + d]) * f64::from( gamma[d]);
+            let     xh = f64::from( xHat[base + d]);
             gradX[base + d] = ( f64::from( invStd) * ( dxh - meanDxHat - xh * meanDxHatX)) as f32;
         });
         r += 1;
     }
 }
 
+// Linear forward
 #[allow( clippy::too_many_arguments)]
-fn	LinearForward(
+fn  LinearForward(
     x: Arr< '_, f32>,
     w: Arr< '_, f32>,
     b: Arr< '_, f32>,
@@ -2393,13 +2464,13 @@ fn	LinearForward(
 {
     if workers > 1 && rows * outDim >= workers
     {
-        let  	exec = ScopedExecutor::New( workers);
+        let     exec = ScopedExecutor::New( workers);
         CpuOutputPartition::New( 0, y).ForEachScoped( &exec, |flatIdx, dst| {
-            let  	r = flatIdx / outDim;
-            let  	o = flatIdx % outDim;
-            let  	xBase = r * inDim;
-            let  	wBase = o * inDim;
-            let  	mut acc = b[o];
+            let     r = flatIdx / outDim;
+            let     o = flatIdx % outDim;
+            let     xBase = r * inDim;
+            let     wBase = o * inDim;
+            let     mut acc = b[o];
             USeg::FromLen( inDim).Traverse( |i| {
                 acc += x[xBase + i] * w[wBase + i];
             });
@@ -2407,16 +2478,16 @@ fn	LinearForward(
         });
         return;
     }
-    let  	mut r = 0u32;
+    let     mut r = 0u32;
     while r < rows
     {
-        let  	xBase = r * inDim;
-        let  	yBase = r * outDim;
-        let  	mut o = 0u32;
+        let     xBase = r * inDim;
+        let     yBase = r * outDim;
+        let     mut o = 0u32;
         while o < outDim
         {
-            let  	wBase = o * inDim;
-            let  	mut acc = b[o];
+            let     wBase = o * inDim;
+            let     mut acc = b[o];
             USeg::FromLen( inDim).Traverse( |i| {
                 acc += x[xBase + i] * w[wBase + i];
             });
@@ -2427,8 +2498,9 @@ fn	LinearForward(
     }
 }
 
+// Linear backward
 #[allow( clippy::too_many_arguments)]
-fn	LinearBackward(
+fn  LinearBackward(
     x: Arr< '_, f32>,
     w: Arr< '_, f32>,
     gradY: Arr< '_, f32>,
@@ -2443,28 +2515,28 @@ fn	LinearBackward(
 {
     if workers > 1
     {
-        let  	exec = ScopedExecutor::New( workers);
+        let     exec = ScopedExecutor::New( workers);
         CpuOutputPartition::New( 0, gradB).ForEachScoped( &exec, |o, dst| {
-            let  	mut acc = 0.0f32;
+            let     mut acc = 0.0f32;
             USeg::FromLen( rows).Traverse( |r| {
                 acc += gradY[r * outDim + o];
             });
             *dst += acc;
         });
         CpuOutputPartition::New( 0, gradW).ForEachScoped( &exec, |idx, dst| {
-            let  	o = idx / inDim;
-            let  	i = idx % inDim;
-            let  	mut acc = 0.0f32;
+            let     o = idx / inDim;
+            let     i = idx % inDim;
+            let     mut acc = 0.0f32;
             USeg::FromLen( rows).Traverse( |r| {
                 acc += gradY[r * outDim + o] * x[r * inDim + i];
             });
             *dst += acc;
         });
         CpuOutputPartition::New( 0, gradX).ForEachScoped( &exec, |idx, dst| {
-            let  	r = idx / inDim;
-            let  	i = idx % inDim;
-            let  	gyBase = r * outDim;
-            let  	mut acc = 0.0f32;
+            let     r = idx / inDim;
+            let     i = idx % inDim;
+            let     gyBase = r * outDim;
+            let     mut acc = 0.0f32;
             USeg::FromLen( outDim).Traverse( |o| {
                 acc += gradY[gyBase + o] * w[o * inDim + i];
             });
@@ -2472,17 +2544,17 @@ fn	LinearBackward(
         });
         return;
     }
-    let  	mut r = 0u32;
+    let     mut r = 0u32;
     while r < rows
     {
-        let  	xBase = r * inDim;
-        let  	gyBase = r * outDim;
-        let  	mut o = 0u32;
+        let     xBase = r * inDim;
+        let     gyBase = r * outDim;
+        let     mut o = 0u32;
         while o < outDim
         {
-            let  	gy = gradY[gyBase + o];
+            let     gy = gradY[gyBase + o];
             gradB[o] += gy;
-            let  	wBase = o * inDim;
+            let     wBase = o * inDim;
             USeg::FromLen( inDim).Traverse( |i| {
                 gradW[wBase + i] += gy * x[xBase + i];
                 gradX[xBase + i] += gy * w[wBase + i];
@@ -2493,17 +2565,20 @@ fn	LinearBackward(
     }
 }
 
-fn	ReluForward( pre: Arr< '_, f32>, mut act: MutArr< '_, f32>)
+// ReLU forward
+fn  ReluForward( pre: Arr< '_, f32>, mut act: MutArr< '_, f32>)
 {
     pre.USeg().Traverse( |index| act[index] = Relu( pre[index]));
 }
 
+// Clamp negative inputs to zero
 fn  Relu( value: f32) -> f32
 {
     return if value > 0.0f32 { value } else { 0.0f32 };
 }
 
-fn	ReluBackward( pre: Arr< '_, f32>, mut gradAct: MutArr< '_, f32>)
+// ReLU backward
+fn  ReluBackward( pre: Arr< '_, f32>, mut gradAct: MutArr< '_, f32>)
 {
     USeg::FromLen( pre.Len()).Traverse( |i| {
         if pre[i] <= 0.0f32
@@ -2513,12 +2588,13 @@ fn	ReluBackward( pre: Arr< '_, f32>, mut gradAct: MutArr< '_, f32>)
     });
 }
 
-fn	DocSegmentStart( docIds: Option< Arr< '_, u32>>, batch: u32, seqLen: u32, pos: u32) -> u32
+// Doc segment start
+fn  DocSegmentStart( docIds: Option< Arr< '_, u32>>, batch: u32, seqLen: u32, pos: u32) -> u32
 {
-    let  	Some( ids) = docIds else { return 0; };
-    let  	rowBase = batch * seqLen;
-    let  	doc = ids[rowBase + pos];
-    let  	mut start = pos;
+    let     Some( ids) = docIds else { return 0; };
+    let     rowBase = batch * seqLen;
+    let     doc = ids[rowBase + pos];
+    let     mut start = pos;
     while start > 0 && ids[rowBase + start - 1] == doc
     {
         start -= 1;
@@ -2526,8 +2602,9 @@ fn	DocSegmentStart( docIds: Option< Arr< '_, u32>>, batch: u32, seqLen: u32, pos
     return start;
 }
 
+// Causal attention forward
 #[allow( clippy::too_many_arguments)]
-fn	CausalAttentionForward(
+fn  CausalAttentionForward(
     q: Arr< '_, f32>,
     k: Arr< '_, f32>,
     v: Arr< '_, f32>,
@@ -2570,6 +2647,7 @@ fn	CausalAttentionForward(
     });
 }
 
+// Attention head forward
 fn  AttentionHeadForward(
     query: Arr< '_, f32>, keys: Arr< '_, f32>, values: Arr< '_, f32>, width: u32, headOffset: u32,
     mut probs: MutArr< '_, f32>, mut output: MutArr< '_, f32>,
@@ -2604,8 +2682,9 @@ fn  AttentionHeadForward(
     });
 }
 
+// Causal attention backward
 #[allow( clippy::too_many_arguments)]
-fn	CausalAttentionBackward(
+fn  CausalAttentionBackward(
     gradOut: Arr< '_, f32>,
     q: Arr< '_, f32>,
     k: Arr< '_, f32>,
@@ -2621,18 +2700,18 @@ fn	CausalAttentionBackward(
     numHeads: u32,
 )
 {
-    let  	headDim = width / numHeads;
-    let  	scale = 1.0f32 / ( headDim as f32).sqrt();
-    let  	mut dp = Buff::FromDispenser( seqLen, |_| 0.0f32);
+    let     headDim = width / numHeads;
+    let     scale = 1.0f32 / ( headDim as f32).sqrt();
+    let     mut dp = Buff::FromDispenser( seqLen, |_| 0.0f32);
 
-    let  	mut b = 0u32;
+    let     mut b = 0u32;
     while b < batchSize
     {
-        let  	mut h = 0u32;
+        let     mut h = 0u32;
         while h < numHeads
         {
-            let  	hOff = h * headDim;
-            let  	mut t = 0u32;
+            let     hOff = h * headDim;
+            let     mut t = 0u32;
             while t < seqLen
             {
                 if docIds.is_some_and( |ids| ids[b * seqLen + t] == u32::MAX)
@@ -2640,19 +2719,19 @@ fn	CausalAttentionBackward(
                     t += 1;
                     continue;
                 }
-                let  	docStart = DocSegmentStart( docIds, b, seqLen, t);
-                let  	qBase = ( b * seqLen + t) * width + hOff;
-                let  	pBase = ( ( b * numHeads + h) * seqLen + t) * seqLen;
+                let     docStart = DocSegmentStart( docIds, b, seqLen, t);
+                let     qBase = ( b * seqLen + t) * width + hOff;
+                let     pBase = ( ( b * numHeads + h) * seqLen + t) * seqLen;
 
-                let  	mut dotPDp = 0.0f32;
-                let  	mut kv = docStart;
+                let     mut dotPDp = 0.0f32;
+                let     mut kv = docStart;
                 while kv <= t
                 {
-                    let  	p = probs[pBase + kv];
-                    let  	vBase = ( b * seqLen + kv) * width + hOff;
-                    let  	mut d = 0.0f32;
+                    let     p = probs[pBase + kv];
+                    let     vBase = ( b * seqLen + kv) * width + hOff;
+                    let     mut d = 0.0f32;
                     USeg::FromLen( headDim).Traverse( |j| {
-                        let  	go = gradOut[qBase + j];
+                        let     go = gradOut[qBase + j];
                         gradV[vBase + j] += p * go;
                         d += go * v[vBase + j];
                     });
@@ -2661,11 +2740,11 @@ fn	CausalAttentionBackward(
                     kv += 1;
                 }
 
-                let  	mut kp = docStart;
+                let     mut kp = docStart;
                 while kp <= t
                 {
-                    let  	ds = probs[pBase + kp] * ( dp[kp] - dotPDp) * scale;
-                    let  	kBase = ( b * seqLen + kp) * width + hOff;
+                    let     ds = probs[pBase + kp] * ( dp[kp] - dotPDp) * scale;
+                    let     kBase = ( b * seqLen + kp) * width + hOff;
                     USeg::FromLen( headDim).Traverse( |j| {
                         gradQ[qBase + j] += ds * k[kBase + j];
                         gradK[kBase + j] += ds * q[qBase + j];
@@ -2680,6 +2759,7 @@ fn	CausalAttentionBackward(
     }
 }
 
+// Cross entropy loss and gradient
 pub(super) fn  CrossEntropyLossAndGrad(
     logits: Arr< '_, f32>,
     targets: Arr< '_, u32>,
@@ -2688,7 +2768,7 @@ pub(super) fn  CrossEntropyLossAndGrad(
     vocabSize: u32,
 ) -> Result< ( f32, u32), LabyrinthError>
 {
-    let  	mut validCount = 0u32;
+    let     mut validCount = 0u32;
     USeg::FromLen( rows).Traverse( |r| {
         if targets[r] != K_IGNORE_TARGET
         {
@@ -2703,44 +2783,44 @@ pub(super) fn  CrossEntropyLossAndGrad(
         ));
     }
 
-    let  	invValid = 1.0f32 / ( validCount as f32);
-    let  	mut lossSum = 0.0f64;
-    let  	mut r = 0u32;
+    let     invValid = 1.0f32 / ( validCount as f32);
+    let     mut lossSum = 0.0f64;
+    let     mut r = 0u32;
     while r < rows
     {
-        let  	base = r * vocabSize;
-        let  	tgt = targets[r];
+        let     base = r * vocabSize;
+        let     tgt = targets[r];
         if tgt == K_IGNORE_TARGET
         {
             USeg::FromLen( vocabSize).Traverse( |v| gradLogits[base + v] = 0.0f32);
             r += 1;
             continue;
         }
-        let  	mut maxL = f32::NEG_INFINITY;
+        let     mut maxL = f32::NEG_INFINITY;
         USeg::FromLen( vocabSize).Traverse( |v| {
-            let  	val = logits[base + v];
+            let     val = logits[base + v];
             if val > maxL
             {
                 maxL = val;
             }
         });
-        let  	mut sumExp = 0.0f64;
+        let     mut sumExp = 0.0f64;
         USeg::FromLen( vocabSize).Traverse( |v| {
-            let  	e = ( f64::from( logits[base + v]) - f64::from( maxL)).exp();
+            let     e = ( f64::from( logits[base + v]) - f64::from( maxL)).exp();
             gradLogits[base + v] = e as f32;
             sumExp += e;
         });
         lossSum += (f64::from( maxL) - f64::from( logits[base + tgt])) + sumExp.ln();
-        let  	invSumExp = ( 1.0f64 / sumExp) as f32;
+        let     invSumExp = ( 1.0f64 / sumExp) as f32;
         USeg::FromLen( vocabSize).Traverse( |v| {
-            let  	prob = gradLogits[base + v] * invSumExp;
-            let  	indicator = if v == tgt { 1.0f32 } else { 0.0f32 };
+            let     prob = gradLogits[base + v] * invSumExp;
+            let     indicator = if v == tgt { 1.0f32 } else { 0.0f32 };
             gradLogits[base + v] = ( prob - indicator) * invValid;
         });
         r += 1;
     }
 
-    let  	meanLoss = ( lossSum / f64::from( validCount)) as f32;
+    let     meanLoss = ( lossSum / f64::from( validCount)) as f32;
     if !meanLoss.is_finite()
     {
         return Err( LabyrinthError::New(

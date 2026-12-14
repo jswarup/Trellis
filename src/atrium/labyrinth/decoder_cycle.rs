@@ -8,6 +8,8 @@ use super::{
     ProjectVocabularyCpu, ValidateFiniteF32, ValidateTokens, VocabularyParameters,
 };
 
+// Cycle-driven decoder token work with explicit submission, polling, and publication.
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Clone, Copy, PartialEq, Eq)]
@@ -39,6 +41,7 @@ pub struct DecoderTokenSlot< 'a>
 
 impl< 'a> DecoderTokenSlot< 'a>
 {
+    // Construct a CPU token work slot
     pub fn  Cpu( session: &'a mut DecoderInference) -> Self
     {
         return Self { _Session: session, _Cuda: None, _State: TokenState::Idle, _Input: TokenInput::Greedy };
@@ -94,6 +97,7 @@ impl IStagedWork for DecoderTokenSlot< '_>
         return self.CanAppend() && self._Input != TokenInput::Awaiting;
     }
 
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         if !self.CanAppend() { return Err( SlotError( "Decoder token slot cannot accept a token")); }
@@ -124,6 +128,7 @@ impl IStagedWork for DecoderTokenSlot< '_>
         return Ok(());
     }
 
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         let     token = match self._State
@@ -159,6 +164,7 @@ impl IStagedWork for DecoderTokenSlot< '_>
         return PollStatus::CompletedOk;
     }
 
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         let     TokenState::Ready( token) = self._State else
@@ -191,12 +197,14 @@ impl IStagedWork for DecoderTokenSlot< '_>
 
 impl Drop for DecoderTokenSlot< '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self)
     {
         self.Discard();
     }
 }
 
+// Slot error
 fn  SlotError( message: &str) -> LabyrinthError
 {
     return LabyrinthError::New( LabyrinthErrorKind::BackendExecution, message);

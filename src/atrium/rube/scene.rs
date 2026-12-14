@@ -8,6 +8,8 @@ use crate::rube::{KernelKind, Layout, ModuleId};
 use std::fmt::Write;
 use std::sync::atomic::AtomicBool;
 
+// Rube hierarchy adapters for backend-neutral 2D and 3D circuit presentation.
+
 //-------------------------------------------------------------------------------------------------
 // 3D Module Hierarchy (Original module volume view)
 
@@ -34,6 +36,7 @@ impl ICaskHierarchy for ModuleHierarchy<'_>
         label
     }
 
+    // Span children
     fn SpanChildren(&self, id: ModuleId, mut visit: impl FnMut(ModuleId) -> bool)
     {
         self._Layout.Children(id).USeg().Span(|index| visit(self._Layout.Children(id)[index]));
@@ -60,3 +63,5 @@ pub fn CircuitScene(layout: &Layout, root: ModuleId, cancelled: &AtomicBool) -> 
 {
     CaskScene::FromCircuit(&layout.AsCircuit(root), cancelled)
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -3,8 +3,11 @@
 use std::env;
 use trellis::cove::runner::{RunOptions, run_all};
 
+// Command-line entry point selecting the desktop workbench, Python diagnostics, or Cove tests.
+
 //-------------------------------------------------------------------------------------------------
 
+// Print usage
 fn print_usage()
 {
     println!("Trellis systems & algorithms framework");
@@ -22,6 +25,7 @@ fn print_usage()
 
 //-------------------------------------------------------------------------------------------------
 
+// Run the program entry point
 fn main()
 {
     let args: Vec<String> = env::args().collect();
@@ -119,3 +123,5 @@ fn main()
     }
     print_usage();
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -14,6 +14,8 @@ use super::{
     ValidateTokens, VocabularyParameters, VocabularyProjection,
 };
 
+// Tagged vocabulary-projection commands and backend-specific transfer metrics.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Copies and buffers explicitly owned by one prepared CUDA vocabulary projection.
@@ -29,6 +31,7 @@ pub struct DecoderProjectionMetrics
     pub preparation_elapsed: Duration,
 }
 
+/// Result record returned by a completed vocabulary-projection command.
 pub struct DecoderCommandOutput
 {
     pub generated_tokens: Buff< u32>,
@@ -48,6 +51,7 @@ pub struct DecoderCommand
 
 impl DecoderCommand
 {
+    // Prepare resources for the next rendering pass
     pub fn  Prepare(
         id: CommandId, session: DecoderInference, prompt: Arr< '_, u32>, request: GenerationRequest,
     ) -> Result< Self, LabyrinthError>
@@ -66,6 +70,7 @@ impl DecoderCommand
         return Ok( Self { _Id: id, _Session: session, _Prompt: Buff::FromArr( prompt), _Request: request });
     }
 
+    // Execute the prepared operation
     pub fn  Run(
         self, execution: CommandExecution, maxTicks: u32, wallBudget: Duration, cancel: &CancellationToken,
     ) -> CommandReport< DecoderCommandOutput>
@@ -84,6 +89,7 @@ impl DecoderCommand
         });
     }
 
+    // Run and cancel after submit
     #[cfg( feature = "tests")]
     pub(in crate::atrium::labyrinth) fn RunAndCancelAfterSubmit(
         self, cancel: &CancellationToken,
@@ -95,6 +101,7 @@ impl DecoderCommand
         );
     }
 
+    // Execute the prepared work
     fn  Execute(
         &mut self, cancel: &CancellationToken, project: &mut VocabularyProjection< '_>,
     ) -> Result< DecoderCommandOutput, LabyrinthError>
@@ -109,6 +116,7 @@ impl DecoderCommand
         });
     }
 
+    // Execute CUDA
     fn  ExecuteCuda(
         &mut self, deadline: Instant, cancel: &CancellationToken, mut onSubmit: impl FnMut(),
     ) -> DeviceReply< DecoderCommandOutput>
@@ -161,6 +169,7 @@ impl DecoderCommand
 
 //-------------------------------------------------------------------------------------------------
 
+// Check active
 fn  CheckActive( deadline: Instant, cancel: &CancellationToken) -> Result< (), LabyrinthError>
 {
     if cancel.IsCancelled()

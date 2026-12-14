@@ -1,15 +1,16 @@
+// mod.rs --------------------------------------------------------------------------------------
 //-- flux/mod.rs ------------------------------------------------------------------------------------------------------------------------
 pub mod fluxbasics;
 pub mod fluxexport;
 pub mod instream;
 pub mod jsonoutstrm;
 pub mod outstream;
-pub use	instream::{ BuffStream, FixedStream, IStream };
-pub use	jsonoutstrm::JsonOutStream;
-pub use	outstream::OutStream;
+pub use instream::{ BuffStream, FixedStream, IStream };
+pub use jsonoutstrm::JsonOutStream;
+pub use outstream::OutStream;
 #[cfg( feature = "tests")]
 pub mod _tests;
-pub use	fluxexport::{ FieldExp, IFluxExportSink, IFluxExportSource };
+pub use fluxexport::{ FieldExp, IFluxExportSink, IFluxExportSource };
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
@@ -26,3 +27,7 @@ pub use file::{
 pub use fluximport::{
     FieldImp, FluxError, IArrayImport, IFluxImportSink, IFluxImportSource, IObjectImport,
 };
+
+// Structured import/export, byte streams, compression, and native Flux file exports.
+
+//-------------------------------------------------------------------------------------------------

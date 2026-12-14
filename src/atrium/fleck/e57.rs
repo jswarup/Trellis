@@ -14,6 +14,8 @@ use std::io::{ BufReader, Read, Seek, SeekFrom };
 use std::path::Path;
 use std::sync::atomic::{ AtomicBool, Ordering };
 
+// Streaming E57 point-cloud decoding, scan metadata, and bounded packet batches.
+
 //-------------------------------------------------------------------------------------------------
 
 const PAGE:         u64 = 1024;
@@ -22,6 +24,7 @@ const BATCH_BYTES:  u32 = 8 * 1024 * 1024;
 const MAX_FIELDS:   usize = 64;
 const MAX_PACKETS:  u32 = 256;
 
+/// Decoded point record containing coordinates and the available E57 point attributes.
 #[derive( Clone, Copy, Default, Debug, PartialEq)]
 pub struct E57Point
 {
@@ -31,6 +34,7 @@ pub struct E57Point
     pub Color:     RGB,
 }
 
+/// Scan metadata record containing identity, point count, bounds, and attribute ranges.
 #[derive( Clone, Debug, PartialEq)]
 pub struct E57ScanInfo
 {
@@ -52,6 +56,7 @@ struct Pages
     _Cursor: usize,
 }
 
+// Translate the physical offset into a logical stream offset
 fn  Logical( offset: u64) -> Result< u64, String>
 {
     if offset % PAGE >= PAYLOAD
@@ -63,6 +68,7 @@ fn  Logical( offset: u64) -> Result< u64, String>
 
 impl Pages
 {
+    // Advance to the next item
     fn  Next( &mut self) -> Result< (), String>
     {
         self._File.read_exact( &mut self._Data).map_err( |e| e.to_string())?;
@@ -75,6 +81,7 @@ impl Pages
         return Ok( ());
     }
 
+    // Move the input cursor to the requested offset
     fn  Seek( &mut self, offset: u64) -> Result< (), String>
     {
         Logical( offset)?;
@@ -84,6 +91,7 @@ impl Pages
         return Ok( ());
     }
 
+    // Read from the input source
     fn  Read( &mut self, mut dest: &mut [u8]) -> Result< (), String>
     {
         while !dest.is_empty()
@@ -141,6 +149,7 @@ enum FieldEncoding
 
 impl FieldEncoding
 {
+    // Bits per record
     fn  BitsPerRecord( self) -> u32
     {
         return match self
@@ -151,6 +160,7 @@ impl FieldEncoding
         };
     }
 
+    // Decode the next typed value
     fn  ReadValue( self, stream: &[u8], idx: u32) -> f64
     {
         return match self
@@ -179,6 +189,7 @@ impl FieldEncoding
     }
 }
 
+// Decode a packed integer
 fn  ReadPackedInt( stream: &[u8], idx: u32, bits: u32, minVal: i64) -> i64
 {
     if bits == 0
@@ -218,6 +229,7 @@ fn  ReadPackedInt( stream: &[u8], idx: u32, bits: u32, minVal: i64) -> i64
     return ( i128::from( minVal) + unsigned) as i64;
 }
 
+/// Decoder field layout used to interpret one E57 compressed-vector channel.
 #[derive( Clone, Copy)]
 struct FieldSpec
 {
@@ -225,6 +237,7 @@ struct FieldSpec
     _Encoding: FieldEncoding,
 }
 
+/// Parsed scan state retaining its metadata and compressed-vector field descriptions.
 struct Scan
 {
     _Info:        E57ScanInfo,
@@ -237,16 +250,19 @@ struct Scan
     _NavVisFast:  bool,
 }
 
+// Find the required named metadata child
 fn  Child< 'a>( node: Node< 'a, 'a>, name: &str) -> Result< Node< 'a, 'a>, String>
 {
     return node.children().find( |n| n.has_tag_name( name)).ok_or_else( || format!( "Missing E57 {name}"));
 }
 
+// Find an optional metadata child
 fn  OptChild< 'a>( node: Node< 'a, 'a>, name: &str) -> Option< Node< 'a, 'a>>
 {
     return node.children().find( |n| n.has_tag_name( name));
 }
 
+// Read an optional floating-point metadata component
 fn  OptComponent64( node: Node, name: &str, defaultVal: f64) -> Result< f64, String>
 {
     return match OptChild( node, name)
@@ -260,6 +276,7 @@ fn  OptComponent64( node: Node, name: &str, defaultVal: f64) -> Result< f64, Str
     };
 }
 
+// Decode a three-component metadata vector
 fn  Vector64( node: Node) -> Result< DVec3, String>
 {
     return Ok( DVec3::new(
@@ -269,6 +286,7 @@ fn  Vector64( node: Node) -> Result< DVec3, String>
     ));
 }
 
+// Compute the bit width required by the integer range
 fn  BitsForRange( minVal: i64, maxVal: i64) -> Result< u32, String>
 {
     if maxVal < minVal
@@ -284,6 +302,7 @@ fn  BitsForRange( minVal: i64, maxVal: i64) -> Result< u32, String>
     return Ok( bits);
 }
 
+// Parse field spec
 fn  ParseFieldSpec( node: Node) -> Result< FieldSpec, String>
 {
     let     role = match node.tag_name().name()
@@ -369,6 +388,7 @@ fn  IsNavVisFastLayout( fields: Arr< '_, FieldSpec>) -> bool
 
 impl Scan
 {
+    // Parse all
     fn  ParseAll( xml: &str) -> Result< Buff< Self>, String>
     {
         let     doc = Document::parse( xml).map_err( |e| e.to_string())?;
@@ -389,6 +409,7 @@ impl Scan
         return Ok( scans.IntoBuff());
     }
 
+    // Parse one
     fn  ParseOne( scan: Node) -> Result< Self, String>
     {
         let     points = Child( scan, "points")?;
@@ -534,6 +555,7 @@ impl Scan
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns the E57 input and scan metadata used for streaming point decoding.
 pub struct E57Reader
 {
     _Pages:      Pages,
@@ -541,6 +563,7 @@ pub struct E57Reader
     _TotalCount: u64,
 }
 
+// Decode the requested word
 fn  Word( bytes: &[u8], offset: usize) -> u64
 {
     return u64::from_le_bytes( bytes[offset..offset + 8].try_into().unwrap());
@@ -548,6 +571,7 @@ fn  Word( bytes: &[u8], offset: usize) -> u64
 
 impl E57Reader
 {
+    // Open the requested input resource
     pub fn  Open( path: &Path) -> Result< Self, String>
     {
         let     file = File::open( path).map_err( |e| e.to_string())?;
@@ -635,6 +659,7 @@ impl E57Reader
         return self.VisitScanInternal( scanIndex, 0, cancelled, &mut visit);
     }
 
+    // Visit scan internal
     fn  VisitScanInternal(
         &mut self,
         scanIndex: u32,
@@ -759,6 +784,7 @@ impl E57Reader
     }
 }
 
+// Check the current input and operation state
 fn  Check( cancelled: &AtomicBool) -> Result< (), String>
 {
     if cancelled.load( Ordering::Acquire)
@@ -768,6 +794,7 @@ fn  Check( cancelled: &AtomicBool) -> Result< (), String>
     return Ok( ());
 }
 
+// Choose the decoding worker count
 fn  Workers() -> ScopedExecutor
 {
     let     count = std::thread::available_parallelism().map_or( 1, |n| n.get() as u32);
@@ -776,6 +803,7 @@ fn  Workers() -> ScopedExecutor
 
 //-------------------------------------------------------------------------------------------------
 
+/// Compressed-vector packet boundaries and channel data used during E57 decoding.
 struct Packet
 {
     _Offset:        u32,
@@ -784,6 +812,7 @@ struct Packet
     _StreamLengths: [u32; MAX_FIELDS],
 }
 
+/// Reusable E57 channel-decoding state for producing the next batch of points.
 struct Batch
 {
     _Sequence: u32,
@@ -794,6 +823,7 @@ struct Batch
 
 impl Batch
 {
+    // Construct Batch
     fn  New() -> Self
     {
         return Self {
@@ -804,6 +834,7 @@ impl Batch
         };
     }
 
+    // Read from the input source
     fn  Read( &mut self, pages: &mut Pages, remaining: &mut u64, scan: &Scan, cancelled: &AtomicBool) -> Result< (), String>
     {
         self._Packets.Clear();
@@ -876,6 +907,7 @@ impl Batch
         return Ok( ());
     }
 
+    // Decode the encoded input
     fn  Decode( &self, scan: &Scan, workers: &ScopedExecutor, mut output: MutArr< '_, E57Point>) -> Result< (), String>
     {
         let     mut jobs = Stash::WithCapacity( self._Packets.Size());
@@ -915,6 +947,7 @@ impl Batch
 
 impl Packet
 {
+    // Decode nav vis fast
     fn  DecodeNavVisFast( &self, bytes: Arr< '_, u8>, scan: &Scan, dest: &mut MutArr< '_, E57Point>) -> bool
     {
         // NavVis stores seven contiguous rows of floats, then three rows of RGB bytes.
@@ -945,6 +978,7 @@ impl Packet
         });
     }
 
+    // Decode generic
     fn  DecodeGeneric( &self, bytes: Arr< '_, u8>, scan: &Scan, dest: &mut MutArr< '_, E57Point>) -> bool
     {
         let     fields = scan._Fields.Arr();

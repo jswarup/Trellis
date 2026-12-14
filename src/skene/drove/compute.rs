@@ -1,10 +1,12 @@
 // compute.rs ------------------------------------------------------------------------------------------------------
-use	crate::silo::Arr;
-use	crate::symph::StandardOp;
+use crate::silo::Arr;
+use crate::symph::StandardOp;
+
+// Host-side names for SPIR-V compute entry points.
 
 //-------------------------------------------------------------------------------------------------
 // SPIR-V compute entry points compiled from the Drove workspace member.
-pub fn	ComputeEntryPoint( op: StandardOp) -> &'static str
+pub fn  ComputeEntryPoint( op: StandardOp) -> &'static str
 {
     match op {
         StandardOp::Double => "compute::double_cs",
@@ -15,7 +17,8 @@ pub fn	ComputeEntryPoint( op: StandardOp) -> &'static str
     }
 }
 
-pub fn	ComputeSpirV( op: StandardOp) -> Option< Arr<'static, u8>>
+// Compute spir v
+pub fn  ComputeSpirV( op: StandardOp) -> Option< Arr<'static, u8>>
 {
     const DOUBLE_SPIRV: &[u8] = include_bytes!( env!( "DROVE_SPV_PATH"));
     match op {

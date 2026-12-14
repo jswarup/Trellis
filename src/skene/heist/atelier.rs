@@ -7,6 +7,9 @@ use crate::silo::stash::Stash;
 use crate::stalks::work::{SpinMutex, Spinlock, WorkPtr};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
+
+// Worker-pool ownership, shared scheduling state, execution, and shutdown coordination.
+
 pub const K_JOB_CAPACITY: usize = 65536;
 static LIFECYCLE_LOCK: Spinlock = Spinlock::New();
 static GLOBAL_ATELIER: RwLock<Option<Arc<Atelier>>> = RwLock::new(None);
@@ -32,6 +35,7 @@ pub struct AtelierState
 }
 impl AtelierState
 {
+    // Construct AtelierState
     pub fn New(threads: u32) -> Arc<Self>
     {
         let maestro_count = if threads == 0 { 1 } else { threads };
@@ -75,12 +79,16 @@ impl AtelierState
     pub fn IsImmediate(&self) -> bool { self._SzThreads == 0 }
     #[inline]
     pub fn SzSchedJob(&self) -> u32 { self._SzSchedJob.load(Ordering::Acquire) }
+
+    // Add sched job
     #[inline]
     pub fn AddSchedJob(&self, count: u32) { self._SzSchedJob.fetch_add(count, Ordering::SeqCst); }
     #[inline]
     pub fn SubSchedJob(&self, count: u32) { self._SzSchedJob.fetch_sub(count, Ordering::SeqCst); }
     #[inline]
     pub fn SzSchedRunnables(&self) -> u32 { self._SzSchedRunnables.load(Ordering::Acquire) }
+
+    // Add sched runnables
     #[inline]
     pub fn AddSchedRunnables(&self, count: u32) { self._SzSchedRunnables.fetch_add(count, Ordering::SeqCst); }
     #[inline]
@@ -93,12 +101,18 @@ impl AtelierState
     pub fn SzMaestros(&self) -> u32 { self._Maestros.Len() }
     #[inline]
     pub fn SuccId(&self, job_id: u16) -> u16 { self._SuccIds[job_id as u32].load(Ordering::SeqCst) }
+
+    // Set succ id
     #[inline]
     pub fn SetSuccId(&self, job_id: u16, succ_id: u16) { self._SuccIds[job_id as u32].store(succ_id, Ordering::SeqCst); }
     #[inline]
     pub fn SzPred(&self, job_id: u16) -> u16 { self._SzPreds[job_id as u32].load(Ordering::SeqCst) }
+
+    // Decrement pred
     #[inline]
     pub fn DecrementPred(&self, succ_id: u16) -> u16 { self._SzPreds[succ_id as u32].fetch_sub(1, Ordering::SeqCst) }
+
+    // Enqueue to worker
     #[inline]
     pub fn EnqueueToWorker(&self, target_worker: u32, job_id: u16, required: bool)
     {
@@ -110,6 +124,8 @@ impl AtelierState
             self._Maestros[target_idx].EnqueueJob(job_id);
         }
     }
+
+    // Publish successor
     #[inline]
     pub fn PublishSuccessor(&self, succ_id: u16)
     {
@@ -119,6 +135,8 @@ impl AtelierState
             self.EnqueueByPlacement(succ_id, placement);
         }
     }
+
+    // Submit job with placement
     pub fn SubmitJobWithPlacement(&self, target_worker: u32, succ_id: u16, placement: crate::heist::placement::ChorePlacement, job: WorkPtr)
     {
         let target_idx = if target_worker < self._SzThreads.max(1) { target_worker } else { 0 };
@@ -133,6 +151,8 @@ impl AtelierState
             self.EnqueueByPlacement(job_id, placement);
         }
     }
+
+    // Allocate job
     pub fn AllocJob(&self, maestro_idx: u32) -> u16
     {
         let maestro = &self._Maestros[maestro_idx];
@@ -153,12 +173,16 @@ impl AtelierState
                             });
         return jobId;
     }
+
+    // Try to allocate job
     #[inline]
     pub fn TryAllocJob(&self, maestro_idx: u32) -> Option<u16>
     {
         let id = self.AllocJob(maestro_idx);
         if id != 0 { Some(id) } else { None }
     }
+
+    // Reset job slot
     pub fn ResetJobSlot(&self, job_id: u16)
     {
         self._SuccIds[job_id as u32].store(0, Ordering::SeqCst);
@@ -179,6 +203,8 @@ impl AtelierState
     {
         self._JobSeq[job_id as u32].load(Ordering::Relaxed)
     }
+
+    // Set job placement
     #[inline]
     pub fn SetJobPlacement(&self, job_id: u16, placement: crate::heist::placement::ChorePlacement)
     {
@@ -191,6 +217,8 @@ impl AtelierState
             self._JobPlacements[job_id as u32].load( Ordering::SeqCst),
         )
     }
+
+    // Enqueue by placement
     pub fn EnqueueByPlacement(&self, job_id: u16,
                               placement: crate::heist::placement::ChorePlacement)
     {
@@ -209,6 +237,8 @@ impl AtelierState
             self._Maestros[target_idx].EnqueRunJob(job_id);
         }
     }
+
+    // Free job
     pub fn FreeJob(&self, maestro_idx: u32, job_id: u16)
     {
         self.ResetJobSlot(job_id);
@@ -221,6 +251,8 @@ impl AtelierState
             free.PushBack(job_id);
         }
     }
+
+    // Set succ
     pub fn SetSucc(&self, job_id: u16, succ_id: u16)
     {
         self._SuccIds[job_id as u32].store(succ_id, Ordering::SeqCst);
@@ -234,6 +266,8 @@ impl AtelierState
         self.StampJobSeq(job_id);
         *self._JobBuff[job_id as u32].Lock() = Some(job);
     }
+
+    // Allocate job or panic
     pub(super) fn AllocJobOrPanic(&self, maestro_idx: u32) -> u16
     {
         let job_id = self.AllocJob(maestro_idx);
@@ -243,6 +277,8 @@ impl AtelierState
         }
         return job_id;
     }
+
+    // Construct job
     pub fn ConstructJob(&self, maestro_idx: u32, succ_id: u16, job: WorkPtr) -> u16
     {
         let job_id = self.AllocJobOrPanic(maestro_idx);
@@ -252,6 +288,8 @@ impl AtelierState
         }
         job_id
     }
+
+    // Try to construct job
     pub fn TryConstructJob(&self, maestro_idx: u32, succ_id: u16, job: WorkPtr) -> Option<u16>
     {
         let job_id = self.TryAllocJob(maestro_idx)?;
@@ -261,6 +299,8 @@ impl AtelierState
         }
         Some(job_id)
     }
+
+    // Construct enque array
     pub fn ConstructEnqueArr(&self, maestro_idx: u32, succ_id: u16, buff: Buff<u16>) -> u16
     {
         self.ConstructJob(maestro_idx,
@@ -296,6 +336,8 @@ impl AtelierState
         }
         return found;
     }
+
+    // Execute loop
     pub fn ExecuteLoop(state: &Arc<AtelierState>, maestro_idx: u32)
     {
         let _failure = ExecutionFailureGuard { _State: state };
@@ -367,6 +409,7 @@ struct ExecutionFailureGuard<'a>
 
 impl Drop for ExecutionFailureGuard<'_>
 {
+    // Release owned resources and finish scoped cleanup
     fn drop(&mut self)
     {
         if std::thread::panicking() {
@@ -385,6 +428,7 @@ pub struct Atelier
 }
 impl Atelier
 {
+    // Construct Atelier
     pub fn New(threads: u32) -> Self
     {
         Self { _State:      AtelierState::New(threads),
@@ -402,6 +446,8 @@ impl Atelier
     pub fn Maestros(&self) -> Arr<'_, Maestro> { self._State.Maestros() }
     #[inline]
     pub fn Terminal(&self) -> u16 { self._State.Terminal() }
+
+    // Try to allocate job
     #[inline]
     pub fn TryAllocJob(&self, maestro_idx: u32) -> Option<u16>
     {
@@ -480,12 +526,18 @@ impl Atelier
             });
         });
     }
+
+    // Default thread count
     pub fn DefaultThreadCount() -> u32
     {
         std::thread::available_parallelism().map(|n| n.get() as u32)
                                             .unwrap_or(1)
     }
+
+    // Lifecycle lock
     pub fn LifecycleLock() -> &'static Spinlock { &LIFECYCLE_LOCK }
+
+    // Reset the working state
     pub fn Reset(threads: u32) -> Arc<Atelier>
     {
         let _guard = Self::LifecycleLock().Lock();
@@ -494,7 +546,11 @@ impl Atelier
         *write_guard = Some(inst.clone());
         inst
     }
+
+    // Start the worker pool
     pub fn Boot(threads: u32) -> Arc<Atelier> { Self::Reset(threads) }
+
+    // Resolve the shared worker-pool instance
     pub fn Instance() -> Arc<Atelier>
     {
         {
@@ -512,3 +568,5 @@ impl Atelier
         inst
     }
 }
+
+//-------------------------------------------------------------------------------------------------

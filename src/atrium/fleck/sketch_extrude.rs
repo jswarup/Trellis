@@ -8,8 +8,11 @@ use crate::fleck::sketch::{
 use crate::fleck::sketch_tessellate::SketchTessellate;
 use crate::silo::{Arr, Buff, IArr, Stash};
 
+// Solid mesh generation by extruding closed sketch profiles along the workplane normal.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Groups mesh-building operations for extruding closed sketch profiles.
 pub struct SketchExtrude;
 
 impl SketchExtrude
@@ -90,6 +93,7 @@ impl SketchExtrude
                                    bounds)
     }
 
+    // Build the extrusion mesh for one closed profile
     fn ExtrudeSingleProfile(raw_pts: Arr<'_, SketchPoint>, plane: &SketchPlane, depth: f64,
                             positions: &mut Stash<[f64; 3]>, colors: &mut Stash<[f32; 4]>,
                             triangles: &mut Stash<[u32; 3]>, edges: &mut Stash<[u32; 2]>)
@@ -240,6 +244,7 @@ impl SketchExtrude
         profiles
     }
 
+    // Clean loop
     fn CleanLoop(pts: Arr<'_, SketchPoint>) -> Buff<SketchPoint>
     {
         let len = pts.Len();
@@ -264,6 +269,7 @@ impl SketchExtrude
         s.IntoBuff()
     }
 
+    // Trace cycles from segments
     fn TraceCyclesFromSegments(segs: Arr<'_, LineSegment>) -> Stash<Buff<SketchPoint>>
     {
         let mut cycles = Stash::New();
@@ -328,6 +334,7 @@ impl SketchExtrude
         cycles
     }
 
+    // Signed area
     pub fn SignedArea(pts: Arr<'_, SketchPoint>) -> f64
     {
         let len = pts.Len();
@@ -346,6 +353,7 @@ impl SketchExtrude
         sum * 0.5
     }
 
+    // Normalize winding
     fn NormalizeWinding(pts: Arr<'_, SketchPoint>) -> Stash<SketchPoint>
     {
         let area = Self::SignedArea(pts);
@@ -365,6 +373,7 @@ impl SketchExtrude
         out
     }
 
+    // Triangulate polygon
     pub fn TriangulatePolygon(pts: Arr<'_, SketchPoint>) -> Buff<[u32; 3]>
     {
         let n = pts.Len();
@@ -455,6 +464,7 @@ impl SketchExtrude
         true
     }
 
+    // Point in triangle
     fn PointInTriangle(p: SketchPoint, a: SketchPoint, b: SketchPoint, c: SketchPoint) -> bool
     {
         let cp1 = (b._X - a._X) * (p._Y - a._Y) - (b._Y - a._Y) * (p._X - a._X);
@@ -465,6 +475,7 @@ impl SketchExtrude
         || (cp1 <= 1e-9 && cp2 <= 1e-9 && cp3 <= 1e-9)
     }
 
+    // Compute bounds f64
     fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
     {
         let mut min = [f64::INFINITY; 3];
@@ -480,3 +491,5 @@ impl SketchExtrude
         (min, max)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

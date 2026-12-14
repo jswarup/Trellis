@@ -1,9 +1,11 @@
 // folio.rs ---------------------------------------------------------------------------------------
-use	crate::flux::{ FieldImp, FixedStream, FluxError, IFluxImportSink, IFluxImportSource, IObjectImport };
+use crate::flux::{ FieldImp, FixedStream, FluxError, IFluxImportSink, IFluxImportSource, IObjectImport };
 use crate::fresco::{ EvalError, EvalLimits, ExprRepos, VarExpr };
-use	crate::shard::{ Json, JsonGrammar, Parser };
+use crate::shard::{ Json, JsonGrammar, Parser };
 use crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
-use	std::path::Path;
+use std::path::Path;
+
+// Named parameter, flux, and species aggregates for symbolic system models.
 
 mod quasi;
 
@@ -21,6 +23,7 @@ pub struct FolioEntry
 
 impl IObjectImport for &mut FolioEntry
 {
+    // Resolve an import destination for the named field
     fn  Field( &mut self, key: &str) -> Result< FieldImp< '_>, FluxError>
     {
         return match key
@@ -35,6 +38,7 @@ impl IObjectImport for &mut FolioEntry
 
 impl IFluxImportSource for FolioEntry
 {
+    // Expose writable fields to the Flux importer
     fn  FetchFieldImp< 'a>( &'a mut self, field: &mut FieldImp< 'a>)
     {
         *field = FieldImp::Obj( Box::new( self));
@@ -43,11 +47,13 @@ impl IFluxImportSource for FolioEntry
 
 //-------------------------------------------------------------------------------------------------
 
+/// Initial-value record used when building a named Folio aggregate.
 #[derive( Clone, Copy, Debug, Default, PartialEq)]
 struct FolioInitVal( pub Option< f64>);
 
 impl IFluxImportSink for FolioInitVal
 {
+    // Import the supplied Flux field descriptor
     fn  FromFieldImp( &mut self, field: FieldImp) -> bool
     {
         return match field
@@ -108,6 +114,7 @@ impl IFluxImportSink for FolioInitVal
 
 impl IFluxImportSource for FolioInitVal
 {
+    // Expose writable fields to the Flux importer
     fn  FetchFieldImp< 'a>( &'a mut self, field: &mut FieldImp< 'a>)
     {
         *field = FieldImp::FluxSink( self);
@@ -129,6 +136,7 @@ struct FolioJson
 
 impl IObjectImport for &mut FolioJson
 {
+    // Resolve an import destination for the named field
     fn  Field( &mut self, key: &str) -> Result< FieldImp< '_>, FluxError>
     {
         return match key
@@ -182,6 +190,7 @@ impl IObjectImport for &mut FolioJson
 
 impl IFluxImportSource for FolioJson
 {
+    // Expose writable fields to the Flux importer
     fn  FetchFieldImp< 'a>( &'a mut self, field: &mut FieldImp< 'a>)
     {
         *field = FieldImp::Obj( Box::new( self));
@@ -190,6 +199,7 @@ impl IFluxImportSource for FolioJson
 
 //-------------------------------------------------------------------------------------------------
 
+/// Associates a derived aggregate variable with its contributing expression IDs.
 struct DerivedAggregate
 {
     _VarId:     u32,
@@ -222,6 +232,7 @@ pub struct Folio
 
 impl Folio
 {
+    // Construct from JSON file
     pub fn  FromJsonFile( path: impl AsRef< Path>) -> Result< Self, String>
     {
         let     pathRef = path.as_ref();
@@ -230,6 +241,7 @@ impl Folio
         return Self::FromJsonStr( &text);
     }
 
+    // Construct from JSON string
     pub fn  FromJsonStr( jsonText: &str) -> Result< Self, String>
     {
         let     mut raw = FolioJson::default();
@@ -335,6 +347,7 @@ impl Folio
         });
     }
 
+    // Register aggregate
     fn  RegisterAggregate(
         repos:   &mut ExprRepos,
         name:    &str,
@@ -354,6 +367,7 @@ impl Folio
             .map_err( |e| format!( "Failed to create aggregate '{}': {:?}", name, e));
     }
 
+    // Parse derived
     fn  ParseDerived(
         repos:      &mut ExprRepos,
         aggr:       u32,
@@ -379,6 +393,7 @@ impl Folio
         return Ok( DerivedAggregate { _VarId: aggr, _Exprs: bodies.IntoBuff() });
     }
 
+    // Parse aggregate entries
     fn  ParseAggregateEntries(
         repos:   &mut ExprRepos,
         entries: Arr< '_, FolioEntry>,

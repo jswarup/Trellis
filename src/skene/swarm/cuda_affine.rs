@@ -6,6 +6,8 @@ use core::ffi::c_void;
 
 use super::{ CheckCuda, CudaBuffer, CudaKernel, CudaOxideEngine, K_CUDA_SUCCESS };
 
+// Prepared CUDA affine operations with reusable device storage and host staging.
+
 //-------------------------------------------------------------------------------------------------
 
 pub const K_AFFINE_RELU_PTX: &str = include_str!( "cuda_affine.ptx");
@@ -27,6 +29,7 @@ enum SubmissionState
     Retired,
 }
 
+/// Owns CUDA affine dispatch ordering and reusable execution resources.
 struct AffineQueue< 'a>
 {
     _Engine: &'a CudaOxideEngine,
@@ -36,6 +39,7 @@ struct AffineQueue< 'a>
 
 impl AffineQueue< '_>
 {
+    // Construct AffineQueue
     fn  New( engine: &CudaOxideEngine) -> Result< AffineQueue< '_>, SwarmError>
     {
         let     context = engine.BindContext()?;
@@ -50,6 +54,7 @@ impl AffineQueue< '_>
 
 impl Drop for AffineQueue< '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self)
     {
         if let Ok( context) = self._Engine.BindContext()
@@ -70,6 +75,7 @@ impl Drop for AffineQueue< '_>
     }
 }
 
+/// Owns host-side transfer storage retained while CUDA affine work is pending.
 struct HostStaging< 'a>
 {
     _Engine: &'a CudaOxideEngine,
@@ -78,6 +84,7 @@ struct HostStaging< 'a>
 
 impl HostStaging< '_>
 {
+    // Construct HostStaging
     fn  New( engine: &CudaOxideEngine, bytes: usize) -> Result< HostStaging< '_>, SwarmError>
     {
         let     context = engine.BindContext()?;
@@ -90,6 +97,7 @@ impl HostStaging< '_>
 
 impl Drop for HostStaging< '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self)
     {
         if let Ok( context) = self._Engine.BindContext()
@@ -120,6 +128,7 @@ pub struct CudaPreparedAffine< 'a>
 
 impl< 'a> CudaPreparedAffine< 'a>
 {
+    // Prepare resources for the next rendering pass
     pub fn  Prepare(
         engine: &'a CudaOxideEngine, dims: [u32; 3], weights: Arr< '_, f32>, bias: Arr< '_, f32>,
     ) -> Result< Self, SwarmError>
@@ -135,6 +144,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         return Self::PrepareKernel( engine, dims, weights, bias, "linear_kernel", K_LINEAR_PTX);
     }
 
+    // Prepare kernel
     fn  PrepareKernel(
         engine: &'a CudaOxideEngine, dims: [u32; 3], weights: Arr< '_, f32>, bias: Arr< '_, f32>,
         entryPoint: &str, ptx: &'static str,
@@ -200,6 +210,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         return self._Weights.Size() as u64 + self._Bias.Size() as u64;
     }
 
+    // Submit the prepared work
     pub fn  Submit( &mut self, input: Arr< '_, f32>) -> Result< (), SwarmError>
     {
         if self._State != SubmissionState::Idle
@@ -265,6 +276,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         return Ok( true);
     }
 
+    // Wait for submitted work to finish
     pub fn  Wait( &mut self) -> Result< (), SwarmError>
     {
         if self.Poll()?
@@ -277,6 +289,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         return self.AcceptCompletion( api, code, "cuEventSynchronize");
     }
 
+    // Accept completion
     fn  AcceptCompletion( &mut self, api: &super::CudaDriverApi, code: i32, operation: &str) -> Result< (), SwarmError>
     {
         self._State = if code == K_CUDA_SUCCESS { SubmissionState::Ready } else { SubmissionState::Retired };

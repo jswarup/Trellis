@@ -13,6 +13,8 @@ use iced::widget::canvas::Text;
 use iced::{Font, Size};
 use std::sync::{Mutex, OnceLock};
 
+// Font measurement and text shaping for backend-neutral mathematical layout.
+
 //-------------------------------------------------------------------------------------------------
 
 static SWASH: OnceLock<Mutex<SwashCache>> = OnceLock::new();
@@ -23,8 +25,10 @@ pub struct CosmicMathFontMetrics;
 
 impl CosmicMathFontMetrics
 {
+    // Construct CosmicMathFontMetrics
     pub fn New() -> Self { return Self; }
 
+    // Choose the math rendering font
     pub fn Font(isBold: bool, isItalic: bool) -> Font
     {
         return Font { weight: if isBold { Weight::Bold } else { Weight::Normal },
@@ -36,6 +40,7 @@ impl CosmicMathFontMetrics
                       ..Font::DEFAULT };
     }
 
+    // Canvas text
     pub fn CanvasText(content: String, fontSize: f32, isBold: bool, isItalic: bool) -> Text
     {
         return Text { content,
@@ -63,6 +68,7 @@ impl CosmicMathFontMetrics
                                                  wrapping:    text::Wrapping::default(), });
     }
 
+    // Measure the requested math text
     fn Metrics(paragraph: &Paragraph, fontSize: f32) -> MathTextMetrics
     {
         let baseline = paragraph.buffer()
@@ -134,6 +140,7 @@ impl CosmicMathFontMetrics
 
 impl IMathFontMetrics for CosmicMathFontMetrics
 {
+    // Measure atom
     fn MeasureAtom(&self, text: &str, fontSize: f32, isBold: bool, isItalic: bool)
                    -> MathTextMetrics
     {

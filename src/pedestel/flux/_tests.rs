@@ -1,8 +1,10 @@
 //-- _tests.rs ----------------------------------------------------------------------------------------------------------------------
-use	crate::flux::{ BuffStream, FixedStream, IFluxExportSource, IFluxImportSource, IStream, JsonOutStream, OutStream, fluxexport::FieldExp, fluximport::FieldImp };
-use	crate::{ jeeves_assert, jeeves_assert_eq, jeeves_test };
-use	std::fs::{ create_dir_all, remove_file, write };
-use	std::io::{ Cursor, Write };
+use crate::flux::{ BuffStream, FixedStream, IFluxExportSource, IFluxImportSource, IStream, JsonOutStream, OutStream, fluxexport::FieldExp, fluximport::FieldImp };
+use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_test };
+use std::fs::{ create_dir_all, remove_file, write };
+use std::io::{ Cursor, Write };
+
+// Flux component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -121,6 +123,7 @@ jeeves_test!(Flux, NativeFileSafeOverwriteAndFailure, |ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Coordinate record used to check structured value import/export.
 struct Point
 {
     _X: f64,
@@ -131,25 +134,25 @@ crate::ImplFluxSource!( Point, _X, _Y);
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, JsonOutStreamBasic, |_ctx| {
-    let  	prices = crate::Buff![12.34_f32, 56.78, 90.12, 34.56, 78.90];
-    let  	arr = prices.Arr();
-    let  	pt = Point { _X: 10.0, _Y: 30.3 };
-    let  	mut output = String::new();
+    let     prices = crate::Buff![12.34_f32, 56.78, 90.12, 34.56, 78.90];
+    let     arr = prices.Arr();
+    let     pt = Point { _X: 10.0, _Y: 30.3 };
+    let     mut output = String::new();
     {
-        let  	mut jsonStream = JsonOutStream::New( &mut output, true);
+        let     mut jsonStream = JsonOutStream::New( &mut output, true);
         jsonStream.KeyField( "point", FieldExp::FluxSource( &pt));
         jsonStream.KeyField( "prices", FieldExp::FluxSource( &arr));
     }
-    let  	_ = create_dir_all( "out/gen");
+    let     _ = create_dir_all( "out/gen");
     write( "out/gen/a.json", output).unwrap();
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, JsonOutStreamEscapesAndNull, |ctx| {
-    let  	mut output = String::new();
+    let     mut output = String::new();
     {
-        let  	mut stream = JsonOutStream::New( &mut output, false);
+        let     mut stream = JsonOutStream::New( &mut output, false);
         stream.KeyField( "a\"b", FieldExp::Str( "line\n\\tab\u{0001}"));
         stream.KeyField( "empty", FieldExp::Null);
         stream.KeyField( "non_finite", FieldExp::F64( f64::NAN));
@@ -163,7 +166,7 @@ jeeves_test!( Flux, JsonOutStreamEscapesAndNull, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, OutStreamStreamingWrite, |_ctx| {
-    let  	mut stream = OutStream::from( Cursor::new( Vec::< u8>::new()));
+    let     mut stream = OutStream::from( Cursor::new( Vec::< u8>::new()));
     stream.write_all( b"streamed output").unwrap();
     stream.flush().unwrap();
 });
@@ -171,33 +174,33 @@ jeeves_test!( Flux, OutStreamStreamingWrite, |_ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, InStream, |ctx| {
-    let  	data = "abc";
-    let  	mut stream = FixedStream::from( data);
+    let     data = "abc";
+    let     mut stream = FixedStream::from( data);
     // Test random-access At()
     jeeves_assert_eq!( ctx, stream.At( 0), b'a');
     jeeves_assert_eq!( ctx, stream.At( 1), b'b');
     jeeves_assert_eq!( ctx, stream.At( 2), b'c');
     jeeves_assert_eq!( ctx, stream.At( 5), 0);
     // Test stateless BytesAt()
-    jeeves_assert_eq!( 
+    jeeves_assert_eq!(
         ctx,
         std::str::from_utf8( stream.BytesAt( 1, 2).into())
         .unwrap(),
         "bc"
     );
-    jeeves_assert_eq!( 
+    jeeves_assert_eq!(
         ctx,
         std::str::from_utf8( stream.BytesAt( 1, 10).into())
         .unwrap(),
         "bc"
     );
-    jeeves_assert_eq!( 
+    jeeves_assert_eq!(
         ctx,
         std::str::from_utf8( stream.BytesAt( 5, 1).into())
         .unwrap(),
         ""
     );
-    jeeves_assert_eq!( 
+    jeeves_assert_eq!(
         ctx,
         std::str::from_utf8( stream.BytesAt( 5, 10).into())
         .unwrap(),
@@ -208,12 +211,12 @@ jeeves_test!( Flux, InStream, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, InStreamFromFile, |ctx| {
-    let  	path = "test_inbuffstream.txt";
+    let     path = "test_inbuffstream.txt";
     write( path, b"hello").unwrap();
-    let  	mut stream = BuffStream::FromFile( path).unwrap();
+    let     mut stream = BuffStream::FromFile( path).unwrap();
     jeeves_assert_eq!( ctx, stream.At( 0), b'h');
     jeeves_assert_eq!( ctx, stream.At( 1), b'e');
-    jeeves_assert_eq!( 
+    jeeves_assert_eq!(
         ctx,
         std::str::from_utf8( stream.BytesAt( 1, 4).into())
         .unwrap(),
@@ -227,6 +230,7 @@ jeeves_test!( Flux, InStreamFromFile, |ctx| {
 jeeves_test!( Flux, BufferedReadsDistinguishBytesEndAndFailure, |ctx| {
     use std::io::{self, Read};
 
+    /// Reader fixture that injects I/O failures during stream operations.
     struct FaultReader
     {
         _Calls: u8,
@@ -234,6 +238,7 @@ jeeves_test!( Flux, BufferedReadsDistinguishBytesEndAndFailure, |ctx| {
 
     impl Read for FaultReader
     {
+        // Read from the input source
         fn read( &mut self, chunk: &mut [u8]) -> io::Result< usize>
         {
             self._Calls += 1;
@@ -341,18 +346,18 @@ jeeves_test!(Flux, OwningSegmentImportDiscardAndCommit, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, FluxSourceDisplayDebug, |ctx| {
-    let  	pt1 = Point { _X: 10.0, _Y: 30.3 };
-    let  	expSource: &dyn IFluxExportSource = &pt1;
-    let  	disp = format!( "{}", expSource);
-    let  	debug = format!( "{:?}", expSource);
+    let     pt1 = Point { _X: 10.0, _Y: 30.3 };
+    let     expSource: &dyn IFluxExportSource = &pt1;
+    let     disp = format!( "{}", expSource);
+    let     debug = format!( "{:?}", expSource);
     jeeves_assert!( ctx, disp.contains( "\"_X\": 10"));
     jeeves_assert!( ctx, disp.contains( "\"_Y\": 30.3"));
     jeeves_assert!( ctx, debug.contains( "\n"));
-    let  	mut pt2 = Point { _X: 0., _Y: 0. };
+    let     mut pt2 = Point { _X: 0., _Y: 0. };
     {
-        let  	mut field = FieldImp::Null;
+        let     mut field = FieldImp::Null;
         pt2.FetchFieldImp( &mut field);
-        if let  	FieldImp::Obj( ref mut cb) = field {
+        if let      FieldImp::Obj( ref mut cb) = field {
             let xField = cb.Field( "_X").unwrap();
             xField.PostF64( 10.0);
             let yField = cb.Field( "_Y").unwrap();
@@ -369,15 +374,15 @@ jeeves_test!( Flux, FluxSourceDisplayDebug, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, OutStreamChunkedCache, |ctx| {
-    let  	mut dest = Vec::new();
+    let     mut dest = Vec::new();
     {
         // Use a tiny cache size of 16 bytes to force multiple flushes
-        let  	mut stream = OutStream::WithCacheSize( &mut dest, 16);
-        let  	data = b"The quick brown fox jumps over the lazy dog! 1234567890";
+        let     mut stream = OutStream::WithCacheSize( &mut dest, 16);
+        let     data = b"The quick brown fox jumps over the lazy dog! 1234567890";
         stream.write_all( data).unwrap();
         stream.flush().unwrap();
     }
-    jeeves_assert_eq!( 
+    jeeves_assert_eq!(
         ctx,
         dest.as_slice(),
         b"The quick brown fox jumps over the lazy dog! 1234567890"
@@ -387,18 +392,18 @@ jeeves_test!( Flux, OutStreamChunkedCache, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, FluxImportNarrowOverflow, |ctx| {
-    use	crate::flux::FluxError;
-    let  	mut small_val: u8 = 0;
-    let  	mut field = FieldImp::Null;
+    use crate::flux::FluxError;
+    let     mut small_val: u8 = 0;
+    let     mut field = FieldImp::Null;
     small_val.FetchFieldImp( &mut field);
     // In-range value should succeed
-    let  	res = field.TryPostU64( 250);
+    let     res = field.TryPostU64( 250);
     jeeves_assert_eq!( ctx, res, Ok( ()));
     jeeves_assert_eq!( ctx, small_val, 250);
     // Out-of-range value should fail with Overflow
-    let  	mut field_overflow = FieldImp::Null;
+    let     mut field_overflow = FieldImp::Null;
     small_val.FetchFieldImp( &mut field_overflow);
-    let  	res_overflow = field_overflow.TryPostU64( 256);
+    let     res_overflow = field_overflow.TryPostU64( 256);
     jeeves_assert_eq!( ctx, res_overflow, Err( FluxError::Overflow));
     // Value remains unchanged
     jeeves_assert_eq!( ctx, small_val, 250);
@@ -407,15 +412,15 @@ jeeves_test!( Flux, FluxImportNarrowOverflow, |ctx| {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, |ctx| {
-    use	crate::flux::compress::{
+    use crate::flux::compress::{
         ChunkedStreamReader, ChunkedStreamWriter, CompressBlock, DecompressBlock, FlxCompressKind,
     };
-    use	crate::silo::USeg;
-    use	std::io::Cursor;
+    use crate::silo::USeg;
+    use std::io::Cursor;
 
     // 1. Block Compression & Decompression (>60% reduction on repetitive data)
-    let  	mut sampleData = Vec::with_capacity( 4096);
-    let  	mut b = 0u32;
+    let     mut sampleData = Vec::with_capacity( 4096);
+    let     mut b = 0u32;
     while b < 1024
     {
         sampleData.extend_from_slice( &[0x00, 0x00, 0x00, 0x00]);
@@ -423,44 +428,44 @@ jeeves_test!( Flux, StreamCompressionAndChunkedStreaming, |ctx| {
     }
     jeeves_assert_eq!( ctx, sampleData.len(), 4096);
 
-    let  	compressed = CompressBlock( &sampleData);
-    let  	compressedSize = compressed.Size() as usize;
+    let     compressed = CompressBlock( &sampleData);
+    let     compressedSize = compressed.Size() as usize;
 
     // 4096 bytes of zeros should compress to under 100 bytes (>> 60% reduction)
     jeeves_assert!( ctx, compressedSize < 100);
 
-    let  	mut compSlice = vec![0u8; compressedSize];
+    let     mut compSlice = vec![0u8; compressedSize];
     USeg::FromLen( compressed.Size()).Traverse( |i| {
         compSlice[i as usize] = compressed[i];
     });
 
-    let  	decompressed = DecompressBlock( &compSlice, 4096).unwrap();
+    let     decompressed = DecompressBlock( &compSlice, 4096).unwrap();
     jeeves_assert_eq!( ctx, decompressed.Size() as usize, 4096);
     USeg::FromLen( 4096).Traverse( |i| {
         jeeves_assert_eq!( ctx, decompressed[i], sampleData[i as usize]);
     });
 
     // 2. Incremental Chunked Streaming across small chunk boundaries (256 bytes)
-    let  	mut backingStore = Vec::new();
+    let     mut backingStore = Vec::new();
     {
-        let  	mut writer = ChunkedStreamWriter::WithChunkSize(
+        let     mut writer = ChunkedStreamWriter::WithChunkSize(
             &mut backingStore,
             FlxCompressKind::ChunkedLz,
             256,
         );
-        let  	written = writer.WriteBytes( &sampleData).unwrap();
+        let     written = writer.WriteBytes( &sampleData).unwrap();
         jeeves_assert_eq!( ctx, written, 4096);
         writer.Finish().unwrap();
     }
 
-    let  	cursor = Cursor::new( backingStore);
-    let  	mut reader = ChunkedStreamReader::New( cursor, FlxCompressKind::ChunkedLz);
+    let     cursor = Cursor::new( backingStore);
+    let     mut reader = ChunkedStreamReader::New( cursor, FlxCompressKind::ChunkedLz);
 
-    let  	mut restoredData = vec![0u8; 4096];
-    let  	mut totalRead = 0usize;
+    let     mut restoredData = vec![0u8; 4096];
+    let     mut totalRead = 0usize;
     while totalRead < 4096
     {
-        let  	readCount = reader.ReadBytes( &mut restoredData[totalRead..totalRead + 128]).unwrap();
+        let     readCount = reader.ReadBytes( &mut restoredData[totalRead..totalRead + 128]).unwrap();
         if readCount == 0
         {
             break;
@@ -563,6 +568,7 @@ jeeves_test!(Flux, NativeFileStreamingExportAndImport, |ctx| {
         IFluxImportSource, IObjectImport,
     };
 
+    /// Point record used to check typed geometry import/export.
     #[derive(Default, Debug, PartialEq)]
     struct MockGeometryPoint {
         x:    f64,
@@ -572,6 +578,7 @@ jeeves_test!(Flux, NativeFileStreamingExportAndImport, |ctx| {
     }
 
     impl IFluxExportSource for MockGeometryPoint {
+        // Expose fields to the Flux export sink
         fn FetchFieldExp<'a>(&'a self, field: &mut FieldExp<'a>) {
             let mut index = 0;
             *field = FieldExp::Obj(Box::new(move |key, item| {
@@ -607,11 +614,14 @@ jeeves_test!(Flux, NativeFileStreamingExportAndImport, |ctx| {
     }
 
     impl IFluxImportSource for MockGeometryPoint {
+        // Expose writable fields to the Flux importer
         fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>) {
+            /// Staged import fixture used to check field decoding and commit behavior.
             struct Importer<'b> {
                 target: &'b mut MockGeometryPoint,
             }
             impl<'b> IObjectImport for Importer<'b> {
+                // Resolve an import destination for the named field
                 fn Field(&mut self, key: &str) -> Result<FieldImp<'_>, crate::flux::FluxError> {
                     match key {
                         "x" => Ok(FieldImp::F64(&mut self.target.x)),

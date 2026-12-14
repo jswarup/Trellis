@@ -1,5 +1,9 @@
+// link.rs -------------------------------------------------------------------------------------
 // src/karst/link.rs
 use crate::karst::address::MemoryFault;
+
+// Packed request/response flits and bounded bidirectional valid/ready transport.
+
 //-------------------------------------------------------------------------------------------------
 // KarstFlit — packed 64-bit transaction word carried over KarstLinks.
 // Bit [63]:    Request: IsWrite. Response: IsFault (1 = fault, 0 = read data).
@@ -18,6 +22,7 @@ pub struct KarstFlit
 }
 impl KarstFlit
 {
+    // Pack fault response
     pub const fn PackFaultResponse( addr: u32, srcId: u8, fault: MemoryFault) -> u64
     {
         Self::Pack( addr, fault as u32, srcId, true)
@@ -36,7 +41,8 @@ impl KarstFlit
         }
     }
 
-    pub const fn	new( addr: u32, data: u32, src_id: u8, is_write: bool) -> Self
+    // Construct KarstFlit
+    pub const fn    new( addr: u32, data: u32, src_id: u8, is_write: bool) -> Self
     {
         Self {
             _Addr: addr,
@@ -45,17 +51,21 @@ impl KarstFlit
             _IsWrite: is_write,
         }
     }
+
+    // Pack the flit fields into a wire word
     #[inline]
-    pub const fn	Pack( addr: u32, data: u32, src_id: u8, is_write: bool) -> u64
+    pub const fn    Pack( addr: u32, data: u32, src_id: u8, is_write: bool) -> u64
     {
-        let  	mut raw: u64 = if is_write { 1u64 << 63 } else { 0 };
+        let     mut raw: u64 = if is_write { 1u64 << 63 } else { 0 };
         raw |= ( ( src_id & 0x7F) as u64) << 56;
         raw |= ( ( addr & 0x00FF_FFFF) as u64) << 32;
         raw |= data as u64;
         raw
     }
+
+    // Decode flit fields from a wire word
     #[inline]
-    pub const fn	Unpack( raw: u64) -> Self
+    pub const fn    Unpack( raw: u64) -> Self
     {
         Self {
             _IsWrite: ( raw & ( 1u64 << 63)) != 0,
@@ -64,28 +74,38 @@ impl KarstFlit
             _Data: ( raw & 0xFFFF_FFFF) as u32,
         }
     }
+
+    // Convert to raw
     #[inline]
-    pub fn	to_raw( &self) -> u64
+    pub fn  to_raw( &self) -> u64
     {
         Self::Pack( self._Addr, self._Data, self._SrcId, self._IsWrite)
     }
+
+    // Convert to little-endian bytes
     #[inline]
-    pub fn	ToLeBytes( &self) -> [u8; 8]
+    pub fn  ToLeBytes( &self) -> [u8; 8]
     {
         self.to_raw().to_le_bytes()
     }
+
+    // Convert to little-endian bytes
     #[inline]
-    pub fn	to_le_bytes( &self) -> [u8; 8]
+    pub fn  to_le_bytes( &self) -> [u8; 8]
     {
         self.ToLeBytes()
     }
+
+    // Construct from little-endian bytes
     #[inline]
-    pub fn	FromLeBytes( bytes: [u8; 8]) -> Self
+    pub fn  FromLeBytes( bytes: [u8; 8]) -> Self
     {
         Self::Unpack( u64::from_le_bytes( bytes))
     }
+
+    // Construct from little-endian bytes
     #[inline]
-    pub fn	from_le_bytes( bytes: [u8; 8]) -> Self
+    pub fn  from_le_bytes( bytes: [u8; 8]) -> Self
     {
         Self::FromLeBytes( bytes)
     }
@@ -102,6 +122,7 @@ pub struct KarstLinkChannel
 }
 impl Default for KarstLinkChannel
 {
+    // Construct the default KarstLinkChannel
     fn    default() -> Self
     {
         return Self::new();
@@ -109,7 +130,8 @@ impl Default for KarstLinkChannel
 }
 impl KarstLinkChannel
 {
-    pub const fn	new() -> Self
+    // Construct KarstLinkChannel
+    pub const fn    new() -> Self
     {
         Self {
             _valid: false,
@@ -117,7 +139,9 @@ impl KarstLinkChannel
             _ready: true,
         }
     }
-    pub const fn	new_with( valid: bool, data: u64, ready: bool) -> Self
+
+    // Construct with the supplied channel configuration
+    pub const fn    new_with( valid: bool, data: u64, ready: bool) -> Self
     {
         Self {
             _valid: valid,
@@ -126,47 +150,51 @@ impl KarstLinkChannel
         }
     }
     #[inline]
-    pub const fn	valid( &self) -> bool
+    pub const fn    valid( &self) -> bool
     {
         self._valid
     }
     #[inline]
-    pub const fn	data( &self) -> u64
+    pub const fn    data( &self) -> u64
     {
         self._data
     }
     #[inline]
-    pub const fn	ready( &self) -> bool
+    pub const fn    ready( &self) -> bool
     {
         self._ready
     }
     #[inline]
-    pub fn	is_transfer( &self) -> bool
+    pub fn  is_transfer( &self) -> bool
     {
         self._valid && self._ready
     }
+
+    // Clear the stored contents
     #[inline]
-    pub fn	clear( &mut self)
+    pub fn  clear( &mut self)
     {
         self._valid = false;
         self._data = 0;
     }
     #[inline]
-    pub fn	set_valid( &mut self, valid: bool)
+    pub fn  set_valid( &mut self, valid: bool)
     {
         self._valid = valid;
     }
     #[inline]
-    pub fn	set_data( &mut self, data: u64)
+    pub fn  set_data( &mut self, data: u64)
     {
         self._data = data;
     }
     #[inline]
-    pub fn	set_ready( &mut self, ready: bool)
+    pub fn  set_ready( &mut self, ready: bool)
     {
         self._ready = ready;
     }
 }
+
+/// Owns the request/response channels of a bounded bidirectional fabric link.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstLink
 {
@@ -175,41 +203,44 @@ pub struct KarstLink
 }
 impl KarstLink
 {
-    pub const fn	new() -> Self
+    // Construct KarstLink
+    pub const fn    new() -> Self
     {
         Self {
             _tx: KarstLinkChannel::new(),
             _rx: KarstLinkChannel::new(),
         }
     }
-    pub const fn	new_with( tx: KarstLinkChannel, rx: KarstLinkChannel) -> Self
+
+    // Construct with the supplied channel configuration
+    pub const fn    new_with( tx: KarstLinkChannel, rx: KarstLinkChannel) -> Self
     {
         Self { _tx: tx, _rx: rx }
     }
     #[inline]
-    pub const fn	tx( &self) -> &KarstLinkChannel
+    pub const fn    tx( &self) -> &KarstLinkChannel
     {
         &self._tx
     }
     #[inline]
-    pub fn	tx_mut( &mut self) -> &mut KarstLinkChannel
+    pub fn  tx_mut( &mut self) -> &mut KarstLinkChannel
     {
         &mut self._tx
     }
     #[inline]
-    pub const fn	rx( &self) -> &KarstLinkChannel
+    pub const fn    rx( &self) -> &KarstLinkChannel
     {
         &self._rx
     }
     #[inline]
-    pub fn	rx_mut( &mut self) -> &mut KarstLinkChannel
+    pub fn  rx_mut( &mut self) -> &mut KarstLinkChannel
     {
         &mut self._rx
     }
     /// Point-to-point connection transfer between two bidirectional links a and b.
     /// a.tx drives b.rx; b.tx drives a.rx.
     #[inline]
-    pub fn	transfer( a: &mut KarstLink, b: &mut KarstLink)
+    pub fn  transfer( a: &mut KarstLink, b: &mut KarstLink)
     {
         b._rx._valid = a._tx._valid;
         b._rx._data = a._tx._data;
@@ -219,3 +250,5 @@ impl KarstLink
         b._tx._ready = a._rx._ready;
     }
 }
+
+//-------------------------------------------------------------------------------------------------

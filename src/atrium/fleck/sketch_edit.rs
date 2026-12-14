@@ -5,6 +5,8 @@ use crate::fleck::sketch::{SketchBounds, SketchDocument, SketchEntity, SketchGro
 use crate::fleck::sketch_dimension::SketchDimension;
 use crate::silo::{Arr, Buff, IArr, Stash};
 
+// Reversible sketch patches, atomic application, and bounded undo/redo history.
+
 //-------------------------------------------------------------------------------------------------
 // Atomic Mutation Patch (Non-Record)
 
@@ -28,11 +30,13 @@ pub struct SketchPatch
 
 impl Default for SketchPatch
 {
+    // Construct the default SketchPatch
     fn default() -> Self { Self::Empty() }
 }
 
 impl SketchPatch
 {
+    // Construct an empty value
     pub fn Empty() -> Self
     {
         Self {
@@ -51,6 +55,7 @@ impl SketchPatch
         }
     }
 
+    // Construct SketchPatch
     pub fn New(added: Buff<SketchEntity>, removed: Buff<SketchEntity>,
                replaced: Buff<(SketchEntity, SketchEntity)>)
                -> Self
@@ -71,6 +76,7 @@ impl SketchPatch
         }
     }
 
+    // Construct a patch that adds a dimension
     pub fn DimensionAdd(dim: SketchDimension) -> Self
     {
         let mut added = Stash::WithCapacity(1);
@@ -81,6 +87,7 @@ impl SketchPatch
         }
     }
 
+    // Construct a patch that removes a dimension
     pub fn DimensionRemove(dim: SketchDimension) -> Self
     {
         let mut removed = Stash::WithCapacity(1);
@@ -91,6 +98,7 @@ impl SketchPatch
         }
     }
 
+    // Construct a reversible workplane change
     pub fn PlaneChangePatch(old: SketchPlane, new: SketchPlane) -> Self
     {
         Self {
@@ -99,6 +107,7 @@ impl SketchPatch
         }
     }
 
+    // Construct a reversible layer change
     pub fn LayerChangePatch(old: SketchLayer, new: SketchLayer) -> Self
     {
         let mut stash = Stash::WithCapacity(1);
@@ -109,6 +118,7 @@ impl SketchPatch
         }
     }
 
+    // Construct a reversible group change
     pub fn GroupChangePatch(old: SketchGroup, new: SketchGroup) -> Self
     {
         let mut stash = Stash::WithCapacity(1);
@@ -119,6 +129,7 @@ impl SketchPatch
         }
     }
 
+    // Construct a reversible unit change
     pub fn UnitsChangePatch(old: String, new: String) -> Self
     {
         Self {
@@ -147,6 +158,7 @@ impl SketchPatch
 
     pub fn LayerChanges(&self) -> Arr<'_, (SketchLayer, SketchLayer)> { self._LayerChanges.Arr() }
 
+    // Group changes
     pub fn GroupChanges(&self) -> Arr<'_, (SketchGroup, SketchGroup)> { self._GroupChanges.Arr() }
 
     pub fn UnitsChange(&self) -> Option<&(String, String)> { self._UnitsChange.as_ref() }
@@ -165,6 +177,7 @@ impl SketchPatch
             && self._UnitsChange.is_none()
     }
 
+    // Construct the inverse reversible patch
     pub fn Invert(&self) -> Self
     {
         let mut inv_added = Stash::WithCapacity(self._Removed.Size());
@@ -237,6 +250,7 @@ pub struct SketchPatchBuilder
 
 impl SketchPatchBuilder
 {
+    // Construct SketchPatchBuilder
     pub fn New() -> Self
     {
         Self {
@@ -255,50 +269,62 @@ impl SketchPatchBuilder
         }
     }
 
+    // Add entity
     pub fn AddEntity(&mut self, entity: SketchEntity) { self._Added.Push(entity); }
 
+    // Remove entity
     pub fn RemoveEntity(&mut self, entity: SketchEntity) { self._Removed.Push(entity); }
 
+    // Add dimension
     pub fn AddDimension(&mut self, dim: SketchDimension) { self._AddedDimensions.Push(dim); }
 
+    // Remove dimension
     pub fn RemoveDimension(&mut self, dim: SketchDimension) { self._RemovedDimensions.Push(dim); }
 
+    // Replace dimension
     pub fn ReplaceDimension(&mut self, old: SketchDimension, new: SketchDimension)
     {
         self._ReplacedDimensions.Push((old, new));
     }
 
+    // Set plane
     pub fn SetPlane(&mut self, old: SketchPlane, new: SketchPlane)
     {
         self._PlaneChange = Some((old, new));
     }
 
+    // Replace layer
     pub fn ReplaceLayer(&mut self, old: SketchLayer, new: SketchLayer)
     {
         self._LayerChanges.Push((old, new));
     }
 
+    // Replace group
     pub fn ReplaceGroup(&mut self, old: SketchGroup, new: SketchGroup)
     {
         self._GroupChanges.Push((old, new));
     }
 
+    // Set units
     pub fn SetUnits(&mut self, old: impl Into<String>, new: impl Into<String>)
     {
         self._UnitsChange = Some((old.into(), new.into()));
     }
 
+    // Append points
     pub fn AppendPoints(&mut self, offset: u32, points: Arr<'_, SketchPoint>)
     {
         self._PointOffset = offset;
         self._Points = Buff::FromDispenser(points.Size(), |i| points[i]);
     }
 
+    // Replace entity
     pub fn ReplaceEntity(&mut self, old: SketchEntity, new: SketchEntity)
     {
         self._Replaced.Push((old, new));
     }
 
+    // Build the completed value
     pub fn Build(mut self) -> SketchPatch
     {
         SketchPatch {
@@ -332,6 +358,7 @@ pub struct SketchChangeSet
 
 impl SketchChangeSet
 {
+    // Construct SketchChangeSet
     pub fn New(affected_ids: Buff<u32>, dirty_bounds: SketchBounds, revision: u64) -> Self
     {
         Self { _AffectedIds: affected_ids,
@@ -372,11 +399,13 @@ pub struct SketchHistory
 
 impl Default for SketchHistory
 {
+    // Construct the default SketchHistory
     fn default() -> Self { Self::New(128) }
 }
 
 impl SketchHistory
 {
+    // Construct SketchHistory
     pub fn New(max_depth: u32) -> Self
     {
         Self { _UndoStack:     Stash::New(),
@@ -393,6 +422,7 @@ impl SketchHistory
 
     pub fn RedoCount(&self) -> u32 { self._RedoStack.Size() }
 
+    // Mark saved
     pub fn MarkSaved(&mut self, current_revision: u64)
     {
         self._SavedRevision = current_revision;
@@ -400,6 +430,7 @@ impl SketchHistory
         self._ObservedRevision = current_revision;
     }
 
+    // Capture save point
     pub(crate) fn CaptureSavePoint(&self, revision: u64) -> SketchSavePoint
     {
         return SketchSavePoint {
@@ -408,6 +439,7 @@ impl SketchHistory
         };
     }
 
+    // Mark save point
     pub(crate) fn MarkSavePoint(&mut self, point: SketchSavePoint, currentRevision: u64)
     {
         if point._Revision == currentRevision {
@@ -498,12 +530,14 @@ impl SketchHistory
         Ok(Some(change_set))
     }
 
+    // Expand dependencies
     fn ExpandDependencies(doc: &SketchDocument, patch: &mut SketchPatch)
     {
         Self::ExpandRemovedDimensions(doc, patch);
         Self::ExpandReplacedDimensions(doc, patch);
     }
 
+    // Expand removed dimensions
     fn ExpandRemovedDimensions(doc: &SketchDocument, patch: &mut SketchPatch)
     {
         if patch._Removed.IsEmpty() {
@@ -530,6 +564,7 @@ impl SketchHistory
         }
     }
 
+    // Expand replaced dimensions
     fn ExpandReplacedDimensions(doc: &SketchDocument, patch: &mut SketchPatch)
     {
         if patch._Replaced.IsEmpty() {
@@ -558,6 +593,7 @@ impl SketchHistory
         }
     }
 
+    // Compute updated dimension
     fn ComputeUpdatedDimension(dim: &SketchDimension, new_ent: &SketchEntity) -> Option<SketchDimension>
     {
         let mut updated = *dim;
@@ -609,6 +645,7 @@ impl SketchHistory
         }
     }
 
+    // Apply patch internal
     fn ApplyPatchInternal(doc: &mut SketchDocument, patch: &SketchPatch)
                           -> Result<SketchChangeSet, String>
     {

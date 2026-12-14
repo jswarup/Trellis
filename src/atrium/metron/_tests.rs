@@ -1,12 +1,14 @@
 // _tests.rs --------------------------------------------------------------------------------------
-use	crate::{ jeeves_assert, jeeves_assert_eq, jeeves_test };
-use	crate::metron::{
+use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_test };
+use crate::metron::{
     ArithResult, ArithWorkspace, DiffConstraint, K_ZERO_INT_VAR, Lit, SatLimits, SatPrepError,
     SatProblem, SatResult, SatVar, SatWorkspace, SmtProblem, SmtResult, SmtWorkspace,
     UnknownReason,
 };
-use	crate::silo::{ Arr, IArr, USeg };
-use	core::sync::atomic::AtomicBool;
+use crate::silo::{ Arr, IArr, USeg };
+use core::sync::atomic::AtomicBool;
+
+// Metron component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //-------------------------------------------------------------------------------------------------
 

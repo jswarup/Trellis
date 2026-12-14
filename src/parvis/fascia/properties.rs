@@ -10,6 +10,8 @@ use crate::fenst::math_layout::MathCoordinates;
 use iced::{Alignment, Element, Length};
 use std::path::{Path, PathBuf};
 
+// Workbench inspection targets and type-specific property-pane construction.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Represents the entity currently inspected by the Properties pane.
@@ -83,11 +85,13 @@ pub struct PropertiesState
 
 impl Default for PropertiesState
 {
+    // Construct the default PropertiesState
     fn default() -> Self { Self::New() }
 }
 
 impl PropertiesState
 {
+    // Construct PropertiesState
     pub fn New() -> Self
     {
         return Self {
@@ -104,11 +108,13 @@ impl PropertiesState
         self._IsPinned = pinned;
     }
 
+    // Toggle pinned
     pub fn TogglePinned(&mut self)
     {
         self._IsPinned = !self._IsPinned;
     }
 
+    // Clear the stored contents
     pub fn Clear(&mut self)
     {
         if !self._IsPinned {
@@ -128,6 +134,7 @@ impl PropertiesState
         }
     }
 
+    // Inspect path
     pub fn InspectPath(&mut self, path: &Path)
     {
         if self._IsPinned {
@@ -212,6 +219,7 @@ impl PropertiesState
         };
     }
 
+    // Inspect example
     pub fn InspectExample(
         &mut self,
         uri: impl Into<String>,
@@ -233,6 +241,7 @@ impl PropertiesState
         };
     }
 
+    // Inspect file
     pub fn InspectFile(&mut self, path: &Path, size: u64, is_dir: bool)
     {
         if self._IsPinned {
@@ -249,6 +258,7 @@ impl PropertiesState
         };
     }
 
+    // Inspect fresco
     pub fn InspectFresco(
         &mut self,
         name: impl Into<String>,
@@ -271,11 +281,13 @@ impl PropertiesState
         };
     }
 
+    // Inspect fresco properties
     pub fn InspectFrescoProperties(&mut self, props: &crate::fenst::fresco_properties::FrescoProperties<'_>)
     {
         self.InspectFrescoResource(props, None);
     }
 
+    // Inspect fresco resource
     pub(super) fn InspectFrescoResource(
         &mut self, props: &crate::fenst::fresco_properties::FrescoProperties<'_>, uri: Option<&str>,
     )
@@ -329,6 +341,7 @@ impl PropertiesState
         return Some(call);
     }
 
+    // Inspect circuit
     pub fn InspectCircuit(
         &mut self,
         name: impl Into<String>,
@@ -350,6 +363,7 @@ impl PropertiesState
         };
     }
 
+    // Inspect custom
     pub fn InspectCustom(
         &mut self,
         title: impl Into<String>,
@@ -370,6 +384,7 @@ impl PropertiesState
 
 //-------------------------------------------------------------------------------------------------
 
+// Property row
 fn property_row<'a, Message: 'static>(
     label: &'a str,
     value: String,
@@ -596,3 +611,5 @@ pub fn view_properties<'a, Message: 'static + Clone>(
         .style(move |_| FasciaStyle::sidebar_container(palette))
         .into();
 }
+
+//-------------------------------------------------------------------------------------------------

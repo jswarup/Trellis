@@ -1,9 +1,12 @@
+// toolbar.rs ----------------------------------------------------------------------------------
 // src/fascia/toolbar.rs
 use crate::fascia::command::CommandId;
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use iced::widget::{Space, button, container, row, text};
 use iced::{Alignment, Element, Length};
+
+// Workbench toolbar controls and the actions they emit.
 
 /// Actions emitted by the toolbar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +41,8 @@ impl ToolBarAction
         }
     }
 }
+
+// Toolbar icon btn
 fn toolbar_icon_btn<'a, Message: 'static + Clone>(
     icon: IconId,
     label: &'static str,
@@ -62,6 +67,7 @@ fn toolbar_icon_btn<'a, Message: 'static + Clone>(
     return btn;
 }
 
+// Build a toolbar separator
 fn separator<'a, Message: 'static>(palette: ThemePalette) -> Element<'a, Message>
 {
     container(Space::new().width(1))
@@ -333,3 +339,5 @@ pub fn view_top_bar<'a, Message: 'static + Clone>(
         .style(move |_| FasciaStyle::menubar_container(palette))
         .into();
 }
+
+//-------------------------------------------------------------------------------------------------

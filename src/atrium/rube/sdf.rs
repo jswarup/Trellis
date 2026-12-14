@@ -1,7 +1,9 @@
 // sdf.rs ------------------------------------------------------------------------------------------------------
-use	crate::ShardTree;
-use	crate::shard::*;
-use	crate::silo::{ Buff, IArr, Stash };
+use crate::ShardTree;
+use crate::shard::*;
+use crate::silo::{ Buff, IArr, Stash };
+
+// SDF timing records, delay-corner selection, and text parsing.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -27,7 +29,8 @@ pub struct DelayTriple
 
 impl DelayTriple
 {
-    pub const fn	New( min: f64, typ: f64, max: f64) -> Self
+    // Construct DelayTriple
+    pub const fn    New( min: f64, typ: f64, max: f64) -> Self
     {
         Self {
             _Min: min,
@@ -36,7 +39,8 @@ impl DelayTriple
         }
     }
 
-    pub const fn	Single( val: f64) -> Self
+    // Construct a single-value port exchange
+    pub const fn    Single( val: f64) -> Self
     {
         Self {
             _Min: val,
@@ -45,12 +49,13 @@ impl DelayTriple
         }
     }
 
-    #[inline] pub const fn	Min( &self) -> f64 { self._Min }
-    #[inline] pub const fn	Typ( &self) -> f64 { self._Typ }
-    #[inline] pub const fn	Max( &self) -> f64 { self._Max }
+    #[inline] pub const fn  Min( &self) -> f64 { self._Min }
+    #[inline] pub const fn  Typ( &self) -> f64 { self._Typ }
+    #[inline] pub const fn  Max( &self) -> f64 { self._Max }
 
+    // Select the delay for the requested timing corner
     #[inline]
-    pub fn	Select( &self, corner: DelayCorner) -> f64
+    pub fn  Select( &self, corner: DelayCorner) -> f64
     {
         match corner
         {
@@ -75,7 +80,8 @@ pub struct SdfIoPath
 
 impl SdfIoPath
 {
-    pub fn	New(
+    // Construct SdfIoPath
+    pub fn  New(
         inputPort: impl Into< String>,
         outputPort: impl Into< String>,
         rise: DelayTriple,
@@ -90,13 +96,13 @@ impl SdfIoPath
         }
     }
 
-    #[inline] pub fn	InputPort( &self) -> &str { &self._InputPort }
-    #[inline] pub fn	OutputPort( &self) -> &str { &self._OutputPort }
-    #[inline] pub const fn	RiseDelay( &self) -> &DelayTriple { &self._RiseDelay }
-    #[inline] pub const fn	FallDelay( &self) -> &DelayTriple { &self._FallDelay }
+    #[inline] pub fn    InputPort( &self) -> &str { &self._InputPort }
+    #[inline] pub fn    OutputPort( &self) -> &str { &self._OutputPort }
+    #[inline] pub const fn  RiseDelay( &self) -> &DelayTriple { &self._RiseDelay }
+    #[inline] pub const fn  FallDelay( &self) -> &DelayTriple { &self._FallDelay }
 
     #[inline]
-    pub fn	AverageDelay( &self, corner: DelayCorner) -> f64
+    pub fn  AverageDelay( &self, corner: DelayCorner) -> f64
     {
         ( self._RiseDelay.Select( corner) + self._FallDelay.Select( corner) ) * 0.5
     }
@@ -115,7 +121,8 @@ pub struct SdfInterconnect
 
 impl SdfInterconnect
 {
-    pub fn	New(
+    // Construct SdfInterconnect
+    pub fn  New(
         startPort: impl Into< String>,
         endPort: impl Into< String>,
         delay: DelayTriple,
@@ -128,9 +135,9 @@ impl SdfInterconnect
         }
     }
 
-    #[inline] pub fn	StartPort( &self) -> &str { &self._StartPort }
-    #[inline] pub fn	EndPort( &self) -> &str { &self._EndPort }
-    #[inline] pub const fn	Delay( &self) -> &DelayTriple { &self._Delay }
+    #[inline] pub fn    StartPort( &self) -> &str { &self._StartPort }
+    #[inline] pub fn    EndPort( &self) -> &str { &self._EndPort }
+    #[inline] pub const fn  Delay( &self) -> &DelayTriple { &self._Delay }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -160,7 +167,8 @@ pub struct SdfTimingCheck
 
 impl SdfTimingCheck
 {
-    pub fn	New(
+    // Construct SdfTimingCheck
+    pub fn  New(
         kind: SdfCheckKind,
         port: impl Into< String>,
         clockPort: impl Into< String>,
@@ -175,10 +183,10 @@ impl SdfTimingCheck
         }
     }
 
-    #[inline] pub const fn	Kind( &self) -> SdfCheckKind { self._Kind }
-    #[inline] pub fn	Port( &self) -> &str { &self._Port }
-    #[inline] pub fn	ClockPort( &self) -> &str { &self._ClockPort }
-    #[inline] pub const fn	Limit( &self) -> &DelayTriple { &self._Limit }
+    #[inline] pub const fn  Kind( &self) -> SdfCheckKind { self._Kind }
+    #[inline] pub fn    Port( &self) -> &str { &self._Port }
+    #[inline] pub fn    ClockPort( &self) -> &str { &self._ClockPort }
+    #[inline] pub const fn  Limit( &self) -> &DelayTriple { &self._Limit }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -196,7 +204,8 @@ pub struct SdfCell
 
 impl SdfCell
 {
-    pub fn	New(
+    // Construct SdfCell
+    pub fn  New(
         cellType: impl Into< String>,
         instance: impl Into< String>,
         ioPaths: Buff< SdfIoPath>,
@@ -213,11 +222,11 @@ impl SdfCell
         }
     }
 
-    #[inline] pub fn	CellType( &self) -> &str { &self._CellType }
-    #[inline] pub fn	Instance( &self) -> &str { &self._Instance }
-    #[inline] pub fn	IoPaths( &self) -> &Buff< SdfIoPath> { &self._IoPaths }
-    #[inline] pub fn	Interconnects( &self) -> &Buff< SdfInterconnect> { &self._Interconnects }
-    #[inline] pub fn	TimingChecks( &self) -> &Buff< SdfTimingCheck> { &self._TimingChecks }
+    #[inline] pub fn    CellType( &self) -> &str { &self._CellType }
+    #[inline] pub fn    Instance( &self) -> &str { &self._Instance }
+    #[inline] pub fn    IoPaths( &self) -> &Buff< SdfIoPath> { &self._IoPaths }
+    #[inline] pub fn    Interconnects( &self) -> &Buff< SdfInterconnect> { &self._Interconnects }
+    #[inline] pub fn    TimingChecks( &self) -> &Buff< SdfTimingCheck> { &self._TimingChecks }
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -234,7 +243,8 @@ pub struct SdfFile
 
 impl SdfFile
 {
-    pub fn	New(
+    // Construct SdfFile
+    pub fn  New(
         version: impl Into< String>,
         design: impl Into< String>,
         timescale: impl Into< String>,
@@ -249,13 +259,13 @@ impl SdfFile
         }
     }
 
-    #[inline] pub fn	Version( &self) -> &str { &self._Version }
-    #[inline] pub fn	Design( &self) -> &str { &self._Design }
-    #[inline] pub fn	Timescale( &self) -> &str { &self._Timescale }
-    #[inline] pub fn	Cells( &self) -> &Buff< SdfCell> { &self._Cells }
+    #[inline] pub fn    Version( &self) -> &str { &self._Version }
+    #[inline] pub fn    Design( &self) -> &str { &self._Design }
+    #[inline] pub fn    Timescale( &self) -> &str { &self._Timescale }
+    #[inline] pub fn    Cells( &self) -> &Buff< SdfCell> { &self._Cells }
 
     /// Finds the first IOPATH delay matching cell type and port names.
-    pub fn	FindIoPathDelay(
+    pub fn  FindIoPathDelay(
         &self,
         cellType: &str,
         inPort: &str,
@@ -263,7 +273,7 @@ impl SdfFile
         corner: DelayCorner,
     ) -> Option< f64>
     {
-        let  	mut found = None;
+        let     mut found = None;
         self._Cells.Arr().Traverse( |cell| {
             if cell.CellType() == cellType
             {
@@ -279,14 +289,14 @@ impl SdfFile
     }
 
     /// Finds the first INTERCONNECT delay between two ports.
-    pub fn	FindInterconnectDelay(
+    pub fn  FindInterconnectDelay(
         &self,
         startPort: &str,
         endPort: &str,
         corner: DelayCorner,
     ) -> Option< f64>
     {
-        let  	mut found = None;
+        let     mut found = None;
         self._Cells.Arr().Traverse( |cell| {
             cell.Interconnects().Arr().Traverse( |ic| {
                 if ic.StartPort() == startPort && ic.EndPort() == endPort
@@ -323,12 +333,14 @@ pub struct SdfParseCtx
 
 impl Default for SdfParseCtx
 {
-    fn	default() -> Self { Self::New() }
+    // Construct the default SdfParseCtx
+    fn  default() -> Self { Self::New() }
 }
 
 impl SdfParseCtx
 {
-    pub fn	New() -> Self
+    // Construct SdfParseCtx
+    pub fn  New() -> Self
     {
         Self {
             _Version:        String::new(),
@@ -349,7 +361,8 @@ impl SdfParseCtx
         }
     }
 
-    pub fn	ClearWorkingCell( &mut self)
+    // Clear working cell
+    pub fn  ClearWorkingCell( &mut self)
     {
         self._CurrentCellType.clear();
         self._CurrentInst.clear();
@@ -358,11 +371,12 @@ impl SdfParseCtx
         self._CurrentChecks = Stash::New();
     }
 
-    pub fn	CommitCell( &mut self) -> bool
+    // Commit cell
+    pub fn  CommitCell( &mut self) -> bool
     {
         if !self._CurrentCellType.is_empty() || !self._CurrentInst.is_empty()
         {
-            let  	cell = SdfCell::New( 
+            let     cell = SdfCell::New(
                 std::mem::take( &mut self._CurrentCellType),
                 std::mem::take( &mut self._CurrentInst),
                 std::mem::take( &mut self._CurrentIoPaths).IntoBuff(),
@@ -375,15 +389,16 @@ impl SdfParseCtx
         true
     }
 
-    pub fn	CommitIoPath( &mut self) -> bool
+    // Commit I/O path
+    pub fn  CommitIoPath( &mut self) -> bool
     {
-        let  	rise = self._Triple1;
-        let  	fall = if self._Triple2 == DelayTriple::default() {
+        let     rise = self._Triple1;
+        let     fall = if self._Triple2 == DelayTriple::default() {
             self._Triple1
         } else {
             self._Triple2
         };
-        let  	path = SdfIoPath::New( 
+        let     path = SdfIoPath::New(
             std::mem::take( &mut self._TokenStr1),
             std::mem::take( &mut self._TokenStr2),
             rise,
@@ -395,9 +410,10 @@ impl SdfParseCtx
         true
     }
 
-    pub fn	CommitInterconnect( &mut self) -> bool
+    // Commit interconnect
+    pub fn  CommitInterconnect( &mut self) -> bool
     {
-        let  	ic = SdfInterconnect::New( 
+        let     ic = SdfInterconnect::New(
             std::mem::take( &mut self._TokenStr1),
             std::mem::take( &mut self._TokenStr2),
             self._Triple1,
@@ -407,9 +423,10 @@ impl SdfParseCtx
         true
     }
 
-    pub fn	CommitTimingCheck( &mut self) -> bool
+    // Commit timing check
+    pub fn  CommitTimingCheck( &mut self) -> bool
     {
-        let  	chk = SdfTimingCheck::New( 
+        let     chk = SdfTimingCheck::New(
             self._CurrentKind,
             std::mem::take( &mut self._TokenStr1),
             std::mem::take( &mut self._TokenStr2),
@@ -420,7 +437,8 @@ impl SdfParseCtx
         true
     }
 
-    pub fn	IntoFile( self) -> SdfFile
+    // Transfer into file
+    pub fn  IntoFile( self) -> SdfFile
     {
         SdfFile::New( self._Version, self._Design, self._Timescale, self._Cells.IntoBuff())
     }
@@ -429,21 +447,21 @@ impl SdfParseCtx
 //-------------------------------------------------------------------------------------------------
 
 /// Parses a delay triple `(min:typ:max)` or single value `(val)`.
-fn	ParseDelayTriple( slice: &[u8]) -> DelayTriple
+fn  ParseDelayTriple( slice: &[u8]) -> DelayTriple
 {
-    let  	s = std::str::from_utf8( slice).unwrap_or( "").trim();
-    let  	clean = s.trim_matches( |c| c == '(' || c == ')' ).trim();
-    let  	parts: Vec< &str> = clean.split( ':').collect();
+    let     s = std::str::from_utf8( slice).unwrap_or( "").trim();
+    let     clean = s.trim_matches( |c| c == '(' || c == ')' ).trim();
+    let     parts: Vec< &str> = clean.split( ':').collect();
     if parts.len() == 3
     {
-        let  	min = parts[0].trim().parse::< f64>().unwrap_or( 0.0);
-        let  	typ = parts[1].trim().parse::< f64>().unwrap_or( min);
-        let  	max = parts[2].trim().parse::< f64>().unwrap_or( typ);
+        let     min = parts[0].trim().parse::< f64>().unwrap_or( 0.0);
+        let     typ = parts[1].trim().parse::< f64>().unwrap_or( min);
+        let     max = parts[2].trim().parse::< f64>().unwrap_or( typ);
         DelayTriple::New( min, typ, max)
     }
     else if parts.len() == 1
     {
-        let  	val = parts[0].trim().parse::< f64>().unwrap_or( 0.0);
+        let     val = parts[0].trim().parse::< f64>().unwrap_or( 0.0);
         DelayTriple::Single( val)
     }
     else
@@ -459,47 +477,48 @@ pub struct SdfGrammar;
 
 impl IGrammar< SdfParseCtx> for SdfGrammar
 {
-    fn	Match( &self, parser: &mut crate::shard::Parser, ctx: &mut SdfParseCtx) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut crate::shard::Parser, ctx: &mut SdfParseCtx) -> bool
     {
-        let  	notEol = Charset::EndLine().Negative();
-        let  	notQuote = Charset::from( &b"\"\r\n"[..]).Negative();
-        let  	notCloseParen = Charset::from( &b")"[..]).Negative();
-        let  	notWhitespaceOrParen = Charset::from( &b" \t\r\n()"[..]).Negative();
+        let     notEol = Charset::EndLine().Negative();
+        let     notQuote = Charset::from( &b"\"\r\n"[..]).Negative();
+        let     notCloseParen = Charset::from( &b")"[..]).Negative();
+        let     notWhitespaceOrParen = Charset::from( &b" \t\r\n()"[..]).Negative();
 
-        let  	notStar = Charset::from( &b"*"[..]).Negative();
-        let  	comment = ShardTree!( 
+        let     notStar = Charset::from( &b"*"[..]).Negative();
+        let     comment = ShardTree!(
             ( "//" < *notEol )
             | ( "/*" < *notStar < "*/" )
         );
 
-        let  	optSpace = ShardTree!( *( [ " \t\r\n" ] | comment ) );
-        let  	reqSpace = ShardTree!( +( [ " \t\r\n" ] | comment ) );
+        let     optSpace = ShardTree!( *( [ " \t\r\n" ] | comment ) );
+        let     reqSpace = ShardTree!( +( [ " \t\r\n" ] | comment ) );
 
-        let  	quotedString = ShardTree!( 
+        let     quotedString = ShardTree!(
             "\"" < *notQuote < "\""
         );
 
-        let  	ident = ShardTree!( +notWhitespaceOrParen );
+        let     ident = ShardTree!( +notWhitespaceOrParen );
 
-        let  	tripleValue = ShardTree!( 
+        let     tripleValue = ShardTree!(
             "(" < *notCloseParen < ")"
         );
 
-        let  	iopathStmt = ShardTree!( 
+        let     iopathStmt = ShardTree!(
             ( "(" < optSpace < "IOPATH" < reqSpace
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr1 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     true
                 } ]
               < reqSpace
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr2 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     true
                 } ]
               < +( reqSpace < tripleValue[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     if ctx._Triple1 == DelayTriple::default()
                     {
                         ctx._Triple1 = ParseDelayTriple( s);
@@ -513,22 +532,22 @@ impl IGrammar< SdfParseCtx> for SdfGrammar
               < optSpace < ")" )[ |_arr, ctx: &mut SdfParseCtx| ctx.CommitIoPath() ]
         );
 
-        let  	interconnectStmt = ShardTree!( 
+        let     interconnectStmt = ShardTree!(
             ( "(" < optSpace < "INTERCONNECT" < reqSpace
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr1 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     true
                 } ]
               < reqSpace
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr2 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     true
                 } ]
               < reqSpace
               < tripleValue[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._Triple1 = ParseDelayTriple( s);
                     true
                 } ]
@@ -536,10 +555,10 @@ impl IGrammar< SdfParseCtx> for SdfGrammar
               < optSpace < ")" )[ |_arr, ctx: &mut SdfParseCtx| ctx.CommitInterconnect() ]
         );
 
-        let  	setupStmt = ShardTree!( 
+        let     setupStmt = ShardTree!(
             ( "(" < optSpace < "SETUP" < reqSpace
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr1 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     ctx._CurrentKind = SdfCheckKind::Setup;
                     true
@@ -547,24 +566,24 @@ impl IGrammar< SdfParseCtx> for SdfGrammar
               < reqSpace
               < ?( "(" < optSpace < "posedge" < reqSpace )
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr2 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     true
                 } ]
               < ?( optSpace < ")" )
               < reqSpace
               < tripleValue[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._Triple1 = ParseDelayTriple( s);
                     true
                 } ]
               < optSpace < ")" )[ |_arr, ctx: &mut SdfParseCtx| ctx.CommitTimingCheck() ]
         );
 
-        let  	holdStmt = ShardTree!( 
+        let     holdStmt = ShardTree!(
             ( "(" < optSpace < "HOLD" < reqSpace
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr1 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     ctx._CurrentKind = SdfCheckKind::Hold;
                     true
@@ -572,21 +591,21 @@ impl IGrammar< SdfParseCtx> for SdfGrammar
               < reqSpace
               < ?( "(" < optSpace < "posedge" < reqSpace )
               < ident[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._TokenStr2 = std::str::from_utf8( s).unwrap_or( "").trim().to_string();
                     true
                 } ]
               < ?( optSpace < ")" )
               < reqSpace
               < tripleValue[ |arr, ctx: &mut SdfParseCtx| {
-                    let  	s: &[u8] = arr.into();
+                    let     s: &[u8] = arr.into();
                     ctx._Triple1 = ParseDelayTriple( s);
                     true
                 } ]
               < optSpace < ")" )[ |_arr, ctx: &mut SdfParseCtx| ctx.CommitTimingCheck() ]
         );
 
-        let  	delayBlock = ShardTree!( 
+        let     delayBlock = ShardTree!(
             "(" < optSpace < "DELAY" < optSpace
             < "(" < optSpace < ( "ABSOLUTE" | "INCREMENT" ) < optSpace
             < *( optSpace < ( iopathStmt | interconnectStmt ) )
@@ -594,51 +613,51 @@ impl IGrammar< SdfParseCtx> for SdfGrammar
             < optSpace < ")"
         );
 
-        let  	timingCheckBlock = ShardTree!( 
+        let     timingCheckBlock = ShardTree!(
             "(" < optSpace < "TIMINGCHECK" < optSpace
             < *( optSpace < ( setupStmt | holdStmt ) )
             < optSpace < ")"
         );
 
-        let  	cellTypeStmt = ShardTree!( 
+        let     cellTypeStmt = ShardTree!(
             "(" < optSpace < "CELLTYPE" < reqSpace
             < ( quotedString | ident )[ |arr, ctx: &mut SdfParseCtx| {
-                  let  	s: &[u8] = arr.into();
+                  let   s: &[u8] = arr.into();
                   ctx._CurrentCellType = std::str::from_utf8( s).unwrap_or( "").trim_matches( '"').to_string();
                   true
               } ]
             < optSpace < ")"
         );
 
-        let  	instanceStmt = ShardTree!( 
+        let     instanceStmt = ShardTree!(
             "(" < optSpace < "INSTANCE"
             < ?( reqSpace < ( quotedString | ident )[ |arr, ctx: &mut SdfParseCtx| {
-                  let  	s: &[u8] = arr.into();
+                  let   s: &[u8] = arr.into();
                   ctx._CurrentInst = std::str::from_utf8( s).unwrap_or( "").trim_matches( '"').to_string();
                   true
               } ] )
             < optSpace < ")"
         );
 
-        let  	cellStmt = ShardTree!( 
+        let     cellStmt = ShardTree!(
             ( "(" < optSpace < "CELL" < optSpace
               < *( optSpace < ( cellTypeStmt | instanceStmt | delayBlock | timingCheckBlock ) )
               < optSpace < ")" )[ |_arr, ctx: &mut SdfParseCtx| ctx.CommitCell() ]
         );
 
-        let  	headerStmt = ShardTree!( 
+        let     headerStmt = ShardTree!(
             ( "(" < optSpace < "SDFVERSION" < reqSpace < ( quotedString | ident )[ |arr, ctx: &mut SdfParseCtx| {
-                let  	s: &[u8] = arr.into();
+                let     s: &[u8] = arr.into();
                 ctx._Version = std::str::from_utf8( s).unwrap_or( "").trim_matches( '"').to_string();
                 true
             } ] < optSpace < ")" )
             | ( "(" < optSpace < "DESIGN" < reqSpace < ( quotedString | ident )[ |arr, ctx: &mut SdfParseCtx| {
-                let  	s: &[u8] = arr.into();
+                let     s: &[u8] = arr.into();
                 ctx._Design = std::str::from_utf8( s).unwrap_or( "").trim_matches( '"').to_string();
                 true
             } ] < optSpace < ")" )
             | ( "(" < optSpace < "TIMESCALE" < reqSpace < ( quotedString | ident )[ |arr, ctx: &mut SdfParseCtx| {
-                let  	s: &[u8] = arr.into();
+                let     s: &[u8] = arr.into();
                 ctx._Timescale = std::str::from_utf8( s).unwrap_or( "").trim_matches( '"').to_string();
                 true
             } ] < optSpace < ")" )
@@ -646,7 +665,7 @@ impl IGrammar< SdfParseCtx> for SdfGrammar
                 < *( reqSpace < ( quotedString | ident | tripleValue ) ) < optSpace < ")" )
         );
 
-        let  	sdfFileGrammar = ShardTree!( 
+        let     sdfFileGrammar = ShardTree!(
             optSpace
             < "(" < optSpace < "DELAYFILE" < optSpace
             < *( optSpace < ( headerStmt | cellStmt ) )
@@ -661,11 +680,13 @@ impl IGrammar< SdfParseCtx> for SdfGrammar
 //-------------------------------------------------------------------------------------------------
 
 /// Parses an IEEE 1497 Standard Delay Format (SDF) file from a string slice.
-pub fn	ParseSdf( input: &str) -> Result< SdfFile, String>
+pub fn  ParseSdf( input: &str) -> Result< SdfFile, String>
 {
-    let  	mut ctx = SdfParseCtx::New();
+    let     mut ctx = SdfParseCtx::New();
     SdfGrammar
         .ParseStr( input, &mut ctx)
         .map( |_| ctx.IntoFile())
         .map_err( |e| e.to_string())
 }
+
+//-------------------------------------------------------------------------------------------------

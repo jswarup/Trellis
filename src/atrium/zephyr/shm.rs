@@ -1,10 +1,13 @@
+// shm.rs --------------------------------------------------------------------------------------
 // src/zephyr/shm.rs
 //
 // Inter-VM PCIe Shared Memory Protocol (Oriole zephyr_pcie_dual_vm adaptation).
 // Implements BAR2 direct-mapped shared memory ring buffer layout with IVCB header and
 // Fletcher-32 validated packet stream.
-use	crate::silo::{ Arr, Buff, USeg };
-use	std::sync::atomic::{ compiler_fence, Ordering };
+use crate::silo::{ Arr, Buff, USeg };
+use std::sync::atomic::{ compiler_fence, Ordering };
+
+// Shared-memory packet records and ring-buffer transport for guest co-simulation.
 
 //-------------------------------------------------------------------------------------------------
 // Protocol Constants
@@ -18,17 +21,17 @@ pub const SHM_PAYLOAD_CAPACITY: usize = 256;
 
 //-------------------------------------------------------------------------------------------------
 // Fletcher-32 Checksum Algorithm (Bitwise identical to Oriole pcie_shm.c)
-pub fn	Fletcher32( data: Arr< '_, u8>) -> u32
+pub fn  Fletcher32( data: Arr< '_, u8>) -> u32
 {
-    let  	mut sum1: u32 = 0xffff;
-    let  	mut sum2: u32 = 0xffff;
-    let  	mut words = data.Len() / 2;
-    let  	mut offset = 0u32;
+    let     mut sum1: u32 = 0xffff;
+    let     mut sum2: u32 = 0xffff;
+    let     mut words = data.Len() / 2;
+    let     mut offset = 0u32;
     while words > 0 {
-        let  	mut tlen = if words > 359 { 359 } else { words };
+        let     mut tlen = if words > 359 { 359 } else { words };
         words -= tlen;
         while tlen > 0 {
-            let  	word = u16::from_le_bytes( [data[offset], data[offset + 1]]) as u32;
+            let     word = u16::from_le_bytes( [data[offset], data[offset + 1]]) as u32;
             offset += 2;
             sum1 += word;
             sum2 += sum1;
@@ -63,14 +66,16 @@ pub struct ShmIvcb
     pub _Reserved: [u32; 57],
 }
 impl Default for ShmIvcb {
-    fn	default() -> Self
+    // Construct the default ShmIvcb
+    fn  default() -> Self
     {
         Self::New( SHM_RING_CAPACITY)
     }
 }
 impl ShmIvcb
 {
-    pub fn	New( ringSize: u32) -> Self
+    // Construct ShmIvcb
+    pub fn  New( ringSize: u32) -> Self
     {
         Self {
             _Magic: SHM_IVCB_MAGIC,
@@ -84,58 +89,64 @@ impl ShmIvcb
         }
     }
     #[inline]
-    pub fn	IsValid( &self) -> bool
+    pub fn  IsValid( &self) -> bool
     {
         self._Magic == SHM_IVCB_MAGIC && self._Version == 1
     }
     #[inline]
-    pub fn	IsSenderReady( &self) -> bool
+    pub fn  IsSenderReady( &self) -> bool
     {
         self._SenderReady != 0
     }
     #[inline]
-    pub fn	IsReceiverReady( &self) -> bool
+    pub fn  IsReceiverReady( &self) -> bool
     {
         self._ReceiverReady != 0
     }
+
+    // Set sender ready
     #[inline]
-    pub fn	SetSenderReady( &mut self, ready: bool)
+    pub fn  SetSenderReady( &mut self, ready: bool)
     {
         self._SenderReady = if ready { 1 } else { 0 };
     }
+
+    // Set receiver ready
     #[inline]
-    pub fn	SetReceiverReady( &mut self, ready: bool)
+    pub fn  SetReceiverReady( &mut self, ready: bool)
     {
         self._ReceiverReady = if ready { 1 } else { 0 };
     }
     #[inline]
-    pub fn	WriteOffset( &self) -> u32
+    pub fn  WriteOffset( &self) -> u32
     {
         self._WriteOffset
     }
     #[inline]
-    pub fn	SetWriteOffset( &mut self, offset: u32)
+    pub fn  SetWriteOffset( &mut self, offset: u32)
     {
         self._WriteOffset = offset;
     }
     #[inline]
-    pub fn	ReadOffset( &self) -> u32
+    pub fn  ReadOffset( &self) -> u32
     {
         self._ReadOffset
     }
     #[inline]
-    pub fn	SetReadOffset( &mut self, offset: u32)
+    pub fn  SetReadOffset( &mut self, offset: u32)
     {
         self._ReadOffset = offset;
     }
     #[inline]
-    pub fn	RingSize( &self) -> u32
+    pub fn  RingSize( &self) -> u32
     {
         self._RingSize
     }
-    pub fn	ToBytes( &self) -> [u8; SHM_IVCB_SIZE]
+
+    // Convert to bytes
+    pub fn  ToBytes( &self) -> [u8; SHM_IVCB_SIZE]
     {
-        let  	mut out = [0u8; SHM_IVCB_SIZE];
+        let     mut out = [0u8; SHM_IVCB_SIZE];
         out[0..4].copy_from_slice( &self._Magic.to_le_bytes());
         out[4..8].copy_from_slice( &self._Version.to_le_bytes());
         out[8..12].copy_from_slice( &self._SenderReady.to_le_bytes());
@@ -143,8 +154,8 @@ impl ShmIvcb
         out[16..20].copy_from_slice( &self._WriteOffset.to_le_bytes());
         out[20..24].copy_from_slice( &self._ReadOffset.to_le_bytes());
         out[24..28].copy_from_slice( &self._RingSize.to_le_bytes());
-        let  	mut off = 28u32;
-        let  	mut i = 0u32;
+        let     mut off = 28u32;
+        let     mut i = 0u32;
         while i < 57 {
             out[off as usize..( off + 4) as usize].copy_from_slice( &self._Reserved[i as usize].to_le_bytes());
             off += 4;
@@ -152,22 +163,24 @@ impl ShmIvcb
         }
         out
     }
-    pub fn	FromBytes( bytes: Arr< '_, u8>) -> Result< Self, &'static str>
+
+    // Construct from bytes
+    pub fn  FromBytes( bytes: Arr< '_, u8>) -> Result< Self, &'static str>
     {
         if bytes.Len() < SHM_IVCB_SIZE as u32 {
             return Err( "Byte buffer too small for ShmIvcb");
         }
-        let  	word = |i| u32::from_le_bytes( [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
-        let  	magic = word( 0);
-        let  	version = word( 4);
-        let  	senderReady = word( 8);
-        let  	receiverReady = word( 12);
-        let  	writeOffset = word( 16);
-        let  	readOffset = word( 20);
-        let  	ringSize = word( 24);
-        let  	mut reserved = [0u32; 57];
-        let  	mut off = 28u32;
-        let  	mut i = 0u32;
+        let     word = |i| u32::from_le_bytes( [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+        let     magic = word( 0);
+        let     version = word( 4);
+        let     senderReady = word( 8);
+        let     receiverReady = word( 12);
+        let     writeOffset = word( 16);
+        let     readOffset = word( 20);
+        let     ringSize = word( 24);
+        let     mut reserved = [0u32; 57];
+        let     mut off = 28u32;
+        let     mut i = 0u32;
         while i < 57 {
             reserved[i as usize] = word( off);
             off += 4;
@@ -199,7 +212,8 @@ pub struct ShmPacket
     pub _Payload: [u8; SHM_PAYLOAD_CAPACITY],
 }
 impl Default for ShmPacket {
-    fn	default() -> Self
+    // Construct the default ShmPacket
+    fn  default() -> Self
     {
         Self {
             _Magic: SHM_PKT_MAGIC,
@@ -213,12 +227,13 @@ impl Default for ShmPacket {
 }
 impl ShmPacket
 {
-    pub fn	New( seqNum: u32, timestampMs: u64, payload: Arr< '_, u8>) -> Self
+    // Construct ShmPacket
+    pub fn  New( seqNum: u32, timestampMs: u64, payload: Arr< '_, u8>) -> Self
     {
-        let  	len = payload.Len().min( SHM_PAYLOAD_CAPACITY as u32);
-        let  	mut buf = [0u8; SHM_PAYLOAD_CAPACITY];
+        let     len = payload.Len().min( SHM_PAYLOAD_CAPACITY as u32);
+        let     mut buf = [0u8; SHM_PAYLOAD_CAPACITY];
         payload.USeg().RSnip( payload.Len() - len).Traverse( |i| buf[i as usize] = payload[i]);
-        let  	csum = Fletcher32( Arr::from( &buf[..len as usize]));
+        let     csum = Fletcher32( Arr::from( &buf[..len as usize]));
         Self {
             _Magic: SHM_PKT_MAGIC,
             _SeqNum: seqNum,
@@ -228,33 +243,37 @@ impl ShmPacket
             _Payload: buf,
         }
     }
+
+    // Verify checksum
     #[inline]
-    pub fn	VerifyChecksum( &self) -> bool
+    pub fn  VerifyChecksum( &self) -> bool
     {
         if self._PayloadLen > SHM_PAYLOAD_CAPACITY as u32
         {
             return false;
         }
-        let  	len = self._PayloadLen.min( SHM_PAYLOAD_CAPACITY as u32);
-        let  	computed = Fletcher32( Arr::from( &self._Payload[..len as usize]));
+        let     len = self._PayloadLen.min( SHM_PAYLOAD_CAPACITY as u32);
+        let     computed = Fletcher32( Arr::from( &self._Payload[..len as usize]));
         computed == self._Checksum
     }
     #[inline]
-    pub fn	PayloadBytes( &self) -> Arr< '_, u8>
+    pub fn  PayloadBytes( &self) -> Arr< '_, u8>
     {
-        let  	len = self._PayloadLen.min( SHM_PAYLOAD_CAPACITY as u32);
+        let     len = self._PayloadLen.min( SHM_PAYLOAD_CAPACITY as u32);
         Arr::from( &self._Payload[..len as usize])
     }
     #[inline]
-    pub fn	PayloadStr( &self) -> &str
+    pub fn  PayloadStr( &self) -> &str
     {
-        let  	bytes = self.PayloadBytes();
-        let  	raw = bytes.into();
+        let     bytes = self.PayloadBytes();
+        let     raw = bytes.into();
         std::str::from_utf8( raw).unwrap_or( "")
     }
-    pub fn	ToBytes( &self) -> [u8; SHM_PKT_SIZE]
+
+    // Convert to bytes
+    pub fn  ToBytes( &self) -> [u8; SHM_PKT_SIZE]
     {
-        let  	mut out = [0u8; SHM_PKT_SIZE];
+        let     mut out = [0u8; SHM_PKT_SIZE];
         out[0..4].copy_from_slice( &self._Magic.to_le_bytes());
         out[4..8].copy_from_slice( &self._SeqNum.to_le_bytes());
         out[8..12].copy_from_slice( &self._PayloadLen.to_le_bytes());
@@ -263,21 +282,23 @@ impl ShmPacket
         out[24..280].copy_from_slice( &self._Payload);
         out
     }
-    pub fn	FromBytes( bytes: Arr< '_, u8>) -> Result< Self, &'static str>
+
+    // Construct from bytes
+    pub fn  FromBytes( bytes: Arr< '_, u8>) -> Result< Self, &'static str>
     {
         if bytes.Len() < SHM_PKT_SIZE as u32 {
             return Err( "Byte buffer too small for ShmPacket");
         }
-        let  	word = |i| u32::from_le_bytes( [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
-        let  	magic = word( 0);
-        let  	seqNum = word( 4);
-        let  	payloadLen = word( 8);
-        let  	checksum = word( 12);
-        let  	timestampMs = u64::from_le_bytes( [
+        let     word = |i| u32::from_le_bytes( [bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+        let     magic = word( 0);
+        let     seqNum = word( 4);
+        let     payloadLen = word( 8);
+        let     checksum = word( 12);
+        let     timestampMs = u64::from_le_bytes( [
             bytes[16], bytes[17], bytes[18], bytes[19],
             bytes[20], bytes[21], bytes[22], bytes[23],
         ]);
-        let  	mut payload = [0u8; SHM_PAYLOAD_CAPACITY];
+        let     mut payload = [0u8; SHM_PAYLOAD_CAPACITY];
         crate::silo::arr::MutArr::from( &mut payload)
             .CopyFrom( bytes.Slice( 24, SHM_PAYLOAD_CAPACITY as u32));
         Ok( Self {
@@ -302,9 +323,10 @@ pub struct ShmRingBuffer
 }
 impl ShmRingBuffer
 {
-    pub fn	New( capacity: u32) -> Self
+    // Construct ShmRingBuffer
+    pub fn  New( capacity: u32) -> Self
     {
-        let  	cap = if capacity < SHM_PKT_SIZE as u32 {
+        let     cap = if capacity < SHM_PKT_SIZE as u32 {
             SHM_RING_CAPACITY
         } else {
             capacity
@@ -317,16 +339,18 @@ impl ShmRingBuffer
         }
     }
     #[inline]
-    pub fn	Ivcb( &self) -> &ShmIvcb
+    pub fn  Ivcb( &self) -> &ShmIvcb
     {
         &self._Ivcb
     }
     #[inline]
-    pub fn	IvcbMut( &mut self) -> &mut ShmIvcb
+    pub fn  IvcbMut( &mut self) -> &mut ShmIvcb
     {
         &mut self._Ivcb
     }
-    pub fn	InitSender( &mut self)
+
+    // Init sender
+    pub fn  InitSender( &mut self)
     {
         self._Ivcb._Magic = SHM_IVCB_MAGIC;
         self._Ivcb._Version = 1;
@@ -338,32 +362,38 @@ impl ShmRingBuffer
         self._Ivcb._Reserved[0] = 0;
         compiler_fence( Ordering::Release);
     }
-    pub fn	InitReceiver( &mut self)
+
+    // Init receiver
+    pub fn  InitReceiver( &mut self)
     {
         self._Ivcb._ReceiverReady = 1;
         compiler_fence( Ordering::Release);
     }
     #[inline]
-    pub fn	Capacity( &self) -> u32
+    pub fn  Capacity( &self) -> u32
     {
         self._Capacity
     }
+
+    // Max packets
     #[inline]
-    pub fn	MaxPackets( &self) -> u32
+    pub fn  MaxPackets( &self) -> u32
     {
         self._Capacity / ( SHM_PKT_SIZE as u32)
     }
     #[inline]
-    pub fn	PacketCount( &self) -> u32
+    pub fn  PacketCount( &self) -> u32
     {
         self._Count
     }
     #[inline]
-    pub fn	IsFull( &self) -> bool
+    pub fn  IsFull( &self) -> bool
     {
         self._Count >= self.MaxPackets()
     }
-    pub fn	Reset( &mut self)
+
+    // Reset the working state
+    pub fn  Reset( &mut self)
     {
         self._Ivcb._WriteOffset = 0;
         self._Ivcb._ReadOffset = 0;
@@ -383,6 +413,7 @@ impl ShmRingBuffer
         return Ok( USeg::WithLen( start, packetLen));
     }
 
+    // Consume slot
     fn    ConsumeSlot( &mut self, slot: USeg)
     {
         self._Ivcb._ReadOffset = slot.End();
@@ -390,6 +421,7 @@ impl ShmRingBuffer
         self._Ivcb._Reserved[0] = self._Count;
     }
 
+    // Skip packet
     pub fn    SkipPacket( &mut self)
     {
         if self._Count > 0 && let Ok( slot) = self.PacketSlot( self._Ivcb._ReadOffset)
@@ -397,9 +429,11 @@ impl ShmRingBuffer
             self.ConsumeSlot( slot);
         }
     }
-    pub fn	PushPacket( &mut self, pkt: &ShmPacket) -> Result< (), &'static str>
+
+    // Push packet
+    pub fn  PushPacket( &mut self, pkt: &ShmPacket) -> Result< (), &'static str>
     {
-        let  	pktLen = SHM_PKT_SIZE as u32;
+        let     pktLen = SHM_PKT_SIZE as u32;
         if self._Capacity < pktLen {
             return Err( "Capacity too small for SHM packet");
         }
@@ -409,8 +443,8 @@ impl ShmRingBuffer
 
         let slot = self.PacketSlot( self._Ivcb._WriteOffset)?;
 
-        let  	pktBytes = pkt.ToBytes();
-        let  	slice: &mut [u8] = self._Storage.MutArr().into();
+        let     pktBytes = pkt.ToBytes();
+        let     slice: &mut [u8] = self._Storage.MutArr().into();
         slice[slot.Begin() as usize..slot.End() as usize].copy_from_slice( &pktBytes);
         compiler_fence( Ordering::Release);
         self._Ivcb._WriteOffset = slot.End();
@@ -418,7 +452,9 @@ impl ShmRingBuffer
         self._Ivcb._Reserved[0] = self._Count;
         Ok( ())
     }
-    pub fn	PopPacket( &mut self) -> Result< Option< ShmPacket>, &'static str>
+
+    // Pop packet
+    pub fn  PopPacket( &mut self) -> Result< Option< ShmPacket>, &'static str>
     {
         if self._Count == 0 {
             return Ok( None);
@@ -436,13 +472,15 @@ impl ShmRingBuffer
         Ok( Some( pkt))
     }
     #[inline]
-    pub fn	HasPackets( &self) -> bool
+    pub fn  HasPackets( &self) -> bool
     {
         self._Count > 0
     }
-    pub fn	CorruptByteForTest( &mut self, offset: u32, val: u8)
+
+    // Corrupt byte for test
+    pub fn  CorruptByteForTest( &mut self, offset: u32, val: u8)
     {
-        let  	slice: &mut [u8] = self._Storage.MutArr().into();
+        let     slice: &mut [u8] = self._Storage.MutArr().into();
         slice[offset as usize] ^= val;
     }
 }

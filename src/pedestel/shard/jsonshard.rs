@@ -1,21 +1,24 @@
 //-- jsonshard.rs -----------------------------------------------------------------------------------------------------------------
-use	crate::{
+use crate::{
     ShardTree,
     flux::FieldImp,
     shard::
     { IGrammar, Parser, Str, WSpc },
 };
-use	std::fmt;
+use std::fmt;
+
+// Composable JSON value and whole-document grammars with import context.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-pub fn	UnescapeJsonString( raw: &str) -> Option< String>
+// Unescape JSON string
+pub fn  UnescapeJsonString( raw: &str) -> Option< String>
 {
-    let  	mut chars = raw.chars().peekable();
-    let  	mut out = String::with_capacity( raw.len());
-    while let  	Some( ch) = chars.next() {
+    let     mut chars = raw.chars().peekable();
+    let     mut out = String::with_capacity( raw.len());
+    while let   Some( ch) = chars.next() {
         if ch == '\\' {
-            let  	esc = chars.next()?;
+            let     esc = chars.next()?;
             match esc {
                 '"' => out.push( '"'),
                 '\\' => out.push('\\'),
@@ -26,39 +29,39 @@ pub fn	UnescapeJsonString( raw: &str) -> Option< String>
                 'r' => out.push( '\r'),
                 't' => out.push( '\t'),
                 'u' => {
-                    let  	mut hex_str = String::with_capacity( 4);
+                    let     mut hex_str = String::with_capacity( 4);
                     for _ in 0..4 {
-                        let  	h = chars.next()?;
+                        let     h = chars.next()?;
                         if !h.is_ascii_hexdigit() {
                             return None;
                         }
                         hex_str.push( h);
                     }
-                    let  	code = u32::from_str_radix( &hex_str, 16).ok()?;
+                    let     code = u32::from_str_radix( &hex_str, 16).ok()?;
                     if ( 0xD800..=0xDBFF).contains( &code) {
                         // High surrogate pair
                         if chars.next()? != '\\' || chars.next()? != 'u' {
                             return None;
                         }
-                        let  	mut low_hex = String::with_capacity( 4);
+                        let     mut low_hex = String::with_capacity( 4);
                         for _ in 0..4 {
-                            let  	h = chars.next()?;
+                            let     h = chars.next()?;
                             if !h.is_ascii_hexdigit() {
                                 return None;
                             }
                             low_hex.push( h);
                         }
-                        let  	low_code = u32::from_str_radix( &low_hex, 16).ok()?;
+                        let     low_code = u32::from_str_radix( &low_hex, 16).ok()?;
                         if !( 0xDC00..=0xDFFF).contains( &low_code) {
                             return None;
                         }
-                        let  	scalar = 0x10000 + ( ( ( code - 0xD800) << 10) | ( low_code - 0xDC00));
-                        let  	unicode_char = char::from_u32( scalar)?;
+                        let     scalar = 0x10000 + ( ( ( code - 0xD800) << 10) | ( low_code - 0xDC00));
+                        let     unicode_char = char::from_u32( scalar)?;
                         out.push( unicode_char);
                     } else if ( 0xDC00..=0xDFFF).contains( &code) {
                         return None;
                     } else {
-                        let  	unicode_char = char::from_u32( code)?;
+                        let     unicode_char = char::from_u32( code)?;
                         out.push( unicode_char);
                     }
                 }
@@ -76,16 +79,17 @@ pub fn	UnescapeJsonString( raw: &str) -> Option< String>
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-fn	MatchJsonStr( parser: &mut Parser) -> bool
+// Match JSON string
+fn  MatchJsonStr( parser: &mut Parser) -> bool
 {
-    let  	mark = parser.CurrMark();
+    let     mark = parser.CurrMark();
     if !Str.Match( parser, &mut ()) {
         return false;
     }
-    let  	endMark = parser.CurrMark();
-    let  	slice = parser.InStream().BytesAt( mark, endMark - mark);
-    let  	raw = slice.into();
-    let  	Ok( s) = std::str::from_utf8( raw) else {
+    let     endMark = parser.CurrMark();
+    let     slice = parser.InStream().BytesAt( mark, endMark - mark);
+    let     raw = slice.into();
+    let     Ok( s) = std::str::from_utf8( raw) else {
         return false;
     };
     if s.len() < 2 || !s.starts_with( '"') || !s.ends_with( '"') {
@@ -96,38 +100,39 @@ fn	MatchJsonStr( parser: &mut Parser) -> bool
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-fn	MatchJsonNumber( parser: &mut Parser) -> bool
+// Match JSON number
+fn  MatchJsonNumber( parser: &mut Parser) -> bool
 {
-    let  	origMark = parser.CurrMark();
-    let  	mut m = origMark;
+    let     origMark = parser.CurrMark();
+    let     mut m = origMark;
     // Optional minus
     if parser.GetAt( m) == b'-' {
-        let  	Some( nextM) = parser.Incr( m) else {
+        let     Some( nextM) = parser.Incr( m) else {
             return false;
         };
         m = nextM;
     }
     // Integer part: either '0' or ('1'..='9' followed by '0'..='9'*)
-    let  	firstDigit = parser.GetAt( m);
+    let     firstDigit = parser.GetAt( m);
     if firstDigit == b'0' {
-        let  	Some( nextM) = parser.Incr( m) else {
+        let     Some( nextM) = parser.Incr( m) else {
             parser.SetCurrMark( m + 1);
             return true;
         };
         m = nextM;
         // Leading zero followed by another digit is illegal in JSON
-        let  	nextChar = parser.GetAt( m);
+        let     nextChar = parser.GetAt( m);
         if nextChar.is_ascii_digit() {
             return false;
         }
     } else if ( b'1'..=b'9').contains( &firstDigit) {
-        let  	Some( nextM) = parser.Incr( m) else {
+        let     Some( nextM) = parser.Incr( m) else {
             parser.SetCurrMark( m + 1);
             return true;
         };
         m = nextM;
         while parser.GetAt( m) >= b'0' && parser.GetAt( m) <= b'9' {
-            if let  	Some( nextM) = parser.Incr( m) {
+            if let      Some( nextM) = parser.Incr( m) {
                 m = nextM;
             } else {
                 break;
@@ -138,14 +143,14 @@ fn	MatchJsonNumber( parser: &mut Parser) -> bool
     }
     // Optional fraction part: '.' followed by 1+ digits
     if parser.GetAt( m) == b'.' {
-        let  	Some( nextM) = parser.Incr( m) else {
+        let     Some( nextM) = parser.Incr( m) else {
             return false;
         };
         m = nextM;
-        let  	mut fracDigits = 0u32;
+        let     mut fracDigits = 0u32;
         while parser.GetAt( m) >= b'0' && parser.GetAt( m) <= b'9' {
             fracDigits += 1;
-            if let  	Some( nextM) = parser.Incr( m) {
+            if let      Some( nextM) = parser.Incr( m) {
                 m = nextM;
             } else {
                 break;
@@ -156,23 +161,23 @@ fn	MatchJsonNumber( parser: &mut Parser) -> bool
         }
     }
     // Optional exponent part: 'e' or 'E' [+-] 1+ digits
-    let  	expChar = parser.GetAt( m);
+    let     expChar = parser.GetAt( m);
     if expChar == b'e' || expChar == b'E' {
-        let  	Some( nextM) = parser.Incr( m) else {
+        let     Some( nextM) = parser.Incr( m) else {
             return false;
         };
         m = nextM;
-        let  	sign = parser.GetAt( m);
+        let     sign = parser.GetAt( m);
         if sign == b'+' || sign == b'-' {
-            let  	Some( nextM) = parser.Incr( m) else {
+            let     Some( nextM) = parser.Incr( m) else {
                 return false;
             };
             m = nextM;
         }
-        let  	mut expDigits = 0u32;
+        let     mut expDigits = 0u32;
         while parser.GetAt( m) >= b'0' && parser.GetAt( m) <= b'9' {
             expDigits += 1;
-            if let  	Some( nextM) = parser.Incr( m) {
+            if let      Some( nextM) = parser.Incr( m) {
                 m = nextM;
             } else {
                 break;
@@ -200,21 +205,24 @@ pub type JSon< 'a> = JsonParseCtx<'a>;
 
 impl<'a> JsonParseCtx<'a>
 {
+    // Construct JsonParseCtx
     pub fn New(docImp: FieldImp<'a>) -> Self { return Self { _Root: docImp }; }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Composable grammar recognizing an individual JSON value.
 pub struct JsonGrammar;
 
 const K_MAX_JSON_DEPTH: u32 = 128;
 
 impl JsonGrammar
 {
-    fn	post_value< 'a>( target: &mut FieldImp< 'a>, input: &str) -> bool {
+    // Post value
+    fn  post_value< 'a>( target: &mut FieldImp< 'a>, input: &str) -> bool {
         match target {
             FieldImp::U64( dst) => {
-                if let  	Ok( v) = input.parse::< u64>() {
+                if let      Ok( v) = input.parse::< u64>() {
                     **dst = v;
                     true
                 } else {
@@ -222,7 +230,7 @@ impl JsonGrammar
                 }
             }
             FieldImp::F64( dst) => {
-                if let  	Ok( v) = input.parse::< f64>() {
+                if let      Ok( v) = input.parse::< f64>() {
                     **dst = v;
                     true
                 } else {
@@ -230,7 +238,7 @@ impl JsonGrammar
                 }
             }
             FieldImp::Bool( dst) => {
-                if let  	Ok( v) = input.parse::< bool>() {
+                if let      Ok( v) = input.parse::< bool>() {
                     **dst = v;
                     true
                 } else {
@@ -246,41 +254,41 @@ impl JsonGrammar
                 false
             }
             FieldImp::FluxSink( flx) => {
-                if let  	Ok( v) = input.parse::< u64>() {
-                    let  	mut temp = v;
+                if let      Ok( v) = input.parse::< u64>() {
+                    let     mut temp = v;
                     flx.FromFieldImp( FieldImp::U64( &mut temp))
-                } else if let  	Ok( v) = input.parse::< f64>() {
-                    let  	mut temp = v;
+                } else if let   Ok( v) = input.parse::< f64>() {
+                    let     mut temp = v;
                     flx.FromFieldImp( FieldImp::F64( &mut temp))
-                } else if let  	Ok( v) = input.parse::< bool>() {
-                    let  	mut temp = v;
+                } else if let   Ok( v) = input.parse::< bool>() {
+                    let     mut temp = v;
                     flx.FromFieldImp( FieldImp::Bool( &mut temp))
                 } else {
-                    let  	mut temp: &str = input;
+                    let     mut temp: &str = input;
                     if flx.FromFieldImp( FieldImp::Str( &mut temp)) {
                         true
                     } else {
-                        let  	mut temp_str = input.to_string();
+                        let     mut temp_str = input.to_string();
                         flx.FromFieldImp( FieldImp::String( &mut temp_str))
                     }
                 }
             }
             FieldImp::BoxedSink( flx) => {
-                if let  	Ok( v) = input.parse::< u64>() {
-                    let  	mut temp = v;
+                if let      Ok( v) = input.parse::< u64>() {
+                    let     mut temp = v;
                     flx.FromFieldImp( FieldImp::U64( &mut temp))
-                } else if let  	Ok( v) = input.parse::< f64>() {
-                    let  	mut temp = v;
+                } else if let   Ok( v) = input.parse::< f64>() {
+                    let     mut temp = v;
                     flx.FromFieldImp( FieldImp::F64( &mut temp))
-                } else if let  	Ok( v) = input.parse::< bool>() {
-                    let  	mut temp = v;
+                } else if let   Ok( v) = input.parse::< bool>() {
+                    let     mut temp = v;
                     flx.FromFieldImp( FieldImp::Bool( &mut temp))
                 } else {
-                    let  	mut temp: &str = input;
+                    let     mut temp: &str = input;
                     if flx.FromFieldImp( FieldImp::Str( &mut temp)) {
                         true
                     } else {
-                        let  	mut temp_str = input.to_string();
+                        let     mut temp_str = input.to_string();
                         flx.FromFieldImp( FieldImp::String( &mut temp_str))
                     }
                 }
@@ -290,7 +298,8 @@ impl JsonGrammar
         }
     }
 
-    fn	post_string< 'a>( target: &mut FieldImp< 'a>, input: &str) -> bool {
+    // Post string
+    fn  post_string< 'a>( target: &mut FieldImp< 'a>, input: &str) -> bool {
         match target {
             FieldImp::ExpectedType( expected) => *expected == input,
             FieldImp::String( dst) => {
@@ -302,26 +311,28 @@ impl JsonGrammar
                 false
             }
             FieldImp::FluxSink( flx) => {
-                let  	mut temp: &str = input;
+                let     mut temp: &str = input;
                 if flx.FromFieldImp( FieldImp::Str( &mut temp)) {
                     true
                 } else {
-                    let  	mut temp_str = input.to_string();
+                    let     mut temp_str = input.to_string();
                     flx.FromFieldImp( FieldImp::String( &mut temp_str))
                 }
             }
             FieldImp::BoxedSink( flx) => {
-                let  	mut temp: &str = input;
+                let     mut temp: &str = input;
                 if flx.FromFieldImp( FieldImp::Str( &mut temp)) {
                     true
                 } else {
-                    let  	mut temp_str = input.to_string();
+                    let     mut temp_str = input.to_string();
                     flx.FromFieldImp( FieldImp::String( &mut temp_str))
                 }
             }
             _ => false,
         }
     }
+
+    // Match child
     fn MatchChild(&self, parser: &mut Parser, mut child: FieldImp<'_>, depth: u32) -> bool
     {
         if !self.MatchValue(parser, &mut child, depth) {
@@ -330,6 +341,7 @@ impl JsonGrammar
         return child.Commit().is_ok();
     }
 
+    // Match object
     fn MatchObject(&self, parser: &mut Parser, target: &mut FieldImp<'_>, depth: u32) -> bool
     {
         let keyMark = parser.CurrMark();
@@ -365,6 +377,7 @@ impl JsonGrammar
         return self.MatchChild(parser, child, depth + 1);
     }
 
+    // Match JSON object
     fn MatchJsonObject(&self, parser: &mut Parser, target: &mut FieldImp<'_>, depth: u32) -> bool
     {
         if !matches!(target, FieldImp::Null | FieldImp::Obj(_)) {
@@ -402,6 +415,7 @@ impl JsonGrammar
         }
     }
 
+    // Match JSON array
     fn MatchJsonArray(&self, parser: &mut Parser, target: &mut FieldImp<'_>, depth: u32) -> bool
     {
         if !matches!(target, FieldImp::Null | FieldImp::Arr(_)) {
@@ -449,6 +463,7 @@ impl JsonGrammar
         }
     }
 
+    // Match JSON primitive
     fn MatchJsonPrimitive(&self, parser: &mut Parser, target: &mut FieldImp<'_>) -> bool
     {
         let mark = parser.CurrMark();
@@ -479,6 +494,7 @@ impl JsonGrammar
         return Self::post_value(target, raw);
     }
 
+    // Match value
     fn MatchValue(&self, parser: &mut Parser, target: &mut FieldImp<'_>, depth: u32) -> bool
     {
         if depth >= K_MAX_JSON_DEPTH {
@@ -492,6 +508,7 @@ impl JsonGrammar
         };
     }
 
+    // Match root
     fn MatchRoot(&self, parser: &mut Parser, ctx: &mut JsonParseCtx<'_>, completeInput: bool)
                  -> bool
     {
@@ -511,10 +528,12 @@ impl JsonGrammar
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Grammar requiring a complete JSON document around the value grammar.
 struct JsonDocumentGrammar;
 
 impl<'a> IGrammar<JsonParseCtx<'a>> for JsonDocumentGrammar
 {
+    // Match the grammar against the current input position
     fn Match(&self, parser: &mut Parser, ctx: &mut JsonParseCtx<'a>) -> bool
     {
         return JsonGrammar.MatchRoot(parser, ctx, true);
@@ -523,17 +542,20 @@ impl<'a> IGrammar<JsonParseCtx<'a>> for JsonDocumentGrammar
 
 impl<'a> IGrammar<JsonParseCtx<'a>> for JsonGrammar
 {
+    // Match the grammar against the current input position
     fn Match(&self, parser: &mut Parser, ctx: &mut JsonParseCtx<'a>) -> bool
     {
         return self.MatchRoot(parser, ctx, false);
     }
 
+    // Parse string
     fn ParseStr(&self, input: &str, ctx: &mut JsonParseCtx<'a>)
                 -> Result<u32, crate::shard::ParseError>
     {
         return JsonDocumentGrammar.ParseStr(input, ctx);
     }
 
+    // Parse stream
     fn ParseStream(&self, stream: &mut dyn crate::flux::IStream, ctx: &mut JsonParseCtx<'a>)
                    -> Result<u32, crate::shard::ParseError>
     {
@@ -544,13 +566,13 @@ impl<'a> IGrammar<JsonParseCtx<'a>> for JsonGrammar
 //---------------------------------------------------------------------------------------------------------------------------------
 impl fmt::Display for JsonGrammar
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Json")
     }
 }
 impl fmt::Debug for JsonGrammar
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Json")
     }
 }

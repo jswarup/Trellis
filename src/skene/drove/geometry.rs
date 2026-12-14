@@ -2,6 +2,9 @@
 
 //-------------------------------------------------------------------------------------------------
 // SPIR-V geometry program entry points for mesh and point viewport passes.
+
+// Host-side names for SPIR-V geometry rendering entry points.
+
 pub enum GeometryEntryPoint
 {
     Mesh,
@@ -9,7 +12,7 @@ pub enum GeometryEntryPoint
 }
 impl GeometryEntryPoint
 {
-    pub const fn	Str( &self) -> &'static str
+    pub const fn    Str( &self) -> &'static str
     {
         match self {
             Self::Mesh => "vs_mesh",
@@ -25,7 +28,7 @@ pub enum GeometryFragmentEntryPoint
 }
 impl GeometryFragmentEntryPoint
 {
-    pub const fn	Str( &self) -> &'static str
+    pub const fn    Str( &self) -> &'static str
     {
         match self {
             Self::Mesh => "fs_mesh",

@@ -1,12 +1,15 @@
-use	crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
+// mod.rs --------------------------------------------------------------------------------------
+use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
 // src/zephyr/_test/mod.rs
-use	crate::crew::config::CrewLinkConfig;
-use	crate::crew::hub::CrewHub;
-use	crate::crew::protocol::*;
-use	crate::zephyr::app::ZephyrVm;
-use	crate::zephyr::config::ZephyrVmConfig;
-use	crate::zephyr::driver::ZephyrCrewDriver;
-use	std::sync::Arc;
+use crate::crew::config::CrewLinkConfig;
+use crate::crew::hub::CrewHub;
+use crate::crew::protocol::*;
+use crate::zephyr::app::ZephyrVm;
+use crate::zephyr::config::ZephyrVmConfig;
+use crate::zephyr::driver::ZephyrCrewDriver;
+use std::sync::Arc;
+
+// Zephyr component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -96,7 +99,7 @@ jeeves_test!( Zephyr, ReceiveRechecksRegisterOnTransfer, |ctx| {
 });
 
 jeeves_test!( Zephyr, DriverApi, |ctx| {
-    let  	hub = Arc::new( CrewHub::new());
+    let     hub = Arc::new( CrewHub::new());
     hub.add_node( 0);
     hub.add_node( 1);
     hub.add_link( CrewLinkConfig {
@@ -107,22 +110,22 @@ jeeves_test!( Zephyr, DriverApi, |ctx| {
         source_node_id: 1,
         destination_node_ids: crate::silo::buff::Buff::FromDispenser( 1, |_| 0),
     });
-    let  	node0 = hub.find_node( 0).unwrap();
-    let  	node1 = hub.find_node( 1).unwrap();
+    let     node0 = hub.find_node( 0).unwrap();
+    let     node1 = hub.find_node( 1).unwrap();
     node0.set_online( true);
     node1.set_online( true);
-    let  	driver0 = ZephyrCrewDriver::new( hub.clone(), node0);
-    let  	driver1 = ZephyrCrewDriver::new( hub, node1);
+    let     driver0 = ZephyrCrewDriver::new( hub.clone(), node0);
+    let     driver1 = ZephyrCrewDriver::new( hub, node1);
     jeeves_assert_eq!( ctx, driver0.get_node_id(), 0);
     jeeves_assert_eq!( ctx, driver1.get_node_id(), 1);
-    let  	status0 = driver0.get_status();
+    let     status0 = driver0.get_status();
     jeeves_assert_eq!( ctx, status0 & STATUS_TX_READY, STATUS_TX_READY);
     jeeves_assert_eq!( ctx, status0 & STATUS_PEER_UP, STATUS_PEER_UP);
-    let  	sent = driver0.send( b"Hello".into());
+    let     sent = driver0.send( b"Hello".into());
     jeeves_assert_eq!( ctx, sent, 5);
     jeeves_assert_eq!( ctx, driver1.rx_count(), 5);
-    let  	mut buf = [0u8; 16];
-    let  	received = driver1.recv( ( &mut buf).into());
+    let     mut buf = [0u8; 16];
+    let     received = driver1.recv( ( &mut buf).into());
     jeeves_assert_eq!( ctx, received, 5);
     jeeves_assert_eq!( ctx, &buf[..5], b"Hello");
 });
@@ -130,7 +133,7 @@ jeeves_test!( Zephyr, DriverApi, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Zephyr, DualVmExchange, |ctx| {
-    let  	hub = Arc::new( CrewHub::new());
+    let     hub = Arc::new( CrewHub::new());
     hub.add_node( 0);
     hub.add_node( 1);
     hub.add_link( CrewLinkConfig {
@@ -141,40 +144,40 @@ jeeves_test!( Zephyr, DualVmExchange, |ctx| {
         source_node_id: 1,
         destination_node_ids: crate::silo::buff::Buff::FromDispenser( 1, |_| 0),
     });
-    let  	node0 = hub.find_node( 0).unwrap();
-    let  	node1 = hub.find_node( 1).unwrap();
-    let  	config0 = ZephyrVmConfig {
+    let     node0 = hub.find_node( 0).unwrap();
+    let     node1 = hub.find_node( 1).unwrap();
+    let     config0 = ZephyrVmConfig {
         node_id: 0,
         ..Default::default()
     };
-    let  	mut vm0 = ZephyrVm::new( config0, hub.clone(), node0);
-    let  	config1 = ZephyrVmConfig {
+    let     mut vm0 = ZephyrVm::new( config0, hub.clone(), node0);
+    let     config1 = ZephyrVmConfig {
         node_id: 1,
         ..Default::default()
     };
-    let  	mut vm1 = ZephyrVm::new( config1, hub.clone(), node1);
+    let     mut vm1 = ZephyrVm::new( config1, hub.clone(), node1);
     jeeves_assert_eq!( ctx, vm0.node_id(), 0);
     jeeves_assert_eq!( ctx, vm1.node_id(), 1);
     // Heartbeat ticks
     jeeves_assert_eq!( ctx, vm0.tick_heartbeat(), 1);
     jeeves_assert_eq!( ctx, vm1.tick_heartbeat(), 1);
-    let  	msg0 = "Hello World from Zephyr VM0!\n";
-    let  	msg1 = "Hello World back from Zephyr VM1!\n";
+    let     msg0 = "Hello World from Zephyr VM0!\n";
+    let     msg1 = "Hello World back from Zephyr VM1!\n";
     // VM0 sends hello message
-    let  	sent0 = vm0.send_message( msg0);
+    let     sent0 = vm0.send_message( msg0);
     jeeves_assert_eq!( ctx, sent0, msg0.len());
     // VM1 receives message
-    let  	rx1 = vm1.recv_message( 128);
+    let     rx1 = vm1.recv_message( 128);
     jeeves_assert_eq!( ctx, rx1.as_str(), msg0);
     // VM1 replies back
-    let  	sent1 = vm1.send_message( msg1);
+    let     sent1 = vm1.send_message( msg1);
     jeeves_assert_eq!( ctx, sent1, msg1.len());
     // VM0 receives reply
-    let  	rx0 = vm0.recv_message( 128);
+    let     rx0 = vm0.recv_message( 128);
     jeeves_assert_eq!( ctx, rx0.as_str(), msg1);
     // Verify stats
-    let  	s0 = hub.get_node_stats( 0);
-    let  	s1 = hub.get_node_stats( 1);
+    let     s0 = hub.get_node_stats( 0);
+    let     s1 = hub.get_node_stats( 1);
     jeeves_assert_eq!( ctx, s0._BytesSent, msg0.len() as u32);
     jeeves_assert_eq!( ctx, s0._BytesReceived, msg1.len() as u32);
     jeeves_assert_eq!( ctx, s1._BytesSent, msg1.len() as u32);
@@ -192,22 +195,22 @@ jeeves_test!( Zephyr, Console, Console, |ctx| {
 // Renode VM Integration Test
 jeeves_test!( Zephyr, RenodeVmExecution, |ctx| {
     if std::env::var( "TRELLIS_RUN_RENODE_TESTS").as_deref() != Ok( "1") {
-        jeeves_println!( 
+        jeeves_println!(
             ctx,
             "         [Skipping Renode test: set TRELLIS_RUN_RENODE_TESTS=1 to enable]"
         );
         return;
     }
-    let  	elf_path = std::path::PathBuf::from( r"out\zephyr\ae350-n25\zephyr.elf");
-    let  	renode_exe = std::path::PathBuf::from( r"C:\Tools\Renode\renode.exe");
+    let     elf_path = std::path::PathBuf::from( r"out\zephyr\ae350-n25\zephyr.elf");
+    let     renode_exe = std::path::PathBuf::from( r"C:\Tools\Renode\renode.exe");
     if !elf_path.exists() || !renode_exe.exists() {
-        jeeves_println!( 
+        jeeves_println!(
             ctx,
             "         [Skipping Renode test: Renode or zephyr.elf not found]"
         );
         return;
     }
-    let  	hub = Arc::new( CrewHub::new());
+    let     hub = Arc::new( CrewHub::new());
     hub.add_node( 0);
     hub.add_node( 1);
     hub.add_link( CrewLinkConfig {
@@ -218,9 +221,9 @@ jeeves_test!( Zephyr, RenodeVmExecution, |ctx| {
         source_node_id: 1,
         destination_node_ids: crate::silo::buff::Buff::FromDispenser( 1, |_| 0),
     });
-    let  	node0 = hub.find_node( 0).unwrap();
-    let  	node1 = hub.find_node( 1).unwrap();
-    let  	config0 = ZephyrVmConfig {
+    let     node0 = hub.find_node( 0).unwrap();
+    let     node1 = hub.find_node( 1).unwrap();
+    let     config0 = ZephyrVmConfig {
         flavor: crate::zephyr::config::ZephyrFlavor::Renode,
         node_id: 0,
         machine: crate::zephyr::config::ZephyrMachineConfig {
@@ -229,24 +232,24 @@ jeeves_test!( Zephyr, RenodeVmExecution, |ctx| {
         },
         ..Default::default()
     };
-    let  	mut vm0 = ZephyrVm::new( config0, hub.clone(), node0);
-    let  	config1 = ZephyrVmConfig {
+    let     mut vm0 = ZephyrVm::new( config0, hub.clone(), node0);
+    let     config1 = ZephyrVmConfig {
         flavor: crate::zephyr::config::ZephyrFlavor::Lib,
         node_id: 1,
         ..Default::default()
     };
-    let  	vm1 = ZephyrVm::new( config1, hub.clone(), node1);
+    let     vm1 = ZephyrVm::new( config1, hub.clone(), node1);
     jeeves_assert_eq!( ctx, vm0.node_id(), 0);
     jeeves_assert_eq!( ctx, vm1.node_id(), 1);
     // Start Renode VM
-    let  	start_res = vm0.runtime().start();
-    if let  	Err( ref e) = start_res {
+    let     start_res = vm0.runtime().start();
+    if let      Err( ref e) = start_res {
         jeeves_println!( ctx, "         [start_res ERROR: {:?}]", e);
     }
     jeeves_assert!( ctx, start_res.is_ok());
     // Step VM0 to allow Renode to boot and send message
     for _ in 0..200 {
-        let  	_ = vm0.runtime().step( crate::zephyr::runtime::StepBudget {
+        let     _ = vm0.runtime().step( crate::zephyr::runtime::StepBudget {
             instruction_limit: 100_000,
             time_ns: 10_000_000,
         });
@@ -256,18 +259,18 @@ jeeves_test!( Zephyr, RenodeVmExecution, |ctx| {
         std::thread::sleep( std::time::Duration::from_millis( 100));
     }
     // Read the message on VM1
-    let  	rx_msg = vm1.recv_message( 128);
-    jeeves_assert!( 
+    let     rx_msg = vm1.recv_message( 128);
+    jeeves_assert!(
         ctx,
         rx_msg.contains( "Hello from custom Renode Zephyr Guest!")
     );
     // Verify stats
-    let  	s0 = hub.get_node_stats( 0);
-    let  	s1 = hub.get_node_stats( 1);
+    let     s0 = hub.get_node_stats( 0);
+    let     s1 = hub.get_node_stats( 1);
     jeeves_assert!( ctx, s0._BytesSent > 0);
     jeeves_assert_eq!( ctx, s1._BytesReceived, s0._BytesSent);
     // Stop VM0 cleanly
-    let  	_ = vm0.runtime().stop();
+    let     _ = vm0.runtime().stop();
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -330,64 +333,64 @@ jeeves_test!( Zephyr, ShmRingCompleteSlotsWrapAtEveryCapacity, |ctx| {
 });
 // ShmRingBuffer Lossless & Protocol Tests
 jeeves_test!( Zephyr, ShmRingLosslessWrap, |ctx| {
-    use	crate::zephyr::shm::{ ShmPacket, ShmRingBuffer };
-    use	crate::silo::Arr;
+    use crate::zephyr::shm::{ ShmPacket, ShmRingBuffer };
+    use crate::silo::Arr;
 
     // 1000 bytes capacity: fits 3 packets of 280 bytes (840 bytes), then wraps
-    let  	mut ring = ShmRingBuffer::New( 1000);
+    let     mut ring = ShmRingBuffer::New( 1000);
     ring.InitSender();
     ring.InitReceiver();
 
     for round in 0..2000u32 {
-        let  	msg = format!( "Packet payload for round {}", round);
-        let  	pkt = ShmPacket::New( round, round as u64 * 10, Arr::from( msg.as_bytes()));
+        let     msg = format!( "Packet payload for round {}", round);
+        let     pkt = ShmPacket::New( round, round as u64 * 10, Arr::from( msg.as_bytes()));
         jeeves_assert!( ctx, ring.PushPacket( &pkt).is_ok());
 
-        let  	popped = ring.PopPacket();
+        let     popped = ring.PopPacket();
         jeeves_assert!( ctx, popped.is_ok());
-        let  	rx = popped.unwrap();
+        let     rx = popped.unwrap();
         jeeves_assert!( ctx, rx.is_some());
-        let  	rx_pkt = rx.unwrap();
+        let     rx_pkt = rx.unwrap();
         jeeves_assert_eq!( ctx, rx_pkt._SeqNum, round);
         jeeves_assert_eq!( ctx, rx_pkt.PayloadStr(), msg.as_str());
     }
 });
 
 jeeves_test!( Zephyr, ShmRingFullRejection, |ctx| {
-    use	crate::zephyr::shm::{ ShmPacket, ShmRingBuffer };
-    use	crate::silo::Arr;
+    use crate::zephyr::shm::{ ShmPacket, ShmRingBuffer };
+    use crate::silo::Arr;
 
-    let  	mut ring = ShmRingBuffer::New( 1000);
+    let     mut ring = ShmRingBuffer::New( 1000);
     ring.InitSender();
     ring.InitReceiver();
 
-    let  	p0 = ShmPacket::New( 0, 0, Arr::from( b"Pkt0".as_slice()));
-    let  	p1 = ShmPacket::New( 1, 1, Arr::from( b"Pkt1".as_slice()));
-    let  	p2 = ShmPacket::New( 2, 2, Arr::from( b"Pkt2".as_slice()));
-    let  	p3 = ShmPacket::New( 3, 3, Arr::from( b"Pkt3".as_slice()));
+    let     p0 = ShmPacket::New( 0, 0, Arr::from( b"Pkt0".as_slice()));
+    let     p1 = ShmPacket::New( 1, 1, Arr::from( b"Pkt1".as_slice()));
+    let     p2 = ShmPacket::New( 2, 2, Arr::from( b"Pkt2".as_slice()));
+    let     p3 = ShmPacket::New( 3, 3, Arr::from( b"Pkt3".as_slice()));
 
     jeeves_assert!( ctx, ring.PushPacket( &p0).is_ok());
     jeeves_assert!( ctx, ring.PushPacket( &p1).is_ok());
     jeeves_assert!( ctx, ring.PushPacket( &p2).is_ok());
 
     // 4th packet must be rejected because ring is full
-    let  	full_res = ring.PushPacket( &p3);
+    let     full_res = ring.PushPacket( &p3);
     jeeves_assert!( ctx, full_res.is_err());
     jeeves_assert!( ctx, ring.IsFull());
 
     // Pop one packet
-    let  	rx0 = ring.PopPacket().unwrap().unwrap();
+    let     rx0 = ring.PopPacket().unwrap().unwrap();
     jeeves_assert_eq!( ctx, rx0._SeqNum, 0);
 
     // Now p3 can be pushed (wrapping around to offset 0)
     jeeves_assert!( ctx, ring.PushPacket( &p3).is_ok());
 
     // Pop remaining: p1, p2, p3
-    let  	rx1 = ring.PopPacket().unwrap().unwrap();
+    let     rx1 = ring.PopPacket().unwrap().unwrap();
     jeeves_assert_eq!( ctx, rx1._SeqNum, 1);
-    let  	rx2 = ring.PopPacket().unwrap().unwrap();
+    let     rx2 = ring.PopPacket().unwrap().unwrap();
     jeeves_assert_eq!( ctx, rx2._SeqNum, 2);
-    let  	rx3 = ring.PopPacket().unwrap().unwrap();
+    let     rx3 = ring.PopPacket().unwrap().unwrap();
     jeeves_assert_eq!( ctx, rx3._SeqNum, 3);
 
     // Now empty
@@ -395,21 +398,21 @@ jeeves_test!( Zephyr, ShmRingFullRejection, |ctx| {
 });
 
 jeeves_test!( Zephyr, ShmRingCorruptPacketHandling, |ctx| {
-    use	crate::zephyr::shm::{ ShmPacket, ShmRingBuffer };
-    use	crate::silo::Arr;
+    use crate::zephyr::shm::{ ShmPacket, ShmRingBuffer };
+    use crate::silo::Arr;
 
-    let  	mut ring = ShmRingBuffer::New( 1000);
+    let     mut ring = ShmRingBuffer::New( 1000);
     ring.InitSender();
     ring.InitReceiver();
 
-    let  	p0 = ShmPacket::New( 42, 100, Arr::from( b"Corruptible".as_slice()));
+    let     p0 = ShmPacket::New( 42, 100, Arr::from( b"Corruptible".as_slice()));
     jeeves_assert!( ctx, ring.PushPacket( &p0).is_ok());
 
     // Corrupt a byte in payload (offset 30)
     ring.CorruptByteForTest( 30, 0xAA);
 
     // PopPacket must detect checksum mismatch and return Err
-    let  	pop_res = ring.PopPacket();
+    let     pop_res = ring.PopPacket();
     jeeves_assert!( ctx, pop_res.is_err());
     // Read offset must NOT advance on corruption
     jeeves_assert_eq!( ctx, ring.Ivcb()._ReadOffset, 0);
@@ -419,10 +422,10 @@ jeeves_test!( Zephyr, ShmRingCorruptPacketHandling, |ctx| {
     jeeves_assert_eq!( ctx, ring.Ivcb()._ReadOffset, 280);
 
     // Now push another valid packet
-    let  	p1 = ShmPacket::New( 43, 200, Arr::from( b"ValidAfterSkip".as_slice()));
+    let     p1 = ShmPacket::New( 43, 200, Arr::from( b"ValidAfterSkip".as_slice()));
     jeeves_assert!( ctx, ring.PushPacket( &p1).is_ok());
 
-    let  	rx1 = ring.PopPacket().unwrap().unwrap();
+    let     rx1 = ring.PopPacket().unwrap().unwrap();
     jeeves_assert_eq!( ctx, rx1._SeqNum, 43);
     jeeves_assert_eq!( ctx, rx1.PayloadStr(), "ValidAfterSkip");
 });
@@ -432,24 +435,24 @@ jeeves_test!( Zephyr, ShmRingCorruptPacketHandling, |ctx| {
 jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
     use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver };
     use crate::rube::{ CycleError, CycleEvent, CycleInput, CycleRunner };
-    use	crate::rube::gates::AndGate;
-    use	crate::rube::engine::SimEngine;
-    use	crate::rube::layout::Layout;
-    use	crate::rube::port::PortId;
-    use	crate::zephyr::cosim::{ CosimPortMap, ZephyrCosimHarness };
-    use	crate::zephyr::runtime::{ IZephyrRuntime, LibRuntime, ZephyrError };
+    use crate::rube::gates::AndGate;
+    use crate::rube::engine::SimEngine;
+    use crate::rube::layout::Layout;
+    use crate::rube::port::PortId;
+    use crate::zephyr::cosim::{ CosimPortMap, ZephyrCosimHarness };
+    use crate::zephyr::runtime::{ IZephyrRuntime, LibRuntime, ZephyrError };
 
-    let  	hub = Arc::new( CrewHub::new());
+    let     hub = Arc::new( CrewHub::new());
     hub.add_node( 0);
-    let  	mut layout = Layout::New();
-    let  	andG = AndGate::New( &mut layout, "AndG");
+    let     mut layout = Layout::New();
+    let     andG = AndGate::New( &mut layout, "AndG");
     layout.Freeze();
-    let  	engine = SimEngine::Create( &layout);
+    let     engine = SimEngine::Create( &layout);
 
-    let  	mut runtime = Box::new( LibRuntime::new( hub.clone(), 0, 0x50000000));
+    let     mut runtime = Box::new( LibRuntime::new( hub.clone(), 0, 0x50000000));
     runtime.start().unwrap();
 
-    let  	portMap = CosimPortMap::New(
+    let     portMap = CosimPortMap::New(
         PortId::Invalid(),
         andG.In1(),
         andG.Out(),
@@ -468,7 +471,7 @@ jeeves_test!( Zephyr, CosimHarnessLockstepAndMmio, XplrExample, |ctx| {
     jeeves_assert_eq!( ctx, harness.MmioCount(), 1);
 
     // Step lockstep
-    let  	summary = harness.StepLockstep( 10).unwrap();
+    let     summary = harness.StepLockstep( 10).unwrap();
     jeeves_assert_eq!( ctx, summary.TotalCycles(), 10);
     jeeves_assert_eq!( ctx, summary.VmInstructions(), 10);
     jeeves_assert_eq!( ctx, harness.CycleCount(), 10);
@@ -517,23 +520,23 @@ jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {
     use crate::zephyr::{ CosimPortMap, IZephyrRuntime, LibRuntime, ZephyrCosimHarness };
     use crate::zephyr::driver::CrewReceiveError;
 
-    let  	hub = Arc::new( CrewHub::new());
+    let     hub = Arc::new( CrewHub::new());
     hub.AddNode( 0);
     hub.AddNode( 1);
     hub.AddLink( CrewLinkConfig { source_node_id: 0, destination_node_ids: crate::Buff![1] });
     hub.SetNodeOnline( 0, true);
     hub.SetNodeOnline( 1, true);
-    let  	sender = ZephyrCrewDriver::new( hub.clone(), 0);
-    let  	receiver = ZephyrCrewDriver::new( hub.clone(), 1);
+    let     sender = ZephyrCrewDriver::new( hub.clone(), 0);
+    let     receiver = ZephyrCrewDriver::new( hub.clone(), 1);
     jeeves_assert!( ctx, receiver.DmaReceiveSlot( 0).is_err());
 
-    let  	mut layout = Layout::New();
-    let  	irqGate = AndGate::New( &mut layout, "dma_irq");
+    let     mut layout = Layout::New();
+    let     irqGate = AndGate::New( &mut layout, "dma_irq");
     layout.Freeze();
-    let  	engine = SimEngine::Create( &layout);
-    let  	mut runtime = LibRuntime::new( hub.clone(), 1, ZephyrCrewDriver::DEFAULT_BASE_ADDR);
+    let     engine = SimEngine::Create( &layout);
+    let     mut runtime = LibRuntime::new( hub.clone(), 1, ZephyrCrewDriver::DEFAULT_BASE_ADDR);
     runtime.start().unwrap();
-    let  	portMap = CosimPortMap::New(
+    let     portMap = CosimPortMap::New(
         PortId::Invalid(),
         irqGate.In1(),
         irqGate.Out(),
@@ -542,11 +545,11 @@ jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {
         irqGate.Out(),
         PortId::Invalid(),
     );
-    let  	guest = ZephyrCosimHarness::New( Box::new( runtime), engine, &hub, 1, portMap);
-    let  	dma = receiver.DmaReceiveSlot( 4).unwrap();
-    let  	mut runner = CycleRunner::WithBudget( dma, guest, 32, true);
-    let  	drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
-    let  	hold = CycleInput { result_ready: false, ..drive };
+    let     guest = ZephyrCosimHarness::New( Box::new( runtime), engine, &hub, 1, portMap);
+    let     dma = receiver.DmaReceiveSlot( 4).unwrap();
+    let     mut runner = CycleRunner::WithBudget( dma, guest, 32, true);
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     hold = CycleInput { result_ready: false, ..drive };
 
     // 3 bytes arriving keeps a 4-byte DMA transfer Pending without draining the FIFO.
     jeeves_assert_eq!( ctx, sender.send( (&[0x10, 0x00, 0x20]).into()), 3);
@@ -558,8 +561,8 @@ jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {
 
     // Deliver the 4th byte + next 4-byte frame, and assert Rube hardware IRQ before publishing.
     jeeves_assert_eq!( ctx, sender.send( (&[0x30, 0xaa, 0xbb, 0xcc, 0xdd]).into()), 5);
-    let  	in1 = runner.Model().PortMap().DataIn();
-    let  	in2 = runner.Model().PortMap().WriteEnable();
+    let     in1 = runner.Model().PortMap().DataIn();
+    let     in2 = runner.Model().PortMap().WriteEnable();
     runner.ModelMut().EngineMut().SetBool( in1, true);
     runner.ModelMut().EngineMut().SetBool( in2, true);
 
@@ -571,14 +574,14 @@ jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {
     jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 8);
     jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Published));
     jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 4);
-    let  	frame0 = runner.WorkMut().TakeBlock().unwrap();
+    let     frame0 = runner.WorkMut().TakeBlock().unwrap();
     jeeves_assert_eq!( ctx, <&[_]>::from( frame0.Arr()), &[0x10u8, 0x00, 0x20, 0x30]);
 
     // Second DMA frame transfers cleanly, then short FIFO on transfer leaves remaining bytes intact.
     jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Accepted));
     jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Completed));
     jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Published));
-    let  	frame1 = runner.WorkMut().TakeBlock().unwrap();
+    let     frame1 = runner.WorkMut().TakeBlock().unwrap();
     jeeves_assert_eq!( ctx, <&[_]>::from( frame1.Arr()), &[0xaau8, 0xbb, 0xcc, 0xdd]);
     jeeves_assert_eq!( ctx, hub.NodeRxCount( 1), 0);
 
@@ -588,6 +591,7 @@ jeeves_test!( Zephyr, CrewDmaAndIrqDelivery, |ctx| {
     jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Failed));
     jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Rejected));
     jeeves_assert_eq!( ctx, runner.LastError(), Some( &CrewReceiveError::Offline));
-    let  	_ = CycleError::< CrewReceiveError>::Controller;
+    let     _ = CycleError::< CrewReceiveError>::Controller;
 });
 
+//-------------------------------------------------------------------------------------------------

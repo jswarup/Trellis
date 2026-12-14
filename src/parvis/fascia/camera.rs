@@ -3,6 +3,8 @@
 use crate::fenst::cask_scene::ViewBox;
 use glam::{Mat4, Quat, Vec3};
 
+// Orbit camera state and user-driven view/projection changes.
+
 //-----------------------------------------------------------------------------------------------------------------------------
 
 /// Geometry is normalized to a unit bounding sphere at import; navigation remains scale independent.
@@ -17,6 +19,7 @@ pub struct ViewCamera {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl Default for ViewCamera {
+    // Construct the default ViewCamera
     fn default() -> Self {
         Self {
             _Orientation: Quat::from_rotation_y(0.6) * Quat::from_rotation_x(-0.3),
@@ -31,6 +34,8 @@ impl Default for ViewCamera {
 
 impl ViewCamera {
     const FOV: f32 = std::f32::consts::FRAC_PI_4;
+
+    // Rotate the camera around the view target
     pub fn Orbit(&mut self, dx: f32, dy: f32) {
         if !dx.is_finite() || !dy.is_finite() {
             return;
@@ -39,6 +44,8 @@ impl ViewCamera {
         let     turn = Quat::from_scaled_axis( Vec3::new( -dy, -dx, 0.0) * 0.008);
         self._Orientation = ( self._Orientation * turn).normalize();
     }
+
+    // Move the camera target across the view plane
     pub fn Pan(&mut self, dx: f32, dy: f32, height: f32) {
         if !dx.is_finite() || !dy.is_finite() {
             return;
@@ -64,26 +71,35 @@ impl ViewCamera {
         self._Target += self.ScreenOffset( dx, dy, height) * ( previous - self._Distance);
     }
 
+    // Adjust the camera distance or projection scale
     pub fn Zoom(&mut self, steps: f32) {
         if steps.is_finite() {
             self._Distance = (self._Distance * (-steps * 0.12).exp()).clamp(0.02, 1000.0);
         }
     }
+
+    // Fit the geometry within the viewport
     pub fn Fit(&mut self, aspect: f32) {
         let halfAngle = ((Self::FOV * 0.5).tan() * aspect.clamp(0.001, 1.0)).atan();
         self._Distance = 1.1 / halfAngle.sin();
         self._Target = Vec3::ZERO;
     }
+
+    // Reset the working state
     pub fn Reset(&mut self, aspect: f32) {
         *self = Self::default();
         self.Fit(aspect);
     }
+
+    // Switch the camera projection mode
     pub fn ToggleProjection(&mut self) {
         self._Orthographic = !self._Orthographic;
     }
     pub fn IsOrthographic(&self) -> bool {
         self._Orthographic
     }
+
+    // Set axis
     pub fn SetAxis(&mut self, axis: u32) {
         self._Orientation = match axis {
             1 => Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
@@ -94,6 +110,8 @@ impl ViewCamera {
             _ => Quat::IDENTITY,
         };
     }
+
+    // Construct a matrix layout
     pub fn Matrix(&self, aspect: f32) -> [f32; 16] {
         let aspect = aspect.max(0.001);
         let eye = self._Target + self._Orientation * Vec3::Z * self._Distance;

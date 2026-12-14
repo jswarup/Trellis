@@ -1,6 +1,9 @@
+// pipe.rs -------------------------------------------------------------------------------------
 // src/karst/pipe.rs
-use	crate::karst::config::K_LINK_DEPTH;
-use	crate::silo::fifo::Fifo;
+use crate::karst::config::K_LINK_DEPTH;
+use crate::silo::fifo::Fifo;
+
+// Fixed-stage transport retiming with cycle-visible delay and backpressure.
 
 //-------------------------------------------------------------------------------------------------
 // KarstPipe — retiming pipeline module implementing mpipe pipeline_axi_channel FIFO semantics.
@@ -14,14 +17,16 @@ pub struct KarstPipe
     _out_data: u64,
 }
 impl Default for KarstPipe {
-    fn	default() -> Self
+    // Construct the default KarstPipe
+    fn  default() -> Self
     {
         Self::new()
     }
 }
 impl KarstPipe
 {
-    pub fn	new() -> Self
+    // Construct KarstPipe
+    pub fn  new() -> Self
     {
         Self {
             _fifo: Fifo::New(),
@@ -32,38 +37,40 @@ impl KarstPipe
         }
     }
     #[inline]
-    pub fn	is_empty( &self) -> bool
+    pub fn  is_empty( &self) -> bool
     {
         self._fifo.IsEmpty()
     }
     #[inline]
-    pub fn	is_full( &self) -> bool
+    pub fn  is_full( &self) -> bool
     {
         self._fifo.IsFull()
     }
     #[inline]
-    pub fn	size( &self) -> u32
+    pub fn  size( &self) -> u32
     {
         self._fifo.Size()
     }
     #[inline]
-    pub fn	up_ready( &self) -> bool
+    pub fn  up_ready( &self) -> bool
     {
         self._up_ready
     }
     #[inline]
-    pub fn	out_valid( &self) -> bool
+    pub fn  out_valid( &self) -> bool
     {
         self._out_valid
     }
     #[inline]
-    pub fn	out_data( &self) -> u64
+    pub fn  out_data( &self) -> u64
     {
         self._out_data
     }
-    pub fn	step( &mut self, in_valid: bool, in_data: u64, down_ready: bool)
+
+    // Execute one bounded step
+    pub fn  step( &mut self, in_valid: bool, in_data: u64, down_ready: bool)
     {
-        let  	in_accepted = in_valid && self._up_ready;
+        let     in_accepted = in_valid && self._up_ready;
         if self._was_presented && down_ready && !self._fifo.IsEmpty() {
             self._fifo.PopFront();
         }
@@ -81,3 +88,5 @@ impl KarstPipe
         self._up_ready = !self._fifo.IsFull();
     }
 }
+
+//-------------------------------------------------------------------------------------------------

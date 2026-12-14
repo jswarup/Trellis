@@ -8,6 +8,8 @@ use crate::silo::IArr;
 use iced::widget::{Column, Space, button, column, container, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length};
 
+// Sketch entity/layer navigation and property-editing controls.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Active panel tab within the sketch side panel.
@@ -70,6 +72,7 @@ pub struct SketchInspectorState
 
 impl Default for SketchInspectorState
 {
+    // Construct the default SketchInspectorState
     fn default() -> Self
     {
         Self::New()
@@ -78,6 +81,7 @@ impl Default for SketchInspectorState
 
 impl SketchInspectorState
 {
+    // Construct SketchInspectorState
     pub fn New() -> Self
     {
         Self {
@@ -116,6 +120,7 @@ impl SketchInspectorState
         self._ShowPanel = show;
     }
 
+    // Toggle show panel
     pub fn ToggleShowPanel(&mut self)
     {
         self._ShowPanel = !self._ShowPanel;
@@ -126,6 +131,7 @@ impl SketchInspectorState
         self._LayersExpanded
     }
 
+    // Toggle layers
     pub fn ToggleLayers(&mut self)
     {
         self._LayersExpanded = !self._LayersExpanded;
@@ -136,6 +142,7 @@ impl SketchInspectorState
         self._GroupsExpanded
     }
 
+    // Toggle groups
     pub fn ToggleGroups(&mut self)
     {
         self._GroupsExpanded = !self._GroupsExpanded;
@@ -146,6 +153,7 @@ impl SketchInspectorState
         self._EntitiesExpanded
     }
 
+    // Toggle entities
     pub fn ToggleEntities(&mut self)
     {
         self._EntitiesExpanded = !self._EntitiesExpanded;
@@ -160,6 +168,7 @@ impl SketchInspectorState
         }
     }
 
+    // Set field
     pub fn SetField(&mut self, idx: usize, val: String)
     {
         if idx < self._Fields.len() {
@@ -177,12 +186,14 @@ impl SketchInspectorState
         self._ExtrudeDepth = val;
     }
 
+    // Reset sync
     pub fn ResetSync(&mut self)
     {
         self._LastEntityId = u32::MAX;
         self._LastRevision = u64::MAX;
     }
 
+    // Sync from document
     pub fn SyncFromDocument(&mut self, doc: &SketchDocument, selected_id: u32)
     {
         if selected_id == self._LastEntityId && doc.Revision() == self._LastRevision {
@@ -301,6 +312,7 @@ pub fn view_sketch_inspector<'a, Message: 'static + Clone>(doc: &'a SketchDocume
 
 //-------------------------------------------------------------------------------------------------
 
+// Build the tree content view
 fn view_tree_content<'a, Message: 'static + Clone>(doc: &'a SketchDocument,
                                                    ctrl: &'a SketchToolController,
                                                    state: &'a SketchInspectorState,
@@ -515,6 +527,7 @@ fn view_tree_content<'a, Message: 'static + Clone>(doc: &'a SketchDocument,
 
 //-------------------------------------------------------------------------------------------------
 
+// Build the inspector content view
 fn view_inspector_content<'a, Message: 'static + Clone>(doc: &'a SketchDocument,
                                                         ctrl: &'a SketchToolController,
                                                         state: &'a SketchInspectorState,
@@ -703,6 +716,7 @@ fn view_inspector_content<'a, Message: 'static + Clone>(doc: &'a SketchDocument,
 
 //-------------------------------------------------------------------------------------------------
 
+// Build the document inspector view
 fn view_document_inspector<'a, Message: 'static + Clone>(doc: &'a SketchDocument,
                                                          state: &'a SketchInspectorState,
                                                          palette: ThemePalette,
@@ -865,6 +879,7 @@ fn view_document_inspector<'a, Message: 'static + Clone>(doc: &'a SketchDocument
 
 //-------------------------------------------------------------------------------------------------
 
+// Make input field
 fn make_input_field<'a, Message: 'static + Clone>(label: &'static str, val: &'a str, idx: usize,
                                                   map_action: impl Fn(SketchInspectorAction) -> Message
                                                   + Copy

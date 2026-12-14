@@ -6,6 +6,8 @@ use crate::heist::ScopedExecutor;
 use crate::silo::{ Arr, Buff, USeg };
 use crate::rube::{ IStagedWork, PollStatus };
 
+// Planar linkage definitions and coupled hinge-pose calculations.
+
 /// Rotation about a fixed pin at the origin, measured from the positive x axis.
 #[derive( Clone, Copy, Debug, Default, PartialEq)]
 pub struct HingePose
@@ -45,6 +47,7 @@ pub struct HingeLink
 
 impl HingeLink
 {
+    // Construct HingeLink
     pub fn  New( length: f64, inertia: f64, damping: f64, stepSeconds: f64, pose: HingePose) -> Result< Self, HingeError>
     {
         if !length.is_finite() || length <= 0.0 || !inertia.is_finite() || inertia <= 0.0
@@ -82,6 +85,7 @@ impl IStagedWork for HingeLink
 
     fn  CanSubmit( &self) -> bool { return matches!( self._Command, HingeCommand::Torque(_)); }
 
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), Self::Error>
     {
         let     HingeCommand::Torque( torque) = self._Command else { return Err( HingeError::Unavailable); };
@@ -101,6 +105,7 @@ impl IStagedWork for HingeLink
         return Ok(());
     }
 
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< Self::Error>
     {
         return match self._Command
@@ -111,6 +116,7 @@ impl IStagedWork for HingeLink
         };
     }
 
+    // Request cancellation of pending work
     fn  CancelPending( &mut self)
     {
         if !matches!( self._Command, HingeCommand::Empty)
@@ -119,6 +125,7 @@ impl IStagedWork for HingeLink
         }
     }
 
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), Self::Error>
     {
         let     HingeCommand::Candidate( candidate) = self._Command else { return Err( HingeError::Unavailable); };
@@ -127,6 +134,7 @@ impl IStagedWork for HingeLink
         return Ok(());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self) { self._Command = HingeCommand::Empty; }
 }
 
@@ -168,7 +176,8 @@ pub struct CoupledLinkage
 
 impl CoupledLinkage
 {
-    pub fn	New(
+    // Construct CoupledLinkage
+    pub fn  New(
         specs: Arr< '_, LinkSpec>, initial: Arr< '_, HingePose>, stepSeconds: f64, workers: u32,
     ) -> Result< Self, HingeError>
     {
@@ -179,9 +188,9 @@ impl CoupledLinkage
         {
             return Err( HingeError::InvalidConfiguration);
         }
-        let  	validSpecs = specs.USeg().Span( |i| {
-            let  	s = specs[i];
-            let  	p = initial[i];
+        let     validSpecs = specs.USeg().Span( |i| {
+            let     s = specs[i];
+            let     p = initial[i];
             return s.length.is_finite() && s.length > 0.0
                 && s.inertia.is_finite() && s.inertia > 0.0
                 && s.damping.is_finite() && s.damping >= 0.0
@@ -192,7 +201,7 @@ impl CoupledLinkage
         {
             return Err( HingeError::InvalidConfiguration);
         }
-        let  	n = specs.Len();
+        let     n = specs.Len();
         return Ok( Self {
             _Specs:       Buff::FromArr( specs),
             _StepSeconds: stepSeconds,
@@ -204,22 +213,23 @@ impl CoupledLinkage
         });
     }
 
+    // Link count
     #[inline]
-    pub fn	LinkCount( &self) -> u32 { return self._Specs.Size(); }
+    pub fn  LinkCount( &self) -> u32 { return self._Specs.Size(); }
 
     #[inline]
-    pub fn	Poses( &self) -> Arr< '_, HingePose> { return self._Poses.Arr(); }
+    pub fn  Poses( &self) -> Arr< '_, HingePose> { return self._Poses.Arr(); }
 
     /// Forward-kinematics world joint positions from the pin origin through the final link tip.
-    pub fn	TipPositions( &self) -> Buff< SketchPoint>
+    pub fn  TipPositions( &self) -> Buff< SketchPoint>
     {
-        let  	n = self._Specs.Size();
-        let  	mut out = Buff::FromDispenser( n, |_| SketchPoint::New( 0.0, 0.0));
-        let  	mut mutOut = out.MutArr();
-        let  	mut x = 0.0f64;
-        let  	mut y = 0.0f64;
+        let     n = self._Specs.Size();
+        let     mut out = Buff::FromDispenser( n, |_| SketchPoint::New( 0.0, 0.0));
+        let     mut mutOut = out.MutArr();
+        let     mut x = 0.0f64;
+        let     mut y = 0.0f64;
         USeg::FromLen( n).Traverse( |i| {
-            let  	( sin, cos) = self._Poses[i].angle.sin_cos();
+            let     ( sin, cos) = self._Poses[i].angle.sin_cos();
             x += self._Specs[i].length * cos;
             y += self._Specs[i].length * sin;
             mutOut[i] = SketchPoint::New( x, y);
@@ -228,13 +238,13 @@ impl CoupledLinkage
     }
 
     /// Latches one vector of per-link torques (N m) when the linkage is idle.
-    pub fn	TryCommand( &mut self, torques: Arr< '_, f64>) -> bool
+    pub fn  TryCommand( &mut self, torques: Arr< '_, f64>) -> bool
     {
         if !matches!( self._State, LinkageState::Empty) || torques.Len() != self._Specs.Size()
         {
             return false;
         }
-        let  	mut dst = self._Torques.MutArr();
+        let     mut dst = self._Torques.MutArr();
         USeg::FromLen( torques.Len()).Traverse( |i| dst[i] = torques[i]);
         self._State = LinkageState::TorqueReady;
         return true;
@@ -245,25 +255,26 @@ impl IStagedWork for CoupledLinkage
 {
     type Error = HingeError;
 
-    fn	CanSubmit( &self) -> bool { return matches!( self._State, LinkageState::TorqueReady); }
+    fn  CanSubmit( &self) -> bool { return matches!( self._State, LinkageState::TorqueReady); }
 
-    fn	Submit( &mut self) -> Result< (), Self::Error>
+    // Submit the prepared work
+    fn  Submit( &mut self) -> Result< (), Self::Error>
     {
         if !self.CanSubmit()
         {
             return Err( HingeError::Unavailable);
         }
-        let  	n = self._Specs.Size();
-        let  	dt = self._StepSeconds;
-        let  	specs = self._Specs.Arr();
-        let  	poses = self._Poses.Arr();
-        let  	torques = self._Torques.Arr();
-        let  	executor = ScopedExecutor::New( self._Workers);
+        let     n = self._Specs.Size();
+        let     dt = self._StepSeconds;
+        let     specs = self._Specs.Arr();
+        let     poses = self._Poses.Arr();
+        let     torques = self._Torques.Arr();
+        let     executor = ScopedExecutor::New( self._Workers);
 
         CpuOutputPartition::New( 0, self._Candidate.MutArr()).ForEachScoped( &executor, |idx, outPose| {
-            let  	spec = specs[idx];
-            let  	cur = poses[idx];
-            let  	leftSpring = if idx > 0
+            let     spec = specs[idx];
+            let     cur = poses[idx];
+            let     leftSpring = if idx > 0
             {
                 spec.joint_stiffness * ( poses[idx - 1].angle - cur.angle)
             }
@@ -271,7 +282,7 @@ impl IStagedWork for CoupledLinkage
             {
                 0.0
             };
-            let  	rightSpring = if idx + 1 < n
+            let     rightSpring = if idx + 1 < n
             {
                 specs[idx + 1].joint_stiffness * ( poses[idx + 1].angle - cur.angle)
             }
@@ -279,15 +290,15 @@ impl IStagedWork for CoupledLinkage
             {
                 0.0
             };
-            let  	netTorque = torques[idx] + leftSpring + rightSpring;
-            let  	effInertia = spec.inertia + dt * spec.damping;
-            let  	velocity = ( spec.inertia * cur.angular_velocity + dt * netTorque) / effInertia;
-            let  	angle = cur.angle + dt * ( 0.5 * cur.angular_velocity + 0.5 * velocity);
+            let     netTorque = torques[idx] + leftSpring + rightSpring;
+            let     effInertia = spec.inertia + dt * spec.damping;
+            let     velocity = ( spec.inertia * cur.angular_velocity + dt * netTorque) / effInertia;
+            let     angle = cur.angle + dt * ( 0.5 * cur.angular_velocity + 0.5 * velocity);
             *outPose = HingePose { angle, angular_velocity: velocity };
         });
 
-        let  	allFinite = self._Candidate.Arr().USeg().Span( |i| {
-            let  	p = self._Candidate[i];
+        let     allFinite = self._Candidate.Arr().USeg().Span( |i| {
+            let     p = self._Candidate[i];
             return p.angle.is_finite() && p.angular_velocity.is_finite();
         });
         self._State = if allFinite
@@ -301,7 +312,8 @@ impl IStagedWork for CoupledLinkage
         return Ok( ());
     }
 
-    fn	Poll( &mut self) -> PollStatus< Self::Error>
+    // Poll for work completion
+    fn  Poll( &mut self) -> PollStatus< Self::Error>
     {
         return match self._State
         {
@@ -311,7 +323,8 @@ impl IStagedWork for CoupledLinkage
         };
     }
 
-    fn	CancelPending( &mut self)
+    // Request cancellation of pending work
+    fn  CancelPending( &mut self)
     {
         if !matches!( self._State, LinkageState::Empty)
         {
@@ -319,7 +332,8 @@ impl IStagedWork for CoupledLinkage
         }
     }
 
-    fn	Publish( &mut self) -> Result< (), Self::Error>
+    // Publish the staged result
+    fn  Publish( &mut self) -> Result< (), Self::Error>
     {
         if !matches!( self._State, LinkageState::CandidateOk)
         {
@@ -330,7 +344,8 @@ impl IStagedWork for CoupledLinkage
         return Ok( ());
     }
 
-    fn	Discard( &mut self)
+    // Discard the staged result
+    fn  Discard( &mut self)
     {
         self._State = LinkageState::Empty;
     }

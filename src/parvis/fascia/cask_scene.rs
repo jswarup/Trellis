@@ -9,13 +9,17 @@ use crate::fenst::geometry::{GeometryAsset, GeometryVertex};
 use crate::silo::{Buff, Stash, USeg};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+// Conversion of circuit scene descriptions into GPU-ready display geometry.
+
 //-------------------------------------------------------------------------------------------------
 
+// Build the completed value
 pub fn Build(scene: CaskScene, cancelled: &AtomicBool) -> Result<GeometryAsset, String>
 {
     return BuildWithPalette(scene, None, cancelled);
 }
 
+// Build with palette
 pub fn BuildWithPalette(
     mut scene: CaskScene,
     palette: Option<&ThemePalette>,
@@ -42,6 +46,7 @@ pub fn BuildWithViewBox(
     return BuildWithViewBoxAndPalette(scene, viewbox, None, cancelled);
 }
 
+// Build with view box and palette
 pub fn BuildWithViewBoxAndPalette(
     mut scene: CaskScene,
     viewbox: &ViewBox,
@@ -57,6 +62,7 @@ pub fn BuildWithViewBoxAndPalette(
     return mesh.WithLabels(labels.Raster(&unfurled, cancelled)?);
 }
 
+// Mesh with view box
 pub fn MeshWithViewBox(
     scene: &CaskScene,
     viewbox: &ViewBox,
@@ -66,6 +72,7 @@ pub fn MeshWithViewBox(
     return MeshWithViewBoxAndPalette(scene, viewbox, None, cancelled);
 }
 
+// Mesh with view box and palette
 pub fn MeshWithViewBoxAndPalette(
     scene: &CaskScene,
     viewbox: &ViewBox,
@@ -77,6 +84,7 @@ pub fn MeshWithViewBoxAndPalette(
     return MeshWithPalette(&unfurled, palette, cancelled);
 }
 
+// Build the box from camera view
 pub fn ViewBoxFromCamera(
     camera: &ViewCamera,
     viewport_pixels: [f32; 2],
@@ -86,6 +94,7 @@ pub fn ViewBoxFromCamera(
     return camera.ViewBox(viewport_pixels, scene_bounds);
 }
 
+// Validate scene size before mesh construction
 fn Preflight(scene: &CaskScene, cancelled: &AtomicBool) -> Result<(), String>
 {
     CheckCancelled(cancelled)?;
@@ -116,11 +125,13 @@ fn Preflight(scene: &CaskScene, cancelled: &AtomicBool) -> Result<(), String>
     Ok(())
 }
 
+// Build display geometry from the scene
 pub fn Mesh(scene: &CaskScene, cancelled: &AtomicBool) -> Result<GeometryAsset, String>
 {
     return MeshWithPalette(scene, None, cancelled);
 }
 
+// Palette node color
 pub fn PaletteNodeColor(depth: u32, index: u32, palette: Option<&ThemePalette>) -> [f32; 4]
 {
     if let Some(pal) = palette {
@@ -141,6 +152,7 @@ pub fn PaletteNodeColor(depth: u32, index: u32, palette: Option<&ThemePalette>) 
     }
 }
 
+// Mesh with palette
 pub fn MeshWithPalette(
     scene: &CaskScene,
     palette: Option<&ThemePalette>,
@@ -221,6 +233,7 @@ pub fn MeshWithPalette(
     .WithSamples(samples.ExtractBuff(), sampleLevels)
 }
 
+// Choose the pastel component color
 fn Pastel(index: u32) -> [f32; 4]
 {
     // Seeded permutation of a pastel cycle: stable during interaction and refresh.

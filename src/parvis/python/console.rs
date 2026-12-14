@@ -1,3 +1,4 @@
+// console.rs ----------------------------------------------------------------------------------
 // src/python/console.rs -------------------------------------------------------------------------
 
 //! # Python In-Process Console Runtime
@@ -9,6 +10,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+// Persistent in-process interpreter state, stream capture, and execution cancellation.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -39,6 +42,7 @@ struct ActiveThreadReset<'a>
 
 impl Drop for ActiveThreadReset<'_>
 {
+    // Release owned resources and finish scoped cleanup
     fn drop(&mut self)
     {
         self._Id.store( 0, Ordering::SeqCst);
@@ -208,3 +212,5 @@ impl PythonConsoleEngine
         return;
     }
 }
+
+//-------------------------------------------------------------------------------------------------

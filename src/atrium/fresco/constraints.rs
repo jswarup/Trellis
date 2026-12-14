@@ -1,11 +1,13 @@
 // constraints.rs ---------------------------------------------------------------------------------
-use	crate::fresco::{ CompactExprStore, ExprView, LogicOp, ReachableCompactError, VarKind, eval::IExprRead };
-use	crate::metron::{
+use crate::fresco::{ CompactExprStore, ExprView, LogicOp, ReachableCompactError, VarKind, eval::IExprRead };
+use crate::metron::{
     K_ZERO_INT_VAR, Lit, SatLimits, SatStats, SatVar, SmtModel, SmtProblem, SmtResult,
     SmtWorkspace,
 };
-use	crate::silo::{ Arr, Buff, IArr, Stash, USeg };
-use	core::fmt;
+use crate::silo::{ Arr, Buff, IArr, Stash, USeg };
+use core::fmt;
+
+// Fresco constraint preparation, diagnostics, bounded solving, and session state.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -16,6 +18,7 @@ pub enum FrescoDomain
     Int,
 }
 
+/// Variable declaration record used when preparing a Fresco constraint problem.
 #[derive( Copy, Clone, Debug, PartialEq, Eq)]
 pub struct VarDecl
 {
@@ -23,10 +26,11 @@ pub struct VarDecl
     pub _Domain: FrescoDomain,
 }
 
+/// Diagnostic record identifying a constraint and the reason preparation or solving failed.
 #[derive( Clone, Debug, PartialEq, Eq)]
 pub struct ConstraintDiagnostic
 {
-    pub _ExprId:  Option< u32>,
+    pub _ExprId:  u32,
     pub _Message: String,
 }
 
@@ -34,16 +38,20 @@ impl fmt::Display for ConstraintDiagnostic
 {
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
-        return match self._ExprId
+        return if self._ExprId != u32::MAX
         {
-            Some( id) => write!( f, "Expression {}: {}", id, self._Message),
-            None => write!( f, "{}", self._Message),
+            write!( f, "Expression {}: {}", self._ExprId, self._Message)
+        }
+        else
+        {
+            write!( f, "{}", self._Message)
         };
     }
 }
 
 //-------------------------------------------------------------------------------------------------
 
+/// Result record containing the outcome and variable values from constraint solving.
 #[derive( Clone, Debug)]
 pub struct FrescoConstraintSolution
 {
@@ -99,6 +107,7 @@ impl FrescoConstraintSolution
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns the validated solver problem and mappings back to Fresco variables.
 pub struct PreparedFrescoProblem
 {
     _Problem: SmtProblem,
@@ -108,17 +117,20 @@ pub struct PreparedFrescoProblem
 
 impl PreparedFrescoProblem
 {
+    // Transfer into session
     pub fn  IntoSession( self) -> FrescoConstraintSession
     {
         return FrescoConstraintSession::New( self);
     }
 
+    // Solve the prepared constraint problem
     pub fn  Solve( self, limits: &SatLimits< '_>) -> FrescoConstraintSolution
     {
         let     mut session = FrescoConstraintSession::New( self);
         return session.Solve( limits);
     }
 
+    // Solve with statistics
     pub fn  SolveWithStats(
         self,
         limits: &SatLimits< '_>,
@@ -145,6 +157,7 @@ pub struct FrescoConstraintSession
 
 impl FrescoConstraintSession
 {
+    // Construct FrescoConstraintSession
     pub fn  New( prepared: PreparedFrescoProblem) -> Self
     {
         return Self {
@@ -153,6 +166,7 @@ impl FrescoConstraintSession
         };
     }
 
+    // Solve the prepared constraint problem
     pub fn  Solve( &mut self, limits: &SatLimits< '_>) -> FrescoConstraintSolution
     {
         let     res = self._Workspace.Solve( &mut self._Prepared._Problem, limits);
@@ -171,6 +185,7 @@ impl FrescoConstraintSession
 
 //-------------------------------------------------------------------------------------------------
 
+/// Accumulates variable mappings and constraints while preparing a solver problem.
 struct PrepState< 'a>
 {
     _Reader:        &'a dyn IExprRead,
@@ -192,6 +207,7 @@ impl< 'a> PrepState< 'a>
     const K_MAX_GRAPH_DEPTH:  u32 = 128;
     const K_MAX_GRAPH_NODES:  u32 = 200_000;
 
+    // Normalize declarations
     fn  NormalizeDecls( decls: Arr< '_, VarDecl>) -> Result< Buff< VarDecl>, ConstraintDiagnostic>
     {
         if decls.IsEmpty()
@@ -213,7 +229,7 @@ impl< 'a> PrepState< 'a>
                     if prev._Domain != cur._Domain
                     {
                         return Err( ConstraintDiagnostic {
-                            _ExprId:  None,
+                            _ExprId:  u32::MAX,
                             _Message: format!( "Conflicting domain declarations for variable ID {}", cur._VarId),
                         });
                     }
@@ -227,6 +243,7 @@ impl< 'a> PrepState< 'a>
         return Ok( unique.IntoBuff());
     }
 
+    // Find decl
     fn  FindDecl( &self, varId: u32) -> Option< FrescoDomain>
     {
         let     len = self._Decls.Size();
@@ -237,12 +254,13 @@ impl< 'a> PrepState< 'a>
         return None;
     }
 
+    // Check variable assumptions
     fn  CheckVarAssumptions( &self, exprId: u32, varId: u32) -> Result< (), ConstraintDiagnostic>
     {
         if !self._Reader.IsValidVarId( varId)
         {
             return Err( ConstraintDiagnostic {
-                _ExprId:  Some( exprId),
+                _ExprId:  exprId,
                 _Message: format!( "Invalid variable ID {}", varId),
             });
         }
@@ -250,20 +268,21 @@ impl< 'a> PrepState< 'a>
         if attr.HasBits( VarKind::NonZero)
         {
             return Err( ConstraintDiagnostic {
-                _ExprId:  Some( exprId),
+                _ExprId:  exprId,
                 _Message: format!( "Unsupported NonZero assumption on variable '{}'", attr.Name()),
             });
         }
         if attr.IsAggregate() || attr.DepExpr() != u32::MAX
         {
             return Err( ConstraintDiagnostic {
-                _ExprId:  Some( exprId),
+                _ExprId:  exprId,
                 _Message: format!( "Unsupported aggregate or dependent variable '{}'", attr.Name()),
             });
         }
         return Ok( ());
     }
 
+    // Get or create bool variable
     fn  GetOrCreateBoolVar( &mut self, exprId: u32, varId: u32) -> Result< SatVar, ConstraintDiagnostic>
     {
         self.CheckVarAssumptions( exprId, varId)?;
@@ -273,14 +292,14 @@ impl< 'a> PrepState< 'a>
             Some( FrescoDomain::Int) =>
             {
                 return Err( ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: format!( "Integer variable {} used in Boolean position", varId),
                 });
             }
             None =>
             {
                 return Err( ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: format!( "Undeclared variable ID {}", varId),
                 });
             }
@@ -295,13 +314,14 @@ impl< 'a> PrepState< 'a>
             i += 1;
         }
         let     sv = self._Problem.NewBoolVar().map_err( |e| ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: format!( "{}", e),
         })?;
         self._BoolMap.Push( ( varId, sv));
         return Ok( sv);
     }
 
+    // Get or create int variable
     fn  GetOrCreateIntVar( &mut self, exprId: u32, varId: u32) -> Result< u32, ConstraintDiagnostic>
     {
         self.CheckVarAssumptions( exprId, varId)?;
@@ -311,14 +331,14 @@ impl< 'a> PrepState< 'a>
             Some( FrescoDomain::Bool) =>
             {
                 return Err( ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: format!( "Boolean variable {} used in integer arithmetic position", varId),
                 });
             }
             None =>
             {
                 return Err( ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: format!( "Undeclared variable ID {}", varId),
                 });
             }
@@ -333,13 +353,14 @@ impl< 'a> PrepState< 'a>
             i += 1;
         }
         let     iv = self._Problem.TryNewIntVar().map_err( |e| ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: format!( "{}", e),
         })?;
         self._IntMap.Push( ( varId, iv));
         return Ok( iv);
     }
 
+    // Const bool literal
     fn  ConstBoolLit( &mut self, val: bool) -> Result< Lit, ConstraintDiagnostic>
     {
         let     trueLit = if let Some( l) = self._ConstTrue
@@ -349,12 +370,12 @@ impl< 'a> PrepState< 'a>
         else
         {
             let     v = self._Problem.NewBoolVar().map_err( |e| ConstraintDiagnostic {
-                _ExprId:  None,
+                _ExprId:  u32::MAX,
                 _Message: format!( "{}", e),
             })?;
             let     l = Lit::Pos( v);
             self._Problem.Assert( l).map_err( |e| ConstraintDiagnostic {
-                _ExprId:  None,
+                _ExprId:  u32::MAX,
                 _Message: format!( "{}", e),
             })?;
             self._ConstTrue = Some( l);
@@ -363,27 +384,30 @@ impl< 'a> PrepState< 'a>
         return Ok( if val { trueLit } else { trueLit.Negated() });
     }
 
+    // Construct aux literal
     fn  NewAuxLit( &mut self, exprId: u32) -> Result< Lit, ConstraintDiagnostic>
     {
         let     v = self._Problem.NewBoolVar().map_err( |e| ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: format!( "{}", e),
         })?;
         return Ok( Lit::Pos( v));
     }
 
+    // Extract int const
     fn  ExtractIntConst( exprId: u32, val: f64) -> Result< i128, ConstraintDiagnostic>
     {
         if !val.is_finite() || val.fract() != 0.0 || val.abs() > Self::K_MAX_SAFE_INT_F64
         {
             return Err( ConstraintDiagnostic {
-                _ExprId:  Some( exprId),
+                _ExprId:  exprId,
                 _Message: format!( "Numeric constant {} is not an exact supported integer", val),
             });
         }
         return Ok( val as i64 as i128);
     }
 
+    // Extract linear atom
     fn  ExtractLinearAtom( &mut self, exprId: u32) -> Result< ( u32, u32, i128), ConstraintDiagnostic>
     {
         let     slot = self._Remap[exprId];
@@ -393,7 +417,7 @@ impl< 'a> PrepState< 'a>
         }
 
         let     view = self._Reader.Inspect( exprId).map_err( |e| ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: format!( "{}", e),
         })?;
         let     atom = match view
@@ -417,7 +441,7 @@ impl< 'a> PrepState< 'a>
                     let     cId = poly.Child( 0);
                     let     ( x, y, off) = self.ExtractLinearAtom( cId)?;
                     let     negOff = off.checked_neg().ok_or_else( || ConstraintDiagnostic {
-                        _ExprId:  Some( exprId),
+                        _ExprId:  exprId,
                         _Message: "Integer negation overflow".to_string(),
                     })?;
                     ( y, x, negOff)
@@ -435,14 +459,14 @@ impl< 'a> PrepState< 'a>
                     else if co == 1
                     {
                         ( by, bx, bOff.checked_neg().ok_or_else( || ConstraintDiagnostic {
-                            _ExprId:  Some( exprId),
+                            _ExprId:  exprId,
                             _Message: "Integer negation overflow".to_string(),
                         })?)
                     }
                     else
                     {
                         return Err( ConstraintDiagnostic {
-                            _ExprId:  Some( exprId),
+                            _ExprId:  exprId,
                             _Message: "Unsupported negative sum in difference constraint".to_string(),
                         });
                     };
@@ -462,7 +486,7 @@ impl< 'a> PrepState< 'a>
                     else
                     {
                         return Err( ConstraintDiagnostic {
-                            _ExprId:  Some( exprId),
+                            _ExprId:  exprId,
                             _Message: "Expression outside integer difference fragment (x - y <= c)".to_string(),
                         });
                     };
@@ -482,13 +506,13 @@ impl< 'a> PrepState< 'a>
                     else
                     {
                         return Err( ConstraintDiagnostic {
-                            _ExprId:  Some( exprId),
+                            _ExprId:  exprId,
                             _Message: "Expression outside integer difference fragment (x - y <= c)".to_string(),
                         });
                     };
 
                     let     off = aOff.checked_add( bOff2).ok_or_else( || ConstraintDiagnostic {
-                        _ExprId:  Some( exprId),
+                        _ExprId:  exprId,
                         _Message: "Integer constant overflow".to_string(),
                     })?;
                     ( pos, neg, off)
@@ -496,7 +520,7 @@ impl< 'a> PrepState< 'a>
                 else
                 {
                     return Err( ConstraintDiagnostic {
-                        _ExprId:  Some( exprId),
+                        _ExprId:  exprId,
                         _Message: "Sum arity outside integer difference fragment".to_string(),
                     });
                 }
@@ -504,7 +528,7 @@ impl< 'a> PrepState< 'a>
             _ =>
             {
                 return Err( ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: "Operation outside integer difference fragment".to_string(),
                 });
             }
@@ -515,6 +539,7 @@ impl< 'a> PrepState< 'a>
         return Ok( atom);
     }
 
+    // Make diff literal
     fn  MakeDiffLit( &mut self, exprId: u32, x: u32, y: u32, bound: i128) -> Result< Lit, ConstraintDiagnostic>
     {
         if x == y
@@ -523,12 +548,13 @@ impl< 'a> PrepState< 'a>
         }
         let     lit = self.NewAuxLit( exprId)?;
         self._Problem.AddDiffConstraint( x, y, bound, lit).map_err( |e| ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: format!( "{}", e),
         })?;
         return Ok( lit);
     }
 
+    // Encode comparison
     fn  EncodeComparison(
         &mut self,
         exprId: u32,
@@ -541,7 +567,7 @@ impl< 'a> PrepState< 'a>
         let     ( rx, ry, rOff) = self.ExtractLinearAtom( right)?;
 
         let     off = lOff.checked_sub( rOff).ok_or_else( || ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: "Integer constant overflow".to_string(),
         })?;
         let     ( x, y) = match ( lx, ly, rx, ry)
@@ -553,14 +579,14 @@ impl< 'a> PrepState< 'a>
             _ =>
             {
                 return Err( ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: "Comparison outside integer difference fragment (x - y <= c)".to_string(),
                 });
             }
         };
 
         let     rhs = off.checked_neg().ok_or_else( || ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: "Integer bound overflow".to_string(),
         })?;
 
@@ -571,7 +597,7 @@ impl< 'a> PrepState< 'a>
             {
                 let     b = crate::metron::DiffConstraint::StrictBound( rhs)
                     .ok_or_else( || ConstraintDiagnostic {
-                        _ExprId:  Some( exprId),
+                        _ExprId:  exprId,
                         _Message: "Integer bound overflow".to_string(),
                     })?;
                 self.MakeDiffLit( exprId, x, y, b)
@@ -579,7 +605,7 @@ impl< 'a> PrepState< 'a>
             LogicOp::Ge =>
             {
                 let     b = rhs.checked_neg().ok_or_else( || ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: "Integer bound overflow".to_string(),
                 })?;
                 self.MakeDiffLit( exprId, y, x, b)
@@ -589,7 +615,7 @@ impl< 'a> PrepState< 'a>
                 let     b = rhs.checked_neg()
                     .and_then( crate::metron::DiffConstraint::StrictBound)
                     .ok_or_else( || ConstraintDiagnostic {
-                        _ExprId:  Some( exprId),
+                        _ExprId:  exprId,
                         _Message: "Integer bound overflow".to_string(),
                     })?;
                 self.MakeDiffLit( exprId, y, x, b)
@@ -597,14 +623,14 @@ impl< 'a> PrepState< 'a>
             LogicOp::Eq | LogicOp::Ne =>
             {
                 let     negRhs = rhs.checked_neg().ok_or_else( || ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: "Integer bound overflow".to_string(),
                 })?;
                 let     l1 = self.MakeDiffLit( exprId, x, y, rhs)?;
                 let     l2 = self.MakeDiffLit( exprId, y, x, negRhs)?;
                 let     eqLit = self.NewAuxLit( exprId)?;
                 self._Problem.EncodeAnd( eqLit, l1, l2).map_err( |e| ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: format!( "{}", e),
                 })?;
                 Ok( if op == LogicOp::Ne { eqLit.Negated() } else { eqLit })
@@ -613,6 +639,7 @@ impl< 'a> PrepState< 'a>
         };
     }
 
+    // Encode bool expression
     fn  EncodeBoolExpr( &mut self, exprId: u32) -> Result< Lit, ConstraintDiagnostic>
     {
         let     slot = self._Remap[exprId];
@@ -622,7 +649,7 @@ impl< 'a> PrepState< 'a>
         }
 
         let     view = self._Reader.Inspect( exprId).map_err( |e| ConstraintDiagnostic {
-            _ExprId:  Some( exprId),
+            _ExprId:  exprId,
             _Message: format!( "{}", e),
         })?;
 
@@ -641,7 +668,7 @@ impl< 'a> PrepState< 'a>
                 else
                 {
                     return Err( ConstraintDiagnostic {
-                        _ExprId:  Some( exprId),
+                        _ExprId:  exprId,
                         _Message: format!( "Non-Boolean real constant {} in Boolean position", val),
                     });
                 }
@@ -666,7 +693,7 @@ impl< 'a> PrepState< 'a>
                         let     b = self.EncodeBoolExpr( right)?;
                         let     z = self.NewAuxLit( exprId)?;
                         self._Problem.EncodeAnd( z, a, b).map_err( |e| ConstraintDiagnostic {
-                            _ExprId:  Some( exprId),
+                            _ExprId:  exprId,
                             _Message: format!( "{}", e),
                         })?;
                         z
@@ -677,7 +704,7 @@ impl< 'a> PrepState< 'a>
                         let     b = self.EncodeBoolExpr( right)?;
                         let     z = self.NewAuxLit( exprId)?;
                         self._Problem.EncodeOr( z, a, b).map_err( |e| ConstraintDiagnostic {
-                            _ExprId:  Some( exprId),
+                            _ExprId:  exprId,
                             _Message: format!( "{}", e),
                         })?;
                         z
@@ -691,7 +718,7 @@ impl< 'a> PrepState< 'a>
             _ =>
             {
                 return Err( ConstraintDiagnostic {
-                    _ExprId:  Some( exprId),
+                    _ExprId:  exprId,
                     _Message: "Unsupported expression node in constraint solver".to_string(),
                 });
             }
@@ -744,7 +771,7 @@ pub fn  PrepareFrescoConstraints(
             ReachableCompactError::NodeBudgetExceeded( max) => format!( "Expression node limit ({}) exceeded", max),
         };
         ConstraintDiagnostic {
-            _ExprId:  exprId,
+            _ExprId:  exprId.unwrap_or( u32::MAX),
             _Message: message,
         }
     })?;
@@ -770,7 +797,7 @@ pub fn  PrepareFrescoConstraints(
         let     rootId = roots[i];
         let     rootLit = state.EncodeBoolExpr( rootId)?;
         state._Problem.Assert( rootLit).map_err( |e| ConstraintDiagnostic {
-            _ExprId:  Some( rootId),
+            _ExprId:  rootId,
             _Message: format!( "{}", e),
         })?;
         i += 1;

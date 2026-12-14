@@ -1,7 +1,12 @@
+// corochore.rs --------------------------------------------------------------------------------
 use crate::heist::choretree::{ChoreNode, ChoreTarget, ErasedCoro};
 use crate::heist::placement::ChorePlacement;
 use crate::stalks::coro::{Coro, CoroRes, CoroYielder, ICoro};
 use crate::stalks::work::{IWorker, WorkPtr};
+
+// Coroutine-backed chores that resume through an explicitly supplied worker context.
+
+/// Erased worker data and dispatch pointers passed across coroutine resumes.
 #[derive(Copy, Clone)]
 pub struct WorkerFatPtr
 {
@@ -9,6 +14,7 @@ pub struct WorkerFatPtr
 }
 impl WorkerFatPtr
 {
+    // Construct WorkerFatPtr
     #[inline]
     pub fn New(ptr: *mut (dyn IWorker + 'static)) -> Self { Self { _Ptr: ptr } }
     #[inline]
@@ -20,6 +26,7 @@ unsafe impl Send for WorkerFatPtr {}
 unsafe impl Sync for WorkerFatPtr {}
 pub type CoroSharedFn = Box<dyn Fn(CoroYielder<'_, WorkerFatPtr, ()>, WorkerFatPtr) + Send + Sync>;
 
+/// Coroutine chore descriptor holding its callback, execution target, weight, and placement.
 pub struct CoroChore
 {
     pub _DocStr:    &'static str,
@@ -30,6 +37,7 @@ pub struct CoroChore
 }
 impl CoroChore
 {
+    // Construct CoroChore
     pub fn New(f: fn(CoroYielder<'_, WorkerFatPtr, ()>, WorkerFatPtr)) -> Self
     {
         Self { _DocStr:    "",
@@ -38,6 +46,8 @@ impl CoroChore
                _Placement: ChorePlacement::Any,
                _Closure:   Box::new(f), }
     }
+
+    // Construct doc
     pub fn NewDoc(docStr: &'static str, f: fn(CoroYielder<'_, WorkerFatPtr, ()>, WorkerFatPtr))
                   -> Self
     {
@@ -47,6 +57,8 @@ impl CoroChore
                _Placement: ChorePlacement::Any,
                _Closure:   Box::new(f), }
     }
+
+    // Construct from closure
     pub fn FromClosure<F>(docStr: &'static str, f: F) -> Self
         where F: Fn(CoroYielder<'_, WorkerFatPtr, ()>, WorkerFatPtr) + Send + Sync + 'static
     {
@@ -56,37 +68,53 @@ impl CoroChore
                _Placement: ChorePlacement::Any,
                _Closure:   Box::new(f), }
     }
+
+    // Construct with weight
     pub fn WithWeight(mut self, weight: u32) -> Self
     {
         self._Weight = weight;
         self
     }
+
+    // Require execution on the selected worker
     pub fn Require(mut self, worker: u32) -> Self
     {
         self._Placement = ChorePlacement::Require(worker);
         self
     }
+
+    // Prefer execution on the selected worker
     pub fn Prefer(mut self, worker: u32) -> Self
     {
         self._Placement = ChorePlacement::Prefer(worker);
         self
     }
+
+    // Allow execution on any worker
     pub fn Any(mut self) -> Self
     {
         self._Placement = ChorePlacement::Any;
         self
     }
+
+    // Construct with placement
     pub fn WithPlacement(mut self, placement: ChorePlacement) -> Self
     {
         self._Placement = placement;
         self
     }
+
+    // Compose chores in sequential order
     pub fn Then(self, other: impl Into<ChoreNode>) -> ChoreNode
     {
         ChoreNode::from(self).Then(other)
     }
+
+    // Compose chores for parallel execution
     pub fn Par(self, other: impl Into<ChoreNode>) -> ChoreNode { ChoreNode::from(self).Par(other) }
 }
+
+// Coro job func
 pub fn coro_job_func(mut coro: Coro<WorkerFatPtr, (), ()>, placement: ChorePlacement,
                      mut stored_succ_id: u16, worker: &mut dyn IWorker)
 {
@@ -117,6 +145,7 @@ pub fn coro_job_func(mut coro: Coro<WorkerFatPtr, (), ()>, placement: ChorePlace
 }
 impl From<CoroChore> for ChoreNode
 {
+    // Convert the source value into the destination representation
     fn from(val: CoroChore) -> Self
     {
         ChoreNode::Coro(ErasedCoro { _DocStr:    val._DocStr,
@@ -133,3 +162,5 @@ macro_rules! CoroChore {
         $crate::heist::corochore::CoroChore::New(|$yielder, _| $body)
     };
 }
+
+//-------------------------------------------------------------------------------------------------

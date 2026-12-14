@@ -1,6 +1,8 @@
 // runner.rs ------------------------------------------------------------------------------------------------------
-use	crate::cove::context::{ TestCase, TestContext, TestKind };
-use	crate::silo::Arr;
+use crate::cove::context::{ TestCase, TestContext, TestKind };
+use crate::silo::Arr;
+
+// Command-line test selection, execution, and pass/fail reporting.
 
 //-------------------------------------------------------------------------------------------------
 // RunOptions — execution parameters for Cove test runner.
@@ -16,7 +18,8 @@ pub struct RunOptions
     pub run_examples: bool,
 }
 impl Default for RunOptions {
-    fn	default() -> Self
+    // Construct the default RunOptions
+    fn  default() -> Self
     {
         Self {
             filter: None,
@@ -31,20 +34,21 @@ impl Default for RunOptions {
 }
 impl RunOptions
 {
-    pub fn	from_args( args: Arr< '_, String>) -> Self
+    // Construct from arguments
+    pub fn  from_args( args: Arr< '_, String>) -> Self
     {
-        let  	mut opts = Self::default();
-        let  	mut i = 1u32;
-        let  	mut has_test_flag = false;
+        let     mut opts = Self::default();
+        let     mut i = 1u32;
+        let     mut has_test_flag = false;
         while i < args.Len() {
-            let  	arg = &args[i];
+            let     arg = &args[i];
             if arg == "-test" || arg == "--test" || arg == "-t" {
                 has_test_flag = true;
                 if i + 1 < args.Len() && !args[i + 1].starts_with( '-') {
                     opts.filter = Some( args[i + 1].clone());
                     i += 1;
                 }
-            } else if let  	Some( stripped) = arg.strip_prefix( "--test=") {
+            } else if let   Some( stripped) = arg.strip_prefix( "--test=") {
                 has_test_flag = true;
                 opts.filter = Some( stripped.to_string());
             } else if arg == "-c" {
@@ -68,7 +72,7 @@ impl RunOptions
                 } else {
                     opts.verbosity = 1;
                 }
-            } else if let  	Some( stripped) = arg.strip_prefix( "-v=") {
+            } else if let   Some( stripped) = arg.strip_prefix( "-v=") {
                 opts.verbosity = stripped.parse::< i32>().unwrap_or( 1);
             } else if !arg.starts_with( '-') && !arg.starts_with( "--") {
                 // Heuristic: If it doesn't look like a cargo libtest flag, assume it's a positional filter argument.
@@ -87,29 +91,29 @@ impl RunOptions
 
 //-------------------------------------------------------------------------------------------------
 // CaseInsensitiveContains — substring search matching Trellis cove runner.
-fn	case_insensitive_contains( haystack: &str, needle: &str) -> bool
+fn  case_insensitive_contains( haystack: &str, needle: &str) -> bool
 {
     if needle.is_empty() {
         return true;
     }
-    let  	haystack_lower = haystack.to_lowercase();
-    let  	needle_lower = needle.to_lowercase();
+    let     haystack_lower = haystack.to_lowercase();
+    let     needle_lower = needle.to_lowercase();
     haystack_lower.contains( &needle_lower)
 }
 
 //-------------------------------------------------------------------------------------------------
 // run_all — executes all matching registered tests. Returns 0 on success, 1 on failure.
-pub fn	run_all( opts: RunOptions) -> i32
+pub fn  run_all( opts: RunOptions) -> i32
 {
-    let  	mut total_tests = 0;
-    let  	mut passed_tests = 0;
-    let  	mut failed_tests = 0;
-    let  	mut skipped_tests = 0;
-    let  	filter_str = opts.filter.as_deref().unwrap_or( "");
+    let     mut total_tests = 0;
+    let     mut passed_tests = 0;
+    let     mut failed_tests = 0;
+    let     mut skipped_tests = 0;
+    let     filter_str = opts.filter.as_deref().unwrap_or( "");
     for tc in inventory::iter::< TestCase> {
-        let  	full_name = format!( "{}::{}", tc.suite, tc.name);
+        let     full_name = format!( "{}::{}", tc.suite, tc.name);
         // Filter by test kind
-        let  	kind_matches = if opts.run_examples {
+        let     kind_matches = if opts.run_examples {
             tc.kind == TestKind::Example
         } else if opts.run_console {
             tc.kind == TestKind::Console || tc.kind == TestKind::Example
@@ -117,14 +121,14 @@ pub fn	run_all( opts: RunOptions) -> i32
             true
         };
         // Filter by name pattern
-        let  	name_matches =
+        let     name_matches =
             filter_str.is_empty() || case_insensitive_contains( &full_name, filter_str);
         if !kind_matches || !name_matches {
             skipped_tests += 1;
             continue;
         }
         total_tests += 1;
-        let  	mut ctx = TestContext::new( 
+        let     mut ctx = TestContext::new(
             tc.suite,
             tc.name,
             tc.kind,
@@ -136,7 +140,7 @@ pub fn	run_all( opts: RunOptions) -> i32
             println!( "[ RUN  ] {}", full_name);
         }
         ( tc.func)( &mut ctx);
-        let  	is_pass = ( !opts.asserts_enabled) || ( ctx.fail_count == 0);
+        let     is_pass = ( !opts.asserts_enabled) || ( ctx.fail_count == 0);
         if is_pass {
             passed_tests += 1;
             if opts.verbosity >= 1 {
@@ -153,7 +157,7 @@ pub fn	run_all( opts: RunOptions) -> i32
             }
         }
     }
-    print!( 
+    print!(
         "{} tests run, {} passed, {} failed.",
         total_tests, passed_tests, failed_tests
     );
@@ -166,3 +170,5 @@ pub fn	run_all( opts: RunOptions) -> i32
     println!();
     if failed_tests == 0 { 0 } else { 1 }
 }
+
+//-------------------------------------------------------------------------------------------------

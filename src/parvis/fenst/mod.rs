@@ -1,3 +1,4 @@
+// mod.rs --------------------------------------------------------------------------------------
 //-- fenst/mod.rs ----------------------------------------------------------------------------------------------------
 //! Provider-neutral explorer data model for filesystem and virtual workspace views.
 #[cfg(feature = "tests")]
@@ -79,3 +80,7 @@ pub use xplr::{
     BranchXplr, CircuitXplr, LeafXplr, PortDescriptor, PortDirection, PortSide, StreamChunk,
     TraverseDepth, TraverseDepthRoots, WireDescriptor, Xplr, XplrNodeInfo,
 };
+
+// Backend-neutral explorer, document, geometry, layout, and waveform exports.
+
+//-------------------------------------------------------------------------------------------------

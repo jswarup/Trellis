@@ -46,6 +46,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+// Owned desktop application state, event dispatch, documents, and background-job completion.
+
 //-----------------------------------------------------------------------------------------------------------------------------
 
 /// Unified message enum for the application.
@@ -133,6 +135,7 @@ enum MathPlot
     Surface(u32),
 }
 
+/// Associates an in-flight sketch save with its tab, paths, and saved history point.
 struct PendingSketchSave
 {
     _Tab:    TabId,
@@ -157,6 +160,7 @@ const PLOT_3D_EXAMPLE_URI: &str = "example://Fresco/Plot3dSurface";
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns the workbench's documents, tabs, panels, pending jobs, and event-routing state.
 pub struct AppState
 {
     pub theme:               FasciaTheme,
@@ -173,7 +177,7 @@ pub struct AppState
     pub tab_manager:         TabManager,
     _Documents:              DocumentStore,
     pub output:              crate::fascia::output::OutputStore,
-    pub waveform_results:    std::collections::HashMap<String, String>,
+    pub waveform_results:    Vec<(String, String)>,
     pub status_info:         StatusBarInfo,
     pub layout:              WorkbenchLayout,
     pub popups:              PopupState,
@@ -194,6 +198,7 @@ pub struct AppState
 
 impl Default for AppState
 {
+    // Construct the default AppState
     fn default() -> Self
     {
         let initial_dir = default_initial_dir();
@@ -215,7 +220,7 @@ impl Default for AppState
                tab_manager,
                _Documents: DocumentStore::New(),
                output: crate::fascia::output::OutputStore::New(),
-               waveform_results: std::collections::HashMap::new(),
+               waveform_results: Vec::new(),
                status_info,
                layout: WorkbenchLayout::default(),
                popups: PopupState::New(),
@@ -234,6 +239,7 @@ impl Default for AppState
 
 impl AppState
 {
+    // Construct AppState
     pub fn new() -> Self { Self::default() }
     pub fn palette(&self) -> ThemePalette { self.theme.palette() }
     pub fn Documents(&self) -> Arr<'_, (TabId, TabDocument)> { return self._Documents.Entries(); }
@@ -523,6 +529,7 @@ impl AppState
         return Ok(());
     }
 
+    // Open fresco document
     pub fn OpenFrescoDocument(&mut self, doc: crate::fenst::fresco_document::FrescoDocument)
                               -> TabId
     {
@@ -533,6 +540,7 @@ impl AppState
         return id;
     }
 
+    // Inspect active fresco
     fn InspectActiveFresco(&mut self)
     {
         if let Some(tab) = self.tab_manager.active_tab()
@@ -552,6 +560,7 @@ impl AppState
             .then_some(run.run_id);
     }
 
+    // Sync active example schematic
     fn  SyncActiveExampleSchematic( &mut self)
     {
         if let Some(runId) = self.ActiveSchematicRun()
@@ -608,6 +617,7 @@ impl AppState
         return entries;
     }
 
+    // Open waveform document with path
     pub fn OpenWaveformDocumentWithPath(
         &mut self,
         title: String,
@@ -623,6 +633,7 @@ impl AppState
         return id;
     }
 
+    // Open waveform document
     pub fn OpenWaveformDocument(&mut self, title: String, waveform: WaveformState) -> TabId
     {
         return self.OpenWaveformDocumentWithPath(title, None, waveform);
@@ -686,6 +697,7 @@ impl AppState
         return self._Documents.Editor(id);
     }
 
+    // Editor mutable
     pub fn EditorMut(&mut self, id: TabId) -> Option<&mut text_editor::Content>
     {
         return self._Documents.EditorMut(id);
@@ -698,6 +710,7 @@ impl AppState
         return self._Documents.Waveform(id);
     }
 
+    // Waveform mutable
     pub fn WaveformMut(&mut self, id: TabId) -> Option<&mut WaveformState>
     {
         return self._Documents.WaveformMut(id);
@@ -713,6 +726,7 @@ impl AppState
         return self._Documents.Console(id);
     }
 
+    // Console mutable
     pub fn ConsoleMut(&mut self, id: TabId) -> Option<&mut PythonConsoleState>
     {
         if id == TabId(0) {
@@ -728,6 +742,7 @@ impl AppState
         return self._Documents.Geometry(id);
     }
 
+    // Geometry mutable
     pub fn GeometryMut(&mut self, id: TabId) -> Option<&mut GeometryViewerState>
     {
         return self._Documents.GeometryMut(id);
@@ -740,6 +755,7 @@ impl AppState
         return self._Documents.Cask2d(id);
     }
 
+    // Cask2d mutable
     pub fn Cask2dMut(&mut self, id: TabId) -> Option<&mut Cask2dViewerState>
     {
         return self._Documents.Cask2dMut(id);
@@ -752,6 +768,7 @@ impl AppState
         return self._Documents.Sketch(id);
     }
 
+    // Sketch mutable
     pub fn SketchMut(&mut self, id: TabId)
                      -> Option<&mut crate::fascia::sketch_view::SketchViewerState>
     {
@@ -765,6 +782,7 @@ impl AppState
         return self._Documents.Fresco(id);
     }
 
+    // Fresco mutable
     pub fn FrescoMut(&mut self, id: TabId)
                      -> Option<&mut crate::fascia::math_view::FrescoViewerState>
     {
@@ -773,6 +791,7 @@ impl AppState
 
     pub fn FrescoCount(&self) -> u32 { return self._Documents.FrescoCount(); }
 
+    // Launch math eval
     fn LaunchMathEval(&mut self, tab_id: TabId)
     {
         let Some(viewer) = self._Documents.FrescoMut(tab_id) else {
@@ -820,6 +839,7 @@ impl AppState
         }
     }
 
+    // Retire math job
     fn RetireMathJob(&mut self, jobId: JobId)
     {
         if let Some((MathJobSource::Document(source), MathJobKind::Evaluate)) =
@@ -831,6 +851,7 @@ impl AppState
         }
     }
 
+    // Cancel math jobs
     fn CancelMathJobs(&mut self, source: Option<MathJobSource>, kind: Option<MathJobKind>)
     {
         crate::silo::USeg::FromLen(self.output.Jobs().Len()).Traverse(|index| {
@@ -845,6 +866,7 @@ impl AppState
         });
     }
 
+    // Cancel workbench job
     fn CancelWorkbenchJob(&mut self, jobId: crate::fascia::output::JobId)
     {
         let Some(job) = self.output.GetJob(jobId).filter(|job| job.CanCancel()) else { return; };
@@ -858,6 +880,7 @@ impl AppState
         }
     }
 
+    // Export math tab
     fn ExportMathTab(&mut self, tab_id: TabId, is_svg: bool) -> Task<AppMessage>
     {
         let Some(viewer) = self._Documents.FrescoMut(tab_id) else {
@@ -917,6 +940,7 @@ impl AppState
         return available.then_some(source);
     }
 
+    // Launch math plot
     fn LaunchMathPlot(&mut self, tabId: TabId, plot: MathPlot)
     {
         let Some(viewer) = self._Documents.Fresco(tabId) else {
@@ -933,6 +957,7 @@ impl AppState
         self.SubmitMathPlot(MathJobSource::Document(tabId), plot, title, move || Ok(doc));
     }
 
+    // Switch example view
     fn SwitchExampleView(&mut self, runId: u64, mode: DetailViewMode)
     {
         let Some(run) = self.examples_ws.runs.get_mut(&runId) else {
@@ -952,6 +977,7 @@ impl AppState
         self.SubmitMathPlot(MathJobSource::ExampleRun(runId), plot, title, move || Ok(doc));
     }
 
+    // Launch dadda recording
     pub(super) fn LaunchDaddaRecording(&mut self, runId: Option<u64>, stimulus: Arr<'_, (u8, u8)>) -> Option<JobId>
     {
         if let Some(runId) = runId
@@ -976,6 +1002,7 @@ impl AppState
         return Some(jobId);
     }
 
+    // Launch rube recording
     pub(super) fn LaunchRubeRecording(&mut self, runId: Option<u64>, rounds: u32) -> Option<JobId>
     {
         let     uri = if let Some(id) = runId {
@@ -1002,6 +1029,7 @@ impl AppState
         return Some(jobId);
     }
 
+    // Complete dadda recording
     fn CompleteDaddaRecording(&mut self, jobId: JobId, result: Result<(String, Arc<DaddaRecording>), DaddaRunError>)
     {
         let Some(dadda) = self.output.GetJob(jobId).filter(|job| !job.status.IsTerminal())
@@ -1031,6 +1059,7 @@ impl AppState
         }
     }
 
+    // Launch builtin plot
     fn LaunchBuiltinPlot(&mut self, uri: &'static str, plot: MathPlot, title: &str)
     {
         self.SubmitMathPlot(MathJobSource::BuiltinExample(uri), plot, title.to_string(), move || {
@@ -1038,6 +1067,7 @@ impl AppState
         });
     }
 
+    // Submit math plot
     fn SubmitMathPlot(&mut self, source: MathJobSource, plot: MathPlot, title: String,
                       prepare: impl FnOnce() -> Result<FrescoDocument, String> + Send + 'static)
     {
@@ -1080,6 +1110,7 @@ impl AppState
         );
     }
 
+    // Update status for active tab
     fn update_status_for_active_tab(&mut self)
     {
         if let Some(tab) = self.tab_manager.active_tab() {
@@ -1108,6 +1139,8 @@ impl AppState
             self.status_info.language = "None".to_string();
         }
     }
+
+    // Close tab internal
     pub fn close_tab_internal(&mut self, idx: usize) -> Option<TabItem>
     {
         if let Some(closed) = self.tab_manager.close_tab(idx) {
@@ -1122,6 +1155,8 @@ impl AppState
             None
         }
     }
+
+    // Close all tabs internal
     pub fn close_all_tabs_internal(&mut self)
     {
         self.CancelClosing();
@@ -1132,6 +1167,7 @@ impl AppState
         self.status_info.message = "All tabs closed".to_string();
     }
 
+    // Handle python console
     fn HandlePythonConsole(&mut self, tab: Option<TabId>, action: PythonConsoleAction)
                            -> Task<AppMessage>
     {
@@ -1181,6 +1217,7 @@ impl AppState
         return Task::none();
     }
 
+    // Complete python console
     fn CompletePythonConsole(&mut self, tab: Option<TabId>, result: ConsoleExecutionResult)
     {
         let console = match tab {
@@ -1197,6 +1234,7 @@ impl AppState
         }
     }
 
+    // Apply an input event to the canvas state
     pub fn update(&mut self, message: AppMessage) -> Task<AppMessage>
     {
         if self._ClosePrompt.is_some()
@@ -2531,7 +2569,12 @@ impl AppState
                         return Task::none();
                     }
                     let vcd = job.and_then(|job| job.waveform.as_deref())
-                        .or_else(|| self.waveform_results.get(&uri).map(String::as_str));
+                        .or_else(|| {
+                            self.waveform_results
+                                .binary_search_by(|(k, _)| k.as_str().cmp(uri.as_str()))
+                                .ok()
+                                .map(|idx| self.waveform_results[idx].1.as_str())
+                        });
                     let Some(vcd) = vcd else {
                         self.status_info.message = "Waveform result is unavailable".into();
                         return Task::none();
@@ -2659,7 +2702,10 @@ impl AppState
                 match result {
                     Ok((summary, result_uri, waveform)) => {
                         if let (Some(uri), Some(waveform)) = (result_uri.as_ref(), waveform) {
-                            self.waveform_results.insert(uri.clone(), waveform);
+                            match self.waveform_results.binary_search_by(|(k, _)| k.as_str().cmp(uri.as_str())) {
+                                Ok(idx) => self.waveform_results[idx].1 = waveform,
+                                Err(idx) => self.waveform_results.insert(idx, (uri.clone(), waveform)),
+                            }
                         }
                         self.output.CompleteJob(job_id, &summary, result_uri);
                         self.status_info.message = format!("Job completed: {}", summary);
@@ -3041,6 +3087,7 @@ impl AppState
         }
     }
 
+    // Cancel closing
     fn CancelClosing(&mut self)
     {
         self._CloseQueue.Clear();
@@ -3049,6 +3096,7 @@ impl AppState
         self._ExitAfterClose = false;
     }
 
+    // Begin closing
     fn BeginClosing(&mut self, select: impl Fn(TabId) -> bool, exit: bool) -> Task<AppMessage>
     {
         self.CancelClosing();
@@ -3061,6 +3109,7 @@ impl AppState
         return self.ContinueClosing();
     }
 
+    // Continue closing
     fn ContinueClosing(&mut self) -> Task<AppMessage>
     {
         while !self._CloseQueue.IsEmpty() {
@@ -3107,6 +3156,7 @@ impl AppState
         return self._SketchSaves.values().any(|save| save._Tab == tabId);
     }
 
+    // Launch sketch save
     fn LaunchSketchSave(&mut self, tabId: TabId, path: PathBuf)
     {
         if self.SketchSaveInFlight(tabId) {
@@ -3137,6 +3187,7 @@ impl AppState
         });
     }
 
+    // Complete sketch save
     fn CompleteSketchSave(&mut self, jobId: JobId, result: Result<crate::flux::FluxValue, String>) -> Task<AppMessage>
     {
         let Some(save) = self._SketchSaves.remove(&jobId) else { return Task::none(); };
@@ -3156,6 +3207,7 @@ impl AppState
         return Task::none();
     }
 
+    // Launch sketch job on heist
     fn launch_sketch_job_on_heist(
         &mut self,
         id: TabId,
@@ -3177,6 +3229,7 @@ impl AppState
         }
     }
 
+    // Handle sketch job outcome
     fn handle_sketch_job_outcome(&mut self, tab_id: TabId, snapshot_rev: u64,
                                  outcome: crate::fascia::sketch_job::SketchJobOutcome)
     {
@@ -3206,6 +3259,7 @@ impl AppState
         }
     }
 
+    // Open sketch wireframe tab
     fn open_sketch_wireframe_tab(&mut self, tab_id: TabId, title: String,
                                  res: Result<Arc<GeometryAsset>, String>)
     {
@@ -3228,6 +3282,7 @@ impl AppState
         }
     }
 
+    // Open sketch extrude tab
     fn open_sketch_extrude_tab(&mut self, tab_id: TabId, title: String, depth: f64,
                                asset: Result<Arc<GeometryAsset>, String>)
     {
@@ -3250,6 +3305,7 @@ impl AppState
         }
     }
 
+    // Open sketch revolve tab
     fn open_sketch_revolve_tab(&mut self, tab_id: TabId, title: String, angle_deg: f64,
                                asset: Result<Arc<GeometryAsset>, String>)
     {
@@ -3272,6 +3328,7 @@ impl AppState
         }
     }
 
+    // Handle sketch SVG outcome
     fn handle_sketch_svg_outcome(&mut self, tab_id: TabId, res: Result<PathBuf, String>)
     {
         match res {
@@ -3292,6 +3349,7 @@ impl AppState
         }
     }
 
+    // Handle sketch save outcome
     fn handle_sketch_save_outcome(&mut self, tab_id: TabId, point: SketchSavePoint, path: PathBuf,
                                   metadata: Result<crate::flux::FluxValue, String>)
     {
@@ -3327,6 +3385,7 @@ impl AppState
 
 //-------------------------------------------------------------------------------------------------
 
+// Sketch save target
 fn SketchSaveTarget(path: &Path) -> PathBuf
 {
     let Some(name) = path.file_name() else { return path.to_path_buf(); };
@@ -3335,6 +3394,7 @@ fn SketchSaveTarget(path: &Path) -> PathBuf
         .or_else(|_| std::path::absolute(path)).unwrap_or_else(|_| path.to_path_buf());
 }
 
+// Same save target
 fn SameSaveTarget(left: &Path, right: &Path) -> bool
 {
     return if cfg!(windows) {
@@ -3346,6 +3406,7 @@ fn SameSaveTarget(left: &Path, right: &Path) -> bool
 
 //-------------------------------------------------------------------------------------------------
 
+// Build the welcome view
 fn view_welcome<'a>(palette: ThemePalette) -> Element<'a, AppMessage>
 {
     let header = row![
@@ -3402,6 +3463,7 @@ fn view_welcome<'a>(palette: ThemePalette) -> Element<'a, AppMessage>
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
+// Build the editor view
 fn view_editor<'a>(content: &'a text_editor::Content, theme: FasciaTheme, palette: ThemePalette)
                    -> Element<'a, AppMessage>
 {
@@ -3414,6 +3476,8 @@ fn view_editor<'a>(content: &'a text_editor::Content, theme: FasciaTheme, palett
                      .style(move |_| FasciaStyle::content_container(palette))
                      .into()
 }
+
+// Run workspace search
 fn run_workspace_search(
     root: &std::path::Path,
     query: &str,
@@ -3459,6 +3523,7 @@ fn run_workspace_search(
     return hits;
 }
 
+// Build the search sidebar view
 fn view_search_sidebar<'a>(
     query: &'a str,
     hits: &'a [crate::fascia::WorkspaceSearchHit],
@@ -3542,6 +3607,7 @@ fn view_search_sidebar<'a>(
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
+// Build the settings view
 fn view_settings<'a>(current_theme: FasciaTheme, palette: ThemePalette, show_sidebar: bool,
                      show_status_bar: bool)
                      -> Element<'a, AppMessage>

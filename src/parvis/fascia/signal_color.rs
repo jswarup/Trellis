@@ -3,6 +3,9 @@
 
 use iced::Color;
 
+// Deterministic signal colors shared by schematics, probes, and waveform lanes.
+
+// Signal color
 pub fn  SignalColor( name: &str) -> Color
 {
     let     mut hash = 2166136261u32;

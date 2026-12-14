@@ -6,6 +6,8 @@ use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use iced::widget::{Space, button, column, container, row, text};
 use iced::{Alignment, Element, Length};
 
+// Workbench bottom-panel selection, resizing, and output/console presentation.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Active tab in the workbench bottom tray.
@@ -171,3 +173,5 @@ pub fn view_bottom_tray<'a, Message: 'static + Clone>(
         .height(Length::Fill)
         .into();
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -6,6 +6,8 @@ use crate::fleck::sketch::{SketchDocument, SketchPlane, SketchPoint, SketchPrimi
 use crate::fleck::sketch_tessellate::SketchTessellate;
 use crate::silo::{Buff, IArr, Stash};
 
+// Sketch wireframe and workplane-grid conversion into display geometry.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Configuration options for projecting a 2D sketch into a 3D wireframe and datum grid asset.
@@ -21,6 +23,7 @@ pub struct Sketch3dProjectionOptions
 
 impl Default for Sketch3dProjectionOptions
 {
+    // Construct the default Sketch3dProjectionOptions
     fn default() -> Self
     {
         Self {
@@ -35,6 +38,7 @@ impl Default for Sketch3dProjectionOptions
 
 //-------------------------------------------------------------------------------------------------
 
+/// Groups sketch wireframe and workplane conversion into 3D geometry.
 pub struct Sketch3dProjection;
 
 impl Sketch3dProjection
@@ -98,6 +102,7 @@ impl Sketch3dProjection
         )
     }
 
+    // Add workplane grid
     fn AddWorkplaneGrid(
         plane: &SketchPlane,
         options: &Sketch3dProjectionOptions,
@@ -132,6 +137,7 @@ impl Sketch3dProjection
         }
     }
 
+    // Add triad
     fn AddTriad(
         plane: &SketchPlane,
         length: f64,
@@ -162,6 +168,7 @@ impl Sketch3dProjection
         edges.Push([idx_n, idx_n + 1]);
     }
 
+    // Add entity geometry
     fn AddEntityGeometry(
         doc: &SketchDocument,
         prim: &SketchPrimitive,
@@ -200,6 +207,7 @@ impl Sketch3dProjection
         }
     }
 
+    // Add polygon loop
     fn AddPolygonLoop(
         pts: crate::silo::Arr<'_, SketchPoint>,
         plane: &SketchPlane,
@@ -233,6 +241,7 @@ impl Sketch3dProjection
         }
     }
 
+    // Compute bounds
     fn ComputeBounds(verts: crate::silo::Arr<'_, GeometryVertex>) -> ([f32; 3], [f32; 3])
     {
         let mut min = [f32::INFINITY; 3];
@@ -249,3 +258,5 @@ impl Sketch3dProjection
         (min, max)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

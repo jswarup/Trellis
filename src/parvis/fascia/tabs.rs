@@ -1,3 +1,4 @@
+// tabs.rs -------------------------------------------------------------------------------------
 // src/fascia/tabs.rs
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
@@ -5,6 +6,8 @@ use crate::silo::Arr;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Background, Border, Element, Length};
 use std::path::PathBuf;
+
+// Stable tab identifiers, open-tab ownership, selection, and closing behavior.
 
 //-------------------------------------------------------------------------------------------------
 /// Unique ID for a tab in the workspace.
@@ -42,6 +45,7 @@ pub struct TabItem
 }
 impl TabItem
 {
+    // Construct welcome
     pub fn new_welcome(id: TabId) -> Self
     {
         Self { id,
@@ -51,6 +55,8 @@ impl TabItem
                is_dirty: false,
                icon: "👋" }
     }
+
+    // Construct settings
     pub fn new_settings(id: TabId) -> Self
     {
         Self { id,
@@ -60,6 +66,8 @@ impl TabItem
                is_dirty: false,
                icon: "⚙" }
     }
+
+    // Construct python console
     pub fn new_python_console(id: TabId) -> Self
     {
         Self { id,
@@ -69,6 +77,8 @@ impl TabItem
                is_dirty: false,
                icon: "🐍" }
     }
+
+    // Construct output
     pub fn new_output(id: TabId) -> Self
     {
         Self { id,
@@ -78,6 +88,8 @@ impl TabItem
                is_dirty: false,
                icon: "📋" }
     }
+
+    // Construct file
     pub fn new_file(id: TabId, path: PathBuf) -> Self
     {
         let title = path.file_name()
@@ -111,6 +123,8 @@ impl TabItem
                is_dirty: false,
                icon }
     }
+
+    // Construct sketch
     pub fn new_sketch(id: TabId, path: Option<PathBuf>, title: String) -> Self
     {
         Self { id,
@@ -120,6 +134,8 @@ impl TabItem
                is_dirty: false,
                icon: "✏️" }
     }
+
+    // Construct fresco
     pub fn NewFresco(id: TabId, title: String) -> Self
     {
         Self { id,
@@ -129,6 +145,8 @@ impl TabItem
                is_dirty: false,
                icon: "📐" }
     }
+
+    // Construct plot2d
     pub fn NewPlot2d(id: TabId, title: String) -> Self
     {
         Self { id,
@@ -138,6 +156,8 @@ impl TabItem
                is_dirty: false,
                icon: "📈" }
     }
+
+    // Construct examples workspace
     pub fn NewExamplesWorkspace(id: TabId) -> Self
     {
         Self { id,
@@ -147,6 +167,8 @@ impl TabItem
                is_dirty: false,
                icon: "⚡" }
     }
+
+    // Construct cask
     pub fn new_cask(id: TabId, path: PathBuf, title: String) -> Self
     {
         Self { id,
@@ -156,6 +178,8 @@ impl TabItem
                is_dirty: false,
                icon: "📦" }
     }
+
+    // Construct cask2d
     pub fn new_cask2d(id: TabId, path: PathBuf, title: String) -> Self
     {
         Self { id,
@@ -277,7 +301,7 @@ pub fn view_tab_bar<'a, Message: 'static + Clone>(tabs: Arr<'a, TabItem>,
         .on_press(map_action(TabBarAction::NewTab));
     tab_elements = tab_elements.push(Space::new().width(Length::Fixed(4.0)))
                                .push(add_btn);
-    let  	scrollable_tabs = scrollable( tab_elements)
+    let     scrollable_tabs = scrollable( tab_elements)
         .direction( scrollable::Direction::Horizontal(
             scrollable::Scrollbar::default().width( 4.0),
         ))
@@ -300,6 +324,7 @@ pub struct TabManager
 }
 impl Default for TabManager
 {
+    // Construct the default TabManager
     fn default() -> Self
     {
         let mut manager = Self { tabs:         Vec::new(),
@@ -311,6 +336,7 @@ impl Default for TabManager
 }
 impl TabManager
 {
+    // Construct TabManager
     pub fn new() -> Self { Self::default() }
     pub fn tabs(&self) -> Arr<'_, TabItem> { self.tabs.as_slice().into() }
     pub fn active_index(&self) -> Option<usize> { self.active_index }
@@ -318,6 +344,8 @@ impl TabManager
     {
         self.active_index.and_then(|i| self.tabs.get(i))
     }
+
+    // Active tab mutable
     pub fn active_tab_mut(&mut self) -> Option<&mut TabItem>
     {
         if let Some(i) = self.active_index {
@@ -326,18 +354,24 @@ impl TabManager
             None
         }
     }
+
+    // Allocate id
     fn allocate_id(&mut self) -> TabId
     {
         let id = TabId(self.next_id);
         self.next_id += 1;
         id
     }
+
+    // Select tab
     pub fn select_tab(&mut self, index: usize)
     {
         if index < self.tabs.len() {
             self.active_index = Some(index);
         }
     }
+
+    // Open welcome
     pub fn open_welcome(&mut self)
     {
         if let Some(pos) = self.tabs.iter().position(|t| t.kind == TabKind::Welcome) {
@@ -348,6 +382,8 @@ impl TabManager
         self.tabs.push(TabItem::new_welcome(id));
         self.active_index = Some(self.tabs.len() - 1);
     }
+
+    // Open settings
     pub fn open_settings(&mut self)
     {
         if let Some(pos) = self.tabs.iter().position(|t| t.kind == TabKind::Settings) {
@@ -358,6 +394,8 @@ impl TabManager
         self.tabs.push(TabItem::new_settings(id));
         self.active_index = Some(self.tabs.len() - 1);
     }
+
+    // Open python console
     pub fn open_python_console(&mut self) -> (usize, bool, TabId)
     {
         if let Some(pos) = self.tabs.iter().position(|t| t.kind == TabKind::PythonConsole) {
@@ -371,6 +409,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         return (new_idx, true, id);
     }
+
+    // Open output
     pub fn open_output(&mut self) -> (usize, bool, TabId)
     {
         if let Some(pos) = self.tabs.iter().position(|t| t.kind == TabKind::Output) {
@@ -384,6 +424,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         return (new_idx, true, id);
     }
+
+    // Open file
     pub fn open_file(&mut self, path: PathBuf) -> (usize, bool)
     {
         if let Some(pos) = self.tabs
@@ -400,6 +442,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         (new_idx, true)
     }
+
+    // Open cask
     pub fn open_cask(&mut self, path: PathBuf) -> (usize, bool, TabId)
     {
         if let Some(pos) =
@@ -423,6 +467,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         (new_idx, true, id)
     }
+
+    // Open sketch
     pub fn open_sketch(&mut self, path: Option<PathBuf>, title: String) -> (usize, bool, TabId)
     {
         if let Some(ref p) = path
@@ -442,6 +488,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         (new_idx, true, id)
     }
+
+    // Open fresco
     pub fn OpenFresco(&mut self, title: String) -> (usize, bool, TabId)
     {
         let id = self.allocate_id();
@@ -452,6 +500,7 @@ impl TabManager
         (new_idx, true, id)
     }
 
+    // Open plot2d
     pub fn OpenPlot2d(&mut self, title: String) -> (usize, bool, TabId)
     {
         let id = self.allocate_id();
@@ -462,6 +511,7 @@ impl TabManager
         (new_idx, true, id)
     }
 
+    // Open examples workspace
     pub fn OpenExamplesWorkspace(&mut self) -> (usize, bool, TabId)
     {
         if let Some(pos) = self.tabs.iter().position(|t| t.kind == TabKind::ExamplesWorkspace) {
@@ -476,6 +526,7 @@ impl TabManager
         (new_idx, true, id)
     }
 
+    // Open fresco resource
     pub fn OpenFrescoResource(&mut self, path: PathBuf, title: String) -> (usize, bool, TabId)
     {
         if let Some(pos) = self.tabs.iter().position(|tab| {
@@ -488,6 +539,8 @@ impl TabManager
         self.tabs[pos].path = Some(path);
         return (pos, isNew, id);
     }
+
+    // Open cask2d
     pub fn open_cask2d(&mut self, path: PathBuf) -> (usize, bool, TabId)
     {
         if let Some(pos) =
@@ -514,6 +567,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         (new_idx, true, id)
     }
+
+    // Open geometry tab
     pub fn open_geometry_tab(&mut self, title: String) -> (usize, bool, TabId)
     {
         let id = self.allocate_id();
@@ -530,6 +585,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         (new_idx, true, id)
     }
+
+    // Open waveform
     pub fn open_waveform(&mut self, title: String, path: Option<PathBuf>) -> (usize, bool, TabId)
     {
         if let Some(ref p) = path
@@ -553,6 +610,8 @@ impl TabManager
         self.active_index = Some(new_idx);
         return (new_idx, true, id);
     }
+
+    // Open new file
     pub fn open_new_file(&mut self)
     {
         let id = self.allocate_id();
@@ -562,6 +621,8 @@ impl TabManager
         self.tabs.push(tab);
         self.active_index = Some(self.tabs.len() - 1);
     }
+
+    // Close tab
     pub fn close_tab(&mut self, index: usize) -> Option<TabItem>
     {
         if index >= self.tabs.len() {
@@ -579,11 +640,15 @@ impl TabManager
         }
         Some(removed)
     }
+
+    // Close all
     pub fn close_all(&mut self)
     {
         self.tabs.clear();
         self.active_index = None;
     }
+
+    // Mark dirty
     pub fn mark_dirty(&mut self, index: usize, dirty: bool)
     {
         if let Some(tab) = self.tabs.get_mut(index) {
@@ -591,6 +656,7 @@ impl TabManager
         }
     }
 
+    // Set file identity
     pub(super) fn SetFileIdentity(&mut self, index: usize, path: PathBuf, title: String)
     {
         if let Some(tab) = self.tabs.get_mut(index) {
@@ -598,6 +664,8 @@ impl TabManager
             tab.title = title;
         }
     }
+
+    // Mark active dirty
     pub fn mark_active_dirty(&mut self, dirty: bool)
     {
         if let Some(idx) = self.active_index {
@@ -605,3 +673,5 @@ impl TabManager
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

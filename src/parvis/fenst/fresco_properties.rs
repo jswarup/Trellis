@@ -9,8 +9,11 @@ use crate::fresco::{
 };
 use crate::silo::{Arr, Buff, Stash};
 
+// Read-only expression inspection and bounded evaluation request/response handling.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Read-only inspection record summarizing a Fresco document or expression.
 pub struct FrescoProperties<'a>
 {
     pub DocumentId: u64,
@@ -20,6 +23,7 @@ pub struct FrescoProperties<'a>
     pub Term:       Option<FrescoTermProperties<'a>>,
 }
 
+/// Read-only inspection record describing one term and its operands.
 pub struct FrescoTermProperties<'a>
 {
     pub ExprId:       u32,
@@ -80,6 +84,7 @@ impl<'a> FrescoProperties<'a>
                          Shape: root.Shape(), Term: term });
     }
 
+    // Shape label
     pub fn ShapeLabel(&self) -> Option<String>
     {
         return self.Shape.map(|shape| match shape.Rank() {
@@ -105,6 +110,7 @@ impl<'a> FrescoProperties<'a>
                            Term:       term, });
     }
 
+    // Read term
     fn ReadTerm(doc: &'a FrescoDocument, exprId: u32, occurrenceId: u32,
                 coordinates: Option<MathCoordinates>) -> FrescoTermProperties<'a>
     {
@@ -247,6 +253,7 @@ pub struct FrescoEvalController
 
 impl FrescoEvalController
 {
+    // Construct FrescoEvalController
     pub fn New(doc: &FrescoDocument) -> Self
     {
         Self {
@@ -259,6 +266,7 @@ impl FrescoEvalController
         }
     }
 
+    // Set binding
     pub fn SetBinding(&mut self, name: impl Into<String>, val: f64) -> u64
     {
         let nameStr = name.into();
@@ -283,6 +291,7 @@ impl FrescoEvalController
         return self._BindingGeneration;
     }
 
+    // Remove binding
     pub fn RemoveBinding(&mut self, name: &str) -> u64
     {
         let mut kept = Stash::New();
@@ -301,6 +310,7 @@ impl FrescoEvalController
         return self._BindingGeneration;
     }
 
+    // Sync document
     pub fn SyncDocument(&mut self, doc: &FrescoDocument)
     {
         if self._DocumentId != doc.Id()
@@ -311,6 +321,7 @@ impl FrescoEvalController
         self._DocumentRevision = doc.Revision();
     }
 
+    // Create request
     pub fn CreateRequest(&mut self, rootIndex: u32, coords: Option<MathCoordinates>) -> EvalRequest
     {
         self._LatestRequestGen = self._LatestRequestGen.saturating_add(1);
@@ -324,6 +335,7 @@ impl FrescoEvalController
         };
     }
 
+    // Evaluate request
     pub fn EvaluateRequest(
         &self,
         doc: &FrescoDocument,
@@ -454,6 +466,7 @@ impl FrescoEvalController
         };
     }
 
+    // Accept response
     pub fn AcceptResponse(&mut self, response: &EvalResponse) -> Result<f64, StaleEvalError>
     {
         if response._DocumentId != self._DocumentId

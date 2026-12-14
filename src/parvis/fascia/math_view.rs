@@ -19,6 +19,8 @@ use iced::widget::canvas::{Frame, Geometry, Path, Program, Stroke};
 use iced::widget::{Space, button, column, container, row, scrollable, sensor, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, Size, mouse};
 
+// Owned formula-view state, asynchronous evaluation, canvas interaction, and previews.
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +75,7 @@ pub struct FrescoEvalJobSnapshot
     pub request:      crate::fenst::fresco_properties::EvalRequest,
 }
 
+/// Owns a math tab's document, bindings, layout, selection, and evaluation state.
 pub struct FrescoViewerState
 {
     _Document:           FrescoDocument,
@@ -102,6 +105,7 @@ pub struct FrescoViewerState
 
 impl FrescoViewerState
 {
+    // Construct FrescoViewerState
     pub fn New(doc: FrescoDocument) -> Self
     {
         let evalCtrl = FrescoEvalController::New(&doc);
@@ -140,6 +144,8 @@ impl FrescoViewerState
     pub fn SelectedRoot(&self) -> u32 { return self._SelectedRoot; }
     pub fn SelectedOccurrenceId(&self) -> u32 { return self._SelectedOccurrence; }
     pub fn Zoom(&self) -> f32 { return self._Zoom; }
+
+    // Move the camera target across the view plane
     pub fn Pan(&self) -> [f32; 2] { return self._Pan; }
     pub fn ViewportSize(&self) -> [f32; 2] { return self._ViewportSize; }
     pub fn IsEditMode(&self) -> bool { return self._EditMode; }
@@ -171,6 +177,7 @@ impl FrescoViewerState
         return &self._CachedVarNames;
     }
 
+    // Refresh variable names
     pub fn RefreshVarNames(&mut self)
     {
         let repos = self._Document.Repos();
@@ -213,23 +220,27 @@ impl FrescoViewerState
         return None;
     }
 
+    // Set active eval job
     pub(super) fn SetActiveEvalJob(&mut self, jobId: JobId, request: EvalRequest)
     {
         self._ActiveEval = Some((jobId, request));
         self._FocusTarget = MathFocusTarget::Canvas;
     }
 
+    // Retire eval job
     pub(super) fn RetireEvalJob(&mut self)
     {
         self._ActiveEval = None;
     }
 
+    // Clear eval result
     pub(super) fn ClearEvalResult(&mut self)
     {
         self._LastEvalResult = None;
         self._LastEvalCounters = None;
     }
 
+    // Accept eval completion
     pub(super) fn AcceptEvalCompletion(
         &mut self, jobId: JobId, response: &EvalResponse,
     ) -> Option<Result<f64, String>>
@@ -305,6 +316,7 @@ impl FrescoViewerState
                    .unwrap_or(u32::MAX);
     }
 
+    // Rebuild layout
     pub fn RebuildLayout(&mut self)
     {
         self._SelectedOccurrence = u32::MAX;
@@ -324,6 +336,7 @@ impl FrescoViewerState
         }
     }
 
+    // Fit the geometry within the viewport
     fn Fit(&mut self)
     {
         let Some(layout) = &self._Layout else {
@@ -343,6 +356,7 @@ impl FrescoViewerState
                      (height - bounds.height * self._Zoom) * 0.5 - bounds.y * self._Zoom];
     }
 
+    // Apply an input event to the canvas state
     pub fn Update(&mut self, action: FrescoAction)
     {
         match action {
@@ -549,6 +563,7 @@ impl FrescoViewerState
         }
     }
 
+    // Store binding input
     fn StoreBindingInput(&mut self, name: &str, raw: &str)
     {
         let count = self._BindingInputs.Size();
@@ -563,6 +578,7 @@ impl FrescoViewerState
         self._BindingInputs.Push((name.to_string(), raw.to_string()));
     }
 
+    // Store binding error
     fn StoreBindingError(&mut self, name: &str, err: &str)
     {
         let count = self._BindingErrors.Size();
@@ -577,6 +593,7 @@ impl FrescoViewerState
         self._BindingErrors.Push((name.to_string(), err.to_string()));
     }
 
+    // Clear binding error
     fn ClearBindingError(&mut self, name: &str)
     {
         let mut kept = Stash::New();
@@ -620,6 +637,7 @@ pub struct FrescoCanvasProgram<'a, Message, F>
 
 impl<'a, Message, F> FrescoCanvasProgram<'a, Message, F>
 {
+    // Construct FrescoCanvasProgram
     pub fn New(state: &'a FrescoViewerState, palette: ThemePalette, map: F) -> Self
     {
         Self { _State:   state,
@@ -634,6 +652,7 @@ impl<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message + Copy + 'stat
 {
     type State = FrescoCanvasInteraction;
 
+    // Apply an input event to the canvas state
     fn update(&self, interaction: &mut Self::State, event: &iced::Event, bounds: Rectangle,
               cursor: mouse::Cursor)
               -> Option<iced::widget::Action<Message>>
@@ -719,6 +738,7 @@ impl<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message + Copy + 'stat
         }
     }
 
+    // Draw the current canvas contents
     fn draw(&self, _interaction: &Self::State, renderer: &iced::Renderer, _theme: &iced::Theme,
             bounds: Rectangle, _cursor: mouse::Cursor)
             -> Vec<Geometry>
@@ -771,6 +791,7 @@ pub struct FrescoCanvasInteraction
     _PannedBeyondThreshold: bool,
 }
 
+/// Canvas program borrowing a measured formula layout for preview rendering.
 struct FrescoPreview<'a>
 {
     _Layout:  &'a MathLayout,
@@ -781,6 +802,7 @@ impl<Message> Program<Message> for FrescoPreview<'_>
 {
     type State = ();
 
+    // Draw the current canvas contents
     fn draw(&self, _state: &(), renderer: &iced::Renderer, _theme: &iced::Theme,
             bounds: Rectangle, _cursor: mouse::Cursor) -> Vec<Geometry>
     {
@@ -804,6 +826,7 @@ impl<Message> Program<Message> for FrescoPreview<'_>
     }
 }
 
+// Paint math layout
 fn PaintMathLayout(frame: &mut Frame, layout: &MathLayout, bounds: Rectangle, zoom: f32,
                    pan: [f32; 2], palette: ThemePalette)
 {
@@ -873,6 +896,7 @@ fn PaintMathLayout(frame: &mut Frame, layout: &MathLayout, bounds: Rectangle, zo
     });
 }
 
+// Draw background grid
 fn DrawBackgroundGrid(frame: &mut Frame, bounds: Rectangle, zoom: f32, pan: [f32; 2],
                       palette: &ThemePalette)
 {
@@ -1077,6 +1101,7 @@ pub fn ViewMathTab<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message 
     pageCol.into()
 }
 
+// Build the math toolbar view
 fn ViewMathToolbar<'a, Message: 'static + Clone, F: Fn(FrescoAction) -> Message + Copy + 'static>(
     state: &'a FrescoViewerState, map: F, palette: ThemePalette)
     -> Element<'a, Message>

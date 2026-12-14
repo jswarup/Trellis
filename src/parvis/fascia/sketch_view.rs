@@ -23,6 +23,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+// Owned sketch-tab state, drafting-event dispatch, saves, and job completion.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Action emitted by the sketch viewer tab and its contextual controls.
@@ -105,12 +107,14 @@ pub struct SketchViewerState
 
 impl SketchViewerState
 {
+    // Construct SketchViewerState
     pub fn New(path: Option<PathBuf>, title: String, palette: ThemePalette) -> Self
     {
         let doc = SketchDocument::New();
         Self::FromDocument(doc, path, title, palette)
     }
 
+    // Construct from document
     pub fn FromDocument(doc: SketchDocument, path: Option<PathBuf>, title: String,
                         palette: ThemePalette)
                         -> Self
@@ -151,6 +155,7 @@ impl SketchViewerState
                _ArcSweep: "90".into() }
     }
 
+    // Construct from file
     pub fn FromFile(path: PathBuf, palette: ThemePalette) -> Result<Self, String>
     {
         let legacy = path.extension()
@@ -195,6 +200,7 @@ impl SketchViewerState
         Ok(state)
     }
 
+    // Save to file
     pub fn SaveToFile(&mut self, target_path: &Path) -> Result<(), String>
     {
         let file = SketchFlux::File(&self.doc, self._FileMetadata.as_ref())?;
@@ -212,6 +218,7 @@ impl SketchViewerState
         Ok(())
     }
 
+    // Export SVG string
     pub fn ExportSvgString(&self) -> String { SketchIo::ExportSvg(&self.doc) }
 
     pub fn CanUndo(&self) -> bool { self.history.CanUndo() }
@@ -220,6 +227,7 @@ impl SketchViewerState
 
     pub fn IsDirty(&self) -> bool { self.history.IsDirty(self.doc.Revision()) }
 
+    // Apply the previous reversible sketch edit
     pub fn Undo(&mut self)
     {
         if let Ok(Some(_)) = self.history.Undo(&mut self.doc) {
@@ -232,6 +240,7 @@ impl SketchViewerState
         }
     }
 
+    // Reapply the next reversible sketch edit
     pub fn Redo(&mut self)
     {
         if let Ok(Some(_)) = self.history.Redo(&mut self.doc) {
@@ -244,6 +253,7 @@ impl SketchViewerState
         }
     }
 
+    // Reset view
     pub fn ResetView(&mut self)
     {
         self.zoom = 1.0;
@@ -252,6 +262,7 @@ impl SketchViewerState
         self.canvas_state.InvalidateAll();
     }
 
+    // Fit all
     pub fn FitAll(&mut self)
     {
         let bounds = self.doc.ComputeBounds();
@@ -312,6 +323,7 @@ impl SketchViewerState
         crate::fleck::SketchRevolve::RevolveDocument(&self.doc, options)
     }
 
+    // Process action
     pub fn ProcessAction(&mut self, action: SketchViewAction)
     {
         match action {
@@ -580,6 +592,7 @@ impl SketchViewerState
         }
     }
 
+    // Process inspector action
     pub fn ProcessInspectorAction(&mut self, act: SketchInspectorAction)
     {
         let target = match &act {
@@ -760,6 +773,7 @@ impl SketchViewerState
         self.ReconcileSelection();
     }
 
+    // Extrude depth
     pub fn ExtrudeDepth(&self) -> Result<f64, String>
     {
         let depth = self.inspector
@@ -773,6 +787,7 @@ impl SketchViewerState
         return Ok(depth);
     }
 
+    // Can edit entity
     fn CanEditEntity(&mut self, id: u32) -> bool
     {
         let editable =
@@ -787,6 +802,7 @@ impl SketchViewerState
         return editable;
     }
 
+    // Reconcile selection
     fn ReconcileSelection(&mut self)
     {
         let id = self.tool_ctrl.SelectedEntityId();
@@ -816,6 +832,7 @@ impl SketchViewerState
         }
     }
 
+    // Duplicate entity
     pub fn DuplicateEntity(&mut self, id: u32)
     {
         if !self.CanEditEntity(id) {
@@ -905,6 +922,7 @@ impl SketchViewerState
         }
     }
 
+    // Parse primitive from fields
     fn ParsePrimitiveFromFields(&self, entity: &SketchEntity) -> Result<SketchPrimitive, String>
     {
         let parse_f64 = |val: &str, field_name: &str| -> Result<f64, String> {
@@ -999,6 +1017,7 @@ impl SketchViewerState
         }
     }
 
+    // Apply inspector edits
     pub fn ApplyInspectorEdits(&mut self)
     {
         let sel_id = self.tool_ctrl.SelectedEntityId();
@@ -1042,6 +1061,7 @@ impl SketchViewerState
 
     pub fn RequestedPath(&self) -> PathBuf { return PathBuf::from(self._PathInput.trim()); }
 
+    // Request save
     fn RequestSave(&mut self, path: PathBuf)
     {
         if path.exists() && self.path.as_ref() != Some(&path) {
@@ -1051,6 +1071,7 @@ impl SketchViewerState
         self.SaveReporting(path);
     }
 
+    // Save reporting
     fn SaveReporting(&mut self, path: PathBuf) { self.pending_save = Some(path); }
 
     pub fn Snapshot(&self) -> crate::fascia::sketch_job::SketchDocumentSnapshot
@@ -1061,6 +1082,7 @@ impl SketchViewerState
                                                                self.title.clone())
     }
 
+    // Begin job
     pub fn BeginJob(
         &mut self)
         -> (u64,
@@ -1075,8 +1097,10 @@ impl SketchViewerState
         (self.job_generation, cancellation, self.Snapshot())
     }
 
+    // Take pending save
     pub fn TakePendingSave(&mut self) -> Option<PathBuf> { self.pending_save.take() }
 
+    // Apply saved outcome
     pub fn ApplySavedOutcome(&mut self, saved_path: PathBuf, saved_revision: u64,
                              metadata: FluxValue)
     {
@@ -1084,6 +1108,7 @@ impl SketchViewerState
         self.ApplySavedSnapshot(saved_path, point, metadata);
     }
 
+    // Apply saved snapshot
     pub(super) fn ApplySavedSnapshot(&mut self, saved_path: PathBuf, point: SketchSavePoint,
                                      metadata: FluxValue)
     {
@@ -1098,6 +1123,7 @@ impl SketchViewerState
         self.status_message = Some(format!("Saved revision {} to {}", point.Revision(), saved_path.display()));
     }
 
+    // Apply arc
     fn ApplyArc(&mut self) -> Result<(), String>
     {
         if !self.CanEditEntity(self.tool_ctrl.SelectedEntityId()) {
@@ -1164,6 +1190,7 @@ impl SketchViewerState
 
 //-------------------------------------------------------------------------------------------------
 
+// Sketch menu root button
 fn sketch_menu_root_button<'a, Message: 'static>(title: String, palette: ThemePalette)
                                                  -> button::Button<'a, Message>
 {
@@ -1174,6 +1201,7 @@ fn sketch_menu_root_button<'a, Message: 'static>(title: String, palette: ThemePa
     .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
 }
 
+// Sketch menu item button
 fn sketch_menu_item_button<'a, Message: 'static + Clone>(label: &'static str,
                                                          shortcut: Option<&'static str>,
                                                          action: Option<Message>,
@@ -1204,6 +1232,7 @@ fn sketch_menu_item_button<'a, Message: 'static + Clone>(label: &'static str,
     btn
 }
 
+// Render sketch ribbon
 fn render_sketch_ribbon<'a, Message: 'static + Clone>(state: &'a SketchViewerState,
                                                       palette: ThemePalette,
                                                       map_action: impl Fn(SketchViewAction) -> Message
@@ -1421,6 +1450,7 @@ fn render_sketch_ribbon<'a, Message: 'static + Clone>(state: &'a SketchViewerSta
     .into()
 }
 
+// Render contextual strip
 fn render_contextual_strip<'a, Message: 'static + Clone>(state: &'a SketchViewerState,
                                                          palette: ThemePalette,
                                                          map_action: impl Fn(SketchViewAction)
@@ -1583,6 +1613,7 @@ fn render_contextual_strip<'a, Message: 'static + Clone>(state: &'a SketchViewer
     }
 }
 
+// Render sketch context menu
 fn render_sketch_context_menu<'a, Message: 'static + Clone>(state: &'a SketchViewerState, x: f32,
                                                             y: f32, palette: ThemePalette,
                                                             map_action: impl Fn(SketchViewAction)
@@ -1716,6 +1747,7 @@ fn render_sketch_context_menu<'a, Message: 'static + Clone>(state: &'a SketchVie
     .into()
 }
 
+// Render sketch statusbar
 fn render_sketch_statusbar<'a, Message: 'static + Clone>(state: &'a SketchViewerState,
                                                          palette: ThemePalette)
                                                          -> Element<'a, Message>

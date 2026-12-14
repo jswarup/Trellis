@@ -1,12 +1,15 @@
-use	crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
+// _tests.rs -----------------------------------------------------------------------------------
+use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
 // mod.rs ---------------------------------------------------------------------------------------------------------
-use	crate::heist::atelier::Atelier;
-use	crate::heist::choretree::Chore;
-use	crate::silo::USeg;
-use	crate::stalks::work::WorkPtr;
-use	std::sync::Arc;
-use	std::sync::Barrier;
-use	std::sync::atomic::{ AtomicBool, AtomicI32, AtomicU32, Ordering };
+use crate::heist::atelier::Atelier;
+use crate::heist::choretree::Chore;
+use crate::silo::USeg;
+use crate::stalks::work::WorkPtr;
+use std::sync::Arc;
+use std::sync::Barrier;
+use std::sync::atomic::{ AtomicBool, AtomicI32, AtomicU32, Ordering };
+
+// Heist component tests and fixtures for the registered Cove/Rust test harnesses.
 
 jeeves_test!( Heist, WorkerPanicCancelsJoinsAndPoisonsPool, |ctx| {
     use crate::heist::ChorePlacement;
@@ -133,14 +136,14 @@ jeeves_test!( Heist, InfallibleConstructionRejectsExhaustion, |ctx| {
 //-------------------------------------------------------------------------------------------------
 // MaestroOps Tests
 jeeves_test!( Heist, MaestroOps, |ctx| {
-    let  	atelier = Atelier::Reset( 4);
-    let  	maestros = atelier.Maestros();
+    let     atelier = Atelier::Reset( 4);
+    let     maestros = atelier.Maestros();
     maestros[2].SetCurSuccId( 42);
     jeeves_assert_eq!( ctx, maestros[2].MaestroIndex(), 2);
     jeeves_assert_eq!( ctx, maestros[2].CurSuccId(), 42);
     // Test local run queue push and pop
     maestros[1].EnqueRunJob( 123);
-    let  	popped_id = maestros[1].PopJob();
+    let     popped_id = maestros[1].PopJob();
     jeeves_assert_eq!( ctx, popped_id, 123);
     jeeves_assert_eq!( ctx, maestros[1].PopJob(), 0);
 });
@@ -148,11 +151,11 @@ jeeves_test!( Heist, MaestroOps, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, ReusedJobClearsSuccessor, |ctx| {
-    let  	atelier = Atelier::Reset( 1);
-    let  	state = atelier.State();
-    let  	first = state.ConstructJob( 0, 7, WorkPtr::FromClosure( |_| {}));
+    let     atelier = Atelier::Reset( 1);
+    let     state = atelier.State();
+    let     first = state.ConstructJob( 0, 7, WorkPtr::FromClosure( |_| {}));
     state.FreeJob( 0, first);
-    let  	reused = state.ConstructJob( 0, 0, WorkPtr::FromClosure( |_| {}));
+    let     reused = state.ConstructJob( 0, 0, WorkPtr::FromClosure( |_| {}));
     jeeves_assert_eq!( ctx, reused, first);
     jeeves_assert_eq!( ctx, state.SuccId( reused), 0);
 });
@@ -161,12 +164,12 @@ jeeves_test!( Heist, ReusedJobClearsSuccessor, |ctx| {
 // AtelierLaunch Tests
 jeeves_test!( Heist, AtelierLaunchImmediate, |ctx| {
     // Immediate mode (0 threads)
-    let  	atelier = Atelier::Reset( 0);
+    let     atelier = Atelier::Reset( 0);
     jeeves_assert!( ctx, atelier.IsImmediate());
     jeeves_assert_eq!( ctx, atelier.SzThreads(), 0);
-    let  	main_maestro = atelier.MainMaestro();
-    let  	executed = Arc::new( AtomicBool::new( false));
-    let  	exec_clone = executed.clone();
+    let     main_maestro = atelier.MainMaestro();
+    let     executed = Arc::new( AtomicBool::new( false));
+    let     exec_clone = executed.clone();
     main_maestro.Post( move |_w| {
         exec_clone.store( true, Ordering::SeqCst);
     });
@@ -175,19 +178,19 @@ jeeves_test!( Heist, AtelierLaunchImmediate, |ctx| {
 });
 jeeves_test!( Heist, AtelierLaunchQueued, |ctx| {
     for sz_threads in [1u32, 4u32] {
-        let  	count = Arc::new( AtomicI32::new( 0));
-        let  	atelier = Atelier::Reset( sz_threads);
+        let     count = Arc::new( AtomicI32::new( 0));
+        let     atelier = Atelier::Reset( sz_threads);
         jeeves_assert!( ctx, !atelier.IsImmediate());
         jeeves_assert_eq!( ctx, atelier.SzThreads(), sz_threads);
-        let  	main_maestro = atelier.MainMaestro();
-        let  	count_clone = count.clone();
-        let  	job_id = main_maestro.ConstructJob(
+        let     main_maestro = atelier.MainMaestro();
+        let     count_clone = count.clone();
+        let     job_id = main_maestro.ConstructJob(
             0,
             WorkPtr::FromClosure( move |w| {
                 count_clone.fetch_add( 1, Ordering::SeqCst);
-                let  	count_child = count_clone.clone();
-                let  	child = w.WorkerIndex();                       // worker index
-                let  	_ = child;
+                let     count_child = count_clone.clone();
+                let     child = w.WorkerIndex();                       // worker index
+                let     _ = child;
                 // Post child job to worker
                 w.PostJob( WorkPtr::FromClosure( move |_| {
                     count_child.fetch_add( 10, Ordering::SeqCst);
@@ -203,30 +206,30 @@ jeeves_test!( Heist, AtelierLaunchQueued, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, IndependentAteliersLaunchConcurrently, |ctx| {
-    let  	first = Arc::new( Atelier::New( 1));
-    let  	second = Arc::new( Atelier::New( 1));
-    let  	active = Arc::new( AtomicU32::new( 0));
-    let  	peak = Arc::new( AtomicU32::new( 0));
+    let     first = Arc::new( Atelier::New( 1));
+    let     second = Arc::new( Atelier::New( 1));
+    let     active = Arc::new( AtomicU32::new( 0));
+    let     peak = Arc::new( AtomicU32::new( 0));
     for atelier in [&first, &second] {
-        let  	active = active.clone();
-        let  	peak = peak.clone();
+        let     active = active.clone();
+        let     peak = peak.clone();
         atelier.MainMaestro().Post( move |_| {
-            let  	now = active.fetch_add( 1, Ordering::SeqCst) + 1;
+            let     now = active.fetch_add( 1, Ordering::SeqCst) + 1;
             peak.fetch_max( now, Ordering::SeqCst);
             std::thread::sleep( std::time::Duration::from_millis( 20));
             active.fetch_sub( 1, Ordering::SeqCst);
         });
     }
-    let  	start = Arc::new( Barrier::new( 3));
+    let     start = Arc::new( Barrier::new( 3));
     std::thread::scope( |scope| {
-        let  	first_start = start.clone();
-        let  	first_atelier = first.clone();
+        let     first_start = start.clone();
+        let     first_atelier = first.clone();
         scope.spawn( move || {
             first_start.wait();
             first_atelier.DoLaunch();
         });
-        let  	second_start = start.clone();
-        let  	second_atelier = second.clone();
+        let     second_start = start.clone();
+        let     second_atelier = second.clone();
         scope.spawn( move || {
             second_start.wait();
             second_atelier.DoLaunch();
@@ -239,12 +242,12 @@ jeeves_test!( Heist, IndependentAteliersLaunchConcurrently, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, ScopedRangeBorrowsCallerDataAcrossWorkers, |ctx| {
-    let  	atelier = Atelier::New( 3);
-    let  	values = std::array::from_fn::< _, 96, _>( |idx| idx as u32 + 1);
-    let  	sum = AtomicU32::new( 0);
-    let  	workers = AtomicU32::new( 0);
+    let     atelier = Atelier::New( 3);
+    let     values = std::array::from_fn::< _, 96, _>( |idx| idx as u32 + 1);
+    let     sum = AtomicU32::new( 0);
+    let     workers = AtomicU32::new( 0);
     atelier.ForEachScopedRange( values.len() as u32, |worker, start, end| {
-        let  	mut partial = 0u32;
+        let     mut partial = 0u32;
         for index in start..end {
             partial += values[index as usize];
         }
@@ -258,9 +261,9 @@ jeeves_test!( Heist, ScopedRangeBorrowsCallerDataAcrossWorkers, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, ScopedMutTransfersDisjointCallerDataAcrossWorkers, |ctx| {
-    let  	atelier = Atelier::New( 3);
-    let  	mut values = [0u32; 96];
-    let  	workers = AtomicU32::new( 0);
+    let     atelier = Atelier::New( 3);
+    let     mut values = [0u32; 96];
+    let     workers = AtomicU32::new( 0);
     atelier.ForEachScopedMut( ( &mut values).into(), |worker, mut partition| {
         workers.fetch_or( 1 << worker, Ordering::SeqCst);
         partition.USeg().Traverse( |index| {
@@ -356,11 +359,11 @@ jeeves_test!( Heist, ScopedPanicJoinsBorrowedWorkers, |ctx| {
 // AtelierResetAfterLaunch Tests
 jeeves_test!( Heist, AtelierResetAfterLaunch, |ctx| {
     for _ in 0..4 {
-        let  	completed = Arc::new( AtomicU32::new( 0));
-        let  	atelier = Atelier::Reset( 4);
-        let  	main_maestro = atelier.MainMaestro();
-        let  	comp_clone = completed.clone();
-        let  	job_id = main_maestro.ConstructJob(
+        let     completed = Arc::new( AtomicU32::new( 0));
+        let     atelier = Atelier::Reset( 4);
+        let     main_maestro = atelier.MainMaestro();
+        let     comp_clone = completed.clone();
+        let     job_id = main_maestro.ConstructJob(
             0,
             WorkPtr::FromClosure( move |_w| {
                 comp_clone.fetch_add( 1, Ordering::Relaxed);
@@ -377,48 +380,48 @@ jeeves_test!( Heist, AtelierResetAfterLaunch, |ctx| {
 //-------------------------------------------------------------------------------------------------
 // ChoreTreeDAG Tests
 jeeves_test!( Heist, ChoreTreeDAG, |ctx| {
-    let  	trace_idx = Arc::new( AtomicI32::new( 0));
-    let  	a_done = Arc::new( AtomicBool::new( false));
-    let  	c_done = Arc::new( AtomicBool::new( false));
-    let  	seq_order_ok = Arc::new( AtomicBool::new( true));
-    let  	t_a = trace_idx.clone();
-    let  	a_d = a_done.clone();
-    let  	a = Chore::FromClosure( "A", move |_w| {
+    let     trace_idx = Arc::new( AtomicI32::new( 0));
+    let     a_done = Arc::new( AtomicBool::new( false));
+    let     c_done = Arc::new( AtomicBool::new( false));
+    let     seq_order_ok = Arc::new( AtomicBool::new( true));
+    let     t_a = trace_idx.clone();
+    let     a_d = a_done.clone();
+    let     a = Chore::FromClosure( "A", move |_w| {
         t_a.fetch_add( 1, Ordering::SeqCst);
         a_d.store( true, Ordering::Release);
     });
-    let  	t_b = trace_idx.clone();
-    let  	a_check = a_done.clone();
-    let  	seq_b = seq_order_ok.clone();
-    let  	b = Chore::FromClosure( "B", move |_w| {
+    let     t_b = trace_idx.clone();
+    let     a_check = a_done.clone();
+    let     seq_b = seq_order_ok.clone();
+    let     b = Chore::FromClosure( "B", move |_w| {
         if !a_check.load( Ordering::Acquire) {
             seq_b.store( false, Ordering::Relaxed);
         }
         t_b.fetch_add( 2, Ordering::SeqCst);
     });
-    let  	t_c = trace_idx.clone();
-    let  	c_d = c_done.clone();
-    let  	c = Chore::FromClosure( "C", move |_w| {
+    let     t_c = trace_idx.clone();
+    let     c_d = c_done.clone();
+    let     c = Chore::FromClosure( "C", move |_w| {
         t_c.fetch_add( 4, Ordering::SeqCst);
         c_d.store( true, Ordering::Release);
     });
-    let  	t_d = trace_idx.clone();
-    let  	c_check = c_done.clone();
-    let  	seq_d = seq_order_ok.clone();
-    let  	d = Chore::FromClosure( "D", move |_w| {
+    let     t_d = trace_idx.clone();
+    let     c_check = c_done.clone();
+    let     seq_d = seq_order_ok.clone();
+    let     d = Chore::FromClosure( "D", move |_w| {
         if !c_check.load( Ordering::Acquire) {
             seq_d.store( false, Ordering::Relaxed);
         }
         t_d.fetch_add( 8, Ordering::SeqCst);
     });
-    let  	t_e = trace_idx.clone();
-    let  	e = Chore::FromClosure( "E", move |_w| {
+    let     t_e = trace_idx.clone();
+    let     e = Chore::FromClosure( "E", move |_w| {
         t_e.fetch_add( 10, Ordering::SeqCst);
     });
     // ChoreTree DAG: (a >> b) | (c >> d) | e
-    let  	chore_tree = ( a >> b) | ( c >> d) | e;
-    let  	atelier = Atelier::Reset( 4);
-    let  	main_maestro = atelier.MainMaestro();
+    let     chore_tree = ( a >> b) | ( c >> d) | e;
+    let     atelier = Atelier::Reset( 4);
+    let     main_maestro = atelier.MainMaestro();
     main_maestro.PostChoreTree(chore_tree);
     atelier.DoLaunch();
     jeeves_assert_eq!( ctx, trace_idx.load( Ordering::SeqCst), 25);
@@ -429,12 +432,12 @@ jeeves_test!( Heist, ChoreTreeDAG, |ctx| {
 // WorkStealing Tests
 jeeves_test!( Heist, WorkStealing, |ctx| {
     const JOB_COUNT: u32 = 256;
-    let  	completed_count = Arc::new( AtomicU32::new( 0));
-    let  	atelier = Atelier::Reset( 3);
-    let  	main_maestro = atelier.MainMaestro();
+    let     completed_count = Arc::new( AtomicU32::new( 0));
+    let     atelier = Atelier::Reset( 3);
+    let     main_maestro = atelier.MainMaestro();
     for _ in 0..JOB_COUNT {
-        let  	comp_clone = completed_count.clone();
-        let  	job_id = main_maestro.ConstructJob(
+        let     comp_clone = completed_count.clone();
+        let     job_id = main_maestro.ConstructJob(
             0,
             WorkPtr::FromClosure( move |_w| {
                 std::thread::yield_now();
@@ -445,12 +448,12 @@ jeeves_test!( Heist, WorkStealing, |ctx| {
     }
     atelier.DoLaunch();
     jeeves_assert_eq!( ctx, completed_count.load( Ordering::SeqCst), JOB_COUNT);
-    let  	maestros = atelier.Maestros();
-    let  	mut stolen_jobs = 0;
+    let     maestros = atelier.Maestros();
+    let     mut stolen_jobs = 0;
     for i in 1..maestros.Len() {
         stolen_jobs += maestros[i].ProcessedCount();
     }
-    let  	total_processed = stolen_jobs + maestros[0].ProcessedCount();
+    let     total_processed = stolen_jobs + maestros[0].ProcessedCount();
     jeeves_assert_eq!( ctx, maestros.Len(), 3);
     jeeves_assert!( ctx, stolen_jobs > 0);
     jeeves_assert!( ctx, total_processed >= JOB_COUNT);
@@ -459,8 +462,8 @@ jeeves_test!( Heist, WorkStealing, |ctx| {
 //-------------------------------------------------------------------------------------------------
 // Console & Example Tests
 jeeves_test!( Heist, HeistConsoleReport, Console, |ctx| {
-    let  	atelier = Atelier::Reset( 4);
-    let  	maestros = atelier.Maestros();
+    let     atelier = Atelier::Reset( 4);
+    let     maestros = atelier.Maestros();
     jeeves_println!(
         ctx,
         "         [Heist] Booted pool with {} Maestros",
@@ -505,21 +508,21 @@ jeeves_test!( Heist, HeistDAGExecutionExample, XplrExample, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, SpawnQuellCpuBasic, |ctx| {
-    let  	mut buff = crate::silo::buff::Buff::FromDispenser( 10000, |_| 1u32);
-    let  	spawn_quell = crate::CpuSpawnQuell!(
+    let     mut buff = crate::silo::buff::Buff::FromDispenser( 10000, |_| 1u32);
+    let     spawn_quell = crate::CpuSpawnQuell!(
         buff.MutArr(),
         |mut chunk, _w| {
             for i in 0..chunk.Size() {
-                let  	val = chunk.Arr()[i];
+                let     val = chunk.Arr()[i];
                 chunk.GetMut( i).unwrap().clone_from( &( val * 2));
             }
         },
         |_all, _w| {}
     );
-    let  	atelier = Atelier::Reset( 4);
+    let     atelier = Atelier::Reset( 4);
     atelier.MainMaestro().PostChoreTree(spawn_quell.into());
     atelier.DoLaunch();
-    let  	mut total_sum = 0u32;
+    let     mut total_sum = 0u32;
     for i in 0..buff.Len() {
         total_sum += buff[i];
     }
@@ -529,20 +532,20 @@ jeeves_test!( Heist, SpawnQuellCpuBasic, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, HeistTryAllocJobExhaustion, |ctx| {
-    let  	atelier = Atelier::Reset( 1);
-    let  	state = atelier.State();
+    let     atelier = Atelier::Reset( 1);
+    let     state = atelier.State();
     // Drain free stash and maestro 0 cache
-    let  	mut drained = Vec::new();
-    while let  	Some( id) = state.TryAllocJob( 0) {
+    let     mut drained = Vec::new();
+    while let   Some( id) = state.TryAllocJob( 0) {
         drained.push( id);
     }
     // Now pool is exhausted, TryAllocJob must return None without hanging
     jeeves_assert_eq!( ctx, state.TryAllocJob( 0), None);
     jeeves_assert_eq!( ctx, atelier.TryAllocJob( 0), None);
     // Return one job and verify it can be reallocated
-    if let  	Some( returned_id) = drained.pop() {
+    if let      Some( returned_id) = drained.pop() {
         state.FreeJob( 0, returned_id);
-        let  	reallocated = state.TryAllocJob( 0);
+        let     reallocated = state.TryAllocJob( 0);
         jeeves_assert_eq!( ctx, reallocated, Some( returned_id));
         drained.push( returned_id);
     }
@@ -555,11 +558,11 @@ jeeves_test!( Heist, HeistTryAllocJobExhaustion, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, HeistStealMetricsRecorded, |ctx| {
-    let  	atelier = Atelier::Reset( 4);
-    let  	main_maestro = atelier.MainMaestro();
+    let     atelier = Atelier::Reset( 4);
+    let     main_maestro = atelier.MainMaestro();
     // Post enough jobs to trigger work stealing among the 4 threads
     for _ in 0..128 {
-        let  	job_id = main_maestro.ConstructJob(
+        let     job_id = main_maestro.ConstructJob(
             0,
             WorkPtr::FromClosure( |_| {
                 std::thread::yield_now();
@@ -569,8 +572,8 @@ jeeves_test!( Heist, HeistStealMetricsRecorded, |ctx| {
     }
     atelier.DoLaunch();
     // Verify steal attempts and successes are tracked
-    let  	attempts = atelier.TotalStealAttempts();
-    let  	successes = atelier.TotalStealSuccesses();
+    let     attempts = atelier.TotalStealAttempts();
+    let     successes = atelier.TotalStealSuccesses();
     jeeves_assert!( ctx, attempts > 0);
     jeeves_assert!( ctx, successes <= attempts);
 });
@@ -578,9 +581,9 @@ jeeves_test!( Heist, HeistStealMetricsRecorded, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, HeistSlotRecyclingClearsFields, |ctx| {
-    let  	atelier = Atelier::Reset( 1);
-    let  	state = atelier.State();
-    let  	job_id = state.ConstructJob( 0, 42, WorkPtr::FromClosure( |_| {}));
+    let     atelier = Atelier::Reset( 1);
+    let     state = atelier.State();
+    let     job_id = state.ConstructJob( 0, 42, WorkPtr::FromClosure( |_| {}));
     jeeves_assert_eq!(
         ctx,
         state.SuccId( job_id),
@@ -596,20 +599,20 @@ jeeves_test!( Heist, HeistSlotRecyclingClearsFields, |ctx| {
 
 jeeves_test!( Heist, HeistRunnablesExhaustedBeforeRequiredCoroutines, |ctx| {
     use crate::heist::ChorePlacement;
-    let  	atelier = Atelier::Reset( 2);
-    let  	runnables_remaining = Arc::new( AtomicU32::new( 20));
-    let  	coros_executed_prematurely = Arc::new( AtomicBool::new( false));
+    let     atelier = Atelier::Reset( 2);
+    let     runnables_remaining = Arc::new( AtomicU32::new( 20));
+    let     coros_executed_prematurely = Arc::new( AtomicBool::new( false));
 
     // Post 20 generic runnables (10 to worker 0, 10 to worker 1)
     for _ in 0..10 {
-        let  	rem = runnables_remaining.clone();
+        let     rem = runnables_remaining.clone();
         atelier.MainMaestro().PostWithPlacement( ChorePlacement::Any, move |_| {
             std::thread::yield_now();
             rem.fetch_sub( 1, Ordering::SeqCst);
         });
     }
     for _ in 0..10 {
-        let  	rem = runnables_remaining.clone();
+        let     rem = runnables_remaining.clone();
         atelier.Maestros()[1].PostWithPlacement( ChorePlacement::Any, move |_| {
             std::thread::yield_now();
             rem.fetch_sub( 1, Ordering::SeqCst);
@@ -618,8 +621,8 @@ jeeves_test!( Heist, HeistRunnablesExhaustedBeforeRequiredCoroutines, |ctx| {
 
     // Post required coroutine jobs to worker 0 and worker 1
     for w in 0..2 {
-        let  	rem = runnables_remaining.clone();
-        let  	premature = coros_executed_prematurely.clone();
+        let     rem = runnables_remaining.clone();
+        let     premature = coros_executed_prematurely.clone();
         atelier.Maestros()[w].PostWithPlacement( ChorePlacement::Require( w), move |_| {
             if rem.load( Ordering::SeqCst) > 0 {
                 premature.store( true, Ordering::SeqCst);
@@ -636,14 +639,14 @@ jeeves_test!( Heist, HeistRunnablesExhaustedBeforeRequiredCoroutines, |ctx| {
 
 jeeves_test!( Heist, HeistRequiredNeverStolen, |ctx| {
     use crate::heist::ChorePlacement;
-    let  	atelier = Atelier::Reset( 3);
-    let  	worker1_processed = Arc::new( AtomicU32::new( 0));
-    let  	thieves_stole_required = Arc::new( AtomicBool::new( false));
+    let     atelier = Atelier::Reset( 3);
+    let     worker1_processed = Arc::new( AtomicU32::new( 0));
+    let     thieves_stole_required = Arc::new( AtomicBool::new( false));
 
     // Post 20 Require(1) jobs directly to Maestro 1
     for _ in 0..20 {
-        let  	proc = worker1_processed.clone();
-        let  	thief_flag = thieves_stole_required.clone();
+        let     proc = worker1_processed.clone();
+        let     thief_flag = thieves_stole_required.clone();
         atelier.Maestros()[1].PostWithPlacement( ChorePlacement::Require( 1), move |w| {
             if w.WorkerIndex() != 1 {
                 thief_flag.store( true, Ordering::SeqCst);
@@ -662,12 +665,12 @@ jeeves_test!( Heist, HeistRequiredNeverStolen, |ctx| {
 
 jeeves_test!( Heist, HeistPreferCanBeStolen, |ctx| {
     use crate::heist::ChorePlacement;
-    let  	atelier = Atelier::Reset( 2);
-    let  	total_processed = Arc::new( AtomicU32::new( 0));
+    let     atelier = Atelier::Reset( 2);
+    let     total_processed = Arc::new( AtomicU32::new( 0));
 
     // Post 50 Prefer(1) jobs to Maestro 1
     for _ in 0..50 {
-        let  	tot = total_processed.clone();
+        let     tot = total_processed.clone();
         atelier.Maestros()[1].PostWithPlacement( ChorePlacement::Prefer( 1), move |_w| {
             tot.fetch_add( 1, Ordering::SeqCst);
         });
@@ -685,13 +688,13 @@ jeeves_test!( Heist, HeistPreferCanBeStolen, |ctx| {
 
 jeeves_test!( Heist, HeistCrossWorkerDirectContinuationRouted, |ctx| {
     use crate::heist::ChorePlacement;
-    let  	atelier = Atelier::Reset( 2);
-    let  	state = atelier.State();
-    let  	worker_executed_successor = Arc::new( AtomicU32::new( 999));
+    let     atelier = Atelier::Reset( 2);
+    let     state = atelier.State();
+    let     worker_executed_successor = Arc::new( AtomicU32::new( 999));
 
     // Successor requires worker 1
-    let  	wex = worker_executed_successor.clone();
-    let  	succ_job = state.ConstructJob(
+    let     wex = worker_executed_successor.clone();
+    let     succ_job = state.ConstructJob(
         1,
         0,
         WorkPtr::FromClosure( move |w| {
@@ -701,7 +704,7 @@ jeeves_test!( Heist, HeistCrossWorkerDirectContinuationRouted, |ctx| {
     state.SetJobPlacement( succ_job, ChorePlacement::Require( 1));
 
     // Predecessor runs on worker 0 with succ_job as successor
-    let  	pred_job = state.ConstructJob(
+    let     pred_job = state.ConstructJob(
         0,
         succ_job,
         WorkPtr::FromClosure( move |_w| {
@@ -726,16 +729,16 @@ static PINNED_CORO_CORRECT_WORKER: AtomicBool = AtomicBool::new( true);
 jeeves_test!( Heist, HeistCoroContinuationPinned, |ctx| {
     PINNED_CORO_YIELD_COUNT.store( 0, Ordering::SeqCst);
     PINNED_CORO_CORRECT_WORKER.store( true, Ordering::SeqCst);
-    let  	atelier = Atelier::Reset( 3);
+    let     atelier = Atelier::Reset( 3);
 
-    let  	coro = crate::CoroChore!( |yielder, worker_fat_ptr| {
+    let     coro = crate::CoroChore!( |yielder, worker_fat_ptr| {
         for _ in 0..5 {
-            let  	w_idx = worker_fat_ptr.Worker().WorkerIndex();
+            let     w_idx = worker_fat_ptr.Worker().WorkerIndex();
             if w_idx != 2 {
                 PINNED_CORO_CORRECT_WORKER.store( false, Ordering::SeqCst);
             }
             PINNED_CORO_YIELD_COUNT.fetch_add( 1, Ordering::SeqCst);
-            let  	_ = yielder.Suspend( ());
+            let     _ = yielder.Suspend( ());
         }
     }).Require( 2);
 
@@ -752,24 +755,24 @@ static DONE_CORO_YIELD_COUNTER: AtomicU32 = AtomicU32::new( 0);
 
 jeeves_test!( Heist, HeistCoroDoneTriggersSuccessor, |ctx| {
     DONE_CORO_YIELD_COUNTER.store( 0, Ordering::SeqCst);
-    let  	atelier = Atelier::Reset( 2);
-    let  	successor_executed_after_done = Arc::new( AtomicBool::new( false));
+    let     atelier = Atelier::Reset( 2);
+    let     successor_executed_after_done = Arc::new( AtomicBool::new( false));
 
-    let  	coro = crate::CoroChore!( |yielder| {
+    let     coro = crate::CoroChore!( |yielder| {
         for _ in 0..3 {
             DONE_CORO_YIELD_COUNTER.fetch_add( 1, Ordering::SeqCst);
-            let  	_ = yielder.Suspend( ());
+            let     _ = yielder.Suspend( ());
         }
     });
 
-    let  	succ_flag = successor_executed_after_done.clone();
-    let  	succ = Chore::FromClosure( "Successor", move |_w| {
+    let     succ_flag = successor_executed_after_done.clone();
+    let     succ = Chore::FromClosure( "Successor", move |_w| {
         if DONE_CORO_YIELD_COUNTER.load( Ordering::SeqCst) == 3 {
             succ_flag.store( true, Ordering::SeqCst);
         }
     });
 
-    let  	tree = coro.Then( succ);
+    let     tree = coro.Then( succ);
     atelier.MainMaestro().PostChoreTree(tree);
     atelier.DoLaunch();
 
@@ -780,17 +783,17 @@ jeeves_test!( Heist, HeistCoroDoneTriggersSuccessor, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Heist, PriorityWorkStealingAndCancellation, |ctx| {
-    use	crate::heist::scheduler::{ JobPriority, PriorityJob, PriorityScheduler };
-    use	crate::heist::token::CancellationToken;
-    use	crate::heist::worker::PriorityWorker;
-    use	std::sync::atomic::{ AtomicU32, Ordering };
-    use	std::sync::Arc;
+    use crate::heist::scheduler::{ JobPriority, PriorityJob, PriorityScheduler };
+    use crate::heist::token::CancellationToken;
+    use crate::heist::worker::PriorityWorker;
+    use std::sync::atomic::{ AtomicU32, Ordering };
+    use std::sync::Arc;
 
-    let  	scheduler = Arc::new( PriorityScheduler::New( 2));
-    let  	orderLog = Arc::new( std::sync::Mutex::new( Vec::new()));
+    let     scheduler = Arc::new( PriorityScheduler::New( 2));
+    let     orderLog = Arc::new( std::sync::Mutex::new( Vec::new()));
 
     // 1. Submit High, Normal, Background to Worker 0
-    let  	log1 = orderLog.clone();
+    let     log1 = orderLog.clone();
     scheduler.Submit(
         PriorityJob::New( 1, JobPriority::Background, move || {
             log1.lock().unwrap().push( 3);
@@ -798,7 +801,7 @@ jeeves_test!( Heist, PriorityWorkStealingAndCancellation, |ctx| {
         Some( 0),
     );
 
-    let  	log2 = orderLog.clone();
+    let     log2 = orderLog.clone();
     scheduler.Submit(
         PriorityJob::New( 2, JobPriority::High, move || {
             log2.lock().unwrap().push( 1);
@@ -806,7 +809,7 @@ jeeves_test!( Heist, PriorityWorkStealingAndCancellation, |ctx| {
         Some( 0),
     );
 
-    let  	log3 = orderLog.clone();
+    let     log3 = orderLog.clone();
     scheduler.Submit(
         PriorityJob::New( 3, JobPriority::Normal, move || {
             log3.lock().unwrap().push( 2);
@@ -818,24 +821,24 @@ jeeves_test!( Heist, PriorityWorkStealingAndCancellation, |ctx| {
     jeeves_assert_eq!( ctx, scheduler.PendingCountForPriority( JobPriority::High), 1);
 
     // Worker 0 executes its own jobs in priority order
-    let  	mut worker0 = PriorityWorker::New( 0, scheduler.clone());
+    let     mut worker0 = PriorityWorker::New( 0, scheduler.clone());
     worker0.StepOne(); // should execute High (1)
     worker0.StepOne(); // should execute Normal (2)
     worker0.StepOne(); // should execute Background (3)
 
-    let  	executedOrder = orderLog.lock().unwrap().clone();
+    let     executedOrder = orderLog.lock().unwrap().clone();
     jeeves_assert_eq!( ctx, executedOrder, vec![1, 2, 3]);
 
     // 2. Cross-worker priority stealing: Worker 0 has High and Low jobs
-    let  	stolenVal = Arc::new( AtomicU32::new( 0));
-    let  	s1 = stolenVal.clone();
+    let     stolenVal = Arc::new( AtomicU32::new( 0));
+    let     s1 = stolenVal.clone();
     scheduler.Submit(
         PriorityJob::New( 4, JobPriority::Low, move || {
             s1.store( 10, Ordering::SeqCst);
         }),
         Some( 0),
     );
-    let  	s2 = stolenVal.clone();
+    let     s2 = stolenVal.clone();
     scheduler.Submit(
         PriorityJob::New( 5, JobPriority::High, move || {
             s2.store( 20, Ordering::SeqCst);
@@ -844,7 +847,7 @@ jeeves_test!( Heist, PriorityWorkStealingAndCancellation, |ctx| {
     );
 
     // Worker 1 steals next job: should steal High priority first
-    let  	mut worker1 = PriorityWorker::New( 1, scheduler.clone());
+    let     mut worker1 = PriorityWorker::New( 1, scheduler.clone());
     jeeves_assert!( ctx, worker1.StepOne());
     jeeves_assert_eq!( ctx, stolenVal.load( Ordering::SeqCst), 20);
 
@@ -854,10 +857,10 @@ jeeves_test!( Heist, PriorityWorkStealingAndCancellation, |ctx| {
     jeeves_assert_eq!( ctx, worker1.ExecutedCount(), 2);
 
     // 3. Cancellation token preemption
-    let  	cancelToken = CancellationToken::New();
-    let  	cancelledExecuted = Arc::new( AtomicBool::new( false));
-    let  	cFlag = cancelledExecuted.clone();
-    let  	jobWithToken = PriorityJob::WithToken(
+    let     cancelToken = CancellationToken::New();
+    let     cancelledExecuted = Arc::new( AtomicBool::new( false));
+    let     cFlag = cancelledExecuted.clone();
+    let     jobWithToken = PriorityJob::WithToken(
         6,
         JobPriority::High,
         cancelToken.clone(),
@@ -876,3 +879,4 @@ jeeves_test!( Heist, PriorityWorkStealingAndCancellation, |ctx| {
     jeeves_assert_eq!( ctx, worker0.CancelledCount(), 1);
 });
 
+//-------------------------------------------------------------------------------------------------

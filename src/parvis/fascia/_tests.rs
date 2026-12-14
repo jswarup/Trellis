@@ -14,6 +14,8 @@ use crate::fascia::{
 use crate::silo::IArr;
 use std::path::PathBuf;
 
+// Fascia component tests and fixtures for the registered Cove/Rust test harnesses.
+
 //-------------------------------------------------------------------------------------------------
 jeeves_test!( Fascia, CircuitScenePresentationAndThemeAdherence, |ctx| {
     use crate::fascia::{circuit_scene, theme::FasciaTheme};
@@ -21,6 +23,7 @@ jeeves_test!( Fascia, CircuitScenePresentationAndThemeAdherence, |ctx| {
     use crate::fenst::xplr::{CircuitXplr, PortDescriptor, PortDirection, WireDescriptor, Xplr};
     use std::sync::atomic::AtomicBool;
 
+    /// Small gate fixture used to exercise circuit inspection and layout.
     struct MockGate { name: &'static str, kind: &'static str }
     impl Xplr for MockGate {
         fn Name(&self) -> &str { self.name }
@@ -40,6 +43,7 @@ jeeves_test!( Fascia, CircuitScenePresentationAndThemeAdherence, |ctx| {
         fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>> { Vec::new() }
     }
 
+    /// Circuit fixture exposing deterministic ports and connections.
     struct MockCircuit;
     impl Xplr for MockCircuit {
         fn Name(&self) -> &str { "ALU" }
@@ -1012,6 +1016,7 @@ jeeves_test!( Fascia, CaskBoundedConstruction, |ctx| {
     use std::sync::atomic::AtomicBool;
     use std::time::Instant;
 
+    /// Fixed hierarchy fixture used to check traversal and placement.
     struct Hierarchy
     {
         _Nodes: u32,
@@ -1027,6 +1032,7 @@ jeeves_test!( Fascia, CaskBoundedConstruction, |ctx| {
             format!( "node {node}")
         }
 
+        // Span children
         fn SpanChildren( &self, node: u32, mut visit: impl FnMut( u32) -> bool)
         {
             if self._Chain
@@ -1680,11 +1686,14 @@ jeeves_test!(Fascia, NativeSketchDrawingSaveRestoreAndClose, |ctx| {
     use crate::fleck::sketch_flux::SketchFlux;
     use crate::silo::{Arr, IArr, USeg};
 
+    // Handle the canvas click
     fn Click(viewer: &mut SketchViewerState, point: SketchPoint)
     {
         viewer.ProcessAction(SketchViewAction::CanvasAction(SketchCanvasAction::Input(SketchInputEvent::PointerDown { pos: point, button: PointerButton::Left, modifiers: KeyModifiers::default() })));
         viewer.ProcessAction(SketchViewAction::CanvasAction(SketchCanvasAction::Input(SketchInputEvent::PointerUp { pos: point, button: PointerButton::Left, modifiers: KeyModifiers::default() })));
     }
+
+    // Draw the current canvas contents
     fn Draw(viewer: &mut SketchViewerState, tool: SketchToolKind, points: Arr<'_, SketchPoint>)
     {
         viewer.ProcessAction(SketchViewAction::SetTool(tool));
@@ -2946,16 +2955,23 @@ jeeves_test!( Fascia, WaveformViewerBusExpansionAndDualMeasurementCursors, |ctx|
             if time >= 50 { "b10101010" } else { "b00000000" }
         }
         fn PreviousChange(&self, _time: u64) -> Option<u64> { Some(0) }
+
+        // Next change
         fn NextChange(&self, _time: u64) -> Option<u64> { Some(50) }
     }
 
+    /// Controlled signal model used to exercise waveform presentation.
     struct MockModel {
         _Signal: MockSignal,
     }
     impl WaveformModel for MockModel {
         fn TimeMin(&self) -> u64 { 0 }
         fn TimeMax(&self) -> u64 { 1000 }
+
+        // Signal count
         fn SignalCount(&self) -> u32 { 1 }
+
+        // Resolve the requested waveform signal
         fn Signal(&self, _index: u32) -> Option<&dyn WaveformSignal> { Some(&self._Signal) }
         fn FindSignal(&self, _name: &str) -> u32 { 0 }
         fn Timescale(&self) -> &str { "1ns" }
@@ -4122,8 +4138,8 @@ jeeves_test!(Fascia, RubeCircuitSimulationJobAndWaveformResultLink, |ctx| {
         _ => panic!("Expected InspectedTarget::Circuit for DaddaMultiplier4x4"),
     }
 
-    // 2. Explicit Run Example starts a job in OutputStore
-    let _ = app.update(AppMessage::RunExample(rube_uri.to_string()));
+    // 2. Standalone Dadda recording job publishes a VcdViewer link in OutputStore
+    let _ = app.LaunchDaddaRecording(None, crate::fenst::rube_resource::DADDA_STIMULUS.as_slice().into());
     let job = app.output.ActiveJob().expect("Runner job must be active");
     jeeves_assert_eq!(ctx, job.title, "Simulate Dadda multiplier");
     jeeves_assert!(ctx, !job.status.IsTerminal());
@@ -4694,8 +4710,8 @@ jeeves_test!( Fascia, ContextualCommandEnablementSaveAndRun, |ctx| {
     jeeves_assert_eq!(ctx, app.CommandContext().has_active_job, false);
     jeeves_assert_eq!(ctx, CommandRegistry::IsAvailable(CommandId::RUN_STOP, &app.CommandContext()), false);
 
-    // Start job: Stop becomes enabled
-    let _ = app.update(AppMessage::RunExample("example://Rube/DaddaMultiplier4x4".to_string()));
+    // Start simulation job: Stop becomes enabled
+    let _ = app.LaunchDaddaRecording(None, crate::fenst::rube_resource::DADDA_STIMULUS.as_slice().into());
     jeeves_assert_eq!(ctx, app.CommandContext().has_active_job, true);
     jeeves_assert_eq!(ctx, CommandRegistry::IsAvailable(CommandId::RUN_STOP, &app.CommandContext()), true);
 
@@ -4705,6 +4721,7 @@ jeeves_test!( Fascia, ContextualCommandEnablementSaveAndRun, |ctx| {
     jeeves_assert_eq!(ctx, CommandRegistry::IsAvailable(CommandId::RUN_STOP, &app.CommandContext()), false);
 });
 
+// Wait for dadda result
 fn WaitForDaddaResult(app: &mut AppState, jobId: crate::fascia::output::JobId) -> crate::fascia::HeistUiEvent
 {
     use crate::fascia::HeistUiEvent;
@@ -4722,6 +4739,7 @@ fn WaitForDaddaResult(app: &mut AppState, jobId: crate::fascia::output::JobId) -
     }
 }
 
+// Drain heist job
 fn DrainHeistJob(app: &mut crate::fascia::AppState, jobId: crate::fascia::output::JobId)
 {
     use crate::fascia::{AppMessage, heist_bridge::HeistUiEvent};
@@ -5450,12 +5468,12 @@ jeeves_test!(Fascia, LabyrinthExamplesInspectWaveformAndDecoderRunOnce, |ctx| {
     let decIdx = app.examples_ws.Catalog().iter().position(|item| item.uri == decUri).unwrap();
 
     // Opening Detail screen must not run any example job.
-    let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(PathBuf::from(rubeUri))));
+    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::OpenDetail(rubeIdx)));
     jeeves_assert_eq!(ctx, app.examples_ws.screen, WorkspaceScreen::Detail(rubeIdx));
     jeeves_assert_eq!(ctx, app.output.Jobs().Len(), 0);
 
-    // 1. Run Rube affine replay -> opens Waveform view automatically without re-running on view switch or Output link.
-    let _ = app.update(AppMessage::ExamplesWorkspace(ExamplesWorkspaceAction::RunExample(rubeIdx)));
+    // 1. Opening Rube affine replay from Explorer runs it and opens Circuit + timing view.
+    let _ = app.update(AppMessage::Explorer(ExplorerAction::OpenFile(PathBuf::from(rubeUri))));
     let rubeRunId = app.examples_ws.active_run_id.unwrap();
     let rubeJobId = app.examples_ws.runs[&rubeRunId].job_id;
     drainJob(&mut app, rubeJobId);

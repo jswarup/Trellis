@@ -4,12 +4,16 @@ use crate::swarm::traits::{BackendKind, ComputeBuffer, KernelSource, SwarmError,
 pub use crate::flock::StandardOpCpuKernelFn;
 pub use crate::symph::{StandardOp, StandardOpLabel};
 
+// Standard operation descriptors, binding ranges, and backend-neutral operation review records.
+
 //-------------------------------------------------------------------------------------------------
 /// Trait for backend-neutral buffer identification and layout inspection.
 pub trait ISwarmBufferRef
 {
     fn BufferId(&self) -> usize;
     fn ByteSize(&self) -> usize;
+
+    // Same buffer
     fn SameBuffer(&self, other: &Self) -> bool
     {
         return self.BufferId() == other.BufferId();
@@ -38,6 +42,8 @@ impl ISwarmBufferRef for wgpu::Buffer
     {
         self.size() as usize
     }
+
+    // Same buffer
     fn SameBuffer(&self, other: &Self) -> bool
     {
         return self == other;
@@ -54,6 +60,8 @@ impl<T: ISwarmBufferRef> ISwarmBufferRef for &T
     {
         (*self).ByteSize()
     }
+
+    // Same buffer
     fn SameBuffer(&self, other: &Self) -> bool
     {
         return (*self).SameBuffer(*other);
@@ -137,7 +145,7 @@ pub enum StandardOpElement
 }
 impl StandardOpElement
 {
-    pub const fn	ByteWidth( &self) -> usize
+    pub const fn    ByteWidth( &self) -> usize
     {
         4
     }
@@ -255,6 +263,7 @@ pub struct StandardOpDescriptor
 
 impl StandardOpDescriptor
 {
+    // For op
     pub const fn ForOp(op: StandardOp) -> Self
     {
         match op {
@@ -345,6 +354,7 @@ impl StandardOpDescriptor
         }
     }
 
+    // Validate and plan
     pub fn ValidateAndPlan<B: ISwarmBufferRef>(
         &self,
         buffers: Arr<'_, B>,
@@ -439,6 +449,7 @@ impl StandardOpDescriptor
         })
     }
 
+    // Validate dispatch
     pub fn ValidateDispatch(
         &self,
         buffers: Arr<'_, &ComputeBuffer>,
@@ -456,13 +467,15 @@ pub fn StandardOpEntryPoint(op: StandardOp, backend: BackendKind) -> &'static st
 {
     StandardOpDescriptor::ForOp(op).EntryPoint(backend)
 }
-pub fn	StandardOpWgsl( op: StandardOp) -> &'static str {
+
+// Standard op wgsl
+pub fn  StandardOpWgsl( op: StandardOp) -> &'static str {
     match op {
         StandardOp::Double => {
             r#"@group(0) @binding(0) var<storage, read_write> data: array<f32>;
-@compute @workgroup_size( 64) fn	double_cs( @builtin( global_invocation_id) gid: vec3< u32>)
+@compute @workgroup_size( 64) fn    double_cs( @builtin( global_invocation_id) gid: vec3< u32>)
 {
-    let  	idx = gid.x;
+    let     idx = gid.x;
     if idx < arrayLength( &data)
     { data[idx] = data[idx] * 2.0; }
 }"#
@@ -471,9 +484,9 @@ pub fn	StandardOpWgsl( op: StandardOp) -> &'static str {
             r#"@group(0) @binding(0) var<storage, read> a: array<f32>;
 @group( 0) @binding( 1) var< storage, read> b: array< f32>;
 @group( 0) @binding( 2) var< storage, read_write> result: array< f32>;
-@compute @workgroup_size( 64) fn	vecadd_cs( @builtin( global_invocation_id) gid: vec3< u32>)
+@compute @workgroup_size( 64) fn    vecadd_cs( @builtin( global_invocation_id) gid: vec3< u32>)
 {
-    let  	idx = gid.x;
+    let     idx = gid.x;
     if idx < arrayLength( &result) && idx < arrayLength( &a) && idx < arrayLength( &b)
     { result[idx] = a[idx] + b[idx]; }
 }"#
@@ -481,7 +494,7 @@ pub fn	StandardOpWgsl( op: StandardOp) -> &'static str {
         StandardOp::Collatz => {
             r#"@group(0) @binding(0) var<storage, read> input: array<u32>;
 @group( 0) @binding( 1) var< storage, read_write> output: array< u32>;
-fn	collatz_steps( n_in: u32) -> u32
+fn  collatz_steps( n_in: u32) -> u32
 {
     var n: u32 = n_in;
     var steps: u32 = 0u;
@@ -494,16 +507,16 @@ fn	collatz_steps( n_in: u32) -> u32
     }
     return steps;
 }
-@compute @workgroup_size( 64) fn	collatz_cs( @builtin( global_invocation_id) gid: vec3< u32>)
+@compute @workgroup_size( 64) fn    collatz_cs( @builtin( global_invocation_id) gid: vec3< u32>)
 {
-    let  	idx = gid.x;
+    let     idx = gid.x;
     if idx < arrayLength( &output) && idx < arrayLength( &input)
     { output[idx] = collatz_steps( input[idx]); }
 }"#
         }
         StandardOp::PointCloud => {
             r#"@group(0) @binding(0) var<storage, read_write> points: array<vec4<f32>>;
-fn	wang_hash( seed_in: u32) -> u32
+fn  wang_hash( seed_in: u32) -> u32
 {
     var seed: u32 = seed_in;
     seed = ( seed ^ 61u) ^ ( seed >> 16u);
@@ -513,20 +526,20 @@ fn	wang_hash( seed_in: u32) -> u32
     seed = seed ^ ( seed >> 15u);
     return seed;
 }
-fn	hash_to_float( h: u32) -> f32
+fn  hash_to_float( h: u32) -> f32
 {
     return f32( h & 0x00FFFFFFu) / 16777216.0;
 }
-@compute @workgroup_size( 64) fn	pts_pointcloud_cs( @builtin( global_invocation_id) gid: vec3< u32>)
+@compute @workgroup_size( 64) fn    pts_pointcloud_cs( @builtin( global_invocation_id) gid: vec3< u32>)
 {
-    let  	idx = gid.x;
+    let     idx = gid.x;
     if idx < arrayLength( &points) {
-        let  	hx = wang_hash( idx * 3u);
-        let  	hy = wang_hash( idx * 3u + 1u);
-        let  	hz = wang_hash( idx * 3u + 2u);
-        let  	x = hash_to_float( hx) * 40.0 - 20.0;
-        let  	y = hash_to_float( hy) * 40.0 - 20.0;
-        let  	z = hash_to_float( hz) * 40.0 - 20.0;
+        let     hx = wang_hash( idx * 3u);
+        let     hy = wang_hash( idx * 3u + 1u);
+        let     hz = wang_hash( idx * 3u + 2u);
+        let     x = hash_to_float( hx) * 40.0 - 20.0;
+        let     y = hash_to_float( hy) * 40.0 - 20.0;
+        let     z = hash_to_float( hz) * 40.0 - 20.0;
         points[idx] = vec4< f32>( x, y, z, 1.0);
     }
 }"#
@@ -535,46 +548,46 @@ fn	hash_to_float( h: u32) -> f32
             r#"@group(0) @binding(0) var<storage, read> in_points: array<f32>;
 @group( 0) @binding( 1) var< storage, read> cam_params: array< f32>;
 @group( 0) @binding( 2) var< storage, read_write> out_projected: array< f32>;
-@compute @workgroup_size( 64) fn	camera_transform_cs( @builtin( global_invocation_id) gid: vec3< u32>)
+@compute @workgroup_size( 64) fn    camera_transform_cs( @builtin( global_invocation_id) gid: vec3< u32>)
 {
-    let  	idx = gid.x;
-    let  	in_base = idx * 3u;
-    let  	out_base = idx * 6u;
+    let     idx = gid.x;
+    let     in_base = idx * 3u;
+    let     out_base = idx * 6u;
     if in_base + 2u < arrayLength( &in_points) && out_base + 5u < arrayLength( &out_projected) && arrayLength( &cam_params) >= 13u {
-        let  	x = in_points[in_base];
-        let  	y = in_points[in_base + 1u];
-        let  	z = in_points[in_base + 2u];
-        let  	rot_x = cam_params[0];
-        let  	rot_y = cam_params[1];
-        let  	zoom = cam_params[2];
-        let  	pan_x = cam_params[3];
-        let  	pan_y = cam_params[4];
-        let  	fov = cam_params[5];
-        let  	distance = cam_params[6];
-        let  	width = cam_params[7];
-        let  	height = cam_params[8];
-        let  	cx = cam_params[9];
-        let  	cy = cam_params[10];
-        let  	cz = cam_params[11];
-        let  	scale_norm = cam_params[12];
-        let  	nx = ( x - cx) * scale_norm;
-        let  	ny = ( y - cy) * scale_norm;
-        let  	nz = ( z - cz) * scale_norm;
-        let  	cos_y = cos( rot_y);
-        let  	sin_y = sin( rot_y);
-        let  	x1 = nx * cos_y + nz * sin_y;
-        let  	z1 = -nx * sin_y + nz * cos_y;
-        let  	cos_x = cos( rot_x);
-        let  	sin_x = sin( rot_x);
-        let  	y2 = ny * cos_x - z1 * sin_x;
-        let  	z2 = ny * sin_x + z1 * cos_x;
-        let  	scale = ( fov * zoom) / ( distance + z2);
-        let  	proj_x = width / 2.0 + pan_x + x1 * scale;
-        let  	proj_y = height / 2.0 + pan_y - y2 * scale;
-        let  	depth_factor = max( 0.3, min( 1.0, ( 300.0 - z2) / 400.0));
-        let  	radius = 3.0 + depth_factor * 4.0;
-        let  	core_radius = 1.0 + depth_factor * 1.5;
-        let  	alpha = 0.5 + depth_factor * 0.5;
+        let     x = in_points[in_base];
+        let     y = in_points[in_base + 1u];
+        let     z = in_points[in_base + 2u];
+        let     rot_x = cam_params[0];
+        let     rot_y = cam_params[1];
+        let     zoom = cam_params[2];
+        let     pan_x = cam_params[3];
+        let     pan_y = cam_params[4];
+        let     fov = cam_params[5];
+        let     distance = cam_params[6];
+        let     width = cam_params[7];
+        let     height = cam_params[8];
+        let     cx = cam_params[9];
+        let     cy = cam_params[10];
+        let     cz = cam_params[11];
+        let     scale_norm = cam_params[12];
+        let     nx = ( x - cx) * scale_norm;
+        let     ny = ( y - cy) * scale_norm;
+        let     nz = ( z - cz) * scale_norm;
+        let     cos_y = cos( rot_y);
+        let     sin_y = sin( rot_y);
+        let     x1 = nx * cos_y + nz * sin_y;
+        let     z1 = -nx * sin_y + nz * cos_y;
+        let     cos_x = cos( rot_x);
+        let     sin_x = sin( rot_x);
+        let     y2 = ny * cos_x - z1 * sin_x;
+        let     z2 = ny * sin_x + z1 * cos_x;
+        let     scale = ( fov * zoom) / ( distance + z2);
+        let     proj_x = width / 2.0 + pan_x + x1 * scale;
+        let     proj_y = height / 2.0 + pan_y - y2 * scale;
+        let     depth_factor = max( 0.3, min( 1.0, ( 300.0 - z2) / 400.0));
+        let     radius = 3.0 + depth_factor * 4.0;
+        let     core_radius = 1.0 + depth_factor * 1.5;
+        let     alpha = 0.5 + depth_factor * 0.5;
         out_projected[out_base] = proj_x;
         out_projected[out_base + 1u] = proj_y;
         out_projected[out_base + 2u] = radius;
@@ -586,7 +599,9 @@ fn	hash_to_float( h: u32) -> f32
         }
     }
 }
-pub fn	StandardOpPtx( op: StandardOp) -> &'static str {
+
+// Standard op ptx
+pub fn  StandardOpPtx( op: StandardOp) -> &'static str {
     match op {
         StandardOp::Double => {
             r#".version 9.3
@@ -1449,7 +1464,9 @@ $L__BB4_50:
         }
     }
 }
-pub fn	StandardOpKernelSource(
+
+// Standard op kernel source
+pub fn  StandardOpKernelSource(
     op: StandardOp, backend: BackendKind,
 ) -> Result<KernelSource, crate::swarm::traits::SwarmError>
 {
@@ -1463,3 +1480,5 @@ pub fn	StandardOpKernelSource(
         BackendKind::CudaOxide => Ok( KernelSource::Ptx( StandardOpPtx( op))),
     }
 }
+
+//-------------------------------------------------------------------------------------------------

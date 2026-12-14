@@ -1,3 +1,4 @@
+// mod.rs --------------------------------------------------------------------------------------
 // src/python/mod.rs ----------------------------------------------------------------------------------
 
 //! # Python Integration and In-Process Runtime
@@ -30,8 +31,11 @@ pub use labyrinth::{
 pub use session::{PyDoc, PyInspectionInfo, PyJob, PySession, PySettings};
 pub use sketch::PySketchDocument;
 
+// PyO3 module registration, interpreter initialization, and runtime diagnostics.
+
 //-------------------------------------------------------------------------------------------------
 
+// Populate module
 fn populate_module( m: &Bound< '_, PyModule>) -> PyResult< ()>
 {
     m.add_class::<session::PySession>()?;
@@ -186,3 +190,4 @@ pub fn probe_runtime() -> Result< String, String>
     })
 }
 
+//-------------------------------------------------------------------------------------------------

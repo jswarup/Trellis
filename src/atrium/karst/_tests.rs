@@ -1,3 +1,4 @@
+// _tests.rs -----------------------------------------------------------------------------------
 // src/karst/_tests.rs
 //
 // ================================================================================================
@@ -32,18 +33,20 @@
 //           - Bits 1:0: Must be 00 for aligned 4-byte word accesses.
 // ================================================================================================
 
-use	crate::{ jeeves_assert, jeeves_assert_eq, jeeves_test };
-use	crate::fenst::Xplr;
-use	crate::karst::config::*;
-use	crate::karst::fabric::{ KarstFabric, VpuDispatchDesc };
-use	crate::karst::fabric_node::KarstFabricNode;
-use	crate::karst::host_node::HostResponse;
-use	crate::karst::link::{ KarstFlit, KarstLink, KarstLinkChannel };
-use	crate::karst::MemoryFault;
-use	crate::karst::noc::KarstNoc;
-use	crate::silo::useg::USeg;
-use	crate::swarm::cpu::ComputeDevice;
-use	crate::swarm::traits::{ SwarmErrorKind, WorkgroupDim };
+use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_test };
+use crate::fenst::Xplr;
+use crate::karst::config::*;
+use crate::karst::fabric::{ KarstFabric, VpuDispatchDesc };
+use crate::karst::fabric_node::KarstFabricNode;
+use crate::karst::host_node::HostResponse;
+use crate::karst::link::{ KarstFlit, KarstLink, KarstLinkChannel };
+use crate::karst::MemoryFault;
+use crate::karst::noc::KarstNoc;
+use crate::silo::useg::USeg;
+use crate::swarm::cpu::ComputeDevice;
+use crate::swarm::traits::{ SwarmErrorKind, WorkgroupDim };
+
+// Karst component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -115,20 +118,20 @@ jeeves_test!( Karst, DieCircuit, Example, |ctx| {
 
 jeeves_test!( Karst, FlitAndLinkWireFormat, |ctx| {
     // 1. KarstLink and KarstLinkChannel constructor defaults
-    let  	channel = KarstLinkChannel::default();
+    let     channel = KarstLinkChannel::default();
     jeeves_assert_eq!( ctx, channel, KarstLinkChannel::new());
     jeeves_assert!( ctx, channel.ready());
     jeeves_assert!( ctx, !channel.is_transfer());
 
-    let  	link = KarstLink::default();
+    let     link = KarstLink::default();
     jeeves_assert_eq!( ctx, link, KarstLink::new());
     jeeves_assert!( ctx, link.tx().ready());
     jeeves_assert!( ctx, link.rx().ready());
 
     // 2. 64-bit KarstFlit serialization roundtrip
-    let  	flit = KarstFlit::new( 0x0012_3456, 0xAABB_CCDD, 0x42, true);
-    let  	bytes = flit.ToLeBytes();
-    let  	unpacked = KarstFlit::FromLeBytes( bytes);
+    let     flit = KarstFlit::new( 0x0012_3456, 0xAABB_CCDD, 0x42, true);
+    let     bytes = flit.ToLeBytes();
+    let     unpacked = KarstFlit::FromLeBytes( bytes);
     jeeves_assert_eq!( ctx, unpacked._Addr, flit._Addr);
     jeeves_assert_eq!( ctx, unpacked._Data, flit._Data);
     jeeves_assert_eq!( ctx, unpacked._SrcId, flit._SrcId);
@@ -136,11 +139,11 @@ jeeves_test!( Karst, FlitAndLinkWireFormat, |ctx| {
     jeeves_assert_eq!( ctx, bytes, flit.to_raw().to_le_bytes());
 
     // 3. Compute buffer little-endian memory layout
-    let  	mut fabric = KarstFabric::new();
+    let     mut fabric = KarstFabric::new();
     fabric.PostHostWrite( 0, 0, 0x1234_5678);
     fabric.Advance( 30);
-    let  	chan = fabric.MemChan( 0);
-    let  	mut raw_bytes = [0u8; 4];
+    let     chan = fabric.MemChan( 0);
+    let     mut raw_bytes = [0u8; 4];
     jeeves_assert!( ctx, chan.buffer().ReadAt( 0, ( &mut raw_bytes).into()).is_ok());
     jeeves_assert_eq!( ctx, raw_bytes, [0x78, 0x56, 0x34, 0x12]);
 });
@@ -161,7 +164,7 @@ jeeves_test!( Karst, FlitAndLinkWireFormat, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Karst, FabricTopologyAndEndToEndAccess, |ctx| {
-    let  	mut fabric = KarstFabric::new();
+    let     mut fabric = KarstFabric::new();
 
     // Verify 8 hosts, 2 dies, 8 memory channels, and 8 VPUs
     for h in 0..K_HOSTS_PER_FABRIC {
@@ -178,8 +181,8 @@ jeeves_test!( Karst, FabricTopologyAndEndToEndAccess, |ctx| {
     jeeves_assert_eq!( ctx, fabric.Engine()._CycleCount, 0);
 
     // End-to-end write from Host 0 to MemChan 0
-    let  	test_addr = 0x000;
-    let  	test_data = 0xCAFE_BABE;
+    let     test_addr = 0x000;
+    let     test_data = 0xCAFE_BABE;
     fabric.PostHostWrite( 0, test_addr, test_data);
     fabric.Advance( 25);
     jeeves_assert_eq!( ctx, fabric.MemChan( 0).stats()._WritesServiced, 1);
@@ -187,7 +190,7 @@ jeeves_test!( Karst, FabricTopologyAndEndToEndAccess, |ctx| {
     jeeves_assert_eq!( ctx, fabric.Host( 0).stats()._WritesPosted, 1);
 
     // Engine cycle count increment verification
-    let  	ticks = fabric.Advance( 5);
+    let     ticks = fabric.Advance( 5);
     jeeves_assert_eq!( ctx, ticks, 30);
     jeeves_assert_eq!( ctx, fabric.Engine()._CycleCount, 30);
 });
@@ -208,7 +211,7 @@ jeeves_test!( Karst, FabricTopologyAndEndToEndAccess, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Karst, FabricAddressInterleavingAndRouting, |ctx| {
-    let  	mut fabric = KarstFabric::new();
+    let     mut fabric = KarstFabric::new();
 
     // 1. All-hosts concurrent 1 kB address striping (Channels 0..7)
     for h in 0..K_HOSTS_PER_FABRIC {
@@ -219,29 +222,29 @@ jeeves_test!( Karst, FabricAddressInterleavingAndRouting, |ctx| {
         jeeves_assert_eq!( ctx, fabric.MemChan( c).stats()._WritesServiced, 1);
         jeeves_assert_eq!( ctx, fabric.MemChan( c).read_word( 0).unwrap(), 0x1000 + c);
     }
-    let  	st = fabric.Stats();
+    let     st = fabric.Stats();
     jeeves_assert_eq!( ctx, st._TotalTxCount, 8);
     jeeves_assert_eq!( ctx, st._TotalBytesWritten, 32);
 
     // 2. Multi-bank isolation without aliasing (4 banks x 8 channels)
     USeg::FromLen( 4).Traverse( |bank| {
         USeg::FromLen( 8).Traverse( |channel| {
-            let  	addr = bank * 0x2000 + channel * 0x400;
+            let     addr = bank * 0x2000 + channel * 0x400;
             fabric.PostHostWrite( channel, addr, 0xAB00 + bank * 8 + channel);
         });
     });
     fabric.Advance( 100);
     USeg::FromLen( 4).Traverse( |bank| {
         USeg::FromLen( 8).Traverse( |channel| {
-            let  	value = fabric.MemChan( channel).read_word( bank * 0x400).unwrap();
+            let     value = fabric.MemChan( channel).read_word( bank * 0x400).unwrap();
             jeeves_assert_eq!( ctx, value, 0xAB00 + bank * 8 + channel);
         });
     });
 
     // 3. Cross-die routing over inter-die link KL8 (Host 0 -> Hind_0 -> KL8 -> Hind_1 -> MemChan 4)
-    let  	mut remote_fabric = KarstFabric::new();
-    let  	remote_addr = 0x1000;
-    let  	remote_data = 0xDEAD_BEEF;
+    let     mut remote_fabric = KarstFabric::new();
+    let     remote_addr = 0x1000;
+    let     remote_data = 0xDEAD_BEEF;
     remote_fabric.PostHostWrite( 0, remote_addr, remote_data);
     remote_fabric.Advance( 30);
     jeeves_assert_eq!( ctx, remote_fabric.MemChan( 4).stats()._WritesServiced, 1);
@@ -253,7 +256,7 @@ jeeves_test!( Karst, FabricAddressInterleavingAndRouting, |ctx| {
 
     remote_fabric.PostHostRead( 0, remote_addr);
     remote_fabric.Advance( 30);
-    let  	mut resp = HostResponse::default();
+    let     mut resp = HostResponse::default();
     jeeves_assert!( ctx, remote_fabric.PopHostResponse( 0, &mut resp));
     jeeves_assert_eq!( ctx, resp._Addr, remote_addr);
     jeeves_assert_eq!( ctx, resp._Data, remote_data);
@@ -274,12 +277,12 @@ jeeves_test!( Karst, FabricAddressInterleavingAndRouting, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Karst, HostAndMemChanBoundaryValidation, |ctx| {
-    let  	mut fabric = KarstFabric::new();
+    let     mut fabric = KarstFabric::new();
 
     // 1. MemChan direct read/write bounds and alignment
-    let  	chan = fabric.MemChanMut( 0);
-    let  	cap = chan.capacity() as u32;
-    let  	last_word = cap - 4;
+    let     chan = fabric.MemChanMut( 0);
+    let     cap = chan.capacity() as u32;
+    let     last_word = cap - 4;
     jeeves_assert!( ctx, chan.write_word( last_word, 0xDEAD_BEEF).is_ok());
     jeeves_assert_eq!( ctx, chan.read_word( last_word), Ok( 0xDEAD_BEEF));
     jeeves_assert!( ctx, chan.write_word( 0x1, 0xAA).is_err());
@@ -289,21 +292,21 @@ jeeves_test!( Karst, HostAndMemChanBoundaryValidation, |ctx| {
     jeeves_assert!( ctx, chan.read_word( cap + 4).is_err());
 
     // 2. Checked host request API validation
-    let  	stats = fabric.Host( 0).stats();
-    let  	unaligned = fabric.try_post_host_write( 0, 2, 0xCAFE_BABE);
-    let  	outOfBounds = fabric.try_post_host_read( 0, 0x8000);
-    let  	addressWidth = fabric.try_post_host_read( 0, 0x0100_0000);
+    let     stats = fabric.Host( 0).stats();
+    let     unaligned = fabric.try_post_host_write( 0, 2, 0xCAFE_BABE);
+    let     outOfBounds = fabric.try_post_host_read( 0, 0x8000);
+    let     addressWidth = fabric.try_post_host_read( 0, 0x0100_0000);
     jeeves_assert_eq!( ctx, unaligned, Err( "Unaligned word access"));
     jeeves_assert_eq!( ctx, outOfBounds, Err( "Out of bounds memory access"));
     jeeves_assert_eq!( ctx, addressWidth, Err( "Address exceeds 24-bit flit width"));
     jeeves_assert_eq!( ctx, fabric.Host( 0).stats(), stats);
 
     // 3. Host queue capacity saturation (capacity = 32)
-    let  	host = fabric.HostMut( 0);
+    let     host = fabric.HostMut( 0);
     for i in 0..32 {
         jeeves_assert!( ctx, host.post_write( i * 4, i).is_ok());
     }
-    let  	overflow_res = host.post_write( 128, 42);
+    let     overflow_res = host.post_write( 128, 42);
     jeeves_assert!( ctx, overflow_res.is_err());
 });
 
@@ -323,29 +326,29 @@ jeeves_test!( Karst, HostAndMemChanBoundaryValidation, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Karst, NocFaultInjectionAndDraining, |ctx| {
-    let  	device = ComputeDevice::WithWorkers( 1);
+    let     device = ComputeDevice::WithWorkers( 1);
 
     // 1. Direct out-of-bounds fault response verification
-    let  	mut node = KarstFabricNode::new( &device, 0);
-    let  	mut requestsAccepted = 0u32;
-    let  	mut responses = 0u32;
+    let     mut node = KarstFabricNode::new( &device, 0);
+    let     mut requestsAccepted = 0u32;
+    let     mut responses = 0u32;
     USeg::FromLen( 120).Traverse( |_| {
-        let  	mut rxValid = [false; K_KL_PORTS_PER_HIND];
-        let  	mut rxData = [0u64; K_KL_PORTS_PER_HIND];
-        let  	txReady = [true; K_KL_PORTS_PER_HIND];
+        let     mut rxValid = [false; K_KL_PORTS_PER_HIND];
+        let     mut rxData = [0u64; K_KL_PORTS_PER_HIND];
+        let     txReady = [true; K_KL_PORTS_PER_HIND];
         if requestsAccepted < 2 {
             rxValid[0] = true;
             rxData[0] = KarstFlit::Pack( 0x8000, 0xCAFE_BABE, 0, requestsAccepted == 1);
         }
         if node.noc().kl_tx_valid( 0) {
-            let  	response = KarstFlit::Unpack( node.noc().kl_tx_data( 0));
+            let     response = KarstFlit::Unpack( node.noc().kl_tx_data( 0));
             jeeves_assert_eq!( ctx, response.ResponseFault(), Some( MemoryFault::OutOfBounds));
-            let  	hostResponse = HostResponse::FromFlit( response);
+            let     hostResponse = HostResponse::FromFlit( response);
             jeeves_assert_eq!( ctx, hostResponse.Fault(), Some( MemoryFault::OutOfBounds));
             jeeves_assert_eq!( ctx, hostResponse.Data(), Err( MemoryFault::OutOfBounds));
             responses += 1;
         }
-        let  	accepted = rxValid[0] && node.noc().kl_rx_ready( 0);
+        let     accepted = rxValid[0] && node.noc().kl_rx_ready( 0);
         node.step( &rxValid, &rxData, &txReady);
         if accepted {
             requestsAccepted += 1;
@@ -357,23 +360,23 @@ jeeves_test!( Karst, NocFaultInjectionAndDraining, |ctx| {
     jeeves_assert_eq!( ctx, node.mem_chan( 0).stats()._WritesServiced, 0);
 
     // 2. Direct unaligned fault response verification
-    let  	mut node_unaligned = KarstFabricNode::new( &device, 0);
-    let  	mut injected = false;
-    let  	mut unaligned_responses = 0u32;
+    let     mut node_unaligned = KarstFabricNode::new( &device, 0);
+    let     mut injected = false;
+    let     mut unaligned_responses = 0u32;
     USeg::FromLen( 48).Traverse( |_| {
-        let  	mut rx_valid = [false; K_KL_PORTS_PER_HIND];
-        let  	mut rx_data = [0u64; K_KL_PORTS_PER_HIND];
-        let  	tx_ready = [true; K_KL_PORTS_PER_HIND];
+        let     mut rx_valid = [false; K_KL_PORTS_PER_HIND];
+        let     mut rx_data = [0u64; K_KL_PORTS_PER_HIND];
+        let     tx_ready = [true; K_KL_PORTS_PER_HIND];
         if !injected {
             rx_valid[0] = true;
             rx_data[0] = KarstFlit::Pack( 2, 0, 0, false);
         }
         if node_unaligned.noc().kl_tx_valid( 0) {
-            let  	response = KarstFlit::Unpack( node_unaligned.noc().kl_tx_data( 0));
+            let     response = KarstFlit::Unpack( node_unaligned.noc().kl_tx_data( 0));
             jeeves_assert_eq!( ctx, response.ResponseFault(), Some( MemoryFault::Unaligned));
             unaligned_responses += 1;
         }
-        let  	accepted = rx_valid[0] && node_unaligned.noc().kl_rx_ready( 0);
+        let     accepted = rx_valid[0] && node_unaligned.noc().kl_rx_ready( 0);
         node_unaligned.step( &rx_valid, &rx_data, &tx_ready);
         injected |= accepted;
     });
@@ -382,24 +385,24 @@ jeeves_test!( Karst, NocFaultInjectionAndDraining, |ctx| {
 
     // 3. Saturated fault response queue draining (60 requests drained under backpressure)
     const REQUESTS: u32 = 60;
-    let  	mut node_drain = KarstFabricNode::new( &device, 0);
-    let  	mut posted = 0u32;
-    let  	mut received = 0u32;
+    let     mut node_drain = KarstFabricNode::new( &device, 0);
+    let     mut posted = 0u32;
+    let     mut received = 0u32;
     USeg::FromLen( 1200).Traverse( |cycle| {
-        let  	mut rx_valid = [false; K_KL_PORTS_PER_HIND];
-        let  	mut rx_data = [0u64; K_KL_PORTS_PER_HIND];
-        let  	mut tx_ready = [false; K_KL_PORTS_PER_HIND];
+        let     mut rx_valid = [false; K_KL_PORTS_PER_HIND];
+        let     mut rx_data = [0u64; K_KL_PORTS_PER_HIND];
+        let     mut tx_ready = [false; K_KL_PORTS_PER_HIND];
         tx_ready[0] = cycle >= 300;
         if posted < REQUESTS {
             rx_valid[0] = true;
             rx_data[0] = KarstFlit::Pack( 0x8000, 0, 0, false);
         }
         if node_drain.noc().kl_tx_valid( 0) && tx_ready[0] {
-            let  	response = KarstFlit::Unpack( node_drain.noc().kl_tx_data( 0));
+            let     response = KarstFlit::Unpack( node_drain.noc().kl_tx_data( 0));
             jeeves_assert_eq!( ctx, response.ResponseFault(), Some( MemoryFault::OutOfBounds));
             received += 1;
         }
-        let  	accepted = rx_valid[0] && node_drain.noc().kl_rx_ready( 0);
+        let     accepted = rx_valid[0] && node_drain.noc().kl_rx_ready( 0);
         node_drain.step( &rx_valid, &rx_data, &tx_ready);
         if accepted {
             posted += 1;
@@ -426,13 +429,13 @@ jeeves_test!( Karst, NocFaultInjectionAndDraining, |ctx| {
 
 jeeves_test!( Karst, NocAndPipeBackpressure, |ctx| {
     // 1. NoC credit exhaustion backpressure on full MC queue
-    let  	mut noc = KarstNoc::new( 0);
-    let  	mut kl_rx_valid = [false; 10];
-    let  	mut kl_rx_data = [0u64; 10];
-    let  	kl_tx_ready = [true; 10];
-    let  	mc_req_ready = [false; 4];
-    let  	mc_resp_valid = [false; 4];
-    let  	mc_resp_data = [0u64; 4];
+    let     mut noc = KarstNoc::new( 0);
+    let     mut kl_rx_valid = [false; 10];
+    let     mut kl_rx_data = [0u64; 10];
+    let     kl_tx_ready = [true; 10];
+    let     mc_req_ready = [false; 4];
+    let     mc_resp_valid = [false; 4];
+    let     mc_resp_data = [0u64; 4];
     noc.step( &kl_rx_valid, &kl_rx_data, &kl_tx_ready, &mc_req_ready, &mc_resp_valid, &mc_resp_data);
 
     for request in 0..32 {
@@ -446,26 +449,26 @@ jeeves_test!( Karst, NocAndPipeBackpressure, |ctx| {
 
     // 2. Retimed pipeline backpressure services and returns each read exactly once
     const REQUESTS: u32 = 60;
-    let  	device = ComputeDevice::WithWorkers( 1);
-    let  	mut node = KarstFabricNode::new( &device, 0);
-    let  	mut posted = 0u32;
-    let  	mut received = 0u32;
+    let     device = ComputeDevice::WithWorkers( 1);
+    let     mut node = KarstFabricNode::new( &device, 0);
+    let     mut posted = 0u32;
+    let     mut received = 0u32;
     for cycle in 0..1200u32 {
-        let  	drain_responses = cycle >= 300;
-        let  	mut kl_rx_valid = [false; K_KL_PORTS_PER_HIND];
-        let  	mut kl_rx_data = [0u64; K_KL_PORTS_PER_HIND];
-        let  	mut kl_tx_ready = [false; K_KL_PORTS_PER_HIND];
+        let     drain_responses = cycle >= 300;
+        let     mut kl_rx_valid = [false; K_KL_PORTS_PER_HIND];
+        let     mut kl_rx_data = [0u64; K_KL_PORTS_PER_HIND];
+        let     mut kl_tx_ready = [false; K_KL_PORTS_PER_HIND];
         kl_tx_ready[0] = drain_responses;
         if posted < REQUESTS {
             kl_rx_valid[0] = true;
             kl_rx_data[0] = KarstFlit::Pack( posted * 4, 0, 0, false);
         }
         if node.noc().kl_tx_valid( 0) && kl_tx_ready[0] {
-            let  	response = KarstFlit::Unpack( node.noc().kl_tx_data( 0));
+            let     response = KarstFlit::Unpack( node.noc().kl_tx_data( 0));
             jeeves_assert_eq!( ctx, response._Addr, received * 4);
             received += 1;
         }
-        let  	accepted = kl_rx_valid[0] && node.noc().kl_rx_ready( 0);
+        let     accepted = kl_rx_valid[0] && node.noc().kl_rx_ready( 0);
         node.step( &kl_rx_valid, &kl_rx_data, &kl_tx_ready);
         if accepted {
             posted += 1;
@@ -492,25 +495,25 @@ jeeves_test!( Karst, NocAndPipeBackpressure, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Karst, FabricLosslessSaturationAndStats, |ctx| {
-    let  	mut fabric = KarstFabric::new();
+    let     mut fabric = KarstFabric::new();
 
     // 1. Lossless write saturation (24 writes > FIFO capacity of 16)
     for i in 0..24 {
         fabric.PostHostWrite( 0, i * 4, 0x1000 + i);
     }
     fabric.Advance( 100);
-    let  	chan_stats = fabric.MemChan( 0).stats();
+    let     chan_stats = fabric.MemChan( 0).stats();
     jeeves_assert_eq!( ctx, chan_stats._WritesServiced, 24);
     jeeves_assert_eq!( ctx, chan_stats._BytesWritten, 24 * 4);
     for i in 0..24 {
         jeeves_assert_eq!( ctx, fabric.MemChan( 0).read_word( i * 4).unwrap(), 0x1000 + i);
     }
-    let  	host_stats = fabric.Host( 0).stats();
+    let     host_stats = fabric.Host( 0).stats();
     jeeves_assert_eq!( ctx, host_stats._WritesPosted, 24);
     jeeves_assert_eq!( ctx, host_stats._TxCount, 24);
 
     // 2. Lossless read response saturation (24 reads > MC response FIFO capacity of 16)
-    let  	mut read_fabric = KarstFabric::new();
+    let     mut read_fabric = KarstFabric::new();
     for i in 0..24 {
         read_fabric.PostHostWrite( 0, i * 4, 0x5000 + i);
     }
@@ -519,9 +522,9 @@ jeeves_test!( Karst, FabricLosslessSaturationAndStats, |ctx| {
         read_fabric.PostHostRead( 0, i * 4);
     }
     read_fabric.Advance( 100);
-    let  	mut resp = HostResponse::default();
+    let     mut resp = HostResponse::default();
     for i in 0..24 {
-        let  	got = read_fabric.PopHostResponse( 0, &mut resp);
+        let     got = read_fabric.PopHostResponse( 0, &mut resp);
         jeeves_assert!( ctx, got);
         jeeves_assert_eq!( ctx, resp._Addr, i * 4);
         jeeves_assert_eq!( ctx, resp._Data, 0x5000 + i);
@@ -530,12 +533,12 @@ jeeves_test!( Karst, FabricLosslessSaturationAndStats, |ctx| {
     jeeves_assert_eq!( ctx, read_fabric.MemChan( 0).stats()._ReadsServiced, 24);
 
     // 3. Link and queue statistics verification
-    let  	link_stats = read_fabric.LinkStats();
+    let     link_stats = read_fabric.LinkStats();
     jeeves_assert!( ctx, link_stats._IngressAccepted[0][0] >= 2);
     jeeves_assert!( ctx, link_stats._EgressAccepted[0][0] >= 1);
     jeeves_assert_eq!( ctx, link_stats._IngressStalled[0][0], 0);
 
-    let  	queue_stats = read_fabric.QueueStats();
+    let     queue_stats = read_fabric.QueueStats();
     jeeves_assert!( ctx, queue_stats._KlEgressHighWater[0][0] >= 1);
 });
 
@@ -557,7 +560,7 @@ jeeves_test!( Karst, FabricLosslessSaturationAndStats, |ctx| {
 
 jeeves_test!( Karst, CycleTraceMechanicsAndWorkerInvariance, |ctx| {
     // 1. History preservation across enable/disable state transitions
-    let  	mut fabric = KarstFabric::new();
+    let     mut fabric = KarstFabric::new();
     fabric.EnableCycleTrace( true);
     fabric.Advance( 2);
     fabric.EnableCycleTrace( false);
@@ -578,8 +581,8 @@ jeeves_test!( Karst, CycleTraceMechanicsAndWorkerInvariance, |ctx| {
     jeeves_assert!( ctx, !fabric.CycleTraceOverflowed());
 
     // 3. Cycle trace bit-exact invariance across worker budgets (1 worker vs 3 workers)
-    let  	mut single = KarstFabric::with_workers( 1);
-    let  	mut budgeted = KarstFabric::with_workers( 3);
+    let     mut single = KarstFabric::with_workers( 1);
+    let     mut budgeted = KarstFabric::with_workers( 3);
     single.EnableCycleTrace( true);
     budgeted.EnableCycleTrace( true);
     single.PostHostWrite( 0, 0, 0xAABB_CCDD);
@@ -588,8 +591,8 @@ jeeves_test!( Karst, CycleTraceMechanicsAndWorkerInvariance, |ctx| {
     budgeted.PostHostRead( 0, 0);
     single.Advance( 32);
     budgeted.Advance( 32);
-    let  	single_trace = single.CycleTrace();
-    let  	budgeted_trace = budgeted.CycleTrace();
+    let     single_trace = single.CycleTrace();
+    let     budgeted_trace = budgeted.CycleTrace();
     jeeves_assert_eq!( ctx, single_trace.Len(), 32);
     jeeves_assert_eq!( ctx, budgeted_trace.Len(), 32);
     jeeves_assert!( ctx, !single.CycleTraceOverflowed());
@@ -618,7 +621,7 @@ jeeves_test!( Karst, CycleTraceMechanicsAndWorkerInvariance, |ctx| {
 
 jeeves_test!( Karst, TwoDieParallelDeterminismAndPinning, |ctx| {
     // 1. Parallel die configuration and worker pinning toggle
-    let  	mut fabric = KarstFabric::with_workers( 2);
+    let     mut fabric = KarstFabric::with_workers( 2);
     jeeves_assert!( ctx, fabric.ParallelDiesEnabled());
     fabric.EnableParallelDies( false);
     jeeves_assert!( ctx, !fabric.ParallelDiesEnabled());
@@ -629,8 +632,8 @@ jeeves_test!( Karst, TwoDieParallelDeterminismAndPinning, |ctx| {
 
     // 2. Worker budget invariance across [2, 3, 4, 8] workers
     for &workers in &[2, 3, 4, 8] {
-        let  	mut single = KarstFabric::with_workers( 1);
-        let  	mut multi = KarstFabric::with_workers( workers);
+        let     mut single = KarstFabric::with_workers( 1);
+        let     mut multi = KarstFabric::with_workers( workers);
         single.EnableCycleTrace( true);
         multi.EnableCycleTrace( true);
 
@@ -646,8 +649,8 @@ jeeves_test!( Karst, TwoDieParallelDeterminismAndPinning, |ctx| {
         single.Advance( 32);
         multi.Advance( 32);
 
-        let  	single_trace = single.CycleTrace();
-        let  	multi_trace = multi.CycleTrace();
+        let     single_trace = single.CycleTrace();
+        let     multi_trace = multi.CycleTrace();
         jeeves_assert_eq!( ctx, single_trace.Len(), 32);
         jeeves_assert_eq!( ctx, multi_trace.Len(), 32);
         USeg::FromLen( single_trace.Len()).Traverse( |cycle| {
@@ -658,8 +661,8 @@ jeeves_test!( Karst, TwoDieParallelDeterminismAndPinning, |ctx| {
     }
 
     // 3. StepCycle multi-host determinism and trace parity (8 hosts active, 64 cycles)
-    let  	mut f_serial = KarstFabric::with_workers( 1);
-    let  	mut f_parallel = KarstFabric::with_workers( 4);
+    let     mut f_serial = KarstFabric::with_workers( 1);
+    let     mut f_parallel = KarstFabric::with_workers( 4);
     f_serial.EnableCycleTrace( true);
     f_parallel.EnableCycleTrace( true);
 
@@ -673,8 +676,8 @@ jeeves_test!( Karst, TwoDieParallelDeterminismAndPinning, |ctx| {
         f_serial.step_cycle();
         f_parallel.step_cycle();
     }
-    let  	trace_s = f_serial.CycleTrace();
-    let  	trace_p = f_parallel.CycleTrace();
+    let     trace_s = f_serial.CycleTrace();
+    let     trace_p = f_parallel.CycleTrace();
     jeeves_assert_eq!( ctx, trace_s.Len(), 64);
     jeeves_assert_eq!( ctx, trace_p.Len(), 64);
     USeg::FromLen( 64).Traverse( |cycle| {
@@ -701,14 +704,14 @@ jeeves_test!( Karst, TwoDieParallelDeterminismAndPinning, |ctx| {
 
 jeeves_test!( Karst, IndependentFabricBatchExecution, |ctx| {
     // 1. Worker count bounds clamping
-    let  	mut bounded_fabrics = [KarstFabric::with_workers( 1), KarstFabric::with_workers( 1)];
+    let     mut bounded_fabrics = [KarstFabric::with_workers( 1), KarstFabric::with_workers( 1)];
     KarstFabric::AdvanceIndependent( ( &mut bounded_fabrics).into(), 3, 0);
     KarstFabric::AdvanceIndependent( ( &mut bounded_fabrics).into(), 5, 8);
     jeeves_assert_eq!( ctx, bounded_fabrics[0].cycle_count(), 8);
     jeeves_assert_eq!( ctx, bounded_fabrics[1].cycle_count(), 8);
 
     // 2. Parallel batch execution with worker affinity matches serial
-    let  	mut parallel = [
+    let     mut parallel = [
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
@@ -716,7 +719,7 @@ jeeves_test!( Karst, IndependentFabricBatchExecution, |ctx| {
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
     ];
-    let  	mut serial = [
+    let     mut serial = [
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
@@ -760,27 +763,27 @@ jeeves_test!( Karst, IndependentFabricCoroExecution, |ctx| {
     use crate::heist::Atelier;
 
     // 1. Atelier global instance preservation
-    let  	global = Atelier::Instance();
-    let  	mut single_batch = [KarstFabric::with_workers( 1)];
+    let     global = Atelier::Instance();
+    let     mut single_batch = [KarstFabric::with_workers( 1)];
     KarstFabric::AdvanceIndependentCoro( ( &mut single_batch).into(), 3, u32::MAX, 1);
     jeeves_assert_eq!( ctx, single_batch[0].Stats()._CycleCount, 3);
     jeeves_assert!( ctx, std::sync::Arc::ptr_eq( &global, &Atelier::Instance()));
 
     // 2. Rejection of zero chunk ticks
-    let  	mut zero_batch = [KarstFabric::with_workers( 1)];
-    let  	panic_res = std::panic::catch_unwind( std::panic::AssertUnwindSafe( || {
+    let     mut zero_batch = [KarstFabric::with_workers( 1)];
+    let     panic_res = std::panic::catch_unwind( std::panic::AssertUnwindSafe( || {
         KarstFabric::AdvanceIndependentCoro( ( &mut zero_batch).into(), 1, 1, 0);
     }));
     jeeves_assert!( ctx, panic_res.is_err());
 
     // 3. Pinned coroutine resumption across workers matches serial
-    let  	mut fabrics = [
+    let     mut fabrics = [
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
     ];
-    let  	mut serial_fabrics = [
+    let     mut serial_fabrics = [
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
         KarstFabric::with_workers( 1),
@@ -821,34 +824,34 @@ jeeves_test!( Karst, IndependentFabricCoroExecution, |ctx| {
 
 jeeves_test!( Karst, VpuComputeAndBatchOrdering, |ctx| {
     // 1. Single VPU dispatch in-place mutation
-    let  	mut fabric = KarstFabric::new();
+    let     mut fabric = KarstFabric::new();
     fabric.MemChanMut( 0).fill( 100);
     jeeves_assert!( ctx, fabric.MemChan( 0).verify( 100));
-    let  	err = fabric.dispatch_vpu( 0, 0, WorkgroupDim::Linear( 16));
+    let     err = fabric.dispatch_vpu( 0, 0, WorkgroupDim::Linear( 16));
     jeeves_assert!( ctx, err.is_ok());
     jeeves_assert_eq!( ctx, fabric.VPU( 0).dispatches(), 1);
     jeeves_assert!( ctx, !fabric.MemChan( 0).verify( 100));
 
     // 2. Error propagation on invalid workgroup dimensions
-    let  	mut fabric_err = KarstFabric::with_workers( 2);
-    let  	bad_dispatches = [
+    let     mut fabric_err = KarstFabric::with_workers( 2);
+    let     bad_dispatches = [
         VpuDispatchDesc { _vpu_idx: 0, _chan_idx: 0, _dim: WorkgroupDim::New( 1, 2, 1) },
         VpuDispatchDesc { _vpu_idx: 1, _chan_idx: 1, _dim: WorkgroupDim::Linear( 1) },
     ];
-    let  	res_err = fabric_err.dispatch_vpu_batch( &bad_dispatches);
+    let     res_err = fabric_err.dispatch_vpu_batch( &bad_dispatches);
     jeeves_assert_eq!( ctx, res_err.unwrap_err().Kind(), SwarmErrorKind::ExecutionError);
     jeeves_assert_eq!( ctx, fabric_err.vpu( 0).dispatches(), 0);
 
     // 3. Intra-channel serial ordering (4x) vs inter-channel concurrency (2x)
-    let  	mut fabric_order = KarstFabric::with_workers( 2);
+    let     mut fabric_order = KarstFabric::with_workers( 2);
     for chan in 0..4 {
-        let  	initial_val: [u32; 4] = [1, 2, 3, 4];
-        let  	bytes: &[u8] = unsafe {
+        let     initial_val: [u32; 4] = [1, 2, 3, 4];
+        let     bytes: &[u8] = unsafe {
             std::slice::from_raw_parts( initial_val.as_ptr() as *const u8, 16)
         };
         fabric_order.MemChan_mut( chan).buffer().WriteAt( 0, bytes.into()).unwrap();
     }
-    let  	dispatches = [
+    let     dispatches = [
         VpuDispatchDesc { _vpu_idx: 0, _chan_idx: 0, _dim: WorkgroupDim::Linear( 4) },
         VpuDispatchDesc { _vpu_idx: 0, _chan_idx: 0, _dim: WorkgroupDim::Linear( 4) },
         VpuDispatchDesc { _vpu_idx: 1, _chan_idx: 1, _dim: WorkgroupDim::Linear( 4) },
@@ -857,16 +860,16 @@ jeeves_test!( Karst, VpuComputeAndBatchOrdering, |ctx| {
     ];
     jeeves_assert!( ctx, fabric_order.dispatch_vpu_batch( &dispatches).is_ok());
 
-    let  	mut out0 = [0u32; 4];
-    let  	out0_bytes: &mut [u8] = unsafe {
+    let     mut out0 = [0u32; 4];
+    let     out0_bytes: &mut [u8] = unsafe {
         std::slice::from_raw_parts_mut( out0.as_mut_ptr() as *mut u8, 16)
     };
     fabric_order.MemChan( 0).buffer().ReadAt( 0, out0_bytes.into()).unwrap();
     jeeves_assert_eq!( ctx, out0, [4, 8, 12, 16]);
 
     for chan in 1..4 {
-        let  	mut out = [0u32; 4];
-        let  	out_bytes: &mut [u8] = unsafe {
+        let     mut out = [0u32; 4];
+        let     out_bytes: &mut [u8] = unsafe {
             std::slice::from_raw_parts_mut( out.as_mut_ptr() as *mut u8, 16)
         };
         fabric_order.MemChan( chan).buffer().ReadAt( 0, out_bytes.into()).unwrap();
@@ -874,15 +877,15 @@ jeeves_test!( Karst, VpuComputeAndBatchOrdering, |ctx| {
     }
 
     // 4. All 8 channels batch scaling via 4 compute workers
-    let  	mut fabric_all = KarstFabric::with_workers( 4);
+    let     mut fabric_all = KarstFabric::with_workers( 4);
     for chan in 0..K_MEM_CHANS_PER_FABRIC {
-        let  	initial_val: [u32; 4] = [10, 20, 30, 40];
-        let  	bytes: &[u8] = unsafe {
+        let     initial_val: [u32; 4] = [10, 20, 30, 40];
+        let     bytes: &[u8] = unsafe {
             std::slice::from_raw_parts( initial_val.as_ptr() as *const u8, 16)
         };
         fabric_all.MemChan_mut( chan).buffer().WriteAt( 0, bytes.into()).unwrap();
     }
-    let  	mut dispatches_all = [VpuDispatchDesc {
+    let     mut dispatches_all = [VpuDispatchDesc {
         _vpu_idx:  0,
         _chan_idx: 0,
         _dim:      WorkgroupDim::Linear( 4),
@@ -894,8 +897,8 @@ jeeves_test!( Karst, VpuComputeAndBatchOrdering, |ctx| {
     jeeves_assert!( ctx, fabric_all.dispatch_vpu_batch( &dispatches_all).is_ok());
 
     for chan in 0..K_MEM_CHANS_PER_FABRIC {
-        let  	mut out = [0u32; 4];
-        let  	out_bytes: &mut [u8] = unsafe {
+        let     mut out = [0u32; 4];
+        let     out_bytes: &mut [u8] = unsafe {
             std::slice::from_raw_parts_mut( out.as_mut_ptr() as *mut u8, 16)
         };
         fabric_all.MemChan( chan).buffer().ReadAt( 0, out_bytes.into()).unwrap();
@@ -1041,57 +1044,58 @@ jeeves_test!( Karst, KarstFabricClassicalSchematicWithWiresAndDies, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Karst, MultiFabricScalingAndDmaRing, |ctx| {
-    use	crate::karst::link::KarstFlit;
-    use	crate::karst::worker::{ KarstDmaRingBuffer, KarstWorker, KarstWorkerConfig };
-    use	crate::silo::Stash;
-    use	crate::stalks::affinity::CpuCoreMask;
-    use	std::sync::Arc;
+    use crate::karst::link::KarstFlit;
+    use crate::karst::worker::{ KarstDmaRingBuffer, KarstWorker, KarstWorkerConfig };
+    use crate::silo::Stash;
+    use crate::stalks::affinity::CpuCoreMask;
+    use std::sync::Arc;
 
     // 1. CPU Core Mask properties
-    let  	maskSingle = CpuCoreMask::Single( 3);
+    let     maskSingle = CpuCoreMask::Single( 3);
     jeeves_assert!( ctx, maskSingle.IsCoreSet( 3));
     jeeves_assert!( ctx, !maskSingle.IsCoreSet( 2));
     jeeves_assert_eq!( ctx, maskSingle.Count(), 1);
 
-    let  	maskRange = CpuCoreMask::Range( 0, 4);
+    let     maskRange = CpuCoreMask::Range( 0, 4);
     jeeves_assert_eq!( ctx, maskRange.Count(), 4);
     jeeves_assert!( ctx, maskRange.IsCoreSet( 0));
     jeeves_assert!( ctx, maskRange.IsCoreSet( 3));
     jeeves_assert!( ctx, !maskRange.IsCoreSet( 4));
 
     // 2. Zero-Copy DMA Ring Buffer
-    let  	dma = Arc::new( KarstDmaRingBuffer::New());
+    let     dma = Arc::new( KarstDmaRingBuffer::New());
     jeeves_assert!( ctx, dma.IsEmpty());
-    let  	flitWrite = KarstFlit::new( 0x1000, 0x1234, 0, true);
-    let  	flitRead = KarstFlit::new( 0x2000, 0, 1, false);
+    let     flitWrite = KarstFlit::new( 0x1000, 0x1234, 0, true);
+    let     flitRead = KarstFlit::new( 0x2000, 0, 1, false);
     jeeves_assert!( ctx, dma.Push( flitWrite));
     jeeves_assert!( ctx, dma.Push( flitRead));
     jeeves_assert_eq!( ctx, dma.Size(), 2);
 
     // 3. Karst Worker Affinity & DMA Injection
-    let  	config = KarstWorkerConfig::New( 0, 0, maskRange);
-    let  	worker = KarstWorker::WithDma( config, dma.clone());
+    let     config = KarstWorkerConfig::New( 0, 0, maskRange);
+    let     worker = KarstWorker::WithDma( config, dma.clone());
     jeeves_assert!( ctx, worker.BindAffinity());
 
-    let  	mut fabric0 = KarstFabric::new();
-    let  	drained = worker.TransferDma( &mut fabric0);
+    let     mut fabric0 = KarstFabric::new();
+    let     drained = worker.TransferDma( &mut fabric0);
     jeeves_assert_eq!( ctx, drained, 2);
     jeeves_assert!( ctx, dma.IsEmpty());
 
     // 4. Multi-Fabric Parallel Scaling with Core Affinity
-    let  	fabric1 = KarstFabric::new();
-    let  	mut stash = Stash::New();
+    let     fabric1 = KarstFabric::new();
+    let     mut stash = Stash::New();
     stash.Push( fabric0);
     stash.Push( fabric1);
-    let  	mut fabricBuff = stash.IntoBuff();
+    let     mut fabricBuff = stash.IntoBuff();
 
-    let  	mut affStash = Stash::New();
+    let     mut affStash = Stash::New();
     affStash.Push( CpuCoreMask::Single( 0));
     affStash.Push( CpuCoreMask::Single( 1));
-    let  	affinities = affStash.IntoBuff();
+    let     affinities = affStash.IntoBuff();
     KarstFabric::AdvanceIndependentWithAffinity( fabricBuff.MutArr(), 10, affinities.Arr());
 
     jeeves_assert_eq!( ctx, fabricBuff[0].CycleCount(), 10);
     jeeves_assert_eq!( ctx, fabricBuff[1].CycleCount(), 10);
 });
 
+//-------------------------------------------------------------------------------------------------

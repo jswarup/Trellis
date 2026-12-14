@@ -5,6 +5,8 @@ use crate::rube::module::{KernelKind, KernelOp};
 use crate::rube::port::{ModuleId, PortId};
 use crate::silo::{Buff, IArr, Stash, USeg};
 
+// AND-inverter graph construction, AIGER import/export, and SAT equivalence adapters.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Represents a 2-input AND gate in an AND-Inverter Graph: `lhs = rhs0 & rhs1`.
@@ -18,6 +20,7 @@ pub struct AigGate
 
 impl AigGate
 {
+    // Construct AigGate
     pub const fn New(lhs: u32, rhs0: u32, rhs1: u32) -> Self
     {
         Self { _Lhs:  lhs,
@@ -47,6 +50,7 @@ pub struct AigLatch
 
 impl AigLatch
 {
+    // Construct AigLatch
     pub fn New(lit: u32, next: u32, reset: u32, name: String) -> Self
     {
         Self { _Lit:   lit,
@@ -78,6 +82,7 @@ pub struct AigSymbol
 
 impl AigSymbol
 {
+    // Construct AigSymbol
     pub fn New(kind: char, index: u32, name: String) -> Self
     {
         Self { _Kind:  kind,
@@ -110,6 +115,7 @@ pub struct Aig
 
 impl Aig
 {
+    // Construct Aig
     pub fn New(maxVar: u32, inputs: Buff<u32>, latches: Buff<AigLatch>, outputs: Buff<u32>,
                ands: Buff<AigGate>, symbols: Buff<AigSymbol>, comments: Buff<String>)
                -> Self
@@ -164,11 +170,13 @@ pub struct AigBuilder
 
 impl Default for AigBuilder
 {
+    // Construct the default AigBuilder
     fn default() -> Self { Self::New() }
 }
 
 impl AigBuilder
 {
+    // Construct AigBuilder
     pub fn New() -> Self
     {
         Self { _MaxVar:   0,
@@ -180,6 +188,7 @@ impl AigBuilder
                _Comments: Stash::New(), }
     }
 
+    // Add input
     pub fn AddInput(&mut self, name: &str) -> u32
     {
         self._MaxVar += 1;
@@ -193,6 +202,7 @@ impl AigBuilder
         lit
     }
 
+    // Add latch
     pub fn AddLatch(&mut self, name: &str, nextLit: u32, reset: u32) -> u32
     {
         self._MaxVar += 1;
@@ -207,6 +217,7 @@ impl AigBuilder
         lit
     }
 
+    // Add output
     pub fn AddOutput(&mut self, lit: u32, name: &str)
     {
         let idx = self._Outputs.Size();
@@ -217,6 +228,7 @@ impl AigBuilder
         }
     }
 
+    // Add and
     pub fn AddAnd(&mut self, lit1: u32, lit2: u32) -> u32
     {
         if lit1 == 0 || lit2 == 0 {
@@ -254,9 +266,11 @@ impl AigBuilder
         lhs
     }
 
+    // Add not
     #[inline]
     pub fn AddNot(&mut self, lit: u32) -> u32 { lit ^ 1 }
 
+    // Add nand
     #[inline]
     pub fn AddNand(&mut self, lit1: u32, lit2: u32) -> u32
     {
@@ -264,6 +278,7 @@ impl AigBuilder
         self.AddNot(a)
     }
 
+    // Add or
     pub fn AddOr(&mut self, lit1: u32, lit2: u32) -> u32
     {
         let not1 = self.AddNot(lit1);
@@ -272,6 +287,7 @@ impl AigBuilder
         self.AddNot(nand)
     }
 
+    // Add nor
     #[inline]
     pub fn AddNor(&mut self, lit1: u32, lit2: u32) -> u32
     {
@@ -279,6 +295,7 @@ impl AigBuilder
         self.AddNot(orLit)
     }
 
+    // Add xor
     pub fn AddXor(&mut self, lit1: u32, lit2: u32) -> u32
     {
         let orTerm = self.AddOr(lit1, lit2);
@@ -286,6 +303,7 @@ impl AigBuilder
         self.AddAnd(orTerm, nandTerm)
     }
 
+    // Add xnor
     #[inline]
     pub fn AddXnor(&mut self, lit1: u32, lit2: u32) -> u32
     {
@@ -293,8 +311,10 @@ impl AigBuilder
         self.AddNot(xorLit)
     }
 
+    // Add comment
     pub fn AddComment(&mut self, comment: &str) { self._Comments.Push(comment.to_string()); }
 
+    // Build the completed value
     pub fn Build(self) -> Aig
     {
         Aig::New(self._MaxVar,
@@ -309,6 +329,7 @@ impl AigBuilder
 
 //-------------------------------------------------------------------------------------------------
 
+// Encode leb128
 fn EncodeLeb128(mut val: u32, out: &mut Stash<u8>)
 {
     while (val & !0x7F) != 0 {
@@ -320,6 +341,7 @@ fn EncodeLeb128(mut val: u32, out: &mut Stash<u8>)
 
 //-------------------------------------------------------------------------------------------------
 
+// Decode leb128
 fn DecodeLeb128(bytes: &[u8], pos: &mut usize) -> Result<u32, String>
 {
     let mut result: u32 = 0;
@@ -341,6 +363,7 @@ fn DecodeLeb128(bytes: &[u8], pos: &mut usize) -> Result<u32, String>
 
 //-------------------------------------------------------------------------------------------------
 
+// Parse header
 fn ParseHeader(line: &str) -> Result<(u32, u32, u32, u32, u32), String>
 {
     let parts: Vec<&str> = line.split_whitespace().collect();
@@ -357,6 +380,7 @@ fn ParseHeader(line: &str) -> Result<(u32, u32, u32, u32, u32), String>
 
 //-------------------------------------------------------------------------------------------------
 
+// Parse latches
 fn ParseLatches<'a, I>(lines: &mut I, count: u32) -> Result<Stash<AigLatch>, String>
     where I: Iterator<Item = &'a str>
 {
@@ -399,6 +423,7 @@ fn ParseLatches<'a, I>(lines: &mut I, count: u32) -> Result<Stash<AigLatch>, Str
 
 //-------------------------------------------------------------------------------------------------
 
+// Parse ands
 fn ParseAnds<'a, I>(lines: &mut I, count: u32) -> Result<Stash<AigGate>, String>
     where I: Iterator<Item = &'a str>
 {
@@ -436,6 +461,7 @@ fn ParseAnds<'a, I>(lines: &mut I, count: u32) -> Result<Stash<AigGate>, String>
 
 //-------------------------------------------------------------------------------------------------
 
+// Parse symbols and comments
 fn ParseSymbolsAndComments(lineVec: &[&str]) -> (Stash<AigSymbol>, Stash<String>)
 {
     let mut symbols = Stash::New();
@@ -471,6 +497,7 @@ fn ParseSymbolsAndComments(lineVec: &[&str]) -> (Stash<AigSymbol>, Stash<String>
 
 //-------------------------------------------------------------------------------------------------
 
+// Parse line until newline
 fn ParseLineUntilNewline(bytes: &[u8], pos: &mut usize) -> Result<String, String>
 {
     let start = *pos;
@@ -850,6 +877,7 @@ impl Aig
 
 //-------------------------------------------------------------------------------------------------
 
+// Find or resolve port literal
 fn FindOrResolvePortLit(layout: &Layout, topMod: ModuleId, port: PortId, builder: &mut AigBuilder,
                         portLits: &mut Vec<(PortId, u32)>)
                         -> Result<u32, String>
@@ -892,6 +920,7 @@ fn FindOrResolvePortLit(layout: &Layout, topMod: ModuleId, port: PortId, builder
 
 //-------------------------------------------------------------------------------------------------
 
+// Lower fast kernel
 fn LowerFastKernel(layout: &Layout, topMod: ModuleId, gateMod: ModuleId, op: KernelOp,
                    builder: &mut AigBuilder, portLits: &mut Vec<(PortId, u32)>)
                    -> Result<u32, String>
@@ -929,6 +958,7 @@ fn LowerFastKernel(layout: &Layout, topMod: ModuleId, gateMod: ModuleId, op: Ker
 
 //-------------------------------------------------------------------------------------------------
 
+// Lower module contents
 fn LowerModuleContents(layout: &Layout, topMod: ModuleId, parentMod: ModuleId,
                        builder: &mut AigBuilder, portLits: &mut Vec<(PortId, u32)>)
                        -> Result<(), String>
@@ -1012,6 +1042,7 @@ pub fn ParseAigerBinary(bytes: &[u8]) -> Result<Aig, String>
 
 //-------------------------------------------------------------------------------------------------
 
+// Check request
 fn  CheckRequest( limits: &SatLimits< '_>) -> Result< (), String>
 {
     if let Some( reason) = limits.CheckInterrupt()
@@ -1082,6 +1113,7 @@ fn  CombinationalAig( source: &Aig, limits: &SatLimits< '_>) -> Result< Aig, Str
         Buff::New(), outputs.IntoBuff(), gates.IntoBuff(), Buff::New(), Buff::New()));
 }
 
+// Append circuit
 fn  AppendCircuit( aig: &Aig, builder: &mut AigBuilder, limits: &SatLimits< '_>)
     -> Result< Buff< u32>, String>
 {
@@ -1142,6 +1174,7 @@ fn  BuildMiter( a: &Aig, b: &Aig, names: &Aig, limits: &SatLimits< '_>) -> Resul
     return Ok( builder.Build());
 }
 
+// Create miter
 pub fn  CreateMiter( aig1: &Aig, aig2: &Aig) -> Result< Aig, String>
 {
     let     limits = SatLimits::default();
@@ -1270,6 +1303,7 @@ impl AigSatProblem
 {
     pub fn Problem(&self) -> &crate::metron::SatProblem { return &self._Problem; }
 
+    // Try to decode inputs
     pub fn  TryDecodeInputs( &self, model: crate::silo::Arr< '_, bool>) -> Result< Buff< bool>, String>
     {
         if model.Size() != self._Problem.VarCount()
@@ -1286,10 +1320,12 @@ impl AigSatProblem
     }
 }
 
+/// Maps AIG literals and gates into SAT variables and clauses.
 pub struct AigSatAdapter;
 
 impl AigSatAdapter
 {
+    // Prepare output
     pub fn  PrepareOutput( aig: &Aig, outputIdx: u32) -> Result< AigSatProblem, String>
     {
         let     limits = SatLimits::default();
@@ -1297,6 +1333,7 @@ impl AigSatAdapter
         return Self::Encode( &checked, outputIdx, &limits);
     }
 
+    // Encode the supplied value
     fn  Encode( aig: &Aig, outputIdx: u32, limits: &SatLimits< '_>) -> Result< AigSatProblem, String>
     {
         if outputIdx >= aig.OutputCount()
@@ -1352,6 +1389,7 @@ pub fn  CheckEquivalenceRequest( a: &Aig, b: &Aig, limits: &SatLimits< '_>) -> R
     return CheckPair( a, b, limits, limits);
 }
 
+// Check pair
 fn  CheckPair( aig1: &Aig, aig2: &Aig, search: &SatLimits< '_>, request: &SatLimits< '_>)
     -> Result< CecResult, String>
 {
@@ -1430,3 +1468,5 @@ fn  CheckPair( aig1: &Aig, aig2: &Aig, search: &SatLimits< '_>, request: &SatLim
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

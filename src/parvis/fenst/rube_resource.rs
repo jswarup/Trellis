@@ -6,6 +6,8 @@ use crate::rube::{Adder, DaddaMult4x4, FullAdder, Layout, ModuleId, PortDesc, Si
 use crate::rube::circuit_xplr::RubeCircuit;
 use crate::silo::{Arr, Buff, IArr, Stash, USeg};
 
+// Typed Dadda example schematics and recorded signal timelines.
+
 //-------------------------------------------------------------------------------------------------
 
 pub const DADDA_EXAMPLE_URI: &str = "example://Rube/DaddaMultiplier4x4";
@@ -21,6 +23,7 @@ pub(crate) fn IsRubeExampleUri(uri: &str) -> bool
     return matches!(uri, DADDA_EXAMPLE_URI | FULL_ADDER_EXAMPLE_URI | ADDER8_EXAMPLE_URI | KARST_SYSTEM_EXAMPLE_URI);
 }
 
+// Open labyrinth affine schematic
 pub fn OpenLabyrinthAffineSchematic() -> RubeCircuit
 {
     let mut layout = Layout::New();
@@ -72,6 +75,7 @@ pub enum DaddaRunError
     Failed(String),
 }
 
+/// Signal-value snapshot for one recorded Dadda multiplier step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DaddaSample
 {
@@ -81,12 +85,14 @@ pub(crate) struct DaddaSample
     pub cycle:   u64,
 }
 
+/// Owned recorded signal timeline for the built-in Dadda example.
 pub(crate) struct DaddaTrace
 {
     pub vcd:     String,
     pub samples: Buff<DaddaSample>,
 }
 
+/// Recorded circuit result containing VCD text, input vectors, and Dadda samples.
 pub(crate) struct RubeTrace
 {
     pub vcd:     String,
@@ -94,6 +100,7 @@ pub(crate) struct RubeTrace
     pub samples: Buff<DaddaSample>,
 }
 
+// Build dadda
 pub(crate) fn BuildDadda() -> (Layout, DaddaMult4x4)
 {
     let mut layout = Layout::New();
@@ -102,6 +109,7 @@ pub(crate) fn BuildDadda() -> (Layout, DaddaMult4x4)
     return (layout, circuit);
 }
 
+// Open dadda schematic
 pub fn OpenDaddaSchematic() -> RubeCircuit
 {
     let (layout, circuit) = BuildDadda();
@@ -109,12 +117,14 @@ pub fn OpenDaddaSchematic() -> RubeCircuit
     return layout.IntoCircuitWithPath(id, DADDA_EXAMPLE_URI);
 }
 
+// Run dadda
 pub fn RunDadda(stimulus: Arr<'_, (u8, u8)>, cancelled: impl Fn() -> bool)
                 -> Result<String, DaddaRunError>
 {
     return RecordDadda(stimulus, DADDA_SETTLE_CYCLES, cancelled).map(|trace| trace.vcd);
 }
 
+// Record dadda
 pub(crate) fn RecordDadda(stimulus: Arr<'_, (u8, u8)>, settleCycles: u32, mut cancelled: impl FnMut() -> bool)
                           -> Result<DaddaTrace, DaddaRunError>
 {
@@ -171,6 +181,7 @@ pub(crate) fn RecordDadda(stimulus: Arr<'_, (u8, u8)>, settleCycles: u32, mut ca
     return Ok(DaddaTrace { vcd, samples: samples.IntoBuff() });
 }
 
+// Settle and dump
 fn SettleAndDump(
     engine: &mut SimEngine,
     writer: &VcdWriter,
@@ -202,6 +213,7 @@ fn SettleAndDump(
     return settled.ok_or_else(|| DaddaRunError::Failed("Circuit did not settle".into()));
 }
 
+// Record rube example
 pub(crate) fn RecordRubeExample(uri: &str, rounds: u32, mut cancelled: impl FnMut() -> bool)
     -> Result<RubeTrace, DaddaRunError>
 {

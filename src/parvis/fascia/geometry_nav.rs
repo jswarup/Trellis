@@ -11,8 +11,11 @@ use iced::widget::canvas::{ self, Frame, Geometry, Path, Stroke };
 use iced::widget::{ button, column, row, text };
 use iced::{ Alignment, Color, Element, Event, Length, Point, Rectangle, mouse };
 
+// Interactive camera compass, axis handles, and navigation dial state.
+
 //-------------------------------------------------------------------------------------------------
 
+// Build the camera navigation controls
 pub(super) fn   Navigation<'a, Message: Clone + 'static>(
     camera: ViewCamera, selected: DragTool, palette: ThemePalette,
     map: impl Fn( GeometryAction) -> Message + Copy + 'static,
@@ -52,12 +55,14 @@ pub(super) fn   Navigation<'a, Message: Clone + 'static>(
 
 //-------------------------------------------------------------------------------------------------
 
+/// Canvas program for the geometry viewer's camera-orientation compass.
 struct Compass
 {
     _Camera:    ViewCamera,
     _Palette:   ThemePalette,
 }
 
+/// Interactive navigation handle associated with a camera direction.
 #[derive( Clone, Copy)]
 struct Handle
 {
@@ -68,6 +73,7 @@ struct Handle
 
 const RADIUS: f32 = 56.0;
 
+// Compute camera navigation handle positions
 fn  Handles( camera: ViewCamera, center: Point) -> [Handle; 6]
 {
     let     view = Quat::from_array( camera.Orientation()).conjugate();
@@ -84,12 +90,14 @@ fn  Handles( camera: ViewCamera, center: Point) -> [Handle; 6]
     handles
 }
 
+// Check navigation handle visibility
 fn  Visible( handles: &[Handle; 6], i: u32) -> bool
 {
     let     p = handles[i as usize]._Position;
     USeg::WithLen( i + 1, 5 - i).Span( |j| p.distance( handles[j as usize]._Position) > 19.0)
 }
 
+// Find the navigation handle under the pointer
 fn  Hit( handles: &[Handle; 6], point: Point) -> u32
 {
     let     mut hit = u32::MAX;
@@ -103,6 +111,7 @@ fn  Hit( handles: &[Handle; 6], point: Point) -> u32
     hit
 }
 
+// Snap axis
 pub(super) fn   SnapAxis( camera: ViewCamera, center: Point, point: Point) -> u32
 {
     let     handles = Handles( camera, center);
@@ -117,6 +126,7 @@ pub(super) fn   SnapAxis( camera: ViewCamera, center: Point, point: Point) -> u3
 
 //-------------------------------------------------------------------------------------------------
 
+/// Tracks pointer interaction for the geometry navigation dial.
 struct DialState
 {
     _Drag:      Option<Point>,
@@ -126,6 +136,7 @@ struct DialState
 
 impl Default for DialState
 {
+    // Construct the default DialState
     fn  default() -> Self
     {
         Self { _Drag: None, _Hover: u32::MAX, _Pressed: u32::MAX }
@@ -136,6 +147,7 @@ impl canvas::Program<GeometryAction> for Compass
 {
     type State = DialState;
 
+    // Apply an input event to the canvas state
     fn  update( &self, state: &mut Self::State, event: &Event, bounds: Rectangle, cursor: mouse::Cursor)
         -> Option<canvas::Action<GeometryAction>>
     {
@@ -210,6 +222,7 @@ impl canvas::Program<GeometryAction> for Compass
         mouse::Interaction::default()
     }
 
+    // Draw the current canvas contents
     fn  draw( &self, state: &Self::State, renderer: &iced::Renderer, _: &iced::Theme,
               bounds: Rectangle, cursor: mouse::Cursor) -> Vec<Geometry>
     {

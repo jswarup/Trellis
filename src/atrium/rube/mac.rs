@@ -8,25 +8,30 @@ use crate::rube::layout::Layout;
 use crate::rube::port::{ ModuleId, PortDesc, PortId };
 use crate::stalks::Coro;
 
+// Q16.16 fixed-point multiply-accumulate/ReLU hardware tile for affine co-simulation.
+
 //------------------------------------------------------------------------------------------------------------------
 
 pub const K_Q16_SCALE: f64 = 65536.0;
 
+// Float to q16
 #[inline]
-pub fn	FloatToQ16( value: f32) -> i32
+pub fn  FloatToQ16( value: f32) -> i32
 {
-    let  	scaled = ( f64::from( value) * K_Q16_SCALE).round();
+    let     scaled = ( f64::from( value) * K_Q16_SCALE).round();
     return scaled.clamp( f64::from( i32::MIN), f64::from( i32::MAX)) as i32;
 }
 
+// Q16 to float
 #[inline]
-pub fn	Q16ToFloat( raw: i32) -> f32
+pub fn  Q16ToFloat( raw: i32) -> f32
 {
     return ( f64::from( raw) / K_Q16_SCALE) as f32;
 }
 
 //------------------------------------------------------------------------------------------------------------------
 
+/// Coroutine circuit tile performing signed Q16.16 multiply-accumulate and ReLU.
 #[derive( Copy, Clone, Debug)]
 pub struct FixedPointMacTile
 {
@@ -43,53 +48,55 @@ pub struct FixedPointMacTile
 
 impl FixedPointMacTile
 {
-    pub fn	New( layout: &mut Layout, name: &str) -> Self
+    // Construct FixedPointMacTile
+    pub fn  New( layout: &mut Layout, name: &str) -> Self
     {
         return Self::WithParent( layout, name, ModuleId::None());
     }
 
-    pub fn	WithParent( layout: &mut Layout, name: &str, parent: ModuleId) -> Self
+    // Construct with parent
+    pub fn  WithParent( layout: &mut Layout, name: &str, parent: ModuleId) -> Self
     {
-        let  	inDescs = [
+        let     inDescs = [
             PortDesc::Bool( "load_bias"),
             PortDesc::Bool( "mac_en"),
             PortDesc::U32( "act_q16"),
             PortDesc::U32( "weight_q16"),
             PortDesc::U32( "bias_q16"),
         ];
-        let  	outDescs = [
+        let     outDescs = [
             PortDesc::U32( "acc_q16"),
             PortDesc::U32( "relu_q16"),
             PortDesc::Bool( "valid_out"),
         ];
-        let  	id = layout.AddCoroModule(
+        let     id = layout.AddCoroModule(
             name,
             parent,
             &inDescs[..],
             &outDescs[..],
             || {
                 Coro::New( move |yielder, mut inPorts: CoroPorts| {
-                    let  	mut accQ32: i64 = 0;
-                    let  	mut valid = false;
+                    let     mut accQ32: i64 = 0;
+                    let     mut valid = false;
                     loop
                     {
                         if inPorts.GetBool( 0)
                         {
-                            let  	bias = ( inPorts[4usize] as u32) as i32;
+                            let     bias = ( inPorts[4usize] as u32) as i32;
                             accQ32 = i64::from( bias) << 16;
                             valid = true;
                         }
                         if inPorts.GetBool( 1)
                         {
-                            let  	act = ( inPorts[2usize] as u32) as i32;
-                            let  	weight = ( inPorts[3usize] as u32) as i32;
+                            let     act = ( inPorts[2usize] as u32) as i32;
+                            let     weight = ( inPorts[3usize] as u32) as i32;
                             accQ32 = accQ32.saturating_add( i64::from( act) * i64::from( weight));
                             valid = true;
                         }
-                        let  	rounded = ( ( accQ32 + ( 1i64 << 15)) >> 16)
+                        let     rounded = ( ( accQ32 + ( 1i64 << 15)) >> 16)
                             .clamp( i64::from( i32::MIN), i64::from( i32::MAX)) as i32;
-                        let  	relu = if rounded > 0 { rounded } else { 0 };
-                        let  	mut out = CoroPorts::New();
+                        let     relu = if rounded > 0 { rounded } else { 0 };
+                        let     mut out = CoroPorts::New();
                         out.Push( u64::from( rounded as u32));
                         out.Push( u64::from( relu as u32));
                         out.Push( u64::from( valid));
@@ -121,14 +128,14 @@ impl FixedPointMacTile
     #[inline] pub const fn ReluQ16( &self) -> PortId { return self._ReluQ16; }
     #[inline] pub const fn ValidOut( &self) -> PortId { return self._ValidOut; }
 
-    pub fn	DriveBias( &self, engine: &mut SimEngine, biasQ16: i32)
+    pub fn  DriveBias( &self, engine: &mut SimEngine, biasQ16: i32)
     {
         engine.SetBool( self._LoadBias, true);
         engine.SetBool( self._MacEnable, false);
         engine.SetU32( self._BiasQ16, biasQ16 as u32);
     }
 
-    pub fn	DriveMac( &self, engine: &mut SimEngine, actQ16: i32, weightQ16: i32, alsoLoadBias: Option< i32>)
+    pub fn  DriveMac( &self, engine: &mut SimEngine, actQ16: i32, weightQ16: i32, alsoLoadBias: Option< i32>)
     {
         engine.SetBool( self._LoadBias, alsoLoadBias.is_some());
         if let Some( bias) = alsoLoadBias
@@ -140,14 +147,16 @@ impl FixedPointMacTile
         engine.SetU32( self._WeightQ16, weightQ16 as u32);
     }
 
+    // Read acc q16
     #[inline]
-    pub fn	ReadAccQ16( &self, engine: &SimEngine) -> i32
+    pub fn  ReadAccQ16( &self, engine: &SimEngine) -> i32
     {
         return engine.GetU32( self._AccQ16) as i32;
     }
 
+    // Read ReLU q16
     #[inline]
-    pub fn	ReadReluQ16( &self, engine: &SimEngine) -> i32
+    pub fn  ReadReluQ16( &self, engine: &SimEngine) -> i32
     {
         return engine.GetU32( self._ReluQ16) as i32;
     }

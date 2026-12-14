@@ -1,13 +1,17 @@
 //-- fsxplr.rs -------------------------------------------------------------------------------------------------------
-use	crate::fenst::{ BranchXplr, LeafXplr, StreamChunk, Xplr };
-use	crate::silo::{ Buff, Stash };
-use	std::fs;
-use	std::path::PathBuf;
+use crate::fenst::{ BranchXplr, LeafXplr, StreamChunk, Xplr };
+use crate::silo::{ Buff, Stash };
+use std::fs;
+use std::path::PathBuf;
+
+// Filesystem leaf/branch explorers and platform root enumeration.
+
 const K_MAX_CHUNK_BYTES: u32 = 1024 * 1024;
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-fn	PathName( path: &str) -> String
+// Path name
+fn  PathName( path: &str) -> String
 {
     PathBuf::from( path)
         .file_name()
@@ -17,6 +21,7 @@ fn	PathName( path: &str) -> String
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Filesystem explorer adapter for one file resource.
 pub struct FsLeaf
 {
     _Name: String,
@@ -25,9 +30,10 @@ pub struct FsLeaf
 }
 impl FsLeaf
 {
-    pub fn	New( path: String) -> Self
+    // Construct FsLeaf
+    pub fn  New( path: String) -> Self
     {
-        let  	extension = PathBuf::from( &path)
+        let     extension = PathBuf::from( &path)
             .extension()
             .map( |value| value.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -39,31 +45,33 @@ impl FsLeaf
     }
 }
 impl Xplr for FsLeaf {
-    fn	Name( &self) -> &str
+    fn  Name( &self) -> &str
     {
         &self._Name
     }
-    fn	Path( &self) -> &str
+    fn  Path( &self) -> &str
     {
         &self._Path
     }
-    fn	Leaf( &self) -> Option< &dyn LeafXplr>
+    fn  Leaf( &self) -> Option< &dyn LeafXplr>
     {
         Some( self)
     }
 }
 impl LeafXplr for FsLeaf {
-    fn	Size( &self) -> u64
+    fn  Size( &self) -> u64
     {
         fs::metadata( &self._Path)
             .map( |metadata| metadata.len())
             .unwrap_or( 0)
     }
-    fn	Extension( &self) -> &str
+    fn  Extension( &self) -> &str
     {
         &self._Extension
     }
-    fn	ReadChunk( &self, offset: u64, length: u32) -> Result< StreamChunk, String>
+
+    // Read a bounded chunk of leaf content
+    fn  ReadChunk( &self, offset: u64, length: u32) -> Result< StreamChunk, String>
     {
         use std::io::{ Read, Seek, SeekFrom };
         if length > K_MAX_CHUNK_BYTES {
@@ -76,7 +84,7 @@ impl LeafXplr for FsLeaf {
         let bytes_read = (&mut file).take( length as u64).read( &mut buffer).map_err( |error| error.to_string())?;
         buffer.truncate( bytes_read);
         let content = String::from_utf8_lossy( &buffer).into_owned();
-        Ok( StreamChunk::New( 
+        Ok( StreamChunk::New(
             self._Path.clone(),
             offset,
             total_size,
@@ -87,6 +95,7 @@ impl LeafXplr for FsLeaf {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Filesystem explorer adapter that enumerates a directory's children.
 pub struct FsBranch
 {
     _Name: String,
@@ -94,7 +103,8 @@ pub struct FsBranch
 }
 impl FsBranch
 {
-    pub fn	New( path: String) -> Self
+    // Construct FsBranch
+    pub fn  New( path: String) -> Self
     {
         Self {
             _Name: PathName( &path),
@@ -103,28 +113,28 @@ impl FsBranch
     }
 }
 impl Xplr for FsBranch {
-    fn	Name( &self) -> &str
+    fn  Name( &self) -> &str
     {
         &self._Name
     }
-    fn	Path( &self) -> &str
+    fn  Path( &self) -> &str
     {
         &self._Path
     }
-    fn	Branch( &self) -> Option< &dyn BranchXplr>
+    fn  Branch( &self) -> Option< &dyn BranchXplr>
     {
         Some( self)
     }
 }
 impl BranchXplr for FsBranch {
-    fn	Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
+    fn  Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
     {
-        let  	entries = fs::read_dir( &self._Path).map_err( |error| error.to_string())?;
-        let  	mut dirs: Stash< Box< dyn Xplr>> = Stash::New();
-        let  	mut files: Stash< Box< dyn Xplr>> = Stash::New();
+        let     entries = fs::read_dir( &self._Path).map_err( |error| error.to_string())?;
+        let     mut dirs: Stash< Box< dyn Xplr>> = Stash::New();
+        let     mut files: Stash< Box< dyn Xplr>> = Stash::New();
         for entry in entries.flatten() {
-            let  	path = entry.path();
-            let  	name = entry.file_name();
+            let     path = entry.path();
+            let     name = entry.file_name();
             if name.to_string_lossy().starts_with( '.') {
                 continue;
             }
@@ -137,14 +147,14 @@ impl BranchXplr for FsBranch {
         }
         dirs.MutArr().QSort( |a, b| a.Name() < b.Name());
         files.MutArr().QSort( |a, b| a.Name() > b.Name());
-        while let  	Some( file) = files.Pop() {
+        while let   Some( file) = files.Pop() {
             dirs.Push( file);
         }
         Ok( dirs.IntoBuff())
     }
-    fn	ChildCount( &self) -> Result< u32, String>
+    fn  ChildCount( &self) -> Result< u32, String>
     {
-        let  	children = self.Children()?;
+        let     children = self.Children()?;
         Ok( children.Size())
     }
 }
@@ -158,7 +168,8 @@ pub struct FsDriveBranch
 }
 impl FsDriveBranch
 {
-    pub fn	New( name: String, path: String) -> Self
+    // Construct FsDriveBranch
+    pub fn  New( name: String, path: String) -> Self
     {
         Self {
             _Name: name,
@@ -167,25 +178,25 @@ impl FsDriveBranch
     }
 }
 impl Xplr for FsDriveBranch {
-    fn	Name( &self) -> &str
+    fn  Name( &self) -> &str
     {
         &self._Name
     }
-    fn	Path( &self) -> &str
+    fn  Path( &self) -> &str
     {
         &self._Path
     }
-    fn	Branch( &self) -> Option< &dyn BranchXplr>
+    fn  Branch( &self) -> Option< &dyn BranchXplr>
     {
         Some( self)
     }
 }
 impl BranchXplr for FsDriveBranch {
-    fn	Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
+    fn  Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
     {
         FsBranch::New( self._Path.clone()).Children()
     }
-    fn	ChildCount( &self) -> Result< u32, String>
+    fn  ChildCount( &self) -> Result< u32, String>
     {
         FsBranch::New( self._Path.clone()).ChildCount()
     }
@@ -202,7 +213,8 @@ pub struct FsRootsBranch
 }
 impl FsRootsBranch
 {
-    pub fn	New() -> Self
+    // Construct FsRootsBranch
+    pub fn  New() -> Self
     {
         Self {
             _Name: "Filesystem".to_string(),
@@ -210,12 +222,13 @@ impl FsRootsBranch
         }
     }
 
-    pub fn	DetectDrives() -> Vec< String>
+    // Detect drives
+    pub fn  DetectDrives() -> Vec< String>
     {
         #[cfg( target_os = "windows")] {
-            let  	mut drives = Vec::new();
+            let     mut drives = Vec::new();
             for letter in b'A'..=b'Z' {
-                let  	drive_str = format!( "{}:\\", letter as char);
+                let     drive_str = format!( "{}:\\", letter as char);
                 if std::path::Path::new( &drive_str).exists() {
                     drives.push( format!( "{}:", letter as char));
                 }
@@ -231,33 +244,34 @@ impl FsRootsBranch
     }
 }
 impl Default for FsRootsBranch {
-    fn	default() -> Self
+    // Construct the default FsRootsBranch
+    fn  default() -> Self
     {
         Self::New()
     }
 }
 impl Xplr for FsRootsBranch {
-    fn	Name( &self) -> &str
+    fn  Name( &self) -> &str
     {
         &self._Name
     }
-    fn	Path( &self) -> &str
+    fn  Path( &self) -> &str
     {
         &self._Path
     }
-    fn	Branch( &self) -> Option< &dyn BranchXplr>
+    fn  Branch( &self) -> Option< &dyn BranchXplr>
     {
         Some( self)
     }
 }
 impl BranchXplr for FsRootsBranch {
-    fn	Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
+    fn  Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
     {
-        let  	drives = Self::DetectDrives();
-        let  	mut stash = Stash::New();
+        let     drives = Self::DetectDrives();
+        let     mut stash = Stash::New();
         for drive in drives {
             #[cfg( target_os = "windows")] {
-                let  	path = format!( "{}\\", drive);
+                let     path = format!( "{}\\", drive);
                 stash.Push( Box::new( FsDriveBranch::New( drive, path)) as Box< dyn Xplr>);
             }
             #[cfg( not( target_os = "windows"))] {
@@ -266,8 +280,10 @@ impl BranchXplr for FsRootsBranch {
         }
         Ok( stash.IntoBuff())
     }
-    fn	ChildCount( &self) -> Result< u32, String>
+    fn  ChildCount( &self) -> Result< u32, String>
     {
         Ok( Self::DetectDrives().len() as u32)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

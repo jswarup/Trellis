@@ -1,6 +1,8 @@
 // dset.rs ---------------------------------------------------------------------------------------------------------
-use	crate::silo::stash::Stash;
-use	crate::silo::useg::USeg;
+use crate::silo::stash::Stash;
+use crate::silo::useg::USeg;
+
+// Union-find storage with path compression and rank-based merging of disjoint groups.
 
 //-------------------------------------------------------------------------------------------------
 // DisjointSet — union-find with path compression and union-by-rank.
@@ -16,16 +18,18 @@ impl DisjointSet
 
     //---------------------------------------------------------------------------------------------
     // Constructors & Factories
-    pub const fn	New() -> Self
+    pub const fn    New() -> Self
     {
         Self {
             _Parent: Stash::New(),
             _Rank: Stash::New(),
         }
     }
-    pub fn	WithCapacity( capacity: u32) -> Self
+
+    // Construct with capacity
+    pub fn  WithCapacity( capacity: u32) -> Self
     {
-        let  	mut dset = Self {
+        let     mut dset = Self {
             _Parent: Stash::WithCapacity( capacity),
             _Rank: Stash::WithCapacity( capacity),
         };
@@ -39,45 +43,49 @@ impl DisjointSet
     //---------------------------------------------------------------------------------------------
     // Accessors & Queries
     #[inline]
-    pub fn	Size( &self) -> u32
+    pub fn  Size( &self) -> u32
     {
         self._Parent.Size()
     }
-    pub fn	FindConst( &self, elem: u32) -> u32
+    pub fn  FindConst( &self, elem: u32) -> u32
     {
         assert!( elem < self.Size(), "DisjointSet element out of bounds");
-        let  	mut curr = elem;
+        let     mut curr = elem;
         while self._Parent[curr] != curr {
             curr = self._Parent[curr];
         }
         curr
     }
-    pub fn	Find( &mut self, elem: u32) -> u32
+
+    // Find the entry matching the requested identifier
+    pub fn  Find( &mut self, elem: u32) -> u32
     {
         assert!( elem < self.Size(), "DisjointSet element out of bounds");
-        let  	mut curr = elem;
+        let     mut curr = elem;
         while self._Parent[curr] != curr {
             curr = self._Parent[curr];
         }
-        let  	root = curr;
+        let     root = curr;
         // Path compression
-        let  	mut node = elem;
+        let     mut node = elem;
         while self._Parent[node] != node {
-            let  	next = self._Parent[node];
+            let     next = self._Parent[node];
             self._Parent[node] = root;
             node = next;
         }
         root
     }
-    pub fn	Union( &mut self, a: u32, b: u32) -> u32
+
+    // Compute the union of the bounds or character classes
+    pub fn  Union( &mut self, a: u32, b: u32) -> u32
     {
-        let  	root_a = self.Find( a);
-        let  	root_b = self.Find( b);
+        let     root_a = self.Find( a);
+        let     root_b = self.Find( b);
         if root_a == root_b {
             return root_a;
         }
-        let  	rank_a = self._Rank[root_a];
-        let  	rank_b = self._Rank[root_b];
+        let     rank_a = self._Rank[root_a];
+        let     rank_b = self._Rank[root_b];
         if rank_a < rank_b {
             self._Parent[root_a] = root_b;
             root_b
@@ -90,13 +98,17 @@ impl DisjointSet
             root_a
         }
     }
-    pub fn	Same( &mut self, a: u32, b: u32) -> bool
+
+    // Check whether two elements share a disjoint-set representative
+    pub fn  Same( &mut self, a: u32, b: u32) -> bool
     {
         self.Find( a) == self.Find( b)
     }
-    pub fn	Grow( &mut self, count: u32)
+
+    // Grow the connectivity storage
+    pub fn  Grow( &mut self, count: u32)
     {
-        let  	start = self.Size();
+        let     start = self.Size();
         self._Parent.Reserve( start + count);
         self._Rank.Reserve( start + count);
         USeg::WithLen( start, count).Traverse( |idx| {
@@ -106,8 +118,11 @@ impl DisjointSet
     }
 }
 impl Default for DisjointSet {
-    fn	default() -> Self
+    // Construct the default DisjointSet
+    fn  default() -> Self
     {
         Self::New()
     }
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -18,8 +18,12 @@ use crate::{
     shard::Parser,
     silo::Buff,
 };
+
+// Fleck component tests and fixtures for the registered Cove/Rust test harnesses.
+
 //-------------------------------------------------------------------------------------------------
 
+// Build a small E57 decoding fixture
 fn  E57Fixture( records: u32) -> [u8; 3072]
 {
     use crate::silo::USeg;
@@ -302,7 +306,7 @@ jeeves_test!( Fleck, E57MultiScanOptionalPoseDoubleAndScaledFields, |_ctx| {
 
 jeeves_test!(Fleck, GeometryGpuPreparation, |_ctx| {
     use crate::fleck::geometry::{FleckGeometryAssetExt, GeometryAsset};
-    let  	cloud = GeometryAsset::FromPts( ParsePts( "2\n0.001 0 0 255 0 0\n0.002 0 0 0 255 0\n").unwrap()).unwrap();
+    let     cloud = GeometryAsset::FromPts( ParsePts( "2\n0.001 0 0 255 0 0\n0.002 0 0 0 255 0\n").unwrap()).unwrap();
     assert_eq!(cloud.VertexCount(), 2);
     assert!(cloud.Vertices()[0].Position()[0] < -0.99);
     assert!(cloud.Vertices()[1].Position()[0] > 0.99);
@@ -310,7 +314,7 @@ jeeves_test!(Fleck, GeometryGpuPreparation, |_ctx| {
     assert!(GeometryAsset::FromPts(ParsePts("").unwrap()).is_err());
     let invalid = ParseWaveObj("v 0 0 0\nf 1 2 3\n").unwrap();
     assert!(GeometryAsset::FromObj(invalid).is_err());
-    let  	mesh = GeometryAsset::FromObj( ParseWaveObj( "v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n").unwrap()).unwrap();
+    let     mesh = GeometryAsset::FromObj( ParseWaveObj( "v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n").unwrap()).unwrap();
     assert_eq!(mesh.Triangles().Size(), 1);
     assert_eq!(mesh.Triangles()[0], [0, 1, 2]);
     let point = GeometryAsset::FromPts(ParsePts("12345 12345 12345\n").unwrap()).unwrap();
@@ -494,7 +498,7 @@ jeeves_test!(Fleck, PtsWithHeaderAndIntensity, |_ctx| {
     let res = ParsePts(ptsData);
     assert!(res.is_ok());
     let cloud = res.unwrap();
-    assert_eq!(cloud._HeaderCount, Some(2));
+    assert_eq!(cloud._HeaderCount, 2);
     assert_eq!(cloud.Count() as usize, 2);
     let arr = cloud.Points().Arr();
     let p0 = arr[0];
@@ -679,12 +683,12 @@ f 1/1/1 2/2/1 3/3/1
     assert_eq!(face0.Len(), 3);
     let v0 = face0._Vertices.Arr()[0];
     assert_eq!(v0._VertexIdx, 1);
-    assert_eq!(v0._TexCoordIdx, Some(1));
-    assert_eq!(v0._NormalIdx, Some(1));
+    assert_eq!(v0._TexCoordIdx, 1);
+    assert_eq!(v0._NormalIdx, 1);
     let v1 = face0._Vertices.Arr()[1];
     assert_eq!(v1._VertexIdx, 2);
-    assert_eq!(v1._TexCoordIdx, Some(2));
-    assert_eq!(v1._NormalIdx, Some(1));
+    assert_eq!(v1._TexCoordIdx, 2);
+    assert_eq!(v1._NormalIdx, 1);
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -697,24 +701,24 @@ jeeves_test!(Fleck, WaveObjFaceFormats, |_ctx| {
     // Face 0: v only
     let f0 = &faces[0];
     assert_eq!(f0._Vertices.Arr()[0]._VertexIdx, 1);
-    assert_eq!(f0._Vertices.Arr()[0]._TexCoordIdx, None);
-    assert_eq!(f0._Vertices.Arr()[0]._NormalIdx, None);
+    assert_eq!(f0._Vertices.Arr()[0]._TexCoordIdx, u32::MAX);
+    assert_eq!(f0._Vertices.Arr()[0]._NormalIdx, u32::MAX);
     // Face 1: v/vt
     let f1 = &faces[1];
     assert_eq!(f1._Vertices.Arr()[0]._VertexIdx, 1);
-    assert_eq!(f1._Vertices.Arr()[0]._TexCoordIdx, Some(1));
-    assert_eq!(f1._Vertices.Arr()[0]._NormalIdx, None);
+    assert_eq!(f1._Vertices.Arr()[0]._TexCoordIdx, 1);
+    assert_eq!(f1._Vertices.Arr()[0]._NormalIdx, u32::MAX);
     // Face 2: v//vn
     let f2 = &faces[2];
     assert_eq!(f2._Vertices.Arr()[0]._VertexIdx, 1);
-    assert_eq!(f2._Vertices.Arr()[0]._TexCoordIdx, None);
-    assert_eq!(f2._Vertices.Arr()[0]._NormalIdx, Some(1));
+    assert_eq!(f2._Vertices.Arr()[0]._TexCoordIdx, u32::MAX);
+    assert_eq!(f2._Vertices.Arr()[0]._NormalIdx, 1);
     // Face 3: quad v/vt/vn
     let f3 = &faces[3];
     assert_eq!(f3.Len(), 4);
     assert_eq!(f3._Vertices.Arr()[3]._VertexIdx, 3);
-    assert_eq!(f3._Vertices.Arr()[3]._TexCoordIdx, Some(1));
-    assert_eq!(f3._Vertices.Arr()[3]._NormalIdx, Some(1));
+    assert_eq!(f3._Vertices.Arr()[3]._TexCoordIdx, 1);
+    assert_eq!(f3._Vertices.Arr()[3]._NormalIdx, 1);
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -1261,21 +1265,21 @@ jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
     use crate::silo::{ Arr, Buff, USeg };
     use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
 
-    let  	specs = Buff::FromDispenser( 6, |i| LinkSpec {
+    let     specs = Buff::FromDispenser( 6, |i| LinkSpec {
         length:          1.5 + 0.25 * ( i as f64),
         inertia:         2.0,
         damping:         1.0,
         joint_stiffness: 0.75,
     });
-    let  	initial = Buff::FromDispenser( 6, |_| HingePose::default());
-    let  	drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
+    let     initial = Buff::FromDispenser( 6, |_| HingePose::default());
+    let     drive = CycleInput { offer: true, completion_visible: true, result_ready: true, reset: false };
 
-    let  	mut runSteps = |workers: u32| -> ( Buff< HingePose>, Buff< crate::fleck::SketchPoint>) {
-        let  	assembly = CoupledLinkage::New( specs.Arr(), initial.Arr(), 0.25, workers).unwrap();
-        let  	mut runner = CycleRunner::New( assembly, || {});
+    let     mut runSteps = |workers: u32| -> ( Buff< HingePose>, Buff< crate::fleck::SketchPoint>) {
+        let     assembly = CoupledLinkage::New( specs.Arr(), initial.Arr(), 0.25, workers).unwrap();
+        let     mut runner = CycleRunner::New( assembly, || {});
         USeg::FromLen( 8).Traverse( |step| {
-            let  	torques = Buff::FromDispenser( 6, |k| {
-                let  	phase = ( step as f64) * 0.4 + ( k as f64) * 0.3;
+            let     torques = Buff::FromDispenser( 6, |k| {
+                let     phase = ( step as f64) * 0.4 + ( k as f64) * 0.3;
                 return if k % 2 == 0 { 3.0 * phase.cos() } else { -1.5 * phase.sin() };
             });
             jeeves_assert!( ctx, runner.WorkMut().TryCommand( torques.Arr()));
@@ -1283,20 +1287,20 @@ jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
             jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Completed));
             jeeves_assert_eq!( ctx, runner.Step( drive), Ok( CycleEvent::Published));
         });
-        let  	tips = runner.Work().TipPositions();
-        let  	poses = Buff::FromArr( runner.Work().Poses());
+        let     tips = runner.Work().TipPositions();
+        let     poses = Buff::FromArr( runner.Work().Poses());
         return ( poses, tips);
     };
 
-    let  	( serialPoses, serialTips) = runSteps( 1);
-    let  	( parallelPoses, parallelTips) = runSteps( 4);
+    let     ( serialPoses, serialTips) = runSteps( 1);
+    let     ( parallelPoses, parallelTips) = runSteps( 4);
     jeeves_assert_eq!( ctx, <&[_]>::from( parallelPoses.Arr()), <&[_]>::from( serialPoses.Arr()));
     jeeves_assert_eq!( ctx, <&[_]>::from( parallelTips.Arr()), <&[_]>::from( serialTips.Arr()));
 
     // Verify reset cancellation and non-finite torque rejection preserve all 6 accepted poses.
-    let  	assembly = CoupledLinkage::New( specs.Arr(), serialPoses.Arr(), 0.25, 4).unwrap();
-    let  	mut runner = CycleRunner::New( assembly, || {});
-    let  	badTorques = [1.0, 0.0, f64::INFINITY, 0.0, 0.0, 0.0];
+    let     assembly = CoupledLinkage::New( specs.Arr(), serialPoses.Arr(), 0.25, 4).unwrap();
+    let     mut runner = CycleRunner::New( assembly, || {});
+    let     badTorques = [1.0, 0.0, f64::INFINITY, 0.0, 0.0, 0.0];
     jeeves_assert!( ctx, runner.WorkMut().TryCommand( Arr::from( &badTorques)));
     runner.Step( drive).unwrap();
     runner.Reset().unwrap();
@@ -2220,6 +2224,7 @@ jeeves_test!( Fleck, SketchCsgBooleanOperations, |_ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+/// Geometry explorer fixture used by Fleck examples.
 #[derive(Clone)]
 struct FleckGeometryXplr
 {
@@ -2233,6 +2238,8 @@ impl crate::fenst::Xplr for FleckGeometryXplr
     fn Name(&self) -> &str { &self._Name }
     fn Path(&self) -> &str { &self._Path }
     fn IsLeaf(&self) -> bool { true }
+
+    // Build geometry asset
     fn BuildGeometryAsset(&self) -> Option<crate::fenst::geometry::GeometryAsset>
     {
         return Some(self._Asset.clone());
@@ -2280,6 +2287,7 @@ enum FleckExampleNode
 
 impl FleckExampleNode
 {
+    // Transfer into xplr
     fn IntoXplr(&self) -> Box<dyn crate::fenst::Xplr>
     {
         return match self {
@@ -2289,6 +2297,7 @@ impl FleckExampleNode
     }
 }
 
+/// Example branch exposing Fleck geometry demonstrations.
 struct FleckExampleBranch
 {
     _Name:     String,
@@ -2298,6 +2307,7 @@ struct FleckExampleBranch
 
 impl FleckExampleBranch
 {
+    // Construct FleckExampleBranch
     fn New(name: impl Into<String>, path: impl Into<String>, children: crate::silo::Buff<FleckExampleNode>) -> Self
     {
         return Self {

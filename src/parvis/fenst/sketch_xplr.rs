@@ -6,6 +6,8 @@ use crate::fenst::sketch::{
 use crate::fenst::xplr::{BranchXplr, LeafXplr, StreamChunk, Xplr};
 use crate::silo::{Buff, IArr, Stash};
 
+// Read-only explorer projection of sketch layers, groups, and stable entity IDs.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Root explorer node projecting a `SketchDocument` into an `Xplr` tree hierarchy.
@@ -21,6 +23,7 @@ pub struct SketchXplr
 
 impl SketchXplr
 {
+    // Construct from document
     pub fn FromDocument(doc: &SketchDocument, name: &str, path: &str) -> Self
     {
         let mut layersStash = Stash::New();
@@ -92,6 +95,7 @@ impl SketchXplr
         self._Layers.Len()
     }
 
+    // Group count
     pub fn GroupCount(&self) -> u32
     {
         self._Groups.Len()
@@ -176,6 +180,7 @@ pub struct SketchLayersBranch
 
 impl SketchLayersBranch
 {
+    // Construct SketchLayersBranch
     pub fn New(path: String, layers: Buff<SketchLayer>) -> Self
     {
         Self {
@@ -242,6 +247,7 @@ pub struct SketchLayerLeaf
 
 impl SketchLayerLeaf
 {
+    // Construct SketchLayerLeaf
     pub fn New(path: String, layer: SketchLayer) -> Self
     {
         let title = format!(
@@ -304,6 +310,7 @@ impl LeafXplr for SketchLayerLeaf
         "layer"
     }
 
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>
     {
         let total = self._Title.len() as u64;
@@ -334,6 +341,7 @@ pub struct SketchGroupsBranch
 
 impl SketchGroupsBranch
 {
+    // Construct SketchGroupsBranch
     pub fn New(path: String, groups: Buff<SketchGroup>) -> Self
     {
         Self {
@@ -400,6 +408,7 @@ pub struct SketchGroupLeaf
 
 impl SketchGroupLeaf
 {
+    // Construct SketchGroupLeaf
     pub fn New(path: String, group: SketchGroup) -> Self
     {
         let title = format!(
@@ -461,6 +470,7 @@ impl LeafXplr for SketchGroupLeaf
         "group"
     }
 
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>
     {
         let total = self._Title.len() as u64;
@@ -492,6 +502,7 @@ pub struct SketchEntitiesBranch
 
 impl SketchEntitiesBranch
 {
+    // Construct SketchEntitiesBranch
     pub fn New(
         path: String,
         entities: Buff<SketchEntity>,
@@ -568,6 +579,7 @@ pub struct SketchEntityLeaf
 
 impl SketchEntityLeaf
 {
+    // Construct SketchEntityLeaf
     pub fn New(path: String, entity: SketchEntity, detail: String) -> Self
     {
         Self {
@@ -628,6 +640,7 @@ impl LeafXplr for SketchEntityLeaf
         "entity"
     }
 
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>
     {
         let total = self._Detail.len() as u64;

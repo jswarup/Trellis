@@ -5,10 +5,13 @@
 //! and 2D layout calculation algorithms. Completely decoupled from any GUI framework.
 
 use crate::fenst::xplr::{BranchXplr, LeafXplr, Xplr};
-use std::cell::Cell;
+use crate::silo::IArr;
+
+// Backend-neutral layout records, owned layout tree, and iterative box placement.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Two-dimensional coordinate record used by the layout engine.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Point
 {
@@ -17,16 +20,21 @@ pub struct Point
 }
 impl Point
 {
+    // Construct Point
     pub const fn New(x: f32, y: f32) -> Self { Self { x, y } }
+
+    // Construct the zero value
     pub const fn Zero() -> Self { Self { x: 0.0, y: 0.0 } }
 }
 impl Default for Point
 {
+    // Construct the default Point
     fn default() -> Self { Self::Zero() }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Width/height record used to measure a layout box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Dimensions
 {
@@ -35,7 +43,10 @@ pub struct Dimensions
 }
 impl Dimensions
 {
+    // Construct Dimensions
     pub const fn New(width: f32, height: f32) -> Self { Self { width, height } }
+
+    // Construct the zero value
     pub const fn Zero() -> Self
     {
         Self { width:  0.0,
@@ -44,11 +55,13 @@ impl Dimensions
 }
 impl Default for Dimensions
 {
+    // Construct the default Dimensions
     fn default() -> Self { Self::Zero() }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Position/size record describing a rectangular layout region.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect
 {
@@ -59,6 +72,7 @@ pub struct Rect
 }
 impl Rect
 {
+    // Construct Rect
     pub const fn New(x: f32, y: f32, width: f32, height: f32) -> Self
     {
         Self { x,
@@ -66,6 +80,8 @@ impl Rect
                width,
                height }
     }
+
+    // Construct the zero value
     pub const fn Zero() -> Self
     {
         Self { x:      0.0,
@@ -79,6 +95,8 @@ impl Rect
     {
         px >= self.x && px <= self.Right() && py >= self.y && py <= self.Bottom()
     }
+
+    // Compute the center coordinates
     pub fn Center(&self) -> Point { Point::New(self.x + self.width * 0.5, self.y + self.height * 0.5) }
     pub fn Union(&self, other: &Rect) -> Rect
     {
@@ -97,11 +115,13 @@ impl Rect
 }
 impl Default for Rect
 {
+    // Construct the default Rect
     fn default() -> Self { Self::Zero() }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Color-component record used by backend-neutral layout commands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color
 {
@@ -116,8 +136,13 @@ impl Color
     pub const BLACK: Self = Self::Rgb(0.0, 0.0, 0.0);
     pub const TRANSPARENT: Self = Self::Rgba(0.0, 0.0, 0.0, 0.0);
 
+    // Construct an opaque RGB color
     pub const fn Rgb(r: f32, g: f32, b: f32) -> Self { Self { r, g, b, a: 1.0 } }
+
+    // Construct an RGBA color
     pub const fn Rgba(r: f32, g: f32, b: f32, a: f32) -> Self { Self { r, g, b, a } }
+
+    // Decode the hexadecimal color
     pub const fn Hex(hex: u32) -> Self
     {
         let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
@@ -128,11 +153,13 @@ impl Color
 }
 impl Default for Color
 {
+    // Construct the default Color
     fn default() -> Self { Self::WHITE }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Per-edge inset record controlling the space inside a layout box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Padding
 {
@@ -143,6 +170,7 @@ pub struct Padding
 }
 impl Padding
 {
+    // Construct the zero value
     pub const fn Zero() -> Self
     {
         Self { left:   0.0,
@@ -150,6 +178,8 @@ impl Padding
                top:    0.0,
                bottom: 0.0, }
     }
+
+    // Enumerate the registered commands
     pub const fn All(val: f32) -> Self
     {
         Self { left:   val,
@@ -157,6 +187,8 @@ impl Padding
                top:    val,
                bottom: val, }
     }
+
+    // Resolve the active layout axes
     pub const fn Axes(horizontal: f32, vertical: f32) -> Self
     {
         Self { left:   horizontal,
@@ -164,6 +196,8 @@ impl Padding
                top:    vertical,
                bottom: vertical, }
     }
+
+    // Construct Padding
     pub const fn New(left: f32, right: f32, top: f32, bottom: f32) -> Self
     {
         Self { left,
@@ -176,6 +210,7 @@ impl Padding
 }
 impl Default for Padding
 {
+    // Construct the default Padding
     fn default() -> Self { Self::Zero() }
 }
 
@@ -202,6 +237,7 @@ pub enum Sizing
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Visual-style record containing fill, border, corner, and text settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaskStyle
 {
@@ -214,6 +250,7 @@ pub struct CaskStyle
 }
 impl Default for CaskStyle
 {
+    // Construct the default CaskStyle
     fn default() -> Self
     {
         Self { background_color: None,
@@ -277,23 +314,25 @@ pub enum CaskRenderCommand
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Owns a backend-neutral layout tree and computes its placed boxes.
 #[derive(Clone, Debug)]
 pub struct Cask
 {
-    pub _Id:           String,
-    pub _Kind:         CaskKind,
-    pub _Direction:    LayoutDirection,
-    pub _Padding:      Padding,
-    pub _ChildGap:     f32,
-    pub _WidthSizing:  Sizing,
-    pub _HeightSizing: Sizing,
-    pub _Style:        CaskStyle,
-    pub _Children:     Vec<Cask>,
-    pub _Bounds:       Cell<Rect>,
-    pub _Cursor:       Cell<Point>,
+    _Id:           String,
+    _Kind:         CaskKind,
+    _Direction:    LayoutDirection,
+    _Padding:      Padding,
+    _ChildGap:     f32,
+    _WidthSizing:  Sizing,
+    _HeightSizing: Sizing,
+    _Style:        CaskStyle,
+    _Children:     Vec<Cask>,
+    _Bounds:       Rect,
+    _Cursor:       Point,
 }
 impl Cask
 {
+    // Construct window
     pub fn NewWindow(id: impl Into<String>) -> Self
     {
         Self { _Id:           id.into(),
@@ -305,10 +344,11 @@ impl Cask
                _HeightSizing: Sizing::Fit,
                _Style:        CaskStyle::default(),
                _Children:     Vec::new(),
-               _Bounds:       Cell::new(Rect::Zero()),
-               _Cursor:       Cell::new(Point::Zero()), }
+               _Bounds:       Rect::Zero(),
+               _Cursor:       Point::Zero(), }
     }
 
+    // Construct label
     pub fn NewLabel(id: impl Into<String>, text: impl Into<String>) -> Self
     {
         Self { _Id:           id.into(),
@@ -320,40 +360,46 @@ impl Cask
                _HeightSizing: Sizing::Fit,
                _Style:        CaskStyle::default(),
                _Children:     Vec::new(),
-               _Bounds:       Cell::new(Rect::Zero()),
-               _Cursor:       Cell::new(Point::Zero()), }
+               _Bounds:       Rect::Zero(),
+               _Cursor:       Point::Zero(), }
     }
 
+    // Construct with direction
     pub fn WithDirection(mut self, direction: LayoutDirection) -> Self
     {
         self._Direction = direction;
         self
     }
 
+    // Construct with padding
     pub fn WithPadding(mut self, padding: Padding) -> Self
     {
         self._Padding = padding;
         self
     }
 
+    // Construct with child gap
     pub fn WithChildGap(mut self, gap: f32) -> Self
     {
         self._ChildGap = gap;
         self
     }
 
+    // Construct with width
     pub fn WithWidth(mut self, sizing: Sizing) -> Self
     {
         self._WidthSizing = sizing;
         self
     }
 
+    // Construct with height
     pub fn WithHeight(mut self, sizing: Sizing) -> Self
     {
         self._HeightSizing = sizing;
         self
     }
 
+    // Construct with size
     pub fn WithSize(mut self, width: Sizing, height: Sizing) -> Self
     {
         self._WidthSizing = width;
@@ -361,12 +407,14 @@ impl Cask
         self
     }
 
+    // Construct with background
     pub fn WithBackground(mut self, color: Color) -> Self
     {
         self._Style.background_color = Some(color);
         self
     }
 
+    // Construct with border
     pub fn WithBorder(mut self, color: Color, width: f32) -> Self
     {
         self._Style.border_color = Some(color);
@@ -374,41 +422,48 @@ impl Cask
         self
     }
 
+    // Construct with corner radius
     pub fn WithCornerRadius(mut self, radius: f32) -> Self
     {
         self._Style.corner_radius = radius;
         self
     }
 
+    // Construct with text color
     pub fn WithTextColor(mut self, color: Color) -> Self
     {
         self._Style.text_color = color;
         self
     }
 
+    // Construct with font size
     pub fn WithFontSize(mut self, size: f32) -> Self
     {
         self._Style.font_size = size;
         self
     }
 
+    // Construct with child
     pub fn WithChild(mut self, child: Cask) -> Self
     {
         self._Children.push(child);
         self
     }
 
+    // Construct with children
     pub fn WithChildren(mut self, children: impl IntoIterator<Item = Cask>) -> Self
     {
         self._Children.extend(children);
         self
     }
 
+    // Add child
     pub fn AddChild(&mut self, child: Cask) { self._Children.push(child); }
 
-    pub fn Bounds(&self) -> Rect { self._Bounds.get() }
+    pub fn Bounds(&self) -> Rect { return self._Bounds; }
 
-    pub fn SetBounds(&self, rect: Rect) { self._Bounds.set(rect); }
+    // Set bounds
+    pub fn SetBounds(&mut self, rect: Rect) { self._Bounds = rect; }
 
     pub fn Id(&self) -> &str { &self._Id }
 
@@ -418,6 +473,7 @@ impl Cask
 
     pub fn Style(&self) -> &CaskStyle { &self._Style }
 
+    // Measure intrinsic
     pub fn MeasureIntrinsic(&self) -> (f32, f32)
     {
         match &self._Kind {
@@ -428,12 +484,13 @@ impl Cask
                 (width, line_height)
             }
             CaskKind::Window => {
-                let b = self._Bounds.get();
+                let b = self._Bounds;
                 (b.width, b.height)
             }
         }
     }
 
+    // Traverse depth
     pub fn TraverseDepth<'a, F>(&'a self, lambda: F)
         where F: FnMut(&[&'a Cask], bool) -> bool
     {
@@ -452,6 +509,7 @@ impl Xplr for Cask
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Traversal cursor over an existing Cask layout hierarchy.
 struct CaskCursor<'a>
 {
     _Children: Option<&'a [Cask]>,
@@ -459,6 +517,7 @@ struct CaskCursor<'a>
 }
 impl<'a> CaskCursor<'a>
 {
+    // Construct CaskCursor
     fn New() -> Self
     {
         Self { _Children: None,
@@ -479,6 +538,8 @@ impl<'a> CaskCursor<'a>
             _ => None,
         }
     }
+
+    // Advance the current execution state
     fn Advance(&mut self) { self._Index += 1; }
 }
 
@@ -541,245 +602,257 @@ pub fn TraverseDepthRoots<'a, F>(roots: &[&'a Cask], mut lambda: F)
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
-/// Solves the 2D layout bounding boxes for a `Cask` hierarchy starting at `(origin_x, origin_y)`.
-///
-/// Uses two passes with iterative depth-first traversal (`TraverseDepth`):
-/// - Pass 1: Postorder bottom-up measurement for `Sizing::Fit` and text intrinsics.
-/// - Pass 2: Preorder top-down positioning, cursor advancement, and `Sizing::Grow` distribution.
-pub fn LayoutCask(root: &Cask, origin_x: f32, origin_y: f32)
+fn MeasurePassMut(node: &mut Cask)
 {
-    // Pass 1: Bottom-up measurement for Fit sizing
-    root.TraverseDepth(|ancStk, enter| {
-            let node = *ancStk.last().unwrap();
-            if enter {
-                match &node._Kind {
-                    CaskKind::Label(_) => {
-                        let (w, h) = node.MeasureIntrinsic();
-                        node._Bounds.set(Rect::New(0.0, 0.0, w, h));
-                        return false; // Leaf node: children not traversed, no exit call
-                    }
-                    CaskKind::Window => {
-                        let mut b = node._Bounds.get();
-                        if let Sizing::Fixed(w) = node._WidthSizing {
-                            b.width = w;
-                        }
-                        if let Sizing::Fixed(h) = node._HeightSizing {
-                            b.height = h;
-                        }
-                        node._Bounds.set(b);
-                        return true;
-                    }
-                }
-            } else {
-                // Postorder exit: all children have been measured
-                if let CaskKind::Window = node._Kind {
-                    let mut b = node._Bounds.get();
-                    let children = node.Children();
-
-                    if let Sizing::Fit = node._WidthSizing {
-                        let content_w = match node._Direction {
-                            LayoutDirection::LeftToRight => {
-                                let mut sum = 0.0;
-                                for c in children {
-                                    sum += c._Bounds.get().width;
-                                }
-                                if children.len() > 1 {
-                                    sum += (children.len() - 1) as f32 * node._ChildGap;
-                                }
-                                sum
-                            }
-                            LayoutDirection::TopToBottom => {
-                                let mut max_w = 0.0f32;
-                                for c in children {
-                                    max_w = max_w.max(c._Bounds.get().width);
-                                }
-                                max_w
-                            }
-                        };
-                        b.width = content_w + node._Padding.TotalHorizontal();
-                    }
-
-                    if let Sizing::Fit = node._HeightSizing {
-                        let content_h = match node._Direction {
-                            LayoutDirection::TopToBottom => {
-                                let mut sum = 0.0;
-                                for c in children {
-                                    sum += c._Bounds.get().height;
-                                }
-                                if children.len() > 1 {
-                                    sum += (children.len() - 1) as f32 * node._ChildGap;
-                                }
-                                sum
-                            }
-                            LayoutDirection::LeftToRight => {
-                                let mut max_h = 0.0f32;
-                                for c in children {
-                                    max_h = max_h.max(c._Bounds.get().height);
-                                }
-                                max_h
-                            }
-                        };
-                        b.height = content_h + node._Padding.TotalVertical();
-                    }
-                    node._Bounds.set(b);
-                }
-                true
+    match &node._Kind {
+        CaskKind::Label(_) => {
+            let (w, h) = node.MeasureIntrinsic();
+            node._Bounds = Rect::New(0.0, 0.0, w, h);
+            return;
+        }
+        CaskKind::Window => {
+            if let Sizing::Fixed(w) = node._WidthSizing {
+                node._Bounds.width = w;
             }
-        });
-
-    // Initialize root position
-    let mut root_b = root._Bounds.get();
-    root_b.x = origin_x;
-    root_b.y = origin_y;
-    root._Bounds.set(root_b);
-    root._Cursor
-        .set(Point::New(root_b.x + root._Padding.left, root_b.y + root._Padding.top));
-
-    // Pass 2: Top-down positioning & Grow distribution
-    root.TraverseDepth(|ancStk, enter| {
-            let node = *ancStk.last().unwrap();
-            if enter {
-                if ancStk.len() >= 2 {
-                    let parent = ancStk[ancStk.len() - 2];
-                    let parent_b = parent._Bounds.get();
-                    let cur = parent._Cursor.get();
-                    let mut child_b = node._Bounds.get();
-
-                    // Compute Grow sizing if needed
-                    let parent_inner_w =
-                        (parent_b.width - parent._Padding.TotalHorizontal()).max(0.0);
-                    let parent_inner_h =
-                        (parent_b.height - parent._Padding.TotalVertical()).max(0.0);
-
-                    if node._WidthSizing == Sizing::Grow {
-                        if parent._Direction == LayoutDirection::LeftToRight {
-                            let mut grow_count = 0;
-                            let mut non_grow_sum = 0.0;
-                            for c in parent.Children() {
-                                if c._WidthSizing == Sizing::Grow {
-                                    grow_count += 1;
-                                } else {
-                                    non_grow_sum += c._Bounds.get().width;
-                                }
-                            }
-                            let gaps = if parent.Children().len() > 1 {
-                                (parent.Children().len() - 1) as f32 * parent._ChildGap
-                            } else {
-                                0.0
-                            };
-                            let remaining = (parent_inner_w - non_grow_sum - gaps).max(0.0);
-                            child_b.width = if grow_count > 0 {
-                                remaining / grow_count as f32
-                            } else {
-                                0.0
-                            };
-                        } else {
-                            child_b.width = parent_inner_w;
-                        }
-                    }
-
-                    if node._HeightSizing == Sizing::Grow {
-                        if parent._Direction == LayoutDirection::TopToBottom {
-                            let mut grow_count = 0;
-                            let mut non_grow_sum = 0.0;
-                            for c in parent.Children() {
-                                if c._HeightSizing == Sizing::Grow {
-                                    grow_count += 1;
-                                } else {
-                                    non_grow_sum += c._Bounds.get().height;
-                                }
-                            }
-                            let gaps = if parent.Children().len() > 1 {
-                                (parent.Children().len() - 1) as f32 * parent._ChildGap
-                            } else {
-                                0.0
-                            };
-                            let remaining = (parent_inner_h - non_grow_sum - gaps).max(0.0);
-                            child_b.height = if grow_count > 0 {
-                                remaining / grow_count as f32
-                            } else {
-                                0.0
-                            };
-                        } else {
-                            child_b.height = parent_inner_h;
-                        }
-                    }
-
-                    child_b.x = cur.x;
-                    child_b.y = cur.y;
-                    node._Bounds.set(child_b);
-
-                    match parent._Direction {
-                        LayoutDirection::LeftToRight => {
-                            parent._Cursor
-                                  .set(Point::New(cur.x + child_b.width + parent._ChildGap, cur.y));
-                        }
-                        LayoutDirection::TopToBottom => {
-                            parent._Cursor
-                                  .set(Point::New(cur.x,
-                                                  cur.y + child_b.height + parent._ChildGap));
-                        }
-                    }
-                }
-
-                let b = node._Bounds.get();
-                node._Cursor
-                    .set(Point::New(b.x + node._Padding.left, b.y + node._Padding.top));
-
-                if matches!(node._Kind, CaskKind::Label(_)) {
-                    return false; // Leaf
-                }
-                true
-            } else {
-                true
+            if let Sizing::Fixed(h) = node._HeightSizing {
+                node._Bounds.height = h;
             }
-        });
+        }
+    }
+    let child_len = node._Children.len();
+    crate::silo::USeg::FromLen(child_len as u32).Traverse(|i| {
+        MeasurePassMut(&mut node._Children[i as usize]);
+    });
+    if let Sizing::Fit = node._WidthSizing {
+        let mut content_w = 0.0f32;
+        match node._Direction {
+            LayoutDirection::LeftToRight => {
+                crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_w += c._Bounds.width; });
+                if child_len > 1 { content_w += (child_len - 1) as f32 * node._ChildGap; }
+            }
+            LayoutDirection::TopToBottom => {
+                crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_w = content_w.max(c._Bounds.width); });
+            }
+        }
+        node._Bounds.width = content_w + node._Padding.TotalHorizontal();
+    }
+    if let Sizing::Fit = node._HeightSizing {
+        let mut content_h = 0.0f32;
+        match node._Direction {
+            LayoutDirection::TopToBottom => {
+                crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_h += c._Bounds.height; });
+                if child_len > 1 { content_h += (child_len - 1) as f32 * node._ChildGap; }
+            }
+            LayoutDirection::LeftToRight => {
+                crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_h = content_h.max(c._Bounds.height); });
+            }
+        }
+        node._Bounds.height = content_h + node._Padding.TotalVertical();
+    }
 }
 
-//---------------------------------------------------------------------------------------------------------------------------------
+fn PositionPassMut(node: &mut Cask)
+{
+    let parent_b = node._Bounds;
+    node._Cursor = Point::New(parent_b.x + node._Padding.left, parent_b.y + node._Padding.top);
+    if matches!(node._Kind, CaskKind::Label(_)) { return; }
+    let parent_inner_w = (parent_b.width - node._Padding.TotalHorizontal()).max(0.0);
+    let parent_inner_h = (parent_b.height - node._Padding.TotalVertical()).max(0.0);
+    let child_len = node._Children.len();
+    let gaps = if child_len > 1 { (child_len - 1) as f32 * node._ChildGap } else { 0.0 };
+    let mut grow_w = 0u32;
+    let mut fixed_w = 0.0f32;
+    let mut grow_h = 0u32;
+    let mut fixed_h = 0.0f32;
+    crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| {
+        if c._WidthSizing == Sizing::Grow { grow_w += 1; } else { fixed_w += c._Bounds.width; }
+        if c._HeightSizing == Sizing::Grow { grow_h += 1; } else { fixed_h += c._Bounds.height; }
+    });
+    let each_grow_w = if grow_w > 0 { (parent_inner_w - fixed_w - gaps).max(0.0) / grow_w as f32 } else { 0.0 };
+    let each_grow_h = if grow_h > 0 { (parent_inner_h - fixed_h - gaps).max(0.0) / grow_h as f32 } else { 0.0 };
+    let mut cur = node._Cursor;
+    crate::silo::USeg::FromLen(child_len as u32).Traverse(|i| {
+        let child = &mut node._Children[i as usize];
+        if child._WidthSizing == Sizing::Grow {
+            child._Bounds.width = if node._Direction == LayoutDirection::LeftToRight { each_grow_w } else { parent_inner_w };
+        }
+        if child._HeightSizing == Sizing::Grow {
+            child._Bounds.height = if node._Direction == LayoutDirection::TopToBottom { each_grow_h } else { parent_inner_h };
+        }
+        child._Bounds.x = cur.x;
+        child._Bounds.y = cur.y;
+        match node._Direction {
+            LayoutDirection::LeftToRight => cur.x += child._Bounds.width + node._ChildGap,
+            LayoutDirection::TopToBottom => cur.y += child._Bounds.height + node._ChildGap,
+        }
+        PositionPassMut(child);
+    });
+    node._Cursor = cur;
+}
 
-/// Solves 2D layout and emits an ordered list of `CaskRenderCommand` visual drawing commands in painter's order.
-pub fn LayoutAndRenderCask(root: &Cask, origin_x: f32, origin_y: f32) -> Vec<CaskRenderCommand>
+fn EmitCommands(node: &Cask, bounds: Rect, commands: &mut Vec<CaskRenderCommand>)
+{
+    if let Some(color) = node._Style.background_color {
+        commands.push(CaskRenderCommand::Rectangle { bounds, color, corner_radius: node._Style.corner_radius });
+    }
+    if let Some(color) = node._Style.border_color && node._Style.border_width > 0.0 {
+        commands.push(CaskRenderCommand::Border {
+            bounds,
+            color,
+            width: node._Style.border_width,
+            corner_radius: node._Style.corner_radius,
+        });
+    }
+    if let CaskKind::Label(ref text) = node._Kind {
+        commands.push(CaskRenderCommand::Text {
+            bounds,
+            text: text.clone(),
+            color: node._Style.text_color,
+            font_size: node._Style.font_size,
+        });
+    }
+}
+
+/// Solves the 2D layout bounding boxes for a `Cask` hierarchy in-place starting at `(origin_x, origin_y)`.
+pub fn LayoutCask(root: &mut Cask, origin_x: f32, origin_y: f32)
+{
+    MeasurePassMut(root);
+    root._Bounds.x = origin_x;
+    root._Bounds.y = origin_y;
+    PositionPassMut(root);
+}
+
+/// Solves 2D layout in-place and emits ordered `CaskRenderCommand` drawing commands.
+pub fn LayoutAndRenderCaskMut(root: &mut Cask, origin_x: f32, origin_y: f32) -> Vec<CaskRenderCommand>
 {
     LayoutCask(root, origin_x, origin_y);
-
     let mut commands = Vec::with_capacity(64);
     root.TraverseDepth(|ancStk, enter| {
-            let node = *ancStk.last().unwrap();
-            if enter {
-                let b = node._Bounds.get();
+        let node = *ancStk.last().unwrap();
+        if enter {
+            EmitCommands(node, node._Bounds, &mut commands);
+            return !matches!(node._Kind, CaskKind::Label(_));
+        }
+        return true;
+    });
+    return commands;
+}
 
-                if let Some(color) = node._Style.background_color {
-                    commands.push(CaskRenderCommand::Rectangle { bounds: b,
-                                                                 color,
-                                                                 corner_radius:
-                                                                     node._Style.corner_radius });
-                }
-
-                if let Some( color) = node._Style.border_color
-                    && node._Style.border_width > 0.0 {
-                        commands.push(CaskRenderCommand::Border { bounds: b,
-                                                                  color,
-                                                                  width: node._Style
-                                                                             .border_width,
-                                                                  corner_radius:
-                                                                      node._Style.corner_radius });
-                }
-
-                if let CaskKind::Label(ref text) = node._Kind {
-                    commands.push(CaskRenderCommand::Text { bounds:    b,
-                                                            text:      text.clone(),
-                                                            color:     node._Style.text_color,
-                                                            font_size: node._Style.font_size, });
-                    return false; // Leaf
-                }
-                true
-            } else {
-                true
-            }
+/// Solves 2D layout for an immutable `Cask` hierarchy and emits ordered `CaskRenderCommand` drawing commands.
+pub fn LayoutAndRenderCask(root: &Cask, origin_x: f32, origin_y: f32) -> Vec<CaskRenderCommand>
+{
+    let mut slots: Vec<(usize, Rect)> = Vec::with_capacity(64);
+    fn key(node: &Cask) -> usize { return (node as *const Cask) as usize; }
+    fn get_rect(slots: &[(usize, Rect)], node: &Cask) -> Rect
+    {
+        let k = key(node);
+        let mut found = Rect::Zero();
+        crate::silo::Arr::from(slots).Span(|(sk, rect)| {
+            if *sk == k { found = *rect; return false; }
+            return true;
         });
+        return found;
+    }
+    fn set_rect(slots: &mut Vec<(usize, Rect)>, node: &Cask, rect: Rect)
+    {
+        let k = key(node);
+        let mut updated = false;
+        crate::silo::USeg::FromLen(slots.len() as u32).Span(|i| {
+            if slots[i as usize].0 == k { slots[i as usize].1 = rect; updated = true; return false; }
+            return true;
+        });
+        if !updated { slots.push((k, rect)); }
+    }
+    fn measure(node: &Cask, slots: &mut Vec<(usize, Rect)>) -> Rect
+    {
+        let mut b = node._Bounds;
+        match &node._Kind {
+            CaskKind::Label(_) => {
+                let (w, h) = node.MeasureIntrinsic();
+                b = Rect::New(0.0, 0.0, w, h);
+                set_rect(slots, node, b);
+                return b;
+            }
+            CaskKind::Window => {
+                if let Sizing::Fixed(w) = node._WidthSizing { b.width = w; }
+                if let Sizing::Fixed(h) = node._HeightSizing { b.height = h; }
+            }
+        }
+        let child_len = node._Children.len();
+        crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { measure(c, slots); });
+        if let Sizing::Fit = node._WidthSizing {
+            let mut content_w = 0.0f32;
+            match node._Direction {
+                LayoutDirection::LeftToRight => {
+                    crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_w += get_rect(slots, c).width; });
+                    if child_len > 1 { content_w += (child_len - 1) as f32 * node._ChildGap; }
+                }
+                LayoutDirection::TopToBottom => {
+                    crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_w = content_w.max(get_rect(slots, c).width); });
+                }
+            }
+            b.width = content_w + node._Padding.TotalHorizontal();
+        }
+        if let Sizing::Fit = node._HeightSizing {
+            let mut content_h = 0.0f32;
+            match node._Direction {
+                LayoutDirection::TopToBottom => {
+                    crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_h += get_rect(slots, c).height; });
+                    if child_len > 1 { content_h += (child_len - 1) as f32 * node._ChildGap; }
+                }
+                LayoutDirection::LeftToRight => {
+                    crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| { content_h = content_h.max(get_rect(slots, c).height); });
+                }
+            }
+            b.height = content_h + node._Padding.TotalVertical();
+        }
+        set_rect(slots, node, b);
+        return b;
+    }
+    fn position(node: &Cask, parent_b: Rect, slots: &mut Vec<(usize, Rect)>, commands: &mut Vec<CaskRenderCommand>)
+    {
+        EmitCommands(node, parent_b, commands);
+        if matches!(node._Kind, CaskKind::Label(_)) { return; }
+        let parent_inner_w = (parent_b.width - node._Padding.TotalHorizontal()).max(0.0);
+        let parent_inner_h = (parent_b.height - node._Padding.TotalVertical()).max(0.0);
+        let child_len = node._Children.len();
+        let gaps = if child_len > 1 { (child_len - 1) as f32 * node._ChildGap } else { 0.0 };
+        let mut grow_w = 0u32;
+        let mut fixed_w = 0.0f32;
+        let mut grow_h = 0u32;
+        let mut fixed_h = 0.0f32;
+        crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| {
+            let cb = get_rect(slots, c);
+            if c._WidthSizing == Sizing::Grow { grow_w += 1; } else { fixed_w += cb.width; }
+            if c._HeightSizing == Sizing::Grow { grow_h += 1; } else { fixed_h += cb.height; }
+        });
+        let each_grow_w = if grow_w > 0 { (parent_inner_w - fixed_w - gaps).max(0.0) / grow_w as f32 } else { 0.0 };
+        let each_grow_h = if grow_h > 0 { (parent_inner_h - fixed_h - gaps).max(0.0) / grow_h as f32 } else { 0.0 };
+        let mut cur = Point::New(parent_b.x + node._Padding.left, parent_b.y + node._Padding.top);
+        crate::silo::Arr::from(node._Children.as_slice()).Traverse(|c| {
+            let mut cb = get_rect(slots, c);
+            if c._WidthSizing == Sizing::Grow {
+                cb.width = if node._Direction == LayoutDirection::LeftToRight { each_grow_w } else { parent_inner_w };
+            }
+            if c._HeightSizing == Sizing::Grow {
+                cb.height = if node._Direction == LayoutDirection::TopToBottom { each_grow_h } else { parent_inner_h };
+            }
+            cb.x = cur.x;
+            cb.y = cur.y;
+            match node._Direction {
+                LayoutDirection::LeftToRight => cur.x += cb.width + node._ChildGap,
+                LayoutDirection::TopToBottom => cur.y += cb.height + node._ChildGap,
+            }
+            position(c, cb, slots, commands);
+        });
+    }
 
-    commands
+    let mut root_b = measure(root, &mut slots);
+    root_b.x = origin_x;
+    root_b.y = origin_y;
+    let mut commands = Vec::with_capacity(64);
+    position(root, root_b, &mut slots, &mut commands);
+    return commands;
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------

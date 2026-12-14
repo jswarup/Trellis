@@ -10,6 +10,8 @@ use crate::swarm::traits::{ KernelSource, WorkgroupDim };
 use crate::swarm::wgpu_engine::{ WgpuComputeEngine, WgpuPreparedDispatch };
 use bytemuck::{ Pod, Zeroable };
 
+// Prepared WGPU/CUDA affine sessions with reusable buffers and explicit completion.
+
 //-------------------------------------------------------------------------------------------------
 
 pub const K_AFFINE_WORKGROUP_WIDTH: u32 = 64;
@@ -66,6 +68,7 @@ fn affine_relu_cs(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 //-------------------------------------------------------------------------------------------------
 
+/// GPU-compatible parameter block describing an affine dispatch.
 #[repr( C)]
 #[derive( Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 struct AffineGpuParams
@@ -91,6 +94,7 @@ pub struct WgpuAffineSession< 'a>
 
 impl< 'a> WgpuAffineSession< 'a>
 {
+    // Prepare resources for the next rendering pass
     pub fn  Prepare(
         engine: &'a WgpuComputeEngine,
         model: &PreparedAffineModel,
@@ -178,6 +182,7 @@ impl< 'a> WgpuAffineSession< 'a>
         return self._InitialBytesUploaded;
     }
 
+    // Execute the affine forward pass
     pub fn  Forward(
         &mut self,
         inputs: Arr< '_, f32>,
@@ -245,6 +250,7 @@ pub struct CudaAffineSession< 'a>
 
 impl< 'a> CudaAffineSession< 'a>
 {
+    // Prepare resources for the next rendering pass
     pub fn  Prepare(
         engine: &'a CudaOxideEngine, model: &PreparedAffineModel,
         weights: Arr< '_, f32>, bias: Arr< '_, f32>,
@@ -268,17 +274,20 @@ impl< 'a> CudaAffineSession< 'a>
         return self._Work.InitialBytesUploaded();
     }
 
+    // Submit the prepared work
     pub(super) fn  Submit( &mut self, inputs: Arr< '_, f32>) -> Result< (), LabyrinthError>
     {
         self._Model.ValidateInputs( inputs)?;
         return Ok( self._Work.Submit( inputs)?);
     }
 
+    // Poll for work completion
     pub(super) fn  Poll( &mut self) -> Result< bool, LabyrinthError>
     {
         return Ok( self._Work.Poll()?);
     }
 
+    // Take output
     pub(super) fn  TakeOutput( &mut self) -> Result< Arr< '_, f32>, LabyrinthError>
     {
         let     output = self._Work.TakeOutput()?;
@@ -286,6 +295,7 @@ impl< 'a> CudaAffineSession< 'a>
         return Ok( output);
     }
 
+    // Execute the affine forward pass
     pub fn  Forward(
         &mut self, inputs: Arr< '_, f32>, mut outOutput: MutArr< '_, f32>,
         cancel: Option< &CancellationToken>,
@@ -307,9 +317,9 @@ impl< 'a> CudaAffineSession< 'a>
         return Ok( self.Report( AffineStopReason::Completed));
     }
 
-    fn	Report( &self, stopReason: AffineStopReason) -> AffineStepReport
+    fn  Report( &self, stopReason: AffineStopReason) -> AffineStepReport
     {
-        let  	completed = u64::from( stopReason == AffineStopReason::Completed);
+        let     completed = u64::from( stopReason == AffineStopReason::Completed);
         return AffineStepReport {
             revision:      completed,
             step:          completed,

@@ -4,6 +4,8 @@
 use iced::widget::canvas::{self, Frame, Geometry, Path, Program, Stroke};
 use iced::{Color, Element, Length, Point, Rectangle, Size, mouse};
 
+// Reusable vector-icon canvas programs for workbench controls.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Semantic icon identifiers used across Fascia's workbench chrome.
@@ -55,6 +57,7 @@ pub enum IconId
 
 //-------------------------------------------------------------------------------------------------
 
+/// Canvas program drawing a reusable vector icon.
 struct VectorIconProgram
 {
     _Icon:  IconId,
@@ -65,6 +68,7 @@ impl<Message> Program<Message> for VectorIconProgram
 {
     type State = ();
 
+    // Draw the current canvas contents
     fn draw(
         &self,
         _state: &Self::State,
@@ -451,3 +455,5 @@ pub fn ViewIcon<'a, Message: 'a>(icon: IconId, size: f32, color: Color) -> Eleme
     .height(Length::Fixed(size))
     .into();
 }
+
+//-------------------------------------------------------------------------------------------------

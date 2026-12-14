@@ -7,6 +7,8 @@ use crate::rube::vcd::VcdWriter;
 use crate::stalks::Coro;
 use crate::silo::Arr;
 
+// Valid/ready command admission, completion matching, and controller edge state.
+
 pub(crate) const K_NO_TAG: u32 = u32::MAX;
 const K_IN_CMD_VALID: u32 = 0;
 const K_IN_CMD_TAG: u32 = 1;
@@ -72,6 +74,7 @@ fn  ControllerLayout() -> ( Layout, [PortId; 8], [PortId; 6])
     return (layout, inputs, outputs);
 }
 
+/// Input record containing command/completion tags, slot/result readiness, and reset.
 pub(crate) struct ControllerDrive
 {
     pub command:        u32,
@@ -84,6 +87,7 @@ pub(crate) struct ControllerDrive
 
 impl Default for ControllerDrive
 {
+    // Construct the default ControllerDrive
     fn  default() -> Self
     {
         return Self {
@@ -93,6 +97,7 @@ impl Default for ControllerDrive
     }
 }
 
+/// Output record describing the command-controller transitions observed on one edge.
 pub(crate) struct ControllerEdge
 {
     pub command_ready: bool,
@@ -109,6 +114,7 @@ pub(crate) enum ControllerStop
     InvalidSignals,
 }
 
+/// Tracks valid/ready command admission and matches completions to the active tag.
 pub(crate) struct CommandController
 {
     _Engine:       SimEngine,
@@ -123,16 +129,19 @@ pub(crate) struct CommandController
 
 impl CommandController
 {
+    // Construct a controller without waveform recording
     pub(crate) fn  Untraced() -> Self
     {
         return Self::Build( 0, false, false);
     }
 
+    // Construct a controller with waveform recording
     pub(crate) fn  Traced() -> Self
     {
         return Self::Build( 0, false, true);
     }
 
+    // Construct with budget
     pub(crate) fn  WithBudget( maxTicks: u32, trace: bool) -> Self
     {
         return Self::Build( maxTicks, true, trace);
@@ -144,8 +153,10 @@ impl CommandController
 
     pub(crate) fn  Waveform( &self) -> &str { return &self._Waveform; }
 
+    // Transfer into waveform
     pub(crate) fn  IntoWaveform( self) -> String { return self._Waveform; }
 
+    // Build the completed value
     fn  Build( maxTicks: u32, bounded: bool, trace: bool) -> Self
     {
         let     (layout, inputs, outputs) = ControllerLayout();

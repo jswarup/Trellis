@@ -1,3 +1,4 @@
+// mod.rs --------------------------------------------------------------------------------------
 // src/fascia/mod.rs
 //! # Fascia
 //!
@@ -102,5 +103,7 @@ pub use tabs::{TabBarAction, TabId, TabItem, TabKind, TabManager, view_tab_bar};
 pub use theme::{FasciaStyle, FasciaTheme, ThemePalette, default_code_font, default_system_font};
 pub use toolbar::{ActiveToolContext, ToolBarAction, view_contextual_toolbar, view_toolbar, view_top_bar};
 pub use waveform::{WaveformAction, WaveformState, view_waveform};
+
+// Desktop workbench entry points, widgets, document views, and application exports.
 
 //-------------------------------------------------------------------------------------------------

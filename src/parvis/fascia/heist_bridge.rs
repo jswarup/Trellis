@@ -13,11 +13,12 @@ use crate::stalks::work::SpinMutex;
 use iced::futures::channel::mpsc;
 use iced::futures::stream::BoxStream;
 use iced::futures::StreamExt;
-use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+
+// Workbench job scheduling through Heist with progress and result delivery.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -134,6 +135,7 @@ impl HeistProgressReporter
         });
     }
 
+    // Append a job progress log entry
     pub fn Log(&self, severity: DiagnosticSeverity, channel: impl Into<String>, message: impl Into<String>)
     {
         let _ = self._Tx.unbounded_send(HeistUiEvent::Log {
@@ -144,6 +146,7 @@ impl HeistProgressReporter
         });
     }
 
+    // Send a workbench job event
     pub fn Emit(&self, event: HeistUiEvent)
     {
         let _ = self._Tx.unbounded_send(event);
@@ -152,17 +155,20 @@ impl HeistProgressReporter
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns a job-result receiver shared with the workbench completion path.
 #[derive(Clone)]
 struct RxHandle(Arc<Mutex<Option<mpsc::UnboundedReceiver<HeistUiEvent>>>>);
 
 impl Hash for RxHandle
 {
+    // Hash the value into the supplied state
     fn hash<H: Hasher>(&self, state: &mut H)
     {
         Arc::as_ptr(&self.0).hash(state);
     }
 }
 
+// Stream from receive
 fn stream_from_rx(handle: &RxHandle) -> BoxStream<'static, HeistUiEvent>
 {
     let rx_opt = handle.0.lock().ok().and_then(|mut g| g.take());
@@ -172,6 +178,7 @@ fn stream_from_rx(handle: &RxHandle) -> BoxStream<'static, HeistUiEvent>
     return iced::futures::stream::pending().boxed();
 }
 
+/// Owns the worker pool and coordination resources used by the UI job bridge.
 struct HeistPoolInner
 {
     _Scheduler: PriorityScheduler,
@@ -179,7 +186,7 @@ struct HeistPoolInner
     _WakeCv:    Condvar,
     _Shutdown:  AtomicBool,
     _Tx:        mpsc::UnboundedSender<HeistUiEvent>,
-    _Tokens:    SpinMutex<HashMap<JobId, CancellationToken>>,
+    _Tokens:    SpinMutex<Vec<(JobId, CancellationToken)>>,
     _NextJobId: AtomicU64,
 }
 
@@ -193,11 +200,13 @@ pub struct HeistUiRuntime
 
 impl Default for HeistUiRuntime
 {
+    // Construct the default HeistUiRuntime
     fn default() -> Self { return Self::New(); }
 }
 
 impl HeistUiRuntime
 {
+    // Construct HeistUiRuntime
     pub fn New() -> Self
     {
         let worker_count = std::thread::available_parallelism()
@@ -210,7 +219,7 @@ impl HeistUiRuntime
             _WakeCv:    Condvar::new(),
             _Shutdown:  AtomicBool::new(false),
             _Tx:        tx,
-            _Tokens:    SpinMutex::New(HashMap::new()),
+            _Tokens:    SpinMutex::New(Vec::new()),
             _NextJobId: AtomicU64::new(1),
         });
 
@@ -250,7 +259,13 @@ impl HeistUiRuntime
         let token = CancellationToken::New();
         let token_for_job = token.clone();
         let token_return = token.clone();
-        self._Inner._Tokens.Lock().insert(job_id, token);
+        {
+            let mut tokens = self._Inner._Tokens.Lock();
+            match tokens.binary_search_by_key(&job_id.0, |(id, _)| id.0) {
+                Ok(idx) => tokens[idx].1 = token,
+                Err(idx) => tokens.insert(idx, (job_id, token)),
+            }
+        }
 
         let title_str = title.into();
         let tx = self._Inner._Tx.clone();
@@ -270,7 +285,12 @@ impl HeistUiRuntime
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 task(&token_for_job, &reporter);
             }));
-            inner_ref._Tokens.Lock().remove(&job_id);
+            {
+                let mut tokens = inner_ref._Tokens.Lock();
+                if let Ok(idx) = tokens.binary_search_by_key(&job_id.0, |(id, _)| id.0) {
+                    tokens.remove(idx);
+                }
+            }
             let _ = tx.unbounded_send(HeistUiEvent::Finished { job_id });
         });
 
@@ -285,7 +305,14 @@ impl HeistUiRuntime
     /// Cancels a running or queued job by `JobId`.
     pub fn Cancel(&self, job_id: JobId) -> bool
     {
-        if let Some(token) = self._Inner._Tokens.Lock().remove(&job_id) {
+        let removed = {
+            let mut tokens = self._Inner._Tokens.Lock();
+            match tokens.binary_search_by_key(&job_id.0, |(id, _)| id.0) {
+                Ok(idx) => Some(tokens.remove(idx).1),
+                Err(_) => None,
+            }
+        };
+        if let Some(token) = removed {
             token.Cancel();
             return true;
         }
@@ -298,6 +325,7 @@ impl HeistUiRuntime
         let _ = self._Inner._Tx.unbounded_send(event);
     }
 
+    // Poll test event
     #[cfg(feature = "tests")]
     pub(super) fn PollTestEvent(&self) -> Option<HeistUiEvent>
     {
@@ -313,6 +341,7 @@ impl HeistUiRuntime
 
 impl Drop for HeistUiRuntime
 {
+    // Release owned resources and finish scoped cleanup
     fn drop(&mut self)
     {
         self._Inner._Shutdown.store(true, Ordering::Release);
@@ -326,6 +355,7 @@ impl Drop for HeistUiRuntime
     }
 }
 
+// Worker loop
 fn worker_loop(worker_idx: u32, pool: Arc<HeistPoolInner>)
 {
     loop {
@@ -347,3 +377,5 @@ fn worker_loop(worker_idx: u32, pool: Arc<HeistPoolInner>)
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

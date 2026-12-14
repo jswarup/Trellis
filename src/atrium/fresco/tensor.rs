@@ -1,6 +1,6 @@
 // tensor.rs --------------------------------------------------------------------------------------
-use	core::fmt;
-use	crate::{
+use core::fmt;
+use crate::{
     fresco::{
         exprrepos::ExprRepos,
         shape::{ShapeError, TensorShape},
@@ -8,6 +8,8 @@ use	crate::{
     },
     silo::{Arr, Buff, Stash},
 };
+
+// Tensor expression storage and shape-aware symbolic tensor operations.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -50,7 +52,8 @@ pub enum TensorError
 
 impl From< ShapeError> for TensorError
 {
-    fn	from( err: ShapeError) -> Self
+    // Convert the source value into the destination representation
+    fn  from( err: ShapeError) -> Self
     {
         Self::Shape( err)
     }
@@ -60,7 +63,7 @@ impl From< ShapeError> for TensorError
 
 impl fmt::Display for TensorError
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self
         {
@@ -94,6 +97,7 @@ impl fmt::Display for TensorError
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns symbolic tensor element IDs and their validated shape.
 #[derive( Clone)]
 pub struct TensorExpr
 {
@@ -105,9 +109,10 @@ pub struct TensorExpr
 
 impl TensorExpr
 {
-    pub fn	New( shape: TensorShape, elems: Buff< u32>) -> Result< Self, TensorError>
+    // Construct TensorExpr
+    pub fn  New( shape: TensorShape, elems: Buff< u32>) -> Result< Self, TensorError>
     {
-        let  	total = shape.TotalElements();
+        let     total = shape.TotalElements();
         if elems.Size() != total
         {
             return Err( TensorError::InvalidElementCount {
@@ -118,21 +123,23 @@ impl TensorExpr
         return Ok( Self { _Shape: shape, _Elems: elems });
     }
 
-    pub fn	FromScalar( exprId: u32) -> Self
+    // Construct from scalar
+    pub fn  FromScalar( exprId: u32) -> Self
     {
-        let  	elems = Buff::FromArr( Arr::from( &[exprId]));
+        let     elems = Buff::FromArr( Arr::from( &[exprId]));
         Self {
             _Shape: TensorShape::Scalar(),
             _Elems: elems,
         }
     }
 
-    pub fn	Zeros( repos: &mut ExprRepos, shape: TensorShape) -> Self
+    // Construct a zero-filled tensor
+    pub fn  Zeros( repos: &mut ExprRepos, shape: TensorShape) -> Self
     {
-        let  	total = shape.TotalElements();
-        let  	zeroExpr = repos.RealCreate( 0.0);
-        let  	mut stash = Stash::WithCapacity( total);
-        let  	mut i = 0u32;
+        let     total = shape.TotalElements();
+        let     zeroExpr = repos.RealCreate( 0.0);
+        let     mut stash = Stash::WithCapacity( total);
+        let     mut i = 0u32;
         while i < total
         {
             stash.Push( zeroExpr);
@@ -144,13 +151,14 @@ impl TensorExpr
         }
     }
 
-    pub fn	FromReals(
+    // Construct from reals
+    pub fn  FromReals(
         repos: &mut ExprRepos,
         shape: TensorShape,
         vals: Arr< '_, f64>,
     ) -> Result< Self, TensorError>
     {
-        let  	total = shape.TotalElements();
+        let     total = shape.TotalElements();
         if vals.Size() != total
         {
             return Err( TensorError::InvalidElementCount {
@@ -158,8 +166,8 @@ impl TensorExpr
                 actual:   vals.Size(),
             });
         }
-        let  	mut stash = Stash::WithCapacity( total);
-        let  	mut i = 0u32;
+        let     mut stash = Stash::WithCapacity( total);
+        let     mut i = 0u32;
         while i < total
         {
             stash.Push( repos.RealCreate( vals[i]));
@@ -171,7 +179,8 @@ impl TensorExpr
         });
     }
 
-    pub fn	FromRealsSlice(
+    // Construct from reals slice
+    pub fn  FromRealsSlice(
         repos: &mut ExprRepos,
         shape: TensorShape,
         vals: &[f64],
@@ -180,31 +189,33 @@ impl TensorExpr
         Self::FromReals( repos, shape, Arr::from( vals))
     }
 
-    pub fn	FromElements( shape: TensorShape, elems: Buff< u32>) -> Result< Self, TensorError>
+    // Construct from elements
+    pub fn  FromElements( shape: TensorShape, elems: Buff< u32>) -> Result< Self, TensorError>
     {
         Self::New( shape, elems)
     }
 
-    pub fn	FromVar( repos: &mut ExprRepos, varId: u32) -> Result< Self, TensorError>
+    // Construct from variable
+    pub fn  FromVar( repos: &mut ExprRepos, varId: u32) -> Result< Self, TensorError>
     {
         if !repos.IsValidVarId( varId)
         {
             return Err( TensorError::InvalidVarId( varId));
         }
-        let  	shape = *repos.VarAttrAt( varId).Shape();
+        let     shape = *repos.VarAttrAt( varId).Shape();
         if shape.IsScalar()
         {
-            let  	exprId = repos.Store( Box::new( VarExpr::New( varId)));
+            let     exprId = repos.Store( Box::new( VarExpr::New( varId)));
             return Ok( Self::FromScalar( exprId));
         }
 
-        let  	total = shape.TotalElements();
-        let  	mut stash = Stash::WithCapacity( total);
-        let  	mut k = 0u32;
+        let     total = shape.TotalElements();
+        let     mut stash = Stash::WithCapacity( total);
+        let     mut k = 0u32;
         while k < total
         {
-            let  	leafId = repos.SubVarLinear( varId, k)?;
-            let  	exprId = repos.Store( Box::new( VarExpr::New( leafId)));
+            let     leafId = repos.SubVarLinear( varId, k)?;
+            let     exprId = repos.Store( Box::new( VarExpr::New( leafId)));
             stash.Push( exprId);
             k += 1;
         }
@@ -214,34 +225,34 @@ impl TensorExpr
         });
     }
 
-    pub fn	Shape( &self) -> &TensorShape
+    pub fn  Shape( &self) -> &TensorShape
     {
         &self._Shape
     }
 
-    pub fn	Elems( &self) -> &Buff< u32>
+    pub fn  Elems( &self) -> &Buff< u32>
     {
         &self._Elems
     }
 
-    pub fn	TotalElements( &self) -> u32
+    pub fn  TotalElements( &self) -> u32
     {
         self._Shape.TotalElements()
     }
 
-    pub fn	Rank( &self) -> u32
+    pub fn  Rank( &self) -> u32
     {
         self._Shape.Rank()
     }
 
-    pub fn	Dim( &self, axis: u32) -> u32
+    pub fn  Dim( &self, axis: u32) -> u32
     {
         self._Shape.Dim( axis)
     }
 
-    pub fn	ElemLinear( &self, linear: u32) -> Result< u32, TensorError>
+    pub fn  ElemLinear( &self, linear: u32) -> Result< u32, TensorError>
     {
-        let  	total = self.TotalElements();
+        let     total = self.TotalElements();
         if linear >= total
         {
             return Err( TensorError::LinearIndexOutOfBounds {
@@ -252,25 +263,25 @@ impl TensorExpr
         return Ok( self._Elems[linear]);
     }
 
-    pub fn	Elem( &self, indices: Arr< '_, u32>) -> Result< u32, TensorError>
+    pub fn  Elem( &self, indices: Arr< '_, u32>) -> Result< u32, TensorError>
     {
-        let  	linear = self._Shape.LinearIndex( indices)?;
+        let     linear = self._Shape.LinearIndex( indices)?;
         return Ok( self._Elems[linear]);
     }
 
-    pub fn	ElemSlice( &self, indices: &[u32]) -> Result< u32, TensorError>
+    pub fn  ElemSlice( &self, indices: &[u32]) -> Result< u32, TensorError>
     {
         self.Elem( Arr::from( indices))
     }
 
-    pub fn	SubTensor( &self, i: u32) -> Result< Self, TensorError>
+    pub fn  SubTensor( &self, i: u32) -> Result< Self, TensorError>
     {
-        let  	rank = self._Shape.Rank();
+        let     rank = self._Shape.Rank();
         if rank == 0
         {
             return Err( TensorError::RankMismatch { expected: 1, actual: 0 });
         }
-        let  	d0 = self._Shape.Dim( 0);
+        let     d0 = self._Shape.Dim( 0);
         if i >= d0
         {
             return Err( TensorError::IndexOutOfBounds {
@@ -279,11 +290,11 @@ impl TensorExpr
                 dim:   d0,
             });
         }
-        let  	subShape = self._Shape.SubShape()?;
-        let  	subCount = subShape.TotalElements();
-        let  	start = i * subCount;
-        let  	mut stash = Stash::WithCapacity( subCount);
-        let  	mut k = 0u32;
+        let     subShape = self._Shape.SubShape()?;
+        let     subCount = subShape.TotalElements();
+        let     start = i * subCount;
+        let     mut stash = Stash::WithCapacity( subCount);
+        let     mut k = 0u32;
         while k < subCount
         {
             stash.Push( self._Elems[start + k]);
@@ -295,7 +306,7 @@ impl TensorExpr
         });
     }
 
-    pub fn	Row( &self, r: u32) -> Result< Self, TensorError>
+    pub fn  Row( &self, r: u32) -> Result< Self, TensorError>
     {
         if self.Rank() != 2
         {
@@ -304,14 +315,14 @@ impl TensorExpr
         return self.SubTensor( r);
     }
 
-    pub fn	Col( &self, c: u32) -> Result< Self, TensorError>
+    pub fn  Col( &self, c: u32) -> Result< Self, TensorError>
     {
         if self.Rank() != 2
         {
             return Err( TensorError::RankMismatch { expected: 2, actual: self.Rank() });
         }
-        let  	rows = self.Dim( 0);
-        let  	cols = self.Dim( 1);
+        let     rows = self.Dim( 0);
+        let     cols = self.Dim( 1);
         if c >= cols
         {
             return Err( TensorError::IndexOutOfBounds {
@@ -320,8 +331,8 @@ impl TensorExpr
                 dim:   cols,
             });
         }
-        let  	mut stash = Stash::WithCapacity( rows);
-        let  	mut r = 0u32;
+        let     mut stash = Stash::WithCapacity( rows);
+        let     mut r = 0u32;
         while r < rows
         {
             stash.Push( self._Elems[r * cols + c]);
@@ -333,19 +344,20 @@ impl TensorExpr
         });
     }
 
-    pub fn	Transpose( &self) -> Result< Self, TensorError>
+    // Transpose the tensor axes
+    pub fn  Transpose( &self) -> Result< Self, TensorError>
     {
         if self.Rank() != 2
         {
             return Err( TensorError::RankMismatch { expected: 2, actual: self.Rank() });
         }
-        let  	rows = self.Dim( 0);
-        let  	cols = self.Dim( 1);
-        let  	mut stash = Stash::WithCapacity( rows * cols);
-        let  	mut c = 0u32;
+        let     rows = self.Dim( 0);
+        let     cols = self.Dim( 1);
+        let     mut stash = Stash::WithCapacity( rows * cols);
+        let     mut c = 0u32;
         while c < cols
         {
-            let  	mut r = 0u32;
+            let     mut r = 0u32;
             while r < rows
             {
                 stash.Push( self._Elems[r * cols + c]);
@@ -359,10 +371,11 @@ impl TensorExpr
         });
     }
 
-    pub fn	Reshape( &self, newShape: TensorShape) -> Result< Self, TensorError>
+    // Validate and change the tensor shape
+    pub fn  Reshape( &self, newShape: TensorShape) -> Result< Self, TensorError>
     {
-        let  	curTotal = self.TotalElements();
-        let  	newTotal = newShape.TotalElements();
+        let     curTotal = self.TotalElements();
+        let     newTotal = newShape.TotalElements();
         if curTotal != newTotal
         {
             return Err( TensorError::DimensionMismatch {
@@ -376,16 +389,18 @@ impl TensorExpr
         });
     }
 
-    pub fn	Flatten( &self) -> Result< Self, TensorError>
+    // Flatten the nested representation
+    pub fn  Flatten( &self) -> Result< Self, TensorError>
     {
-        let  	total = self.TotalElements();
+        let     total = self.TotalElements();
         Ok( Self {
             _Shape: TensorShape::Vector( total)?,
             _Elems: self._Elems.clone(),
         })
     }
 
-    pub fn	VectorDot(
+    // Vector dot
+    pub fn  VectorDot(
         repos: &mut ExprRepos,
         a: &Self,
         b: &Self,
@@ -395,7 +410,7 @@ impl TensorExpr
         {
             return Err( TensorError::RankMismatch { expected: 1, actual: 0 });
         }
-        let  	len = a.Dim( 0);
+        let     len = a.Dim( 0);
         if b.Dim( 0) != len
         {
             return Err( TensorError::DimensionMismatch {
@@ -408,19 +423,20 @@ impl TensorExpr
             return Ok( repos.RealCreate( 0.0));
         }
 
-        let  	mut prodStash = Stash::WithCapacity( len);
-        let  	mut k = 0u32;
+        let     mut prodStash = Stash::WithCapacity( len);
+        let     mut k = 0u32;
         while k < len
         {
-            let  	prod = repos.MultCreate( a._Elems[k], b._Elems[k]);
+            let     prod = repos.MultCreate( a._Elems[k], b._Elems[k]);
             prodStash.Push( prod);
             k += 1;
         }
-        let  	prodArr = prodStash.Arr();
+        let     prodArr = prodStash.Arr();
         return Ok( repos.SumCreate( prodArr, Arr::Empty()));
     }
 
-    pub fn	MatVecMul(
+    // Mat vec mul
+    pub fn  MatVecMul(
         repos: &mut ExprRepos,
         mat: &Self,
         vec: &Self,
@@ -434,8 +450,8 @@ impl TensorExpr
         {
             return Err( TensorError::RankMismatch { expected: 1, actual: vec.Rank() });
         }
-        let  	rows = mat.Dim( 0);
-        let  	cols = mat.Dim( 1);
+        let     rows = mat.Dim( 0);
+        let     cols = mat.Dim( 1);
         if vec.Dim( 0) != cols
         {
             return Err( TensorError::DimensionMismatch {
@@ -444,12 +460,12 @@ impl TensorExpr
             });
         }
 
-        let  	mut stash = Stash::WithCapacity( rows);
-        let  	mut r = 0u32;
+        let     mut stash = Stash::WithCapacity( rows);
+        let     mut r = 0u32;
         while r < rows
         {
-            let  	row = mat.SubTensor( r)?;
-            let  	dot = Self::VectorDot( repos, &row, vec)?;
+            let     row = mat.SubTensor( r)?;
+            let     dot = Self::VectorDot( repos, &row, vec)?;
             stash.Push( dot);
             r += 1;
         }
@@ -459,7 +475,8 @@ impl TensorExpr
         });
     }
 
-    pub fn	MatMul(
+    // Multiply tensors through the Python matrix operator
+    pub fn  MatMul(
         repos: &mut ExprRepos,
         a: &Self,
         b: &Self,
@@ -469,10 +486,10 @@ impl TensorExpr
         {
             return Err( TensorError::RankMismatch { expected: 2, actual: 0 });
         }
-        let  	rowsA = a.Dim( 0);
-        let  	colsA = a.Dim( 1);
-        let  	rowsB = b.Dim( 0);
-        let  	colsB = b.Dim( 1);
+        let     rowsA = a.Dim( 0);
+        let     colsA = a.Dim( 1);
+        let     rowsB = b.Dim( 0);
+        let     colsB = b.Dim( 1);
         if colsA != rowsB
         {
             return Err( TensorError::DimensionMismatch {
@@ -481,25 +498,25 @@ impl TensorExpr
             });
         }
 
-        let  	mut stash = Stash::WithCapacity( rowsA * colsB);
-        let  	mut prodStash = Stash::WithCapacity( colsA);
-        let  	mut r = 0u32;
+        let     mut stash = Stash::WithCapacity( rowsA * colsB);
+        let     mut prodStash = Stash::WithCapacity( colsA);
+        let     mut r = 0u32;
         while r < rowsA
         {
-            let  	mut c = 0u32;
+            let     mut c = 0u32;
             while c < colsB
             {
                 prodStash.Clear();
-                let  	mut k = 0u32;
+                let     mut k = 0u32;
                 while k < colsA
                 {
-                    let  	ea = a._Elems[r * colsA + k];
-                    let  	eb = b._Elems[k * colsB + c];
-                    let  	p = repos.MultCreate( ea, eb);
+                    let     ea = a._Elems[r * colsA + k];
+                    let     eb = b._Elems[k * colsB + c];
+                    let     p = repos.MultCreate( ea, eb);
                     prodStash.Push( p);
                     k += 1;
                 }
-                let  	dot = repos.SumCreate( prodStash.Arr(), Arr::Empty());
+                let     dot = repos.SumCreate( prodStash.Arr(), Arr::Empty());
                 stash.Push( dot);
                 c += 1;
             }
@@ -511,7 +528,8 @@ impl TensorExpr
         });
     }
 
-    pub fn	OuterProduct(
+    // Outer product
+    pub fn  OuterProduct(
         repos: &mut ExprRepos,
         u: &Self,
         v: &Self,
@@ -521,16 +539,16 @@ impl TensorExpr
         {
             return Err( TensorError::RankMismatch { expected: 1, actual: 0 });
         }
-        let  	m = u.Dim( 0);
-        let  	n = v.Dim( 0);
-        let  	mut stash = Stash::WithCapacity( m * n);
-        let  	mut i = 0u32;
+        let     m = u.Dim( 0);
+        let     n = v.Dim( 0);
+        let     mut stash = Stash::WithCapacity( m * n);
+        let     mut i = 0u32;
         while i < m
         {
-            let  	mut j = 0u32;
+            let     mut j = 0u32;
             while j < n
             {
-                let  	prod = repos.MultCreate( u._Elems[i], v._Elems[j]);
+                let     prod = repos.MultCreate( u._Elems[i], v._Elems[j]);
                 stash.Push( prod);
                 j += 1;
             }
@@ -542,7 +560,8 @@ impl TensorExpr
         });
     }
 
-    pub fn	TensorAdd(
+    // Tensor add
+    pub fn  TensorAdd(
         repos: &mut ExprRepos,
         a: &Self,
         b: &Self,
@@ -551,7 +570,8 @@ impl TensorExpr
         Self::ElementwiseBinary( repos, a, b, |r, ea, eb| r.AddCreate( ea, eb))
     }
 
-    pub fn	TensorSub(
+    // Tensor sub
+    pub fn  TensorSub(
         repos: &mut ExprRepos,
         a: &Self,
         b: &Self,
@@ -560,7 +580,8 @@ impl TensorExpr
         Self::ElementwiseBinary( repos, a, b, |r, ea, eb| r.DiffCreate( ea, eb))
     }
 
-    pub fn	TensorHadamard(
+    // Tensor hadamard
+    pub fn  TensorHadamard(
         repos: &mut ExprRepos,
         a: &Self,
         b: &Self,
@@ -569,7 +590,8 @@ impl TensorExpr
         Self::ElementwiseBinary( repos, a, b, |r, ea, eb| r.MultCreate( ea, eb))
     }
 
-    pub fn	TensorDiv(
+    // Tensor div
+    pub fn  TensorDiv(
         repos: &mut ExprRepos,
         a: &Self,
         b: &Self,
@@ -578,18 +600,19 @@ impl TensorExpr
         Self::ElementwiseBinary( repos, a, b, |r, ea, eb| r.DivCreate( ea, eb))
     }
 
-    pub fn	TensorScale(
+    // Tensor scale
+    pub fn  TensorScale(
         repos: &mut ExprRepos,
         a: &Self,
         scalarExpr: u32,
     ) -> Self
     {
-        let  	total = a.TotalElements();
-        let  	mut stash = Stash::WithCapacity( total);
-        let  	mut k = 0u32;
+        let     total = a.TotalElements();
+        let     mut stash = Stash::WithCapacity( total);
+        let     mut k = 0u32;
         while k < total
         {
-            let  	prod = repos.MultCreate( a._Elems[k], scalarExpr);
+            let     prod = repos.MultCreate( a._Elems[k], scalarExpr);
             stash.Push( prod);
             k += 1;
         }
@@ -599,7 +622,8 @@ impl TensorExpr
         }
     }
 
-    fn	ElementwiseBinary< F>(
+    // Elementwise binary
+    fn  ElementwiseBinary< F>(
         repos: &mut ExprRepos,
         a: &Self,
         b: &Self,
@@ -608,26 +632,26 @@ impl TensorExpr
     where
         F: Fn( &mut ExprRepos, u32, u32) -> u32,
     {
-        let  	outShape = a._Shape.BroadcastWith( &b._Shape)?;
-        let  	total = outShape.TotalElements();
-        let  	mut stash = Stash::WithCapacity( total);
+        let     outShape = a._Shape.BroadcastWith( &b._Shape)?;
+        let     total = outShape.TotalElements();
+        let     mut stash = Stash::WithCapacity( total);
 
-        let  	rankA = a._Shape.Rank() as usize;
-        let  	rankB = b._Shape.Rank() as usize;
-        let  	outRank = outShape.Rank() as usize;
+        let     rankA = a._Shape.Rank() as usize;
+        let     rankB = b._Shape.Rank() as usize;
+        let     outRank = outShape.Rank() as usize;
 
-        let  	mut k = 0u32;
+        let     mut k = 0u32;
         while k < total
         {
-            let  	targetCoords = outShape.MultiIndex( k)?;
-            let  	targetArr = Arr::from( &targetCoords[..outRank]);
-            let  	coordsA = TensorShape::BroadcastCoord( targetArr, &a._Shape);
-            let  	coordsB = TensorShape::BroadcastCoord( targetArr, &b._Shape);
+            let     targetCoords = outShape.MultiIndex( k)?;
+            let     targetArr = Arr::from( &targetCoords[..outRank]);
+            let     coordsA = TensorShape::BroadcastCoord( targetArr, &a._Shape);
+            let     coordsB = TensorShape::BroadcastCoord( targetArr, &b._Shape);
 
-            let  	idxA = a._Shape.LinearIndex( Arr::from( &coordsA[..rankA]))?;
-            let  	idxB = b._Shape.LinearIndex( Arr::from( &coordsB[..rankB]))?;
+            let     idxA = a._Shape.LinearIndex( Arr::from( &coordsA[..rankA]))?;
+            let     idxB = b._Shape.LinearIndex( Arr::from( &coordsB[..rankB]))?;
 
-            let  	resExpr = op( repos, a._Elems[idxA], b._Elems[idxB]);
+            let     resExpr = op( repos, a._Elems[idxA], b._Elems[idxB]);
             stash.Push( resExpr);
             k += 1;
         }

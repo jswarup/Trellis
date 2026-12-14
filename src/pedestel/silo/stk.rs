@@ -1,6 +1,9 @@
-use	crate::silo::arr::{ Arr, MutArr };
-use	crate::silo::useg::USeg;
-use	std::sync::atomic::{ AtomicU32, Ordering };
+// stk.rs --------------------------------------------------------------------------------------
+use crate::silo::arr::{ Arr, MutArr };
+use crate::silo::useg::USeg;
+use std::sync::atomic::{ AtomicU32, Ordering };
+
+// Borrowed stack storage with atomic slot publication and synchronized push/pop operations.
 
 const LOCK_BIT: u32 = 0x8000_0000;
 const SIZE_MASK: u32 = 0x7FFF_FFFF;
@@ -24,15 +27,17 @@ impl< 'a, T> Stk<'a, T>
     //---------------------------------------------------------------------------------------------
     // Constructors & Factories
     #[inline]
-    pub const fn	New() -> Self
+    pub const fn    New() -> Self
     {
         Self {
             _Size: None,
             _Arr: MutArr::Empty(),
         }
     }
+
+    // Create a  expression
     #[inline]
-    pub const fn	Create( size_ptr: &'a AtomicU32, arr: MutArr<'a, T>) -> Self
+    pub const fn    Create( size_ptr: &'a AtomicU32, arr: MutArr<'a, T>) -> Self
     {
         Self {
             _Size: Some( size_ptr),
@@ -43,40 +48,40 @@ impl< 'a, T> Stk<'a, T>
     //---------------------------------------------------------------------------------------------
     // Size & Capacity Queries
     #[inline]
-    pub fn	Size( &self) -> u32
+    pub fn  Size( &self) -> u32
     {
         self._Size.map( |s| s.load( Ordering::Acquire) & SIZE_MASK).unwrap_or( 0)
     }
     #[inline]
-    pub fn	Capacity( &self) -> u32
+    pub fn  Capacity( &self) -> u32
     {
         self._Arr.Size()
     }
     #[inline]
-    pub fn	SzVoid( &self) -> u32
+    pub fn  SzVoid( &self) -> u32
     {
         self.Capacity().saturating_sub( self.Size())
     }
     #[inline]
-    pub fn	USeg( &self) -> USeg
+    pub fn  USeg( &self) -> USeg
     {
         USeg::FromLen( self.Size())
     }
     //---------------------------------------------------------------------------------------------
     // Atomic Stack Operations
-    pub fn	Pop( &self, val: &mut T) -> bool
+    pub fn  Pop( &self, val: &mut T) -> bool
     {
-        let  	size_atomic = match self._Size {
+        let     size_atomic = match self._Size {
             Some( s) => s,
             None => return false,
         };
         loop {
-            let  	cur = size_atomic.load( Ordering::Acquire);
+            let     cur = size_atomic.load( Ordering::Acquire);
             if ( cur & LOCK_BIT) != 0 {
                 std::hint::spin_loop();
                 continue;
             }
-            let  	sz = cur & SIZE_MASK;
+            let     sz = cur & SIZE_MASK;
             if sz == 0 {
                 return false;
             }
@@ -89,7 +94,7 @@ impl< 'a, T> Stk<'a, T>
                 )
                 .is_ok()
             {
-                let  	popped = unsafe { std::ptr::read( self._Arr.Data().add( ( sz - 1) as usize)) };
+                let     popped = unsafe { std::ptr::read( self._Arr.Data().add( ( sz - 1) as usize)) };
                 *val = popped;
                 size_atomic.store( sz - 1, Ordering::Release);
                 return true;
@@ -97,20 +102,22 @@ impl< 'a, T> Stk<'a, T>
             std::hint::spin_loop();
         }
     }
-    pub fn	Push( &self, val: T) -> bool
+
+    // Append an item to the container
+    pub fn  Push( &self, val: T) -> bool
     {
-        let  	size_atomic = match self._Size {
+        let     size_atomic = match self._Size {
             Some( s) => s,
             None => return false,
         };
-        let  	cap = self.Capacity().min( SIZE_MASK);
+        let     cap = self.Capacity().min( SIZE_MASK);
         loop {
-            let  	cur = size_atomic.load( Ordering::Acquire);
+            let     cur = size_atomic.load( Ordering::Acquire);
             if ( cur & LOCK_BIT) != 0 {
                 std::hint::spin_loop();
                 continue;
             }
-            let  	sz = cur & SIZE_MASK;
+            let     sz = cur & SIZE_MASK;
             if sz >= cap {
                 return false;
             }
@@ -132,20 +139,22 @@ impl< 'a, T> Stk<'a, T>
             std::hint::spin_loop();
         }
     }
-    pub fn	PushX( &self, val: &mut T) -> bool
+
+    // Push x
+    pub fn  PushX( &self, val: &mut T) -> bool
     where
         T: Default,
     {
-        let  	size_atomic = match self._Size {
+        let     size_atomic = match self._Size {
             Some( s) => s,
             None => return false,
         };
-        let  	cap = self.Capacity().min( SIZE_MASK);
-        let  	cur = size_atomic.load( Ordering::Acquire);
+        let     cap = self.Capacity().min( SIZE_MASK);
+        let     cur = size_atomic.load( Ordering::Acquire);
         if ( cur & LOCK_BIT) != 0 {
             return false;
         }
-        let  	sz = cur & SIZE_MASK;
+        let     sz = cur & SIZE_MASK;
         if sz >= cap {
             return false;
         }
@@ -160,7 +169,7 @@ impl< 'a, T> Stk<'a, T>
         {
             return false;
         }
-        let  	item = std::mem::take( val);
+        let     item = std::mem::take( val);
         unsafe {
             std::ptr::write( self._Arr.Data().add( sz as usize), item);
         }
@@ -168,21 +177,26 @@ impl< 'a, T> Stk<'a, T>
         true
     }
     #[inline]
-    pub fn	Arr( &self) -> Arr< '_, T> {
-        let  	sz = self.Size();
+    pub fn  Arr( &self) -> Arr< '_, T> {
+        let     sz = self.Size();
         self._Arr.Arr().Slice( 0, sz)
     }
+
+    // Mutable array
     #[inline]
-    pub fn	MutArr( &mut self) -> MutArr< 'a, T> {
-        let  	sz = self.Size();
-        let  	start = self.Capacity() - sz;
+    pub fn  MutArr( &mut self) -> MutArr< 'a, T> {
+        let     sz = self.Size();
+        let     start = self.Capacity() - sz;
         unsafe { MutArr::New( self._Arr.Data().add( start as usize), sz) }
     }
 }
 impl< 'a, T> Default for Stk<'a, T>
 {
-    fn	default() -> Self
+    // Construct the default Stk
+    fn  default() -> Self
     {
         Self::New()
     }
 }
+
+//-------------------------------------------------------------------------------------------------

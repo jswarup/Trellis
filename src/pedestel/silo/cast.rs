@@ -4,8 +4,11 @@
 use crate::silo::arr::{Arr, MutArr};
 use bytemuck::Pod;
 
+// Low-level value, pointer, and POD byte conversions at Silo's raw-memory boundary.
+
 //-----------------------------------------------------------------------------------------------------------------------------
 
+/// Low-level bitwise value conversion requiring compatible layouts and valid destination bits.
 pub trait ICastExt: Sized {
     /// Casts a value to another type, asserting size equivalence at runtime in debug mode.
     /// Acts as a postfix wrapper around std::mem::transmute.
@@ -15,6 +18,7 @@ pub trait ICastExt: Sized {
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl<T: Sized> ICastExt for T {
+    // Reinterpret the value through the low-level cast boundary
     #[inline(always)]
     fn Cast<U>(self) -> U {
         debug_assert_eq!(
@@ -30,13 +34,16 @@ impl<T: Sized> ICastExt for T {
 
 //-------------------------------------------------------------------------------------------------
 
+/// Raw const-pointer conversion contract requiring the caller to ensure exclusive access.
 pub trait IConstPtrMutRefExt<T: ?Sized> {
+    // Mutable ref
     fn MutRef<'a>(self) -> &'a mut T;
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl<T: ?Sized> IConstPtrMutRefExt<T> for *const T {
+    // Mutable ref
     #[inline(always)]
     #[allow(invalid_reference_casting)]
     fn MutRef<'a>(self) -> &'a mut T {
@@ -47,12 +54,14 @@ impl<T: ?Sized> IConstPtrMutRefExt<T> for *const T {
 //-------------------------------------------------------------------------------------------------
 /// Converts a mutable raw pointer into a mutable reference.
 pub trait IPtrRefExt<T: ?Sized> {
+    // Mutable ref
     fn MutRef<'a>(self) -> &'a mut T;
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl<T: ?Sized> IPtrRefExt<T> for *mut T {
+    // Mutable ref
     #[inline(always)]
     fn MutRef<'a>(self) -> &'a mut T {
         unsafe { &mut *self }
@@ -62,12 +71,14 @@ impl<T: ?Sized> IPtrRefExt<T> for *mut T {
 //-----------------------------------------------------------------------------------------------------------------------------
 /// Converts a raw const pointer into a shared reference.
 pub trait IConstPtrRefExt<T: ?Sized> {
+    // Borrow the value behind the raw pointer
     fn Ref<'a>(self) -> &'a T;
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl<T: ?Sized> IConstPtrRefExt<T> for *const T {
+    // Borrow the value behind the raw pointer
     #[inline(always)]
     fn Ref<'a>(self) -> &'a T {
         unsafe { &*self }
@@ -78,17 +89,23 @@ impl<T: ?Sized> IConstPtrRefExt<T> for *const T {
 
 /// Accesses elements through a mutable raw pointer.
 pub trait IPtrAtExt<T> {
+    // Borrow the raw-pointer element at the requested index
     fn RefAt<'a>(self, index: usize) -> &'a T;
+
+    // Borrow the raw-pointer element exclusively at the requested index
     fn MutRefAt<'a>(self, index: usize) -> &'a mut T;
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl<T> IPtrAtExt<T> for *mut T {
+    // Borrow the raw-pointer element at the requested index
     #[inline(always)]
     fn RefAt<'a>(self, index: usize) -> &'a T {
         unsafe { &*self.add(index) }
     }
+
+    // Borrow the raw-pointer element exclusively at the requested index
     #[inline(always)]
     fn MutRefAt<'a>(self, index: usize) -> &'a mut T {
         unsafe { &mut *self.add(index) }
@@ -99,12 +116,14 @@ impl<T> IPtrAtExt<T> for *mut T {
 
 /// Accesses elements through a const raw pointer.
 pub trait IConstPtrAtExt<T> {
+    // Borrow the raw-pointer element at the requested index
     fn RefAt<'a>(self, index: usize) -> &'a T;
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl<T> IConstPtrAtExt<T> for *const T {
+    // Borrow the raw-pointer element at the requested index
     #[inline(always)]
     fn RefAt<'a>(self, index: usize) -> &'a T {
         unsafe { &*self.add(index) }
@@ -115,12 +134,14 @@ impl<T> IConstPtrAtExt<T> for *const T {
 
 /// Converts raw pointers into slice views without raw unsafe blocks.
 pub trait IAllocRawExt {
+    // Allocate raw
     fn AllocRaw(self) -> *mut Self;
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
 impl<T> IAllocRawExt for T {
+    // Allocate raw
     #[inline(always)]
     fn AllocRaw(self) -> *mut Self {
         Box::into_raw(Box::new(self))
@@ -129,6 +150,7 @@ impl<T> IAllocRawExt for T {
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
+/// Raw contiguous-memory conversion into shared Arr views with caller-managed validity.
 pub trait IArrExt {
     fn CastArr(&self) -> Arr<'_, u8>;
     fn CastArrFrom<U: Pod>(&self) -> Arr<'_, U>;
@@ -136,7 +158,9 @@ pub trait IArrExt {
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
+/// Raw contiguous-memory conversion into exclusive MutArr views with caller-managed validity.
 pub trait IMutArrExt {
+    // Reinterpret POD elements as a checked writable view
     fn CastMutArr<U: Pod>(&mut self) -> MutArr<'_, U>;
 }
 
@@ -148,12 +172,15 @@ pub struct MutAliasPtr<T: ?Sized> {
     _Ptr: *const T,
 }
 impl<T: ?Sized> MutAliasPtr<T> {
+    // Construct MutAliasPtr
     #[inline(always)]
     pub fn New(ptr: &T) -> Self {
         Self {
             _Ptr: unsafe { std::mem::transmute_copy(&ptr) },
         }
     }
+
+    // Construct mutable
     #[inline(always)]
     pub fn NewMut(ptr: &mut T) -> Self {
         Self {

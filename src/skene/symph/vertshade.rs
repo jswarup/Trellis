@@ -1,5 +1,8 @@
 // vertshade.rs ----------------------------------------------------------------------------------------------------
 use crate::silo::Arr;
+
+// Vector math, camera uniforms, and projection calculations shared with renderers.
+
 //-------------------------------------------------------------------------------------------------
 // Vector primitives and camera uniform blocks for shader/vertex math.
 // Modeled directly from Trellis symph/vertshade.h.
@@ -9,6 +12,8 @@ pub struct Vec2
     pub x: f32,
     pub y: f32,
 }
+
+/// Three-component floating-point vector record shared by host and shader math.
 #[derive( Debug, Clone, Copy, PartialEq, Default)]
 pub struct Vec3
 {
@@ -16,6 +21,8 @@ pub struct Vec3
     pub y: f32,
     pub z: f32,
 }
+
+/// Four-component floating-point vector record shared by host and shader math.
 #[derive( Debug, Clone, Copy, PartialEq, Default)]
 pub struct Vec4
 {
@@ -45,7 +52,8 @@ pub struct CameraUniforms
     _ScaleNorm: f32,
 }
 impl Default for CameraUniforms {
-    fn	default() -> Self
+    // Construct the default CameraUniforms
+    fn  default() -> Self
     {
         Self {
             _RotX: 0.0,
@@ -64,6 +72,8 @@ impl Default for CameraUniforms {
         }
     }
 }
+
+/// Projection-result record containing clip coordinates, point size, and depth factor.
 #[derive( Debug, Clone, Copy, PartialEq)]
 pub struct VertexTransformResult
 {
@@ -78,6 +88,7 @@ impl CameraUniforms
 {
     pub const VALUE_COUNT: u32 = 13;
 
+    // Construct from values
     pub fn  FromValues( values: Arr< '_, f32>) -> Option< Self>
     {
         if values.Size() < Self::VALUE_COUNT
@@ -125,6 +136,7 @@ pub struct CameraProjection
 
 impl CameraProjection
 {
+    // Construct CameraProjection
     pub fn  New( camera: &CameraUniforms) -> Self
     {
         let ( sinX, cosX)    = camera._RotX.sin_cos();
@@ -138,6 +150,7 @@ impl CameraProjection
         };
     }
 
+    // Project position
     fn  ProjectPosition( &self, pos: &Vec3) -> ( Vec2, f32, f32)
     {
         let cam     = &self._Camera;
@@ -165,6 +178,7 @@ impl CameraProjection
                 1.0 + depth * 1.5, 0.5 + depth * 0.5, depth];
     }
 
+    // Transform the vertex into clip space
     pub fn  Transform( &self, pos: &Vec3) -> VertexTransformResult
     {
         let ( screen, z, depth) = self.ProjectPosition( pos);

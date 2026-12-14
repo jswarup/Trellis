@@ -6,6 +6,8 @@ use crate::fenst::geometry::GeometryAsset;
 use crate::fresco::{CompileLimits, CompiledProgram, ExprRepos};
 use crate::silo::{Arr, Buff, Stash};
 
+// Sampling scalar expressions over a grid into displayable 3D surface geometry.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Evaluates a 2D Fresco scalar expression $z = f(x, y)$ on a `grid_n x grid_n` mesh
@@ -21,6 +23,7 @@ pub fn SampleFrescoSurface3d(
     return SampleFrescoSurface3dUntilCancelled(doc, root_index, x_range, y_range, grid_n, || false);
 }
 
+// Sample fresco surface3d until cancelled
 pub(super) fn SampleFrescoSurface3dUntilCancelled(
     doc: &FrescoDocument,
     root_index: u32,
@@ -114,6 +117,7 @@ pub(super) fn SampleFrescoSurface3dUntilCancelled(
     );
 }
 
+// Eval 2d point
 fn eval_2d_point(
     repos: &ExprRepos,
     expr_id: u32,
@@ -144,6 +148,7 @@ fn eval_2d_point(
         .unwrap_or(0.0);
 }
 
+// Height colormap
 fn height_colormap(t: f32) -> [f32; 4]
 {
     // Smooth blue -> cyan -> emerald -> amber -> coral ramp
@@ -152,3 +157,5 @@ fn height_colormap(t: f32) -> [f32; 4]
     let b = (1.15 - 1.2 * t).clamp(0.16, 0.95);
     return [r, g, b, 1.0];
 }
+
+//-------------------------------------------------------------------------------------------------

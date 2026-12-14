@@ -11,8 +11,9 @@ use crate::fenst::fresco_document::AllocateDocumentId;
 use crate::fenst::fresco_properties::FrescoProperties;
 use crate::fenst::fresco_resource::{FRESCO_EXAMPLE_TITLE, OpenFrescoExample};
 use crate::python::geometry::{PyGeometryAsset, PyGeometryService};
-use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
+
+// Python workspace sessions, open-document handles, inspection, and job access.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -105,6 +106,7 @@ pub struct PyJob
 #[pymethods]
 impl PyJob
 {
+    // Wait for the job to complete
     pub fn wait(&self) -> PyResult<String>
     {
         return Ok(self.result.clone().unwrap_or_else(|| self.status.clone()));
@@ -133,27 +135,34 @@ impl PyJob
 #[derive(Clone, Default)]
 pub struct PySettings
 {
-    values: Arc<RwLock<HashMap<String, String>>>,
+    values: Arc<RwLock<Vec<(String, String)>>>,
 }
 
 #[pymethods]
 impl PySettings
 {
+    // Construct PySettings
     #[new]
     pub fn new() -> Self
     {
-        return Self { values: Arc::new(RwLock::new(HashMap::new())) };
+        return Self { values: Arc::new(RwLock::new(Vec::new())) };
     }
 
     pub fn get(&self, key: &str) -> Option<String>
     {
-        return self.values.read().unwrap().get(key).cloned();
+        let values = self.values.read().unwrap();
+        return values.binary_search_by(|(k, _)| k.as_str().cmp(key)).ok().map(|idx| values[idx].1.clone());
     }
 
+    // Replace the selected value
     pub fn set(&self, key: &str, val: &Bound<'_, PyAny>) -> PyResult<()>
     {
         let val_str = val.str()?.to_string();
-        self.values.write().unwrap().insert(key.to_string(), val_str);
+        let mut values = self.values.write().unwrap();
+        match values.binary_search_by(|(k, _)| k.as_str().cmp(key)) {
+            Ok(idx) => values[idx].1 = val_str,
+            Err(idx) => values.insert(idx, (key.to_string(), val_str)),
+        }
         return Ok(());
     }
 
@@ -182,6 +191,7 @@ pub struct PySession
 
 impl Default for PySession
 {
+    // Construct the default PySession
     fn default() -> Self
     {
         return Self::new();
@@ -190,6 +200,7 @@ impl Default for PySession
 
 impl PySession
 {
+    // Open resource
     pub(super) fn OpenResource(uri: &str, sessionId: Option<u64>) -> PyResult<PyDoc>
     {
         if let Some(doc) = OpenFrescoExample(uri) {
@@ -217,6 +228,7 @@ impl PySession
         });
     }
 
+    // Inspect target
     pub(super) fn InspectTarget(target: &Bound<'_, PyAny>, sessionId: Option<u64>,
                                 root: Option<&str>, coordinates: Option<Vec<u32>>)
                                 -> PyResult<PyInspectionInfo>
@@ -295,6 +307,7 @@ fn IsFrescoUri(uri: &str) -> bool
 #[pymethods]
 impl PySession
 {
+    // Construct PySession
     #[new]
     pub fn new() -> Self
     {
@@ -414,3 +427,5 @@ impl PySession
         return self.__repr__();
     }
 }
+
+//-------------------------------------------------------------------------------------------------

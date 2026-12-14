@@ -7,8 +7,11 @@ use crate::silo::{Arr, Buff, IArr, Stash, USeg};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+// Flat hierarchy descriptions and parent-contained 3D layout independent of graphics APIs.
+
 const MAX_HIERARCHY_NODES: u32 = 100_000;
 
+// Check cancelled
 pub(crate) fn    CheckCancelled( cancelled: &AtomicBool) -> Result<(), String>
 {
     if cancelled.load( Ordering::Acquire)
@@ -59,6 +62,7 @@ impl<'a> ICaskHierarchy for &'a Cask
         return if hasLabel { label } else { node.Id().into() };
     }
 
+    // Span children
     fn  SpanChildren( &self, node: Self::Node, mut visit: impl FnMut( Self::Node) -> bool)
     {
         let children: Arr<'a, Cask>     = node.Children().into();
@@ -89,6 +93,7 @@ pub struct ViewBox
 
 impl Default for ViewBox
 {
+    // Construct the default ViewBox
     fn default() -> Self
     {
         return Self::New( [800.0, 600.0], [0.0; 3], 1.0);
@@ -141,6 +146,7 @@ impl ViewBox
         return Self::New( [vWidth, vHeight], center, scale_v2w);
     }
 
+    // Construct with min pixel threshold
     pub fn  WithMinPixelThreshold( mut self, threshold: f32) -> Self
     {
         if threshold.is_finite() && threshold >= 0.0
@@ -150,6 +156,7 @@ impl ViewBox
         return self;
     }
 
+    // Construct with depth
     pub fn  WithDepth( mut self, depth: f32) -> Self
     {
         if depth.is_finite() && depth > 0.0
@@ -159,6 +166,7 @@ impl ViewBox
         return self;
     }
 
+    // Construct with depth scale
     pub fn  WithDepthScale( mut self, factor: f32) -> Self
     {
         if factor.is_finite() && factor > 0.0
@@ -169,6 +177,7 @@ impl ViewBox
         return self;
     }
 
+    // Construct with GPU memory threshold
     pub fn  WithGpuMemoryThreshold( mut self, bytes: u64) -> Self
     {
         if bytes > 0
@@ -181,8 +190,12 @@ impl ViewBox
     pub fn  ViewSize( &self) -> [f32; 2] { return self._ViewSize; }
     pub fn  WorldOffset( &self) -> [f32; 3] { return self._WorldOffset; }
     pub fn  ScaleViewToWorld( &self) -> f32 { return self._ScaleViewToWorld; }
+
+    // Scale world to view
     pub fn  ScaleWorldToView( &self) -> f32 { return 1.0 / self._ScaleViewToWorld; }
     pub fn  Depth( &self) -> f32 { return self._Depth; }
+
+    // Max view dimension
     pub fn  MaxViewDimension( &self) -> f32 { return self._ViewSize[0].max( self._ViewSize[1]); }
     pub fn  MinPixelThreshold( &self) -> f32 { return self._MinPixelThreshold; }
     pub fn  GpuMemoryThreshold( &self) -> u64 { return self._GpuMemoryThresholdBytes; }
@@ -268,6 +281,7 @@ impl ViewBox
 
 //-------------------------------------------------------------------------------------------------
 
+/// Placed 3D bounding-volume record for one scene node.
 #[derive( Debug)]
 pub struct CaskVolume
 {
@@ -282,6 +296,7 @@ pub struct CaskVolume
 
 impl CaskVolume
 {
+    // Construct CaskVolume
     fn New( name: String, parent: u32, depth: u32) -> Self
     {
         Self { _Name:     name,
@@ -306,6 +321,7 @@ impl CaskVolume
     }
 }
 
+/// Owns the flat hierarchy and computed 3D placement used by scene viewers.
 #[derive( Debug)]
 pub struct CaskScene
 {
@@ -434,11 +450,13 @@ impl CaskScene
     {
         CheckCancelled(cancelled)?;
 
+        /// Hierarchy record describing one circuit element in a scene.
         struct CircuitItem {
             label: String,
             children: Vec<CircuitItem>,
         }
 
+        // Build item
         fn BuildItem(c: &dyn CircuitXplr) -> CircuitItem {
             let submodules = c.Submodules();
             let ports = c.Ports();
@@ -504,6 +522,7 @@ impl CaskScene
         Ok(Self { _Nodes: buff })
     }
 
+    // Calculate heights
     fn CalculateHeights( nodes: &mut Buff<CaskVolume>, cancelled: &AtomicBool) -> Result<(), String>
     {
         nodes.Arr().USeg().Span( |step| {
@@ -531,6 +550,8 @@ impl CaskScene
     }
 
     pub fn Nodes( &self) -> Arr<'_, CaskVolume> { self._Nodes.Arr() }
+
+    // Max depth
     pub fn MaxDepth( &self) -> u32 { self._Nodes[self._Nodes.Size() - 1]._Depth }
     pub fn Bounds( &self) -> ( [f32; 3], [f32; 3]) { ( [0.0; 3], self._Nodes[0]._Size) }
 

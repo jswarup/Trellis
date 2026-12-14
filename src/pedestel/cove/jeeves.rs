@@ -39,8 +39,8 @@ macro_rules! jeeves_assert_eq {
     ( $ctx:expr, $a:expr, $b:expr $( , $msg:expr)?) => {{
         $ctx.assert_count += 1;
         if $ctx.asserts_enabled {
-            let  	val_a = &$a;
-            let  	val_b = &$b;
+            let     val_a = &$a;
+            let     val_b = &$b;
             if !( val_a == val_b) {
                 $ctx.fail_count += 1;
                 if $ctx.verbosity >= 1 {
@@ -75,8 +75,8 @@ macro_rules! jeeves_assert_ne {
     ( $ctx:expr, $a:expr, $b:expr $( , $msg:expr)?) => {{
         $ctx.assert_count += 1;
         if $ctx.asserts_enabled {
-            let  	val_a = &$a;
-            let  	val_b = &$b;
+            let     val_a = &$a;
+            let     val_b = &$b;
             if !( val_a != val_b) {
                 $ctx.fail_count += 1;
                 if $ctx.verbosity >= 1 {
@@ -121,6 +121,7 @@ macro_rules! jeeves_test {
     // Inspectable example: the body returns Result<Box<dyn Xplr + Send>, String>.
     ( $suite:ident, $name:ident, XplrExample, |$ctx:ident| $body:block) => {
         $crate::jeeves_test!( @impl $suite, $name, Example, |$ctx| {
+            // Produce the next decoded value
             fn Produce( $ctx: &mut $crate::cove::TestContext)
                 -> $crate::fenst::example::XplrExampleResult
             {
@@ -156,18 +157,20 @@ macro_rules! jeeves_test {
     {
         #[allow( non_snake_case)]
         mod $name {
-            use	super::*;
-            pub fn	inner( $ctx: &mut $crate::cove::context::TestContext)
+            use super::*;
+
+            // Access the wrapped implementation
+            pub fn  inner( $ctx: &mut $crate::cove::context::TestContext)
             {
                 $body
             }
         }
         #[test]
         #[allow( non_snake_case)]
-        fn	$name()
+        fn  $name()
         {
-            let  	_guard = $crate::cove::context::StandardTestGuard();
-            let  	mut ctx = $crate::cove::context::TestContext::new(
+            let     _guard = $crate::cove::context::StandardTestGuard();
+            let     mut ctx = $crate::cove::context::TestContext::new(
                 stringify!( $suite),
                 stringify!( $name),
                 $crate::cove::context::TestKind::$kind,
@@ -193,7 +196,10 @@ macro_rules! jeeves_test {
 //-------------------------------------------------------------------------------------------------
 
 // Module re-exports
-pub use	{ jeeves_assert_eq, jeeves_assert_ne, jeeves_println, jeeves_test };
+pub use { jeeves_assert_eq, jeeves_assert_ne, jeeves_println, jeeves_test };
+
+// Test registration, assertions, and console-output macros shared by Cove and Cargo tests.
 
 //-------------------------------------------------------------------------------------------------
 
+//-------------------------------------------------------------------------------------------------

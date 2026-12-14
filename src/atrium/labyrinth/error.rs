@@ -1,7 +1,9 @@
 // error.rs ---------------------------------------------------------------------------------------
-use	crate::fresco::ShapeError;
-use	crate::swarm::traits::SwarmError;
-use	core::fmt;
+use crate::fresco::ShapeError;
+use crate::swarm::traits::SwarmError;
+use core::fmt;
+
+// Labyrinth error kinds and diagnostic messages shared by model and backend operations.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -21,6 +23,7 @@ pub enum LabyrinthErrorKind
 
 //-------------------------------------------------------------------------------------------------
 
+/// Error value pairing a Labyrinth failure category with its diagnostic message.
 #[derive( Clone, Debug, PartialEq, Eq)]
 pub struct LabyrinthError
 {
@@ -30,7 +33,8 @@ pub struct LabyrinthError
 
 impl LabyrinthError
 {
-    pub fn	New( kind: LabyrinthErrorKind, message: impl Into< String>) -> Self
+    // Construct LabyrinthError
+    pub fn  New( kind: LabyrinthErrorKind, message: impl Into< String>) -> Self
     {
         return Self {
             _Kind:    kind,
@@ -39,13 +43,13 @@ impl LabyrinthError
     }
 
     #[inline]
-    pub fn	Kind( &self) -> LabyrinthErrorKind
+    pub fn  Kind( &self) -> LabyrinthErrorKind
     {
         return self._Kind;
     }
 
     #[inline]
-    pub fn	Message( &self) -> &str
+    pub fn  Message( &self) -> &str
     {
         return &self._Message;
     }
@@ -55,7 +59,7 @@ impl LabyrinthError
 
 impl fmt::Display for LabyrinthError
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         return write!( f, "{:?}: {}", self._Kind, self._Message);
     }
@@ -67,9 +71,10 @@ impl std::error::Error for LabyrinthError
 
 impl From< ShapeError> for LabyrinthError
 {
-    fn	from( err: ShapeError) -> Self
+    // Convert the source value into the destination representation
+    fn  from( err: ShapeError) -> Self
     {
-        let  	kind = match err
+        let     kind = match err
         {
             ShapeError::Overflow => LabyrinthErrorKind::ShapeOverflow,
             _ => LabyrinthErrorKind::InvalidDimension,
@@ -80,9 +85,10 @@ impl From< ShapeError> for LabyrinthError
 
 impl From< SwarmError> for LabyrinthError
 {
-    fn	from( err: SwarmError) -> Self
+    // Convert the source value into the destination representation
+    fn  from( err: SwarmError) -> Self
     {
-        let  	kind = match err.Kind()
+        let     kind = match err.Kind()
         {
             crate::swarm::traits::SwarmErrorKind::DeviceUnavailable
             | crate::swarm::traits::SwarmErrorKind::UnsupportedBackend =>

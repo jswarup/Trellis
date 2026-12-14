@@ -4,6 +4,8 @@ use crate::cove::{TestContext, TestKind};
 use crate::fenst::{BranchXplr, LeafXplr, StreamChunk, Xplr, XplrProvider};
 use crate::silo::{Buff, Stash, USeg};
 
+// Inspectable example artifacts, runnable example contracts, and explorer providers.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Inspectable text/JSON leaf node for an example result.
@@ -18,6 +20,7 @@ pub struct ExampleText
 
 impl ExampleText
 {
+    // Construct ExampleText
     pub fn New(
         name: impl Into<String>,
         path: impl Into<String>,
@@ -47,6 +50,7 @@ impl LeafXplr for ExampleText
     fn Size(&self) -> u64 { self._Content.len() as u64 }
     fn Extension(&self) -> &str { &self._Extension }
 
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>
     {
         let total = self._Content.len() as u64;
@@ -121,6 +125,7 @@ pub struct ExampleBranch
 
 impl ExampleBranch
 {
+    // Construct ExampleBranch
     pub fn New(name: impl Into<String>, path: impl Into<String>) -> Self
     {
         return Self {
@@ -130,6 +135,7 @@ impl ExampleBranch
         };
     }
 
+    // Construct with leaf
     pub fn WithLeaf(
         mut self,
         name: impl Into<String>,
@@ -142,6 +148,7 @@ impl ExampleBranch
         return self;
     }
 
+    // Construct with branch
     pub fn WithBranch(mut self, branch: ExampleBranch) -> Self
     {
         self._Children.Push(ExampleNode::Branch(branch));
@@ -186,6 +193,7 @@ pub struct ExampleOperationReview
 
 impl ExampleOperationReview
 {
+    // Construct ExampleOperationReview
     pub fn  New(summary: ExampleText, review: crate::swarm::OperationReviewRecord) -> Self
     {
         return Self { _Summary: summary, _Review: review };
@@ -223,11 +231,13 @@ static REGISTERED_EXAMPLES: std::sync::OnceLock<Buff<&'static XplrExample>> =
 
 impl XplrExample
 {
+    // Enumerate registered example entries
     pub fn Registered() -> Buff<&'static Self>
     {
         return Self::RegisteredExamples().clone();
     }
 
+    // Registered examples
     fn RegisteredExamples() -> &'static Buff<&'static Self>
     {
         return REGISTERED_EXAMPLES.get_or_init(|| {
@@ -293,6 +303,8 @@ impl LeafXplr for XplrExample
 {
     fn Size(&self) -> u64 { (self.suite.len() + self.name.len() + 2) as u64 }
     fn Extension(&self) -> &str { "example" }
+
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<crate::fenst::StreamChunk, String>
     {
         let desc = format!("{}::{}", self.suite, self.name);
@@ -320,6 +332,7 @@ pub struct ExampleItemXplr
 
 impl ExampleItemXplr
 {
+    // Construct ExampleItemXplr
     pub fn New(example: &'static XplrExample) -> Self
     {
         return Self {
@@ -339,6 +352,7 @@ impl ExampleItemXplr
         return self._Cached.get().is_some();
     }
 
+    // Ensure executed
     pub fn EnsureExecuted(&self) -> Result<&(dyn Xplr + Send), &str>
     {
         let res = self._Cached.get_or_init(|| self._Example.Run());
@@ -402,6 +416,8 @@ impl LeafXplr for ExampleItemXplr
 {
     fn Size(&self) -> u64 { self.Description().len() as u64 }
     fn Extension(&self) -> &str { "example" }
+
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<crate::fenst::StreamChunk, String>
     {
         let desc = self.Description();
@@ -491,11 +507,13 @@ pub struct SubmoduleXplr
 
 impl SubmoduleXplr
 {
+    // Construct SubmoduleXplr
     pub fn New(node: Box<dyn Xplr>, path: String) -> Self
     {
         Self::NewWithPortSides(node, path, Vec::new())
     }
 
+    // Construct with port sides
     pub fn NewWithPortSides(node: Box<dyn Xplr>, path: String,
                             portSides: Vec<(String, crate::fenst::xplr::PortSide)>)
                             -> Self
@@ -647,6 +665,7 @@ pub struct ExampleSuiteXplr
 
 impl ExampleSuiteXplr
 {
+    // Construct ExampleSuiteXplr
     pub fn New(suite: &str) -> Self
     {
         let all = XplrExample::Registered();
@@ -691,6 +710,7 @@ impl BranchXplr for ExampleSuiteXplr
 }
 
 //-------------------------------------------------------------------------------------------------
+/// Links an example artifact to the formula document it can open.
 struct FrescoExampleLink;
 
 impl Xplr for FrescoExampleLink
@@ -706,6 +726,7 @@ impl LeafXplr for FrescoExampleLink
     fn Size(&self) -> u64 { crate::fenst::fresco_resource::FRESCO_EXAMPLE_DESCRIPTION.len() as u64 }
     fn Extension(&self) -> &str { "example" }
 
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<crate::fenst::StreamChunk, String>
     {
         let desc = crate::fenst::fresco_resource::FRESCO_EXAMPLE_DESCRIPTION;
@@ -725,8 +746,10 @@ pub struct ExamplesRootXplr
 
 impl ExamplesRootXplr
 {
+    // Construct ExamplesRootXplr
     pub fn New() -> Self { Self { _Path: "example://".to_string(), } }
 
+    // Collect the registered example suites
     pub fn Suites() -> Buff<String>
     {
         let all = XplrExample::Registered();
@@ -749,6 +772,7 @@ impl ExamplesRootXplr
 
 impl Default for ExamplesRootXplr
 {
+    // Construct the default ExamplesRootXplr
     fn default() -> Self { Self::New() }
 }
 
@@ -781,11 +805,13 @@ pub struct ExampleProvider;
 
 impl ExampleProvider
 {
+    // Construct ExampleProvider
     pub fn New() -> Self { Self }
 }
 
 impl Default for ExampleProvider
 {
+    // Construct the default ExampleProvider
     fn default() -> Self { Self::New() }
 }
 
@@ -793,6 +819,7 @@ impl XplrProvider for ExampleProvider
 {
     fn Scheme(&self) -> &str { "example" }
 
+    // Open root
     fn OpenRoot(&self, uri: &str) -> Result<Box<dyn BranchXplr>, String>
     {
         let stripped = uri.strip_prefix("example://").unwrap_or(uri);

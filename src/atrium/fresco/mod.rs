@@ -24,34 +24,36 @@ pub mod tensor;
 pub mod termtree;
 pub mod varexpr;
 
-pub use	compact::{ CompactCheckpoint, CompactExprStore, ReachableCompactError };
-pub use	compiled::{ AdError, CompileError, CompileLimits, CompiledFuncKind, CompiledOp, CompiledProgram, CompiledWorkspace };
-pub use	condexpr::CondExpr;
-pub use	constraints::{
+pub use compact::{ CompactCheckpoint, CompactExprStore, ReachableCompactError };
+pub use compiled::{ AdError, CompileError, CompileLimits, CompiledFuncKind, CompiledOp, CompiledProgram, CompiledWorkspace };
+pub use condexpr::CondExpr;
+pub use constraints::{
     ConstraintDiagnostic, FrescoConstraintSession, FrescoConstraintSolution, FrescoDomain,
     PrepareFrescoConstraints, PreparedFrescoProblem, SolveFrescoConstraints, VarDecl,
 };
-pub use	diff::{ DiffLimits, Differentiate, DifferentiateManyWithLimits, DifferentiateVector, DifferentiateWithLimits, Jacobian };
-pub use	eval::{ EvalCounters, EvalError, EvalLimits, EvalMemoOutcome, EvalMemoStats, EvalOutcome, EvalWorkspace };
-pub use	exprrepos::{ BaseExpr, ExprCheckpoint, ExprEntry, ExprRepos, ExprTransaction };
-pub use	exprshard::{ ExprGrammar, ExprParseCtx, ExprShard, PublishError, PublishLimits };
+pub use diff::{ DiffLimits, Differentiate, DifferentiateManyWithLimits, DifferentiateVector, DifferentiateWithLimits, Jacobian };
+pub use eval::{ EvalCounters, EvalError, EvalLimits, EvalMemoOutcome, EvalMemoStats, EvalOutcome, EvalWorkspace };
+pub use exprrepos::{ BaseExpr, ExprCheckpoint, ExprEntry, ExprRepos, ExprTransaction };
+pub use exprshard::{ ExprGrammar, ExprParseCtx, ExprShard, PublishError, PublishLimits };
 pub use exprview::{ExprReadError, ExprView, PolyView};
-pub use	folio::{ Folio, FolioEntry };
-pub use	funcexpr::FuncExpr;
-pub use	least_squares::{
+pub use folio::{ Folio, FolioEntry };
+pub use funcexpr::FuncExpr;
+pub use least_squares::{
     DerivativeBackend, LeastSquaresCounters, LeastSquaresLimits, LeastSquaresOptions,
     LeastSquaresPrepError, LeastSquaresProblem, LeastSquaresResult, LeastSquaresSpec,
     LeastSquaresStatus,
 };
-pub use	logicexpr::{ LogicExpr, LogicOp };
-pub use	polyexpr::{ CanonicalPolynomial, Monomial, PolyExpr };
-pub use	powexpr::PowExpr;
-pub use	prodexpr::ProdExpr;
-pub use	realexpr::RealExpr;
-pub use	shape::{ K_MAX_TENSOR_RANK, ShapeError, TensorShape };
-pub use	sumexpr::SumExpr;
-pub use	tensor::{ TensorError, TensorExpr };
-pub use	termtree::{ AsTermNode, ITermNode, Term, TermBinNode };
-pub use	varexpr::{ VarAttrib, VarExpr, VarKind };
+pub use logicexpr::{ LogicExpr, LogicOp };
+pub use polyexpr::{ CanonicalPolynomial, Monomial, PolyExpr };
+pub use powexpr::PowExpr;
+pub use prodexpr::ProdExpr;
+pub use realexpr::RealExpr;
+pub use shape::{ K_MAX_TENSOR_RANK, ShapeError, TensorShape };
+pub use sumexpr::SumExpr;
+pub use tensor::{ TensorError, TensorExpr };
+pub use termtree::{ AsTermNode, ITermNode, Term, TermBinNode };
+pub use varexpr::{ VarAttrib, VarExpr, VarKind };
+
+// Symbolic expression, tensor, evaluation, differentiation, and solver exports.
 
 //-------------------------------------------------------------------------------------------------

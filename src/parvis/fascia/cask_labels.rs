@@ -8,10 +8,13 @@ use cosmic_text::{Attrs, Buffer, Color, FontSystem, Metrics, Shaping, SwashCache
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+// World-space circuit label placement and visibility planning.
+
 //-------------------------------------------------------------------------------------------------
 
 static FONTS: OnceLock<Mutex<FontSystem>> = OnceLock::new();
 
+/// Owns label sizes and atlas-region placement for a circuit scene.
 pub(super) struct LabelPlan
 {
     _Sizes:   Buff<[f32; 2]>,
@@ -21,6 +24,7 @@ pub(super) struct LabelPlan
 
 impl LabelPlan
 {
+    // Layout scene
     pub(super) fn  LayoutScene( scene: &mut CaskScene, cancelled: &AtomicBool) -> Result<(), String>
     {
         CheckCancelled( cancelled)?;
@@ -43,6 +47,7 @@ impl LabelPlan
         return Ok( ());
     }
 
+    // Plan for unfurled
     pub(super) fn  PlanForUnfurled( scene: &CaskScene, cancelled: &AtomicBool) -> Result<Self, String>
     {
         CheckCancelled( cancelled)?;
@@ -69,6 +74,7 @@ impl LabelPlan
         return Self::PackAtlas( sizes.ExtractBuff(), cancelled);
     }
 
+    // Pack atlas
     fn  PackAtlas( sizes: Buff<[f32; 2]>, cancelled: &AtomicBool) -> Result<Self, String>
     {
         // Shelf-pack one rasterized label per node. The atlas is uploaded once with the mesh.
@@ -147,6 +153,7 @@ impl LabelPlan
     }
 
 
+    // Rasterize label text into the atlas
     pub(super) fn Raster(
         &self, scene: &CaskScene, cancelled: &AtomicBool,
     ) -> Result<GeometryLabels, String>

@@ -8,8 +8,11 @@ use crate::fenst::math_layout::MathLayout;
 use iced::widget::{column, container, row, scrollable, text};
 use iced::{Element, Length};
 
+// Expression-tree inspection, variable bindings, and math action controls.
+
 //-------------------------------------------------------------------------------------------------
 
+// Build the math inspector view
 pub fn ViewMathInspector<'a, Message: 'static>(
     doc: &'a FrescoDocument, rootIndex: u32, selectedOcc: u32, layout: Option<&MathLayout>,
     palette: ThemePalette,
@@ -19,6 +22,7 @@ pub fn ViewMathInspector<'a, Message: 'static>(
     return ViewMathProperties(FrescoProperties::Read(doc, rootIndex, occurrence), None, palette);
 }
 
+// Build the math properties view
 pub(super) fn ViewMathProperties<'a, Message: 'static>(
     properties: Option<FrescoProperties<'a>>, preview: Option<Element<'a, Message>>,
     palette: ThemePalette,
@@ -95,6 +99,7 @@ pub(super) fn ViewMathProperties<'a, Message: 'static>(
         .height(Length::Fill).style(move |_| FasciaStyle::sidebar_container(palette)).into();
 }
 
+// Construct a text-label layout node
 fn Label<'a>(value: impl text::IntoFragment<'a>, size: u32,
              palette: ThemePalette, secondary: bool) -> iced::widget::Text<'a>
 {
@@ -102,6 +107,7 @@ fn Label<'a>(value: impl text::IntoFragment<'a>, size: u32,
     return text(value).size(size as f32).style(move |_| text::Style { color: Some(color) });
 }
 
+// Property row
 fn PropertyRow<'a, Message: 'static>(
     label: &'static str, value: impl text::IntoFragment<'a>, palette: ThemePalette,
 ) -> Element<'a, Message>

@@ -7,6 +7,8 @@ use crate::fenst::fresco_document::FrescoDocument;
 use crate::fenst::xplr::{BranchXplr, Xplr};
 use crate::silo::{Buff, Stash};
 
+// Fresco example resources combining formula documents with inspectable artifacts.
+
 //-------------------------------------------------------------------------------------------------
 
 pub const FRESCO_EXAMPLE_URI: &str = "example://Fresco/MathView";
@@ -29,6 +31,7 @@ pub struct FrescoExampleXplr
 
 impl FrescoExampleXplr
 {
+    // Construct FrescoExampleXplr
     pub fn New(
         title: impl Into<String>,
         uri: impl Into<String>,
@@ -68,6 +71,7 @@ impl Xplr for FrescoExampleXplr
     fn IsLeaf(&self) -> bool { false }
     fn Branch(&self) -> Option<&dyn BranchXplr> { Some(self) }
 
+    // Build fresco document
     fn BuildFrescoDocument(&self) -> Option<FrescoDocument> { (self._Builder)().ok() }
 }
 
@@ -106,3 +110,5 @@ pub fn OpenFrescoExample(uri: &str) -> Option<FrescoDocument>
     }
     return None;
 }
+
+//-------------------------------------------------------------------------------------------------

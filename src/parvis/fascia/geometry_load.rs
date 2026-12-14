@@ -8,9 +8,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 
+// Background geometry-loading jobs and completion delivery to the workbench.
+
 //-----------------------------------------------------------------------------------------------------------------------------
 
 type LoadResult = Result<Arc<GeometryAsset>, String>;
+/// Owns the work and completion state of one background geometry load.
 struct LoadJob
 {
     _Path:      PathBuf,
@@ -23,6 +26,7 @@ struct LoadJob
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
+// Queue the prepared work
 fn Queue() -> &'static Result<mpsc::SyncSender<LoadJob>, String> {
     static QUEUE: OnceLock<Result<mpsc::SyncSender<LoadJob>, String>> = OnceLock::new();
     QUEUE.get_or_init(|| {
@@ -54,6 +58,7 @@ fn Queue() -> &'static Result<mpsc::SyncSender<LoadJob>, String> {
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
+// Read from the input source
 fn Read( job: &LoadJob) -> LoadResult
 {
     let check = || {
@@ -80,17 +85,20 @@ fn Read( job: &LoadJob) -> LoadResult
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
+// Load the requested resource
 pub async fn Load( path: PathBuf, cancelled: Arc<AtomicBool>) -> LoadResult
 {
     Reload( path, cancelled, false).await
 }
 
+// Load cask
 #[allow(dead_code)]
 pub async fn LoadCask( path: PathBuf, cancelled: Arc<AtomicBool>) -> LoadResult
 {
     Reload( path, cancelled, true).await
 }
 
+// Load cask with palette
 #[allow(dead_code)]
 pub async fn LoadCaskWithPalette(
     path: PathBuf,
@@ -101,11 +109,13 @@ pub async fn LoadCaskWithPalette(
     ReloadWithViewBoxAndPalette( path, cancelled, true, None, palette).await
 }
 
+// Reload the current geometry resource
 pub async fn Reload( path: PathBuf, cancelled: Arc<AtomicBool>, isCask: bool) -> LoadResult
 {
     return ReloadWithViewBox( path, cancelled, isCask, None).await;
 }
 
+// Reload with view box
 pub async fn ReloadWithViewBox(
     path: PathBuf,
     cancelled: Arc<AtomicBool>,
@@ -116,6 +126,7 @@ pub async fn ReloadWithViewBox(
     return ReloadWithViewBoxAndPalette( path, cancelled, isCask, viewbox, None).await;
 }
 
+// Reload with view box and palette
 pub async fn ReloadWithViewBoxAndPalette(
     path: PathBuf,
     cancelled: Arc<AtomicBool>,

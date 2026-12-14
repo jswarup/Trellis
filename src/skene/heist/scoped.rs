@@ -1,6 +1,8 @@
 // scoped.rs ---------------------------------------------------------------------------------------
 use crate::silo::{MutArr, USeg};
 
+// Disjoint borrowed work partitions whose worker threads join before returning.
+
 //-------------------------------------------------------------------------------------------------
 /// Bounded static partitions of borrowed work. Threads join before return.
 /// This executor has no job pool, global state, or work-stealing queues.
@@ -12,6 +14,7 @@ pub struct ScopedExecutor
 
 impl ScopedExecutor
 {
+    // Construct ScopedExecutor
     pub fn New(workers: u32) -> Self
     {
         Self { _Workers: workers.max(1) }
@@ -36,6 +39,7 @@ impl ScopedExecutor
         USeg::WithLen(start, len)
     }
 
+    // Run the action on each assigned index range
     pub fn ForEachRange<F>(&self, total: u32, action: F)
         where F: Fn(u32, u32, u32) + Sync
     {
@@ -70,6 +74,7 @@ impl ScopedExecutor
         }
     }
 
+    // Run mutable
     fn RunMut<'a, T, F>(values: MutArr<'a, T>, worker: u32, start: u32, count: u32, action: &F)
         where T: Send,
               F: Fn(u32, u32, MutArr<'a, T>) + Sync

@@ -3,14 +3,18 @@
 
 use crate::fleck::geometry::{GeometryLabels, LabelVertex};
 
+// Persistent GPU label geometry and text-atlas rendering in world coordinates.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Owns GPU label geometry, atlas references, and draw resources.
 pub( super) struct GpuLabels
 {
     _Vertices: wgpu::Buffer,
     _Atlas:    wgpu::BindGroup,
 }
 
+/// Owns the pipeline and shared resources used to render world-space labels.
 pub( super) struct LabelRenderer
 {
     _Layout:   wgpu::BindGroupLayout,
@@ -20,6 +24,7 @@ pub( super) struct LabelRenderer
 
 impl LabelRenderer
 {
+    // Construct LabelRenderer
     pub fn New( device: &wgpu::Device, cameraLayout: &wgpu::BindGroupLayout) -> Self
     {
         let layout = device.create_bind_group_layout( &wgpu::BindGroupLayoutDescriptor {
@@ -68,6 +73,7 @@ impl LabelRenderer
                _Pipeline: pipeline, }
     }
 
+    // Upload the supplied data to device storage
     pub fn Upload( &self, device: &wgpu::Device, queue: &wgpu::Queue, labels: &GeometryLabels)
                   -> GpuLabels
     {
@@ -104,6 +110,7 @@ impl LabelRenderer
                     _Atlas:    atlas, }
     }
 
+    // Draw the current canvas contents
     pub fn Draw( &self, pass: &mut wgpu::RenderPass<'_>, labels: &GpuLabels, count: u32)
     {
         pass.set_pipeline( &self._Pipeline);

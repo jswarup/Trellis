@@ -1,21 +1,31 @@
+// config.rs -----------------------------------------------------------------------------------
 // src/zephyr/config.rs
-use	std::path::PathBuf;
+use std::path::PathBuf;
+
+// Guest board, memory, execution, and observability configuration records.
+
 #[derive( Clone, Debug, PartialEq)]
 pub enum ZephyrFlavor {
     Lib,
     Renode,
     Hypervisor,
 }
+
+/// Board-selection record identifying the guest platform and its machine settings.
 #[derive( Clone, Debug, PartialEq)]
 pub struct ZephyrBoard
 {
     pub name: String,
 }
+
+/// Guest memory-map configuration record.
 #[derive( Clone, Debug, PartialEq)]
 pub struct ZephyrMemoryConfig
 {
     pub size_bytes: u64,
 }
+
+/// Guest machine and board configuration record.
 #[derive( Clone, Debug, PartialEq)]
 pub struct ZephyrMachineConfig
 {
@@ -27,6 +37,8 @@ pub struct ZephyrMachineConfig
     pub renode_script: Option< PathBuf>,
     pub handshake_timeout_ms: u64,
 }
+
+/// Guest step-limit, timing, reset, and receive-interrupt configuration record.
 #[derive( Clone, Debug, PartialEq)]
 pub struct ZephyrExecutionConfig
 {
@@ -35,11 +47,15 @@ pub struct ZephyrExecutionConfig
     pub reset_on_start: bool,
     pub rx_interrupt: bool,
 }
+
+/// Guest tracing and diagnostic-output configuration record.
 #[derive( Clone, Debug, PartialEq, Default)]
 pub struct ZephyrObservabilityConfig
 {
     pub trace_enabled: bool,
 }
+
+/// Aggregate guest VM configuration containing machine, memory, execution, and tracing options.
 #[derive( Clone, Debug, PartialEq)]
 pub struct ZephyrVmConfig
 {
@@ -50,7 +66,8 @@ pub struct ZephyrVmConfig
     pub observability: ZephyrObservabilityConfig,
 }
 impl Default for ZephyrVmConfig {
-    fn	default() -> Self
+    // Construct the default ZephyrVmConfig
+    fn  default() -> Self
     {
         Self {
             flavor: ZephyrFlavor::Lib,
@@ -78,3 +95,5 @@ impl Default for ZephyrVmConfig {
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

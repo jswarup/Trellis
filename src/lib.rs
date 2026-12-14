@@ -4,7 +4,7 @@
 #![allow( clippy::needless_return)]                                    // Trellis requires explicit return statements.
 // Re-export inventory for macro hygiene
 #[doc( hidden)]
-pub use	inventory;
+pub use inventory;
 
 mod pedestel;
 mod skene;
@@ -38,5 +38,9 @@ pub use parvis::fenst;
 pub use parvis::python;
 
 // Re-export core macros and types
-pub use	cove::context::{ TestCase, TestContext, TestKind };
-pub use	cove::runner::{ RunOptions, run_all };
+pub use cove::context::{ TestCase, TestContext, TestKind };
+pub use cove::runner::{ RunOptions, run_all };
+
+// Library facade assembling the four Trellis tiers and re-exporting subsystems and Cove APIs.
+
+//-------------------------------------------------------------------------------------------------

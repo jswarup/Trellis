@@ -1,9 +1,11 @@
 //-- netlist.rs -----------------------------------------------------------------------------------------------
 //------------------------------------------------------------------------------------------------------------------
 
-use	crate::rube::port::{ PortId, PortType };
-use	crate::rube::trigger::TriggerId;
-use	crate::silo::{ Buff, DisjointSet, Stash, USeg };
+use crate::rube::port::{ PortId, PortType };
+use crate::rube::trigger::TriggerId;
+use crate::silo::{ Buff, DisjointSet, Stash, USeg };
+
+// Port connectivity and trigger mapping backed by disjoint-set storage.
 
 //------------------------------------------------------------------------------------------------------------------
 /// Netlist — manages port connectivity and trigger ID mapping via union-find DisjointSet.
@@ -17,15 +19,17 @@ pub struct Netlist
     _TriggerTypes: Stash< PortType>,
 }
 impl Default for Netlist {
+    // Construct the default Netlist
     #[inline]
-    fn	default() -> Self
+    fn  default() -> Self
     {
         Self::New()
     }
 }
 impl Netlist
 {
-    pub fn	New() -> Self
+    // Construct Netlist
+    pub fn  New() -> Self
     {
         Self {
             _Equiv: DisjointSet::New(),
@@ -35,7 +39,9 @@ impl Netlist
             _TriggerTypes: Stash::New(),
         }
     }
-    pub fn	Grow( &mut self, count: u32)
+
+    // Grow the connectivity storage
+    pub fn  Grow( &mut self, count: u32)
     {
         self._Equiv.Grow( count);
         USeg::FromLen( count).Traverse( |_| {
@@ -44,19 +50,23 @@ impl Netlist
         });
     }
     #[inline]
-    pub fn	FindRootConst( &self, port: PortId) -> u32
+    pub fn  FindRootConst( &self, port: PortId) -> u32
     {
         self._Equiv.FindConst( port.Index())
     }
+
+    // Find root
     #[inline]
-    pub fn	FindRoot( &mut self, port: PortId) -> u32
+    pub fn  FindRoot( &mut self, port: PortId) -> u32
     {
         self._Equiv.Find( port.Index())
     }
-    pub fn	Connect( &mut self, driver: PortId, sink: PortId) -> bool
+
+    // Connect the circuit ports
+    pub fn  Connect( &mut self, driver: PortId, sink: PortId) -> bool
     {
-        let  	sinkIdx = sink.Index();
-        let  	existingDriver = self._Driver[sinkIdx];
+        let     sinkIdx = sink.Index();
+        let     existingDriver = self._Driver[sinkIdx];
         if existingDriver.IsValid() && existingDriver != driver {
             return false;
         }
@@ -64,61 +74,71 @@ impl Netlist
         self._Equiv.Union( driver.Index(), sink.Index());
         true
     }
+
+    // Find the driving port for the connection
     #[inline]
-    pub fn	DriverOf( &mut self, port: PortId) -> PortId
+    pub fn  DriverOf( &mut self, port: PortId) -> PortId
     {
-        let  	root = self.FindRoot( port);
+        let     root = self.FindRoot( port);
         self._Driver[root]
     }
     #[inline]
-    pub fn	DriverOfPort( &self, port: PortId) -> PortId
+    pub fn  DriverOfPort( &self, port: PortId) -> PortId
     {
-        let  	idx = port.Index();
+        let     idx = port.Index();
         if idx < self._Driver.Size() {
             self._Driver[idx]
         } else {
             PortId::Invalid()
         }
     }
-    pub fn	AssignTrigger( &mut self, rootIdx: u32, portType: PortType) -> TriggerId
+
+    // Assign trigger
+    pub fn  AssignTrigger( &mut self, rootIdx: u32, portType: PortType) -> TriggerId
     {
-        let  	actualRoot = self._Equiv.Find( rootIdx);
-        let  	existing = self._RootTrigger[actualRoot];
+        let     actualRoot = self._Equiv.Find( rootIdx);
+        let     existing = self._RootTrigger[actualRoot];
         if existing != u32::MAX {
             return existing;
         }
-        let  	trigId = self._NextTriggerId;
+        let     trigId = self._NextTriggerId;
         self._NextTriggerId += 1;
         self._RootTrigger[actualRoot] = trigId;
         self._TriggerTypes.Push( portType);
         trigId
     }
+
+    // Resolve the trigger associated with the port
     #[inline]
-    pub fn	TriggerOf( &mut self, port: PortId) -> TriggerId
+    pub fn  TriggerOf( &mut self, port: PortId) -> TriggerId
     {
-        let  	root = self.FindRoot( port);
+        let     root = self.FindRoot( port);
         self._RootTrigger[root]
     }
+
+    // Has trigger
     #[inline]
-    pub fn	HasTrigger( &mut self, port: PortId) -> bool
+    pub fn  HasTrigger( &mut self, port: PortId) -> bool
     {
-        let  	root = self.FindRoot( port);
+        let     root = self.FindRoot( port);
         self._RootTrigger[root] != u32::MAX
     }
     #[inline]
-    pub fn	HasTriggerConst( &self, port: PortId) -> bool
+    pub fn  HasTriggerConst( &self, port: PortId) -> bool
     {
-        let  	root = self.FindRootConst( port);
+        let     root = self.FindRootConst( port);
         self._RootTrigger[root] != u32::MAX
     }
-    pub fn	BuildPortToTrigger( &mut self) -> Buff< TriggerId>
+
+    // Build port to trigger
+    pub fn  BuildPortToTrigger( &mut self) -> Buff< TriggerId>
     {
-        let  	count = self._Equiv.Size();
-        let  	mut portToTrigger = Stash::WithCapacity( count);
+        let     count = self._Equiv.Size();
+        let     mut portToTrigger = Stash::WithCapacity( count);
         USeg::FromLen( count).Traverse( |i| {
-            let  	root = self._Equiv.Find( i);
-            let  	trig = self._RootTrigger[root];
-            assert!( 
+            let     root = self._Equiv.Find( i);
+            let     trig = self._RootTrigger[root];
+            assert!(
                 trig != u32::MAX,
                 "Port index was not assigned a TriggerId before build"
             );
@@ -126,14 +146,16 @@ impl Netlist
         });
         portToTrigger.ExtractBuff()
     }
-    pub fn	BuildPortToTriggerConst( &self) -> Buff< TriggerId>
+
+    // Build port to trigger const
+    pub fn  BuildPortToTriggerConst( &self) -> Buff< TriggerId>
     {
-        let  	count = self._Equiv.Size();
-        let  	mut portToTrigger = Stash::WithCapacity( count);
+        let     count = self._Equiv.Size();
+        let     mut portToTrigger = Stash::WithCapacity( count);
         USeg::FromLen( count).Traverse( |i| {
-            let  	root = self._Equiv.FindConst( i);
-            let  	trig = self._RootTrigger[root];
-            assert!( 
+            let     root = self._Equiv.FindConst( i);
+            let     trig = self._RootTrigger[root];
+            assert!(
                 trig != u32::MAX,
                 "Port index was not assigned a TriggerId before build"
             );
@@ -142,13 +164,15 @@ impl Netlist
         portToTrigger.ExtractBuff()
     }
     #[inline]
-    pub const fn	TriggerCount( &self) -> u32
+    pub const fn    TriggerCount( &self) -> u32
     {
         self._NextTriggerId
     }
     #[inline]
-    pub fn	TriggerType( &self, trigId: TriggerId) -> PortType
+    pub fn  TriggerType( &self, trigId: TriggerId) -> PortType
     {
         self._TriggerTypes[trigId]
     }
 }
+
+//-------------------------------------------------------------------------------------------------

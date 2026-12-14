@@ -8,6 +8,8 @@ use crate::fleck::sketch_geometry::SketchGeometry;
 use crate::fleck::sketch_query::{SketchQuery, SnapCandidate};
 use crate::silo::{Arr, Buff, IArr, Stash};
 
+// Drafting-tool state machine with snapping, selection, grips, and edit actions.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Keyboard modifier keys held during an input event.
@@ -21,6 +23,7 @@ pub struct KeyModifiers
 
 impl KeyModifiers
 {
+    // Construct KeyModifiers
     pub fn New(shift: bool, ctrl: bool, alt: bool) -> Self { Self { shift, ctrl, alt } }
 }
 
@@ -100,6 +103,7 @@ pub struct GripInfo
 
 impl GripInfo
 {
+    // Construct GripInfo
     pub fn New(kind: GripKind, pos: SketchPoint, entity_id: u32) -> Self
     {
         Self { kind,
@@ -248,6 +252,7 @@ pub struct SketchToolController
 
 impl SketchToolController
 {
+    // Construct SketchToolController
     pub fn New() -> Self
     {
         Self { _ToolKind:             SketchToolKind::Select,
@@ -282,6 +287,7 @@ impl SketchToolController
 
     pub fn Tool(&self) -> SketchToolKind { self._ToolKind }
 
+    // Set tool
     pub fn SetTool(&mut self, tool: SketchToolKind)
     {
         self.ResetDraft();
@@ -290,6 +296,7 @@ impl SketchToolController
 
     pub fn Zoom(&self) -> f64 { self._Zoom }
 
+    // Set zoom
     pub fn SetZoom(&mut self, zoom: f64)
     {
         if zoom.is_finite() && zoom > 0.0 {
@@ -303,6 +310,7 @@ impl SketchToolController
 
     pub fn SelectedEntityId(&self) -> u32 { self._SelectedEntityId }
 
+    // Set selected entity id
     pub fn SetSelectedEntityId(&mut self, id: u32)
     {
         self.ResetDraft();
@@ -324,8 +332,10 @@ impl SketchToolController
 
     pub fn ActiveSnap(&self) -> Option<&SnapCandidate> { self._ActiveSnap.as_ref() }
 
+    // Take committed patch
     pub fn TakeCommittedPatch(&mut self) -> Option<SketchPatch> { self._CommittedPatch.take() }
 
+    // Take committed dimension
     pub fn TakeCommittedDimension(&mut self)
                                   -> Option<crate::fenst::sketch_dimension::SketchDimension>
     {
@@ -334,12 +344,15 @@ impl SketchToolController
 
     pub fn FilletRadius(&self) -> f64 { self._FilletRadius }
 
+    // Set fillet radius
     pub fn SetFilletRadius(&mut self, r: f64) { self._FilletRadius = r.max(0.1); }
 
     pub fn ChamferDistance(&self) -> f64 { self._ChamferDistance }
 
+    // Set chamfer distance
     pub fn SetChamferDistance(&mut self, d: f64) { self._ChamferDistance = d.max(0.1); }
 
+    // Reset draft
     pub fn ResetDraft(&mut self)
     {
         self._AnchorPoint = None;
@@ -367,6 +380,7 @@ impl SketchToolController
 
     pub fn SelectedDimensionId(&self) -> u32 { self._SelectedDimensionId }
 
+    // Set selected dimension id
     pub fn SetSelectedDimensionId(&mut self, id: u32)
     {
         self.ResetDraft();
@@ -376,6 +390,7 @@ impl SketchToolController
 
     pub fn LastError(&self) -> Option<&str> { self._LastError.as_deref() }
 
+    // Take last error
     pub fn TakeLastError(&mut self) -> Option<String> { self._LastError.take() }
 
     /// Evaluates if a dimension was clicked/hit within tolerance.
@@ -673,6 +688,7 @@ impl SketchToolController
         return pos;
     }
 
+    // Handle pointer down left
     fn HandlePointerDownLeft(&mut self, doc: &SketchDocument, rawPos: SketchPoint,
                              modifiers: KeyModifiers)
     {
@@ -1022,6 +1038,7 @@ impl SketchToolController
         }
     }
 
+    // Handle pointer move
     fn HandlePointerMove(&mut self, doc: &SketchDocument, rawPos: SketchPoint,
                          modifiers: KeyModifiers)
     {
@@ -1309,6 +1326,7 @@ impl SketchToolController
         }
     }
 
+    // Handle pointer up left
     fn HandlePointerUpLeft(&mut self, doc: &SketchDocument, rawPos: SketchPoint,
                            modifiers: KeyModifiers)
     {
@@ -1425,6 +1443,7 @@ impl SketchToolController
         }
     }
 
+    // Handle delete
     fn HandleDelete(&mut self, doc: &SketchDocument)
     {
         if self._SelectedDimensionId != u32::MAX {
@@ -1455,6 +1474,7 @@ impl SketchToolController
         }
     }
 
+    // Handle enter
     fn HandleEnter(&mut self, doc: &SketchDocument)
     {
         if self._ToolKind == SketchToolKind::Polyline && self._PolylinePoints.Len() >= 2 {
@@ -1463,6 +1483,7 @@ impl SketchToolController
         }
     }
 
+    // Handle numeric
     fn HandleNumeric(&mut self, _doc: &SketchDocument, field: NumericFieldKind, value: f64)
     {
         match self._ToolKind {
@@ -1525,6 +1546,7 @@ impl SketchToolController
         }
     }
 
+    // Commit primitive
     fn CommitPrimitive(&mut self, doc: &SketchDocument, prim: SketchPrimitive)
     {
         if !Self::IsLayerEditable(doc, self._ActiveLayerId) {
@@ -1544,6 +1566,7 @@ impl SketchToolController
         self._CommittedPatch = Some(builder.Build());
     }
 
+    // Commit polyline
     fn CommitPolyline(&mut self, doc: &SketchDocument, closed: bool)
     {
         if !Self::IsLayerEditable(doc, self._ActiveLayerId) {
@@ -1572,6 +1595,7 @@ impl SketchToolController
         self._CommittedPatch = Some(builder.Build());
     }
 
+    // Allocate next id
     fn AllocateNextId(&mut self) -> u32
     {
         let id = self._NextEntityId;
@@ -1579,6 +1603,7 @@ impl SketchToolController
         id
     }
 
+    // Update grip reshape draft
     fn UpdateGripReshapeDraft(&mut self, doc: &SketchDocument, orig: &SketchEntity,
                               kind: GripKind, cursor: SketchPoint)
     {
@@ -1645,6 +1670,7 @@ impl SketchToolController
         }
     }
 
+    // Update entity translate draft
     fn UpdateEntityTranslateDraft(&mut self, doc: &SketchDocument, orig: &SketchEntity, dx: f64,
                                   dy: f64)
     {
@@ -1702,6 +1728,7 @@ impl SketchToolController
         }
     }
 
+    // Compute reshaped entity
     fn ComputeReshapedEntity(&self, _doc: &SketchDocument, orig: &SketchEntity, kind: GripKind,
                              cursor: SketchPoint)
                              -> Option<SketchEntity>
@@ -1868,6 +1895,7 @@ impl SketchToolController
         Some(res)
     }
 
+    // Compute translated entity
     fn ComputeTranslatedEntity(&self, _doc: &SketchDocument, orig: &SketchEntity, dx: f64, dy: f64)
                                -> Option<SketchEntity>
     {
@@ -1917,6 +1945,7 @@ impl SketchToolController
 
 impl Default for SketchToolController
 {
+    // Construct the default SketchToolController
     fn default() -> Self { Self::New() }
 }
 

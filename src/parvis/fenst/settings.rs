@@ -3,6 +3,8 @@
 use crate::fenst::{BranchXplr, LeafXplr, StreamChunk, Xplr, XplrProvider};
 use crate::silo::{Buff, Stash};
 
+// Settings values and groups exposed through the explorer-provider contracts.
+
 //-------------------------------------------------------------------------------------------------
 /// A leaf representing a concrete setting item or value in the Xplr hierarchy.
 #[derive(Clone, Debug)]
@@ -16,6 +18,7 @@ pub struct SettingsLeaf
 
 impl SettingsLeaf
 {
+    // Construct SettingsLeaf
     pub fn New(
         name: impl Into<String>,
         path: impl Into<String>,
@@ -44,6 +47,8 @@ impl LeafXplr for SettingsLeaf
 {
     fn Size(&self) -> u64 { self._Content.len() as u64 }
     fn Extension(&self) -> &str { &self._Extension }
+
+    // Read a bounded chunk of leaf content
     fn ReadChunk(&self, offset: u64, length: u32) -> Result<StreamChunk, String>
     {
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(self._Content.len());
@@ -68,6 +73,7 @@ pub struct SettingsBranch
 
 impl SettingsBranch
 {
+    // Construct SettingsBranch
     pub fn New(
         name: impl Into<String>,
         path: impl Into<String>,
@@ -81,11 +87,13 @@ impl SettingsBranch
         }
     }
 
+    // Construct the root settings branch
     pub fn Root() -> Self
     {
         Self::New("Settings", "settings://", Self::RootChildren)
     }
 
+    // Root children
     fn RootChildren() -> Buff<Box<dyn Xplr>>
     {
         let mut stash = Stash::New();
@@ -95,11 +103,13 @@ impl SettingsBranch
         stash.IntoBuff()
     }
 
+    // Construct the theme settings branch
     pub fn Theme() -> Self
     {
         Self::New("Theme", "settings://theme", Self::ThemeChildren)
     }
 
+    // Theme children
     fn ThemeChildren() -> Buff<Box<dyn Xplr>>
     {
         let mut stash = Stash::New();
@@ -111,11 +121,13 @@ impl SettingsBranch
         stash.IntoBuff()
     }
 
+    // Compute the schematic placement
     pub fn Layout() -> Self
     {
         Self::New("Layout", "settings://layout", Self::LayoutChildren)
     }
 
+    // Layout children
     fn LayoutChildren() -> Buff<Box<dyn Xplr>>
     {
         let mut stash = Stash::New();
@@ -124,11 +136,13 @@ impl SettingsBranch
         stash.IntoBuff()
     }
 
+    // Construct the system settings branch
     pub fn System() -> Self
     {
         Self::New("System", "settings://system", Self::SystemChildren)
     }
 
+    // System children
     fn SystemChildren() -> Buff<Box<dyn Xplr>>
     {
         let mut stash = Stash::New();
@@ -174,11 +188,13 @@ pub struct SettingsProvider;
 
 impl SettingsProvider
 {
+    // Construct SettingsProvider
     pub fn New() -> Self { Self }
 }
 
 impl Default for SettingsProvider
 {
+    // Construct the default SettingsProvider
     fn default() -> Self { Self::New() }
 }
 
@@ -186,6 +202,7 @@ impl XplrProvider for SettingsProvider
 {
     fn Scheme(&self) -> &str { "settings" }
 
+    // Open root
     fn OpenRoot(&self, uri: &str) -> Result<Box<dyn BranchXplr>, String>
     {
         let clean = uri.trim_end_matches('/');
@@ -198,3 +215,5 @@ impl XplrProvider for SettingsProvider
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

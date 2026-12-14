@@ -1,7 +1,9 @@
 //-- repeatshard.rs -----------------------------------------------------------------------------------------------------------------
-use	crate::shard::Parser;
-use	crate::{ shard::IGrammar, silo::USeg, stalks::UniNode };
-use	std::fmt;
+use crate::shard::Parser;
+use crate::{ shard::IGrammar, silo::USeg, stalks::UniNode };
+use std::fmt;
+
+// Repeated and optional grammar matches with explicit progress and failure handling.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
@@ -13,19 +15,20 @@ impl< Ctx, C> IGrammar< Ctx> for UniNode< C, USeg>
 where
     C: IGrammar< Ctx>,
 {
-    fn	Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut Parser, ctx: &mut Ctx) -> bool
     {
-        let  	mut count = 0u32;
-        let  	first = self._Op.First();
-        let  	last = if self._Op.IsEmpty() {
+        let     mut count = 0u32;
+        let     first = self._Op.First();
+        let     last = if self._Op.IsEmpty() {
             u32::MAX
         } else {
             self._Op.Last()
         };
-        let  	mut m = parser.CurrMark();
+        let     mut m = parser.CurrMark();
         while count < last {
-            let  	res = parser.ParseGrammar( &self._Child, ctx, m);
-            if let  	Some( newM) = res {
+            let     res = parser.ParseGrammar( &self._Child, ctx, m);
+            if let      Some( newM) = res {
                 if newM == m {
                     break;
                 }
@@ -47,7 +50,7 @@ where
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C> fmt::Display for UniNode< C, USeg> {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Repeat( {:?})", self._Op)
     }
 }
@@ -55,7 +58,7 @@ impl< C> fmt::Display for UniNode< C, USeg> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C> fmt::Debug for UniNode< C, USeg> {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         fmt::Display::fmt( self, f)
     }
 }

@@ -1,9 +1,11 @@
 //-- _tests.rs -----------------------------------------------------------------------------------------------------
-use	crate::rube::*;
-use	crate::stalks::Coro;
-use	crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
-use	std::sync::Arc;
-use	std::sync::atomic::{ AtomicU64, Ordering };
+use crate::rube::*;
+use crate::stalks::Coro;
+use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
+use std::sync::Arc;
+use std::sync::atomic::{ AtomicU64, Ordering };
+
+// Rube component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //------------------------------------------------------------------------------------------------------------------
 
@@ -131,80 +133,80 @@ jeeves_test!( Rube, ModuleHierarchyRejectsInvalidParent, |ctx| {
 jeeves_test!( Rube, FourStateLogicOperations, |ctx| {
     // NOT
     {
-        let  	r1 = Eval4State( KernelOp::Not, 1, false, false, 0, false, false, 1);
+        let     r1 = Eval4State( KernelOp::Not, 1, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r1._Val, 0);
         jeeves_assert!( ctx, !r1._IsX);
         jeeves_assert!( ctx, !r1._IsI);
-        let  	r2 = Eval4State( KernelOp::Not, 0, false, false, 0, false, false, 1);
+        let     r2 = Eval4State( KernelOp::Not, 0, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r2._Val, 1);
         jeeves_assert!( ctx, !r2._IsX);
-        let  	rx = Eval4State( KernelOp::Not, 0, true, false, 0, false, false, 1);
+        let     rx = Eval4State( KernelOp::Not, 0, true, false, 0, false, false, 1);
         jeeves_assert!( ctx, rx._IsX);
-        let  	rz = Eval4State( KernelOp::Not, 0, false, true, 0, false, false, 1);
+        let     rz = Eval4State( KernelOp::Not, 0, false, true, 0, false, false, 1);
         jeeves_assert!( ctx, rz._IsX);
     }
     // AND
     {
-        let  	r11 = Eval4State( KernelOp::And, 1, false, false, 1, false, false, 1);
+        let     r11 = Eval4State( KernelOp::And, 1, false, false, 1, false, false, 1);
         jeeves_assert_eq!( ctx, r11._Val, 1);
         jeeves_assert!( ctx, !r11._IsX);
-        let  	r10 = Eval4State( KernelOp::And, 1, false, false, 0, false, false, 1);
+        let     r10 = Eval4State( KernelOp::And, 1, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r10._Val, 0);
         jeeves_assert!( ctx, !r10._IsX);
-        let  	r01 = Eval4State( KernelOp::And, 0, false, false, 1, false, false, 1);
+        let     r01 = Eval4State( KernelOp::And, 0, false, false, 1, false, false, 1);
         jeeves_assert_eq!( ctx, r01._Val, 0);
         jeeves_assert!( ctx, !r01._IsX);
-        let  	r00 = Eval4State( KernelOp::And, 0, false, false, 0, false, false, 1);
+        let     r00 = Eval4State( KernelOp::And, 0, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r00._Val, 0);
         jeeves_assert!( ctx, !r00._IsX);
         // Dominant 0 over X and Z
-        let  	r0x = Eval4State( KernelOp::And, 0, false, false, 0, true, false, 1);
+        let     r0x = Eval4State( KernelOp::And, 0, false, false, 0, true, false, 1);
         jeeves_assert_eq!( ctx, r0x._Val, 0);
         jeeves_assert!( ctx, !r0x._IsX);
-        let  	r1x = Eval4State( KernelOp::And, 1, false, false, 0, true, false, 1);
+        let     r1x = Eval4State( KernelOp::And, 1, false, false, 0, true, false, 1);
         jeeves_assert!( ctx, r1x._IsX);
     }
     // OR
     {
-        let  	r11 = Eval4State( KernelOp::Or, 1, false, false, 1, false, false, 1);
+        let     r11 = Eval4State( KernelOp::Or, 1, false, false, 1, false, false, 1);
         jeeves_assert_eq!( ctx, r11._Val, 1);
         jeeves_assert!( ctx, !r11._IsX);
-        let  	r10 = Eval4State( KernelOp::Or, 1, false, false, 0, false, false, 1);
+        let     r10 = Eval4State( KernelOp::Or, 1, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r10._Val, 1);
         jeeves_assert!( ctx, !r10._IsX);
         // Dominant 1 over X
-        let  	r1x = Eval4State( KernelOp::Or, 1, false, false, 0, true, false, 1);
+        let     r1x = Eval4State( KernelOp::Or, 1, false, false, 0, true, false, 1);
         jeeves_assert_eq!( ctx, r1x._Val, 1);
         jeeves_assert!( ctx, !r1x._IsX);
-        let  	r01 = Eval4State( KernelOp::Or, 0, false, false, 1, false, false, 1);
+        let     r01 = Eval4State( KernelOp::Or, 0, false, false, 1, false, false, 1);
         jeeves_assert_eq!( ctx, r01._Val, 1);
         jeeves_assert!( ctx, !r01._IsX);
-        let  	r00 = Eval4State( KernelOp::Or, 0, false, false, 0, false, false, 1);
+        let     r00 = Eval4State( KernelOp::Or, 0, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r00._Val, 0);
         jeeves_assert!( ctx, !r00._IsX);
-        let  	r0x = Eval4State( KernelOp::Or, 0, false, false, 0, true, false, 1);
+        let     r0x = Eval4State( KernelOp::Or, 0, false, false, 0, true, false, 1);
         jeeves_assert!( ctx, r0x._IsX);
     }
     // XOR
     {
-        let  	r11 = Eval4State( KernelOp::Xor, 1, false, false, 1, false, false, 1);
+        let     r11 = Eval4State( KernelOp::Xor, 1, false, false, 1, false, false, 1);
         jeeves_assert_eq!( ctx, r11._Val, 0);
         jeeves_assert!( ctx, !r11._IsX);
-        let  	r10 = Eval4State( KernelOp::Xor, 1, false, false, 0, false, false, 1);
+        let     r10 = Eval4State( KernelOp::Xor, 1, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r10._Val, 1);
         jeeves_assert!( ctx, !r10._IsX);
-        let  	r00 = Eval4State( KernelOp::Xor, 0, false, false, 0, false, false, 1);
+        let     r00 = Eval4State( KernelOp::Xor, 0, false, false, 0, false, false, 1);
         jeeves_assert_eq!( ctx, r00._Val, 0);
         jeeves_assert!( ctx, !r00._IsX);
-        let  	r1x = Eval4State( KernelOp::Xor, 1, false, false, 0, true, false, 1);
+        let     r1x = Eval4State( KernelOp::Xor, 1, false, false, 0, true, false, 1);
         jeeves_assert!( ctx, r1x._IsX);
     }
     // Engine port flag inspection
     {
-        let  	mut layout = Layout::New();
-        let  	andG = AndGate::New( &mut layout, "AndG");
+        let     mut layout = Layout::New();
+        let     andG = AndGate::New( &mut layout, "AndG");
         layout.Freeze();
-        let  	mut engine = SimEngine::Create( &layout);
+        let     mut engine = SimEngine::Create( &layout);
         jeeves_assert!( ctx, engine.IsValid( andG.In1()));
         engine.Set( andG.In1(), 0, true, false);                       // Set X
         jeeves_assert!( ctx, engine.IsX( andG.In1()));
@@ -222,7 +224,7 @@ jeeves_test!( Rube, FourStateLogicOperations, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, KernelOpFullSet, |ctx| {
-    let  	mask = 0xFFFFu64;
+    let     mask = 0xFFFFu64;
     jeeves_assert_eq!( ctx, EvalRaw( KernelOp::And, 0x00FF, 0x0F0F, mask), 0x000F);
     jeeves_assert_eq!( ctx, EvalRaw( KernelOp::Or, 0x00F0, 0x0F00, mask), 0x0FF0);
     jeeves_assert_eq!( ctx, EvalRaw( KernelOp::Xor, 0x00FF, 0x000F, mask), 0x00F0);
@@ -239,13 +241,13 @@ jeeves_test!( Rube, KernelOpFullSet, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, BasicLogicGates, |ctx| {
-    let  	mut layout = Layout::New();
-    let  	andG = AndGate::New( &mut layout, "AndG");
-    let  	orG = OrGate::New( &mut layout, "OrG");
-    let  	xorG = XorGate::New( &mut layout, "XorG");
-    let  	notG = NotGate::New( &mut layout, "NotG");
+    let     mut layout = Layout::New();
+    let     andG = AndGate::New( &mut layout, "AndG");
+    let     orG = OrGate::New( &mut layout, "OrG");
+    let     xorG = XorGate::New( &mut layout, "XorG");
+    let     notG = NotGate::New( &mut layout, "NotG");
     layout.Freeze();
-    let  	mut engine = SimEngine::Create( &layout);
+    let     mut engine = SimEngine::Create( &layout);
     // Set inputs
     engine.SetBool( andG.In1(), true);
     engine.SetBool( andG.In2(), false);
@@ -264,10 +266,10 @@ jeeves_test!( Rube, BasicLogicGates, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, RSLatchSettle, |ctx| {
-    let  	mut layout = Layout::New();
-    let  	latch = RSLatch::New( &mut layout, "L1");
+    let     mut layout = Layout::New();
+    let     latch = RSLatch::New( &mut layout, "L1");
     layout.Freeze();
-    let  	mut engine = SimEngine::Create( &layout);
+    let     mut engine = SimEngine::Create( &layout);
     // Active-low Set (S=0, R=1) -> Q=1, Q1=0
     latch.SetS( &mut engine, false);
     latch.SetR( &mut engine, true);
@@ -291,20 +293,20 @@ jeeves_test!( Rube, RSLatchSettle, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, Adder16SerialAndParallel, |ctx| {
-    let  	mut layout = Layout::New();
-    let  	adder = Adder::< 16>::New( &mut layout, "Adder16");
+    let     mut layout = Layout::New();
+    let     adder = Adder::< 16>::New( &mut layout, "Adder16");
     layout.Freeze();
     // 1. Serial Test
     {
-        let  	mut engine = SimEngine::Create( &layout);
+        let     mut engine = SimEngine::Create( &layout);
         engine.WithMode( SimEngineMode::Serial);
         adder.SetA( &mut engine, 1234);
         adder.SetB( &mut engine, 5678);
         adder.SetCarryIn( &mut engine, false);
         // 16-bit ripple carry requires up to 32 delta cycles to settle
-        let  	cycles = engine.Settle( 64);
+        let     cycles = engine.Settle( 64);
         jeeves_assert!( ctx, cycles > 0);
-        let  	sum = adder.GetSum( &engine);
+        let     sum = adder.GetSum( &engine);
         jeeves_assert_eq!( ctx, sum, 1234 + 5678);
         jeeves_assert!( ctx, !engine.GetBool( adder.Carry()));
         // Test carry out
@@ -312,19 +314,19 @@ jeeves_test!( Rube, Adder16SerialAndParallel, |ctx| {
         adder.SetB( &mut engine, 1);
         adder.SetCarryIn( &mut engine, false);
         engine.Settle( 64);
-        let  	sum2 = adder.GetSum( &engine);
+        let     sum2 = adder.GetSum( &engine);
         jeeves_assert_eq!( ctx, sum2, 0);
         jeeves_assert!( ctx, engine.GetBool( adder.Carry()));
     }
     // 2. Parallel Test
     {
-        let  	mut engine = SimEngine::Create( &layout);
+        let     mut engine = SimEngine::Create( &layout);
         engine.WithMode( SimEngineMode::Parallel( 4));
         adder.SetA( &mut engine, 20000);
         adder.SetB( &mut engine, 15000);
         adder.SetCarryIn( &mut engine, false);
         engine.Settle( 64);
-        let  	sum = adder.GetSum( &engine);
+        let     sum = adder.GetSum( &engine);
         jeeves_assert_eq!( ctx, sum, 35000);
         jeeves_assert!( ctx, !engine.GetBool( adder.Carry()));
     }
@@ -333,20 +335,20 @@ jeeves_test!( Rube, Adder16SerialAndParallel, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, CoroModuleSinkMonitor, |ctx| {
-    let  	received = Arc::new( AtomicU64::new( 0));
-    let  	mut layout = Layout::New();
-    let  	inPorts = [PortDesc::U32( "DataIn")];
-    let  	recClone = received.clone();
-    let  	modId = layout.AddCoroModule(
+    let     received = Arc::new( AtomicU64::new( 0));
+    let     mut layout = Layout::New();
+    let     inPorts = [PortDesc::U32( "DataIn")];
+    let     recClone = received.clone();
+    let     modId = layout.AddCoroModule(
         "SinkMonitor",
         ModuleId::None(),
         &inPorts[..],
         &[][..],
         move || {
-            let  	rec = recClone.clone();
+            let     rec = recClone.clone();
             Coro::New( move |yielder, mut inPorts: CoroPorts| {
                 loop {
-                    let  	val = inPorts[0usize];
+                    let     val = inPorts[0usize];
                     rec.store( val, Ordering::SeqCst);
                     inPorts = yielder.Suspend( CoroPorts::Empty());
                 }
@@ -354,8 +356,8 @@ jeeves_test!( Rube, CoroModuleSinkMonitor, |ctx| {
         },
     );
     layout.Freeze();
-    let  	mut engine = SimEngine::Create( &layout);
-    let  	inPortId = layout.InPort( modId, 0);
+    let     mut engine = SimEngine::Create( &layout);
+    let     inPortId = layout.InPort( modId, 0);
     // Cycle 0: initial evaluation (inport is 0)
     engine.Drive();
     jeeves_assert_eq!( ctx, received.load( Ordering::SeqCst), 0);
@@ -375,11 +377,11 @@ jeeves_test!( Rube, CoroModuleSinkMonitor, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, CoroModuleMultiStepProtocol, |ctx| {
-    let  	mut runProtocolTest = |parallelMode: bool| {
-        let  	mut layout = Layout::New();
-        let  	inPorts = [PortDesc::Bool( "Req"), PortDesc::U32( "Data")];
-        let  	outPorts = [PortDesc::Bool( "Ack"), PortDesc::U32( "Result")];
-        let  	modId = layout.AddCoroModule(
+    let     mut runProtocolTest = |parallelMode: bool| {
+        let     mut layout = Layout::New();
+        let     inPorts = [PortDesc::Bool( "Req"), PortDesc::U32( "Data")];
+        let     outPorts = [PortDesc::Bool( "Ack"), PortDesc::U32( "Result")];
+        let     modId = layout.AddCoroModule(
             "ProtocolServer",
             ModuleId::None(),
             &inPorts[..],
@@ -392,8 +394,8 @@ jeeves_test!( Rube, CoroModuleMultiStepProtocol, |ctx| {
                             inPorts = yielder.Suspend( CoroPorts::Pair( 0u64, 0u64));
                         }
                         // Req received: compute result and Ack = 1
-                        let  	dataVal = inPorts[1usize];
-                        let  	res = dataVal * 2;
+                        let     dataVal = inPorts[1usize];
+                        let     res = dataVal * 2;
                         while inPorts.GetBool( 0) {
                             inPorts = yielder.Suspend( CoroPorts::Pair( 1u64, res));
                         }
@@ -404,39 +406,39 @@ jeeves_test!( Rube, CoroModuleMultiStepProtocol, |ctx| {
             },
         );
         layout.Freeze();
-        let  	mut engine = SimEngine::Create( &layout);
+        let     mut engine = SimEngine::Create( &layout);
         if parallelMode {
             engine.WithMode( SimEngineMode::Parallel( 4));
         }
-        let  	reqPort = layout.InPort( modId, 0);
-        let  	dataPort = layout.InPort( modId, 1);
-        let  	ackPort = layout.OutPort( modId, 0);
-        let  	resultPort = layout.OutPort( modId, 1);
+        let     reqPort = layout.InPort( modId, 0);
+        let     dataPort = layout.InPort( modId, 1);
+        let     ackPort = layout.OutPort( modId, 0);
+        let     resultPort = layout.OutPort( modId, 1);
         // Cycle 0: initial idle state
         engine.Drive();
-        let  	c0Ack = engine.GetBool( ackPort);
-        let  	c0Res = engine.Get( resultPort);
+        let     c0Ack = engine.GetBool( ackPort);
+        let     c0Res = engine.Get( resultPort);
         jeeves_assert_eq!( ctx, c0Ack, false);
         jeeves_assert_eq!( ctx, c0Res, 0);
         // Cycle 1: Request with Data=21
         engine.Set( dataPort, 21, false, false);
         engine.SetBool( reqPort, true);
         engine.Drive();
-        let  	c1Ack = engine.GetBool( ackPort);
-        let  	c1Res = engine.Get( resultPort);
+        let     c1Ack = engine.GetBool( ackPort);
+        let     c1Res = engine.Get( resultPort);
         jeeves_assert_eq!( ctx, c1Ack, true);
         jeeves_assert_eq!( ctx, c1Res, 42);
         // Cycle 2: Keep Req=1
         engine.Drive();
-        let  	c2Ack = engine.GetBool( ackPort);
-        let  	c2Res = engine.Get( resultPort);
+        let     c2Ack = engine.GetBool( ackPort);
+        let     c2Res = engine.Get( resultPort);
         jeeves_assert_eq!( ctx, c2Ack, true);
         jeeves_assert_eq!( ctx, c2Res, 42);
         // Cycle 3: Deassert Req=0
         engine.SetBool( reqPort, false);
         engine.Drive();
-        let  	c3Ack = engine.GetBool( ackPort);
-        let  	c3Res = engine.Get( resultPort);
+        let     c3Ack = engine.GetBool( ackPort);
+        let     c3Res = engine.Get( resultPort);
         jeeves_assert_eq!( ctx, c3Ack, false);
         jeeves_assert_eq!( ctx, c3Res, 0);
     };
@@ -450,24 +452,24 @@ jeeves_test!( Rube, CoroModuleMultiStepProtocol, |ctx| {
 
 jeeves_test!( Rube, ClockedSequentialCircuit, |ctx| {
     // 1. Gate-level sequential circuit (CRSLatch)
-    let  	mut crsTotalTicks = 0u32;
-    let  	mut crsTotalDeltaCycles = 0u32;
+    let     mut crsTotalTicks = 0u32;
+    let     mut crsTotalDeltaCycles = 0u32;
     {
-        let  	mut layout = Layout::New();
-        let  	clkOutDescs = [PortDesc::Bool( "Clk")];
-        let  	clkMod = layout.AddModule(
+        let     mut layout = Layout::New();
+        let     clkOutDescs = [PortDesc::Bool( "Clk")];
+        let     clkMod = layout.AddModule(
             "ClockGen",
             ModuleId::None(),
             &[][..],
             &clkOutDescs[..],
             KernelKind::None,
         );
-        let  	clkPort = layout.OutPort( clkMod, 0);
-        let  	crs = CRSLatch::New( &mut layout, "CRS");
+        let     clkPort = layout.OutPort( clkMod, 0);
+        let     crs = CRSLatch::New( &mut layout, "CRS");
         layout.Connect( clkPort, crs.Clk1());
         layout.Connect( clkPort, crs.Clk2());
         layout.Freeze();
-        let  	mut engine = SimEngine::Create( &layout);
+        let     mut engine = SimEngine::Create( &layout);
         engine.WithClock( clkPort);
         jeeves_assert_eq!( ctx, engine.GetClock(), clkPort);
         // Initial clock baseline is false (0)
@@ -478,11 +480,11 @@ jeeves_test!( Rube, ClockedSequentialCircuit, |ctx| {
         // Before advancing clock, S/R are blocked by NAND gate because Clk=0
         engine.Settle( 10);
         // Advance 1 complete clock tick (0 -> 1 -> Settle -> 0 -> Settle)
-        let  	d1 = engine.Advance();
+        let     d1 = engine.Advance();
         crsTotalTicks += 1;
         crsTotalDeltaCycles += d1;
-        let  	crsStep1Q = engine.GetBool( crs.Q());
-        let  	crsStep1Q1 = engine.GetBool( crs.Q1());
+        let     crsStep1Q = engine.GetBool( crs.Q());
+        let     crsStep1Q1 = engine.GetBool( crs.Q1());
         jeeves_assert!( ctx, d1 > 0);
         jeeves_assert!( ctx, crsStep1Q);
         jeeves_assert!( ctx, !crsStep1Q1);
@@ -495,55 +497,55 @@ jeeves_test!( Rube, ClockedSequentialCircuit, |ctx| {
         jeeves_assert!( ctx, engine.GetBool( crs.Q()));
         jeeves_assert!( ctx, !engine.GetBool( crs.Q1()));
         // Advance 1 complete clock tick: latch updates to Q=0, Q1=1
-        let  	d2 = engine.Advance();
+        let     d2 = engine.Advance();
         crsTotalTicks += 1;
         crsTotalDeltaCycles += d2;
-        let  	crsStep2Q = engine.GetBool( crs.Q());
-        let  	crsStep2Q1 = engine.GetBool( crs.Q1());
+        let     crsStep2Q = engine.GetBool( crs.Q());
+        let     crsStep2Q1 = engine.GetBool( crs.Q1());
         jeeves_assert!( ctx, d2 > 0);
         jeeves_assert!( ctx, !crsStep2Q);
         jeeves_assert!( ctx, crsStep2Q1);
         jeeves_assert!( ctx, !engine.GetBool( clkPort));
         // Multi-tick advance (5 ticks)
-        let  	d3 = engine.AdvanceTicks( 5);
+        let     d3 = engine.AdvanceTicks( 5);
         crsTotalTicks += 5;
         crsTotalDeltaCycles += d3;
-        let  	crsStep3Q = engine.GetBool( crs.Q());
-        let  	crsStep3Q1 = engine.GetBool( crs.Q1());
+        let     crsStep3Q = engine.GetBool( crs.Q());
+        let     crsStep3Q1 = engine.GetBool( crs.Q1());
         jeeves_assert!( ctx, d3 > 0);
         jeeves_assert!( ctx, !crsStep3Q);
         jeeves_assert!( ctx, crsStep3Q1);
         // TriggerId overload
-        let  	clkTrig = engine.GetPortTrigger( clkPort);
+        let     clkTrig = engine.GetPortTrigger( clkPort);
         crs.SetS( &mut engine, true);
         crs.SetR( &mut engine, false);
-        let  	d4 = engine.AdvanceTriggerTicks( clkTrig, 1);
+        let     d4 = engine.AdvanceTriggerTicks( clkTrig, 1);
         crsTotalTicks += 1;
         crsTotalDeltaCycles += d4;
-        let  	crsStep4Q = engine.GetBool( crs.Q());
-        let  	crsStep4Q1 = engine.GetBool( crs.Q1());
+        let     crsStep4Q = engine.GetBool( crs.Q());
+        let     crsStep4Q1 = engine.GetBool( crs.Q1());
         jeeves_assert!( ctx, d4 > 0);
         jeeves_assert!( ctx, crsStep4Q);
         jeeves_assert!( ctx, !crsStep4Q1);
     }
     // 2. Synchronous edge-triggered counter with CoroModule
-    let  	mut counterTotalTicks = 0u32;
-    let  	mut counterTotalDeltaCycles = 0u32;
+    let     mut counterTotalTicks = 0u32;
+    let     mut counterTotalDeltaCycles = 0u32;
     {
-        let  	mut coroLayout = Layout::New();
-        let  	inPorts = [PortDesc::Bool( "Clk")];
-        let  	outPorts = [PortDesc::U32( "Count")];
-        let  	counterMod = coroLayout.AddCoroModule(
+        let     mut coroLayout = Layout::New();
+        let     inPorts = [PortDesc::Bool( "Clk")];
+        let     outPorts = [PortDesc::U32( "Count")];
+        let     counterMod = coroLayout.AddCoroModule(
             "SyncCounter",
             ModuleId::None(),
             &inPorts[..],
             &outPorts[..],
             || {
                 Coro::New( move |yielder, mut inPorts: CoroPorts| {
-                    let  	mut counter = 0u32;
-                    let  	mut lastClk = false;
+                    let     mut counter = 0u32;
+                    let     mut lastClk = false;
                     loop {
-                        let  	clk = inPorts.GetBool( 0);
+                        let     clk = inPorts.GetBool( 0);
                         if !lastClk && clk {
                             counter += 1;
                         }
@@ -554,30 +556,30 @@ jeeves_test!( Rube, ClockedSequentialCircuit, |ctx| {
             },
         );
         coroLayout.Freeze();
-        let  	mut counterEngine = SimEngine::Create( &coroLayout);
-        let  	clkIn = coroLayout.InPort( counterMod, 0);
-        let  	countOut = coroLayout.OutPort( counterMod, 0);
+        let     mut counterEngine = SimEngine::Create( &coroLayout);
+        let     clkIn = coroLayout.InPort( counterMod, 0);
+        let     countOut = coroLayout.OutPort( counterMod, 0);
         counterEngine.WithClock( clkIn);
         counterEngine.SetBool( clkIn, false);
         counterEngine.Drive();
-        let  	c0 = counterEngine.Get( countOut);
+        let     c0 = counterEngine.Get( countOut);
         jeeves_assert_eq!( ctx, c0, 0);
         // Advance 1 tick -> counter increments to 1
-        let  	cd1 = counterEngine.Advance();
+        let     cd1 = counterEngine.Advance();
         counterTotalTicks += 1;
         counterTotalDeltaCycles += cd1;
-        let  	c1 = counterEngine.Get( countOut);
+        let     c1 = counterEngine.Get( countOut);
         jeeves_assert_eq!( ctx, c1, 1);
         // Advance 5 ticks -> counter increments to 6
-        let  	cd2 = counterEngine.AdvanceTicks( 5);
+        let     cd2 = counterEngine.AdvanceTicks( 5);
         counterTotalTicks += 5;
         counterTotalDeltaCycles += cd2;
-        let  	c2 = counterEngine.Get( countOut);
+        let     c2 = counterEngine.Get( countOut);
         jeeves_assert_eq!( ctx, c2, 6);
         // Clock returned to baseline
         jeeves_assert!( ctx, !counterEngine.GetBool( clkIn));
     }
-    let  	_ = (
+    let     _ = (
         crsTotalTicks,
         crsTotalDeltaCycles,
         counterTotalTicks,
@@ -593,7 +595,7 @@ jeeves_test!( Rube, VcdParserRejectsTrailingGarbage, |ctx| {
 });
 
 jeeves_test!( Rube, VcdParserBasic, |ctx| {
-    let  	vcdContent = r#"
+    let     vcdContent = r#"
 $version
    Trellis Rube Engine
 $end
@@ -614,7 +616,7 @@ $end
 0!
 b1100 "
 "#;
-    let  	model = ParseVcd( vcdContent).expect( "Failed to parse VCD");
+    let     model = ParseVcd( vcdContent).expect( "Failed to parse VCD");
     jeeves_assert_eq!( ctx, model._Version.trim(), "Trellis Rube Engine");
     jeeves_assert_eq!( ctx, model._Timescale.trim(), "1ns");
     jeeves_assert_eq!( ctx, model._Date.trim(), "2026-09-18");
@@ -622,19 +624,19 @@ b1100 "
     jeeves_assert_eq!( ctx, model._Scopes[0]._Type, "module");
     jeeves_assert_eq!( ctx, model._Scopes[0]._Name, "top");
     jeeves_assert_eq!( ctx, model._TimeSteps.Size(), 3);
-    let  	ts0 = &model._TimeSteps[0];
+    let     ts0 = &model._TimeSteps[0];
     jeeves_assert_eq!( ctx, ts0._Time, 0);
     jeeves_assert_eq!( ctx, ts0._Values.Size(), 2);
     jeeves_assert_eq!( ctx, ts0._Values[0]._Id, "!");
     jeeves_assert_eq!( ctx, ts0._Values[0]._ValStr, "0");
     jeeves_assert_eq!( ctx, ts0._Values[1]._Id, "\"");
     jeeves_assert_eq!( ctx, ts0._Values[1]._ValStr, "1010");
-    let  	ts1 = &model._TimeSteps[1];
+    let     ts1 = &model._TimeSteps[1];
     jeeves_assert_eq!( ctx, ts1._Time, 1);
     jeeves_assert_eq!( ctx, ts1._Values.Size(), 1);
     jeeves_assert_eq!( ctx, ts1._Values[0]._Id, "!");
     jeeves_assert_eq!( ctx, ts1._Values[0]._ValStr, "1");
-    let  	ts2 = &model._TimeSteps[2];
+    let     ts2 = &model._TimeSteps[2];
     jeeves_assert_eq!( ctx, ts2._Time, 2);
     jeeves_assert_eq!( ctx, ts2._Values.Size(), 2);
     jeeves_assert_eq!( ctx, ts2._Values[0]._Id, "!");
@@ -643,7 +645,7 @@ b1100 "
     jeeves_assert_eq!( ctx, ts2._Values[1]._ValStr, "1100");
 });
 jeeves_test!( Rube, VcdParserHierarchy, |ctx| {
-    let  	vcdContent = r#"
+    let     vcdContent = r#"
 $version Trellis Rube Engine $end
 $timescale 1ns $end
 $scope module top $end
@@ -669,14 +671,14 @@ b0101 #
 0!
 b1000 %
 "#;
-    let  	model = ParseVcd( vcdContent).expect( "Failed to parse hierarchical VCD");
+    let     model = ParseVcd( vcdContent).expect( "Failed to parse hierarchical VCD");
     jeeves_assert_eq!( ctx, model._Scopes.Size(), 1);
-    let  	top = &model._Scopes[0];
+    let     top = &model._Scopes[0];
     jeeves_assert_eq!( ctx, top._Name, "top");
     jeeves_assert_eq!( ctx, top._Vars.Size(), 1);
     jeeves_assert_eq!( ctx, top._Vars[0]._Name, "clk");
     jeeves_assert_eq!( ctx, top._Scopes.Size(), 1);
-    let  	alu = &top._Scopes[0];
+    let     alu = &top._Scopes[0];
     jeeves_assert_eq!( ctx, alu._Name, "alu");
     jeeves_assert_eq!( ctx, alu._Vars.Size(), 3);
     jeeves_assert_eq!( ctx, alu._Vars[0]._Name, "a");
@@ -732,7 +734,7 @@ x!
 });
 
 jeeves_test!( Rube, VcdDisplayModelTimeline, |ctx| {
-    let  	vcdContent = r#"
+    let     vcdContent = r#"
 $version Trellis Rube Engine $end
 $timescale 1ns $end
 $scope module top $end
@@ -755,12 +757,12 @@ b0010 "
 0!
 b0100 %
 "#;
-    let  	model = ParseVcd( vcdContent).expect( "Failed to parse VCD");
-    let  	display = VcdDisplayModel::FromVcdModel( &model);
+    let     model = ParseVcd( vcdContent).expect( "Failed to parse VCD");
+    let     display = VcdDisplayModel::FromVcdModel( &model);
     jeeves_assert_eq!( ctx, display.SignalCount(), 3);
     jeeves_assert_eq!( ctx, display.TimeMin(), 0);
     jeeves_assert_eq!( ctx, display.TimeMax(), 20);
-    let  	clk = display.Signal( 0).unwrap();
+    let     clk = display.Signal( 0).unwrap();
     jeeves_assert_eq!( ctx, clk.FullName(), "top.clk");
     jeeves_assert!( ctx, clk.IsSingleBit());
     jeeves_assert_eq!( ctx, clk.ValueAt( 0), "0");
@@ -769,14 +771,14 @@ b0100 %
     jeeves_assert_eq!( ctx, clk.ValueAt( 15), "1");
     jeeves_assert_eq!( ctx, clk.ValueAt( 20), "0");
     jeeves_assert_eq!( ctx, clk.ValueAt( 100), "0");
-    let  	aluA = display.Signal( 1).unwrap();
+    let     aluA = display.Signal( 1).unwrap();
     jeeves_assert_eq!( ctx, aluA.FullName(), "top.alu.a");
     jeeves_assert!( ctx, !aluA.IsSingleBit());
     jeeves_assert_eq!( ctx, aluA.ValueAt( 0), "0001");
     jeeves_assert_eq!( ctx, aluA.ValueAt( 9), "0001");
     jeeves_assert_eq!( ctx, aluA.ValueAt( 10), "0010");
     jeeves_assert_eq!( ctx, aluA.ValueAt( 25), "0010");
-    let  	aluOut = display.Signal( 2).unwrap();
+    let     aluOut = display.Signal( 2).unwrap();
     jeeves_assert_eq!( ctx, aluOut.FullName(), "top.alu.out");
     jeeves_assert_eq!( ctx, aluOut.ValueAt( 0), "0001");
     jeeves_assert_eq!( ctx, aluOut.ValueAt( 19), "0001");
@@ -786,7 +788,7 @@ b0100 %
     jeeves_assert_eq!( ctx, display.ValueAt( "top.nonexistent", 0), None);
 });
 jeeves_test!( Rube, VcdSerializeRoundTrip, |ctx| {
-    let  	vcdContent = r#"
+    let     vcdContent = r#"
 $version Trellis Rube Engine $end
 $timescale 1ns $end
 $date 2026-09-18 $end
@@ -806,17 +808,17 @@ b0010 "
 0!
 b0100 "
 "#;
-    let  	model1 = ParseVcd( vcdContent).expect( "Failed to parse initial VCD");
-    let  	mut serialized = String::new();
+    let     model1 = ParseVcd( vcdContent).expect( "Failed to parse initial VCD");
+    let     mut serialized = String::new();
     SerializeVcd( &model1, &mut serialized);
-    let  	model2 = ParseVcd( &serialized).expect( "Failed to parse serialized VCD");
+    let     model2 = ParseVcd( &serialized).expect( "Failed to parse serialized VCD");
     jeeves_assert_eq!( ctx, model1._Version, model2._Version);
     jeeves_assert_eq!( ctx, model1._Timescale, model2._Timescale);
     jeeves_assert_eq!( ctx, model1._Date, model2._Date);
     jeeves_assert_eq!( ctx, model1._Scopes.Size(), model2._Scopes.Size());
     jeeves_assert_eq!( ctx, model1._TimeSteps.Size(), model2._TimeSteps.Size());
-    let  	d1 = VcdDisplayModel::FromVcdModel( &model1);
-    let  	d2 = VcdDisplayModel::FromVcdModel( &model2);
+    let     d1 = VcdDisplayModel::FromVcdModel( &model1);
+    let     d2 = VcdDisplayModel::FromVcdModel( &model2);
     jeeves_assert_eq!( ctx, d1.ValueAt( "top.clk", 0), d2.ValueAt( "top.clk", 0));
     jeeves_assert_eq!( ctx, d1.ValueAt( "top.clk", 10), d2.ValueAt( "top.clk", 10));
     jeeves_assert_eq!( ctx, d1.ValueAt( "top.clk", 20), d2.ValueAt( "top.clk", 20));
@@ -825,13 +827,13 @@ b0100 "
     jeeves_assert_eq!( ctx, d1.ValueAt( "top.data", 20), d2.ValueAt( "top.data", 20));
 });
 jeeves_test!( Rube, VcdWriterSimulation, |ctx| {
-    use	crate::silo::useg::USeg;
-    let  	mut layout = Layout::New();
-    let  	dLatch = DLatch::New( &mut layout, "DLatch");
+    use crate::silo::useg::USeg;
+    let     mut layout = Layout::New();
+    let     dLatch = DLatch::New( &mut layout, "DLatch");
     layout.Freeze();
-    let  	mut engine = SimEngine::Create( &layout);
-    let  	vcdWriter = VcdWriter::New( &layout, &engine);
-    let  	mut vcdStr = String::new();
+    let     mut engine = SimEngine::Create( &layout);
+    let     vcdWriter = VcdWriter::New( &layout, &engine);
+    let     mut vcdStr = String::new();
     vcdWriter.WriteHeader( &layout, &engine, &mut vcdStr);
     dLatch.SetEnable( &mut engine, false);
     dLatch.SetD( &mut engine, true);
@@ -844,38 +846,38 @@ jeeves_test!( Rube, VcdWriterSimulation, |ctx| {
     jeeves_assert!( ctx, vcdStr.contains( "$var wire 1"));
     jeeves_assert!( ctx, vcdStr.contains( "$dumpvars"));
     jeeves_assert!( ctx, vcdStr.contains( "#1"));
-    let  	parsed = ParseVcd( &vcdStr);
+    let     parsed = ParseVcd( &vcdStr);
     jeeves_assert!( ctx, parsed.is_ok());
-    let  	model = parsed.unwrap();
+    let     model = parsed.unwrap();
     jeeves_assert!( ctx, model._Scopes.Size() > 0);
 });
 
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, Adder8ConsoleExample, Console, |ctx| {
-    use	std::fs;
+    use std::fs;
     // 1. Build an 8-bit ripple-carry adder
-    let  	mut layout = Layout::New();
-    let  	adder = Adder::< 8>::New( &mut layout, "Adder8");
+    let     mut layout = Layout::New();
+    let     adder = Adder::< 8>::New( &mut layout, "Adder8");
     layout.Freeze();
-    let  	mut engine = SimEngine::Create( &layout);
+    let     mut engine = SimEngine::Create( &layout);
     // 2. Initialize VCD writer and write header
-    let  	vcd_writer = VcdWriter::New( &layout, &engine);
-    let  	mut vcd_str = String::new();
+    let     vcd_writer = VcdWriter::New( &layout, &engine);
+    let     mut vcd_str = String::new();
     vcd_writer.WriteHeader( &layout, &engine, &mut vcd_str);
     // ── Phase 1: 35 + 78 = 113 ──────────────────────────────────────────
-    let  	a1: u64 = 35;
-    let  	b1: u64 = 78;
+    let     a1: u64 = 35;
+    let     b1: u64 = 78;
     adder.SetA( &mut engine, a1);
     adder.SetB( &mut engine, b1);
     adder.SetCarryIn( &mut engine, false);
-    let  	mut settled1 = 0u32;
-    let  	max_cycles = 32;
+    let     mut settled1 = 0u32;
+    let     max_cycles = 32;
     for cycle in 1..=max_cycles {
         engine.Drive();
         vcd_writer.DumpCycle( &engine, &mut vcd_str);
-        let  	mut any_edge = false;
-        let  	sz = engine.Triggers().Size();
+        let     mut any_edge = false;
+        let     sz = engine.Triggers().Size();
         for t in 0..sz {
             if engine.Triggers().IsEdge( t) {
                 any_edge = true;
@@ -886,23 +888,23 @@ jeeves_test!( Rube, Adder8ConsoleExample, Console, |ctx| {
             settled1 = cycle;
         }
     }
-    let  	sum1 = adder.GetSum( &engine);
-    let  	carry1 = engine.GetBool( adder.Carry());
+    let     sum1 = adder.GetSum( &engine);
+    let     carry1 = engine.GetBool( adder.Carry());
     jeeves_assert_eq!( ctx, sum1, a1 + b1);
     jeeves_assert_eq!( ctx, sum1, 113);
     jeeves_assert!( ctx, !carry1);
     // ── Phase 2: 113 + 142 = 255 ─────────────────────────────────────────
-    let  	a2: u64 = sum1;                                            // result of phase 1
-    let  	b2: u64 = 142;
+    let     a2: u64 = sum1;                                            // result of phase 1
+    let     b2: u64 = 142;
     adder.SetA( &mut engine, a2);
     adder.SetB( &mut engine, b2);
     adder.SetCarryIn( &mut engine, false);
-    let  	mut settled2 = 0u32;
+    let     mut settled2 = 0u32;
     for cycle in 1..=max_cycles {
         engine.Drive();
         vcd_writer.DumpCycle( &engine, &mut vcd_str);
-        let  	mut any_edge = false;
-        let  	sz = engine.Triggers().Size();
+        let     mut any_edge = false;
+        let     sz = engine.Triggers().Size();
         for t in 0..sz {
             if engine.Triggers().IsEdge( t) {
                 any_edge = true;
@@ -913,21 +915,21 @@ jeeves_test!( Rube, Adder8ConsoleExample, Console, |ctx| {
             settled2 = cycle;
         }
     }
-    let  	sum2 = adder.GetSum( &engine);
-    let  	carry2 = engine.GetBool( adder.Carry());
+    let     sum2 = adder.GetSum( &engine);
+    let     carry2 = engine.GetBool( adder.Carry());
     jeeves_assert_eq!( ctx, sum2, ( a2 + b2) & 0xFF);
     jeeves_assert_eq!( ctx, sum2, 255);
     jeeves_assert!( ctx, !carry2);
     // ── Dump common VCD file ─────────────────────────────────────────────
-    let  	vcd_dir = "out";
-    let  	vcd_path = "out/adder8_chained.vcd";
-    let  	_ = fs::create_dir_all( vcd_dir);
-    let  	write_res = fs::write( vcd_path, &vcd_str);
+    let     vcd_dir = "out";
+    let     vcd_path = "out/adder8_chained.vcd";
+    let     _ = fs::create_dir_all( vcd_dir);
+    let     write_res = fs::write( vcd_path, &vcd_str);
     jeeves_assert!( ctx, write_res.is_ok());
     // Verify VCD parses
-    let  	parsed = ParseVcd( &vcd_str);
+    let     parsed = ParseVcd( &vcd_str);
     jeeves_assert!( ctx, parsed.is_ok());
-    let  	model = parsed.unwrap();
+    let     model = parsed.unwrap();
     jeeves_assert!( ctx, model._Scopes.Size() > 0);
     jeeves_assert!( ctx, model._TimeSteps.Size() > 0);
     // ── Console report ───────────────────────────────────────────────────
@@ -988,10 +990,10 @@ jeeves_test!( Rube, Console, Console, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, Example, Example, |ctx| {
-    let  	mut layout = Layout::New();
-    let  	adder = Adder::< 8>::New( &mut layout, "Adder8");
+    let     mut layout = Layout::New();
+    let     adder = Adder::< 8>::New( &mut layout, "Adder8");
     layout.Freeze();
-    let  	mut engine = SimEngine::Create( &layout);
+    let     mut engine = SimEngine::Create( &layout);
     // Phase 1: 35 + 78 = 113
     adder.SetA( &mut engine, 35);
     adder.SetB( &mut engine, 78);
@@ -1007,25 +1009,25 @@ jeeves_test!( Rube, Example, Example, |ctx| {
 //------------------------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, RubeMultiCoroParallelAffinityParity, |ctx| {
-    const  	NUM_MODULES: usize = 16;
-    let  	runSim = |parallelMode: bool| -> [u64; NUM_MODULES] {
-        let  	mut layout = Layout::New();
-        let  	inPortsDesc = [PortDesc::U32( "In")];
-        let  	outPortsDesc = [PortDesc::U32( "Out")];
-        let  	mut inPorts = [PortId::Invalid(); NUM_MODULES];
-        let  	mut outPorts = [PortId::Invalid(); NUM_MODULES];
+    const   NUM_MODULES: usize = 16;
+    let     runSim = |parallelMode: bool| -> [u64; NUM_MODULES] {
+        let     mut layout = Layout::New();
+        let     inPortsDesc = [PortDesc::U32( "In")];
+        let     outPortsDesc = [PortDesc::U32( "Out")];
+        let     mut inPorts = [PortId::Invalid(); NUM_MODULES];
+        let     mut outPorts = [PortId::Invalid(); NUM_MODULES];
 
         for i in 0..NUM_MODULES {
-            let  	modId = layout.AddCoroModule(
+            let     modId = layout.AddCoroModule(
                 "CounterAccumulator",
                 ModuleId::None(),
                 &inPortsDesc[..],
                 &outPortsDesc[..],
                 move || {
                     Coro::New( move |yielder, mut inPorts: CoroPorts| {
-                        let  	mut accum = ( i as u64) * 10;
+                        let     mut accum = ( i as u64) * 10;
                         loop {
-                            let  	inVal = inPorts[0usize];
+                            let     inVal = inPorts[0usize];
                             accum += inVal + 1;
                             inPorts = yielder.Suspend( CoroPorts::Single( accum));
                         }
@@ -1036,7 +1038,7 @@ jeeves_test!( Rube, RubeMultiCoroParallelAffinityParity, |ctx| {
             outPorts[i] = layout.OutPort( modId, 0);
         }
         layout.Freeze();
-        let  	mut engine = SimEngine::Create( &layout);
+        let     mut engine = SimEngine::Create( &layout);
         if parallelMode {
             engine.WithMode( SimEngineMode::Parallel( 4));
         }
@@ -1049,15 +1051,15 @@ jeeves_test!( Rube, RubeMultiCoroParallelAffinityParity, |ctx| {
             engine.Drive();
         }
 
-        let  	mut results = [0u64; NUM_MODULES];
+        let     mut results = [0u64; NUM_MODULES];
         for (i, &port) in outPorts.iter().enumerate().take(NUM_MODULES) {
             results[i] = engine.Get( port);
         }
         results
     };
 
-    let  	serialResults = runSim( false);
-    let  	parallelResults = runSim( true);
+    let     serialResults = runSim( false);
+    let     parallelResults = runSim( true);
 
     for i in 0..NUM_MODULES {
         jeeves_assert_eq!( ctx, serialResults[i], parallelResults[i]);
@@ -1809,69 +1811,69 @@ jeeves_test!( Rube, AigMiterAndCecEquivalence, |ctx| {
     use crate::rube::{ Aig, AigBuilder, CecResult, CheckEquivalence, CreateMiter, EvaluateAig, FullAdder, Layout, ParseAiger, ParseAigerBinary };
 
     // 1. Build FullAdder from Layout
-    let  	mut layout = Layout::New();
-    let  	fa = FullAdder::New( &mut layout, "FullAdder");
-    let  	aig1 = Aig::FromLayout( &layout, fa.Id()).unwrap();
+    let     mut layout = Layout::New();
+    let     fa = FullAdder::New( &mut layout, "FullAdder");
+    let     aig1 = Aig::FromLayout( &layout, fa.Id()).unwrap();
 
     // 2. Build equivalent FullAdder directly with AigBuilder
-    let  	mut builder = AigBuilder::New();
-    let  	inA = builder.AddInput( "a");
-    let  	inB = builder.AddInput( "b");
-    let  	inCin = builder.AddInput( "cin");
+    let     mut builder = AigBuilder::New();
+    let     inA = builder.AddInput( "a");
+    let     inB = builder.AddInput( "b");
+    let     inCin = builder.AddInput( "cin");
 
-    let  	s1 = builder.AddXor( inA, inB);
-    let  	sum = builder.AddXor( s1, inCin);
-    let  	c1 = builder.AddAnd( inA, inB);
-    let  	c2 = builder.AddAnd( s1, inCin);
-    let  	cout = builder.AddOr( c1, c2);
+    let     s1 = builder.AddXor( inA, inB);
+    let     sum = builder.AddXor( s1, inCin);
+    let     c1 = builder.AddAnd( inA, inB);
+    let     c2 = builder.AddAnd( s1, inCin);
+    let     cout = builder.AddOr( c1, c2);
 
     builder.AddOutput( sum, "sum");
     builder.AddOutput( cout, "carry");
-    let  	aig2 = builder.Build();
+    let     aig2 = builder.Build();
 
     // Verify ASCII and Binary ParseAiger helpers
-    let  	asciiStr = aig1.ToAscii();
-    let  	parsedAscii = ParseAiger( &asciiStr).unwrap();
+    let     asciiStr = aig1.ToAscii();
+    let     parsedAscii = ParseAiger( &asciiStr).unwrap();
     jeeves_assert_eq!( ctx, parsedAscii.InputCount(), 3);
     jeeves_assert_eq!( ctx, parsedAscii.OutputCount(), 2);
 
-    let  	binBytes = aig1.ToBinary();
-    let  	parsedBin = ParseAigerBinary( binBytes.Arr().into()).unwrap();
+    let     binBytes = aig1.ToBinary();
+    let     parsedBin = ParseAigerBinary( binBytes.Arr().into()).unwrap();
     jeeves_assert_eq!( ctx, parsedBin.InputCount(), 3);
     jeeves_assert_eq!( ctx, parsedBin.OutputCount(), 2);
 
     // Verify Miter construction
-    let  	miter = CreateMiter( &aig1, &aig2).unwrap();
+    let     miter = CreateMiter( &aig1, &aig2).unwrap();
     jeeves_assert_eq!( ctx, miter.InputCount(), 3);
     jeeves_assert_eq!( ctx, miter.OutputCount(), 1);
 
     // Formal Combinational Equivalence Checking (CEC)
-    let  	cecRes = CheckEquivalence( &aig1, &aig2).unwrap();
+    let     cecRes = CheckEquivalence( &aig1, &aig2).unwrap();
     jeeves_assert_eq!( ctx, cecRes, CecResult::Equivalent);
 
     // 3. Build a buggy circuit (mutated logic: carry uses AND instead of OR)
-    let  	mut bugBuilder = AigBuilder::New();
-    let  	bA = bugBuilder.AddInput( "a");
-    let  	bB = bugBuilder.AddInput( "b");
-    let  	bCin = bugBuilder.AddInput( "cin");
+    let     mut bugBuilder = AigBuilder::New();
+    let     bA = bugBuilder.AddInput( "a");
+    let     bB = bugBuilder.AddInput( "b");
+    let     bCin = bugBuilder.AddInput( "cin");
 
-    let  	bs1 = bugBuilder.AddXor( bA, bB);
-    let  	bSum = bugBuilder.AddXor( bs1, bCin);
-    let  	bc1 = bugBuilder.AddAnd( bA, bB);
-    let  	bc2 = bugBuilder.AddAnd( bs1, bCin);
-    let  	bCoutBug = bugBuilder.AddAnd( bc1, bc2); // Bug: AND instead of OR!
+    let     bs1 = bugBuilder.AddXor( bA, bB);
+    let     bSum = bugBuilder.AddXor( bs1, bCin);
+    let     bc1 = bugBuilder.AddAnd( bA, bB);
+    let     bc2 = bugBuilder.AddAnd( bs1, bCin);
+    let     bCoutBug = bugBuilder.AddAnd( bc1, bc2); // Bug: AND instead of OR!
 
     bugBuilder.AddOutput( bSum, "sum");
     bugBuilder.AddOutput( bCoutBug, "carry");
-    let  	buggyAig = bugBuilder.Build();
+    let     buggyAig = bugBuilder.Build();
 
-    let  	bugCecRes = CheckEquivalence( &aig1, &buggyAig).unwrap();
+    let     bugCecRes = CheckEquivalence( &aig1, &buggyAig).unwrap();
     match bugCecRes
     {
         CecResult::Counterexample( ceInputs ) => {
             jeeves_assert_eq!( ctx, ceInputs.Size(), 3);
-            let  	out1 = EvaluateAig( &aig1, ceInputs.Arr().into());
-            let  	out2 = EvaluateAig( &buggyAig, ceInputs.Arr().into());
+            let     out1 = EvaluateAig( &aig1, ceInputs.Arr().into());
+            let     out2 = EvaluateAig( &buggyAig, ceInputs.Arr().into());
             // Outputs must disagree on this counterexample!
             jeeves_assert!( ctx, out1[0] != out2[0] || out1[1] != out2[1]);
         }
@@ -2294,11 +2296,11 @@ endmodule
 jeeves_test!( Rube, StaEngineTimingAnalysisAndConstraints, |ctx| {
     use crate::rube::{ FullAdder, Layout, ParseSdc, RunSta };
 
-    let  	mut layout = Layout::New();
-    let  	fa = FullAdder::New( &mut layout, "FullAdder");
+    let     mut layout = Layout::New();
+    let     fa = FullAdder::New( &mut layout, "FullAdder");
 
     // 1. Nominal timing check: Clock = 5.0ns, positive slack
-    let  	sdcTextNominal = r#"
+    let     sdcTextNominal = r#"
 create_clock -name clk_main -period 5.0 [get_ports a]
 set_input_delay -clock clk_main 0.5 [get_ports a]
 set_input_delay -clock clk_main 0.5 [get_ports b]
@@ -2306,28 +2308,28 @@ set_input_delay -clock clk_main 0.5 [get_ports cin]
 set_output_delay -clock clk_main 0.5 [get_ports sum]
 set_output_delay -clock clk_main 0.5 [get_ports carry]
 "#;
-    let  	sdcNominal = ParseSdc( sdcTextNominal).unwrap();
-    let  	reportNominal = RunSta( &layout, fa.Id(), &sdcNominal);
+    let     sdcNominal = ParseSdc( sdcTextNominal).unwrap();
+    let     reportNominal = RunSta( &layout, fa.Id(), &sdcNominal);
 
     jeeves_assert!( ctx, reportNominal.IsMet());
     jeeves_assert!( ctx, reportNominal.Wns() > 0.0);
     jeeves_assert_eq!( ctx, reportNominal.ViolationsCount(), 0);
     jeeves_assert_eq!( ctx, reportNominal.Paths().Size(), 2);
 
-    let  	critPath = reportNominal.CriticalPath().unwrap();
+    let     critPath = reportNominal.CriticalPath().unwrap();
     jeeves_assert!( ctx, critPath.IsMet());
     jeeves_assert!( ctx, critPath.Nodes().Size() >= 3);
     jeeves_assert!( ctx, reportNominal.Summary().contains( "STA Status: MET"));
 
     // 2. Timing violation check: Clock = 1.0ns, negative slack (WNS < 0)
-    let  	sdcTextViolation = r#"
+    let     sdcTextViolation = r#"
 create_clock -name clk_fast -period 1.0 [get_ports a]
 set_input_delay -clock clk_fast 0.6 [get_ports a]
 set_output_delay -clock clk_fast 0.6 [get_ports sum]
 set_output_delay -clock clk_fast 0.6 [get_ports carry]
 "#;
-    let  	sdcViolation = ParseSdc( sdcTextViolation).unwrap();
-    let  	reportViolation = RunSta( &layout, fa.Id(), &sdcViolation);
+    let     sdcViolation = ParseSdc( sdcTextViolation).unwrap();
+    let     reportViolation = RunSta( &layout, fa.Id(), &sdcViolation);
 
     jeeves_assert!( ctx, !reportViolation.IsMet());
     jeeves_assert!( ctx, reportViolation.Wns() < 0.0);
@@ -2336,7 +2338,7 @@ set_output_delay -clock clk_fast 0.6 [get_ports carry]
     jeeves_assert!( ctx, reportViolation.Summary().contains( "STA Status: VIOLATED"));
 
     // 3. Timing exceptions: Multicycle path relaxes constraint
-    let  	sdcTextExceptions = r#"
+    let     sdcTextExceptions = r#"
 create_clock -name clk_fast -period 1.0 [get_ports a]
 set_input_delay -clock clk_fast 0.6 [get_ports a]
 set_output_delay -clock clk_fast 0.6 [get_ports sum]
@@ -2344,19 +2346,19 @@ set_output_delay -clock clk_fast 0.6 [get_ports carry]
 set_multicycle_path 2 -to [get_ports sum]
 set_multicycle_path 2 -to [get_ports carry]
 "#;
-    let  	sdcExceptions = ParseSdc( sdcTextExceptions).unwrap();
-    let  	reportExceptions = RunSta( &layout, fa.Id(), &sdcExceptions);
+    let     sdcExceptions = ParseSdc( sdcTextExceptions).unwrap();
+    let     reportExceptions = RunSta( &layout, fa.Id(), &sdcExceptions);
     // Multicycle path gives 1 additional cycle (1.0ns), so slack increases!
     jeeves_assert!( ctx, reportExceptions.Wns() > reportViolation.Wns());
 
     // 4. Timing exceptions: False path filters endpoints
-    let  	sdcTextFalsePath = r#"
+    let     sdcTextFalsePath = r#"
 create_clock -name clk_fast -period 1.0 [get_ports a]
 set_false_path -to [get_ports sum]
 set_false_path -to [get_ports carry]
 "#;
-    let  	sdcFalsePath = ParseSdc( sdcTextFalsePath).unwrap();
-    let  	reportFalsePath = RunSta( &layout, fa.Id(), &sdcFalsePath);
+    let     sdcFalsePath = ParseSdc( sdcTextFalsePath).unwrap();
+    let     reportFalsePath = RunSta( &layout, fa.Id(), &sdcFalsePath);
     jeeves_assert_eq!( ctx, reportFalsePath.Paths().Size(), 0);
     jeeves_assert!( ctx, reportFalsePath.IsMet());
 });
@@ -2364,11 +2366,11 @@ set_false_path -to [get_ports carry]
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, SdfIngestionAndStaBackAnnotation, |ctx| {
-    let  	mut layout = Layout::New();
-    let  	fa = FullAdder::New( &mut layout, "FullAdder");
+    let     mut layout = Layout::New();
+    let     fa = FullAdder::New( &mut layout, "FullAdder");
     layout.Freeze();
 
-    let  	sdcText = r#"
+    let     sdcText = r#"
 create_clock -name clk_main -period 5.0 [get_ports a]
 set_input_delay -clock clk_main 0.1 [get_ports a]
 set_input_delay -clock clk_main 0.1 [get_ports b]
@@ -2376,14 +2378,14 @@ set_input_delay -clock clk_main 0.1 [get_ports cin]
 set_output_delay -clock clk_main 0.1 [get_ports sum]
 set_output_delay -clock clk_main 0.1 [get_ports carry]
 "#;
-    let  	sdc = ParseSdc( sdcText).unwrap();
+    let     sdc = ParseSdc( sdcText).unwrap();
 
     // Baseline STA without SDF
-    let  	baseReport = RunSta( &layout, fa.Id(), &sdc);
+    let     baseReport = RunSta( &layout, fa.Id(), &sdc);
     jeeves_assert!( ctx, baseReport.IsMet());
 
     // SDF with cell IOPATH and INTERCONNECT delays
-    let  	sdfText = r#"
+    let     sdfText = r#"
 (DELAYFILE
   (SDFVERSION "3.0")
   (DESIGN "FullAdder")
@@ -2411,15 +2413,15 @@ set_output_delay -clock clk_main 0.1 [get_ports carry]
   )
 )
 "#;
-    let  	sdf = ParseSdf( sdfText).unwrap();
+    let     sdf = ParseSdf( sdfText).unwrap();
     jeeves_assert_eq!( ctx, sdf.Design(), "FullAdder");
     jeeves_assert_eq!( ctx, sdf.Timescale(), "1ns");
     jeeves_assert_eq!( ctx, sdf.Cells().Size(), 2);
 
     // Run STA with SDF across Min, Typ, and Max corners
-    let  	minReport = RunStaWithSdf( &layout, fa.Id(), &sdc, &sdf, DelayCorner::Min);
-    let  	typReport = RunStaWithSdf( &layout, fa.Id(), &sdc, &sdf, DelayCorner::Typ);
-    let  	maxReport = RunStaWithSdf( &layout, fa.Id(), &sdc, &sdf, DelayCorner::Max);
+    let     minReport = RunStaWithSdf( &layout, fa.Id(), &sdc, &sdf, DelayCorner::Min);
+    let     typReport = RunStaWithSdf( &layout, fa.Id(), &sdc, &sdf, DelayCorner::Typ);
+    let     maxReport = RunStaWithSdf( &layout, fa.Id(), &sdc, &sdf, DelayCorner::Max);
 
     // Verify monotonicity: Min corner has smaller/equal delays -> larger slack (WNS_min >= WNS_typ >= WNS_max)
     jeeves_assert!( ctx, minReport.Wns() >= typReport.Wns());
@@ -2434,16 +2436,16 @@ set_output_delay -clock clk_main 0.1 [get_ports carry]
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Rube, VcdStreamingWriterExportAndParse, |ctx| {
-    let  	mut layout = Layout::New();
-    let  	fa = FullAdder::New( &mut layout, "FullAdder");
+    let     mut layout = Layout::New();
+    let     fa = FullAdder::New( &mut layout, "FullAdder");
     layout.Freeze();
 
-    let  	mut engine = SimEngine::Create( &layout);
-    let  	buffer = std::io::Cursor::new( Vec::new());
-    let  	mut vcdStream = VcdStreamingWriter::WithTimescale( buffer, &layout, &engine, "1ps");
+    let     mut engine = SimEngine::Create( &layout);
+    let     buffer = std::io::Cursor::new( Vec::new());
+    let     mut vcdStream = VcdStreamingWriter::WithTimescale( buffer, &layout, &engine, "1ps");
 
     // Write header and initial dumpvars
-    let  	headerRes = vcdStream.WriteHeader( &layout, &engine);
+    let     headerRes = vcdStream.WriteHeader( &layout, &engine);
     jeeves_assert!( ctx, headerRes.is_ok());
     jeeves_assert!( ctx, vcdStream.IsHeaderDone());
 
@@ -2452,24 +2454,24 @@ jeeves_test!( Rube, VcdStreamingWriterExportAndParse, |ctx| {
     engine.SetBool( fa.In2(), false);
     engine.SetBool( fa.CIn(), false);
     engine.Drive();
-    let  	cycle1Res = vcdStream.DumpCycle( &engine);
+    let     cycle1Res = vcdStream.DumpCycle( &engine);
     jeeves_assert!( ctx, cycle1Res.is_ok());
 
     // Cycle 2: a = 1, b = 1, cin = 0 -> sum = 0, carry = 1
     engine.SetBool( fa.In2(), true);
     engine.Drive();
-    let  	cycle2Res = vcdStream.DumpCycle( &engine);
+    let     cycle2Res = vcdStream.DumpCycle( &engine);
     jeeves_assert!( ctx, cycle2Res.is_ok());
 
     // Cycle 3: a = 1, b = 1, cin = 1 -> sum = 1, carry = 1
     engine.SetBool( fa.CIn(), true);
     engine.Drive();
-    let  	cycle3Res = vcdStream.DumpCycle( &engine);
+    let     cycle3Res = vcdStream.DumpCycle( &engine);
     jeeves_assert!( ctx, cycle3Res.is_ok());
 
     vcdStream.Flush().unwrap();
-    let  	bytes = vcdStream.IntoInner().into_inner();
-    let  	vcdText = String::from_utf8( bytes).unwrap();
+    let     bytes = vcdStream.IntoInner().into_inner();
+    let     vcdText = String::from_utf8( bytes).unwrap();
 
     jeeves_assert!( ctx, vcdText.contains( "$version"));
     jeeves_assert!( ctx, vcdText.contains( "$timescale 1ps $end"));
@@ -2477,9 +2479,9 @@ jeeves_test!( Rube, VcdStreamingWriterExportAndParse, |ctx| {
     jeeves_assert!( ctx, vcdText.contains( "$dumpvars"));
 
     // Verify round-trip parsing with Trellis VcdGrammar
-    let  	parsed = ParseVcd( &vcdText);
+    let     parsed = ParseVcd( &vcdText);
     jeeves_assert!( ctx, parsed.is_ok());
-    let  	model = parsed.unwrap();
+    let     model = parsed.unwrap();
     jeeves_assert!( ctx, model._Scopes.Size() > 0);
     jeeves_assert!( ctx, model._TimeSteps.Size() >= 3);
 });
@@ -2534,9 +2536,11 @@ jeeves_test!( Rube, OrderedHandoffAndCommandDispatch, |ctx| {
     queue.RecycleActive();
     jeeves_assert_eq!( ctx, queue.TakeRecycled(), Some( 10));
 
+    /// Protocol-error fixture used to check command dispatch failure reporting.
     struct TestProtoErr;
     impl ICommandProtocolError for TestProtoErr
     {
+        // Construct from protocol
         fn  FromProtocol( _message: &str) -> Self { return Self; }
     }
 

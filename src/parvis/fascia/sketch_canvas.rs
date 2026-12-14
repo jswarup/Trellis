@@ -15,6 +15,8 @@ use iced::mouse;
 use iced::widget::canvas::{Cache, Frame, Geometry, Path, Program, Stroke, Text};
 use iced::{Color, Point, Rectangle, Size};
 
+// Cached curve tessellation and interactive rendering of sketch documents.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Represents a cached polyline tessellation for a curved sketch primitive at a specific zoom bucket.
@@ -28,6 +30,7 @@ pub struct CurveCacheEntry
 
 impl CurveCacheEntry
 {
+    // Construct CurveCacheEntry
     pub fn New(entityId: u32, zoomBucket: i32, points: Buff<SketchPoint>) -> Self
     {
         Self { _EntityId:   entityId,
@@ -53,6 +56,7 @@ pub struct SketchCanvasState
 
 impl SketchCanvasState
 {
+    // Construct SketchCanvasState
     pub fn New() -> Self
     {
         Self { _GridCache:     Cache::default(),
@@ -85,6 +89,7 @@ impl SketchCanvasState
     #[inline]
     pub fn CurveCacheCount(&self) -> u32 { self._CurveCache.Len() }
 
+    // Find cached curve
     pub fn FindCachedCurve(&self, entityId: u32, zoomBucket: i32) -> Option<&Buff<SketchPoint>>
     {
         let arr = self._CurveCache.Arr();
@@ -106,6 +111,7 @@ impl SketchCanvasState
         }
     }
 
+    // Insert cached curve
     pub fn InsertCachedCurve(&mut self, entityId: u32, zoomBucket: i32, pts: Buff<SketchPoint>)
     {
         let arr = self._CurveCache.Arr();
@@ -139,14 +145,17 @@ impl SketchCanvasState
         self._CurveCache = stash.IntoBuff();
     }
 
+    // Invalidate grid
     pub fn InvalidateGrid(&mut self) { self._GridCache.clear(); }
 
+    // Invalidate geometry
     pub fn InvalidateGeometry(&mut self)
     {
         self._GeometryCache.clear();
         self._CurveCache = Buff::New();
     }
 
+    // Invalidate all
     pub fn InvalidateAll(&mut self)
     {
         self._GridCache.clear();
@@ -207,6 +216,7 @@ impl<'a, Message: 'static + Clone, F: Fn(SketchCanvasAction) -> Message + Copy +
 {
     type State = SketchCanvasInteraction;
 
+    // Draw the current canvas contents
     fn draw(&self, _state: &Self::State, renderer: &iced::Renderer, _theme: &iced::Theme,
             bounds: Rectangle, _cursor: mouse::Cursor)
             -> Vec<Geometry>
@@ -826,6 +836,7 @@ impl<'a, Message: 'static + Clone, F: Fn(SketchCanvasAction) -> Message + Copy +
         vec![grid_geom, geom, overlay_frame.into_geometry()]
     }
 
+    // Apply an input event to the canvas state
     fn update(&self, state: &mut Self::State, event: &iced::Event, bounds: Rectangle,
               cursor: mouse::Cursor)
               -> Option<iced::widget::Action<Message>>
@@ -1064,6 +1075,7 @@ impl<'a, Message: 'static + Clone, F: Fn(SketchCanvasAction) -> Message + Copy +
 
 impl<'a, Message: 'static + Clone, F> SketchCanvasProgram<'a, Message, F>
 {
+    // Draw polyline PTS
     fn draw_polyline_pts(frame: &mut Frame, pts: &Buff<SketchPoint>, zoom_f64: f64, pan: [f32; 2],
                          stroke: Stroke, close: bool)
     {
@@ -1088,6 +1100,7 @@ impl<'a, Message: 'static + Clone, F> SketchCanvasProgram<'a, Message, F>
         frame.stroke(&path, stroke);
     }
 
+    // Draw dimension
     fn draw_dimension(frame: &mut Frame, dim: &crate::fenst::sketch_dimension::SketchDimension,
                       zoom_f64: f64, pan: [f32; 2], palette: ThemePalette, units: &str,
                       is_selected: bool)

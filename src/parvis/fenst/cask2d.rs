@@ -5,7 +5,7 @@
 //! for any tree implementing the `Xplr` trait, decoupled from any GUI framework.
 
 use crate::fenst::cask::{
-    Cask, CaskRenderCommand, Color, LayoutAndRenderCask, LayoutDirection, Padding, Point, Rect,
+    Cask, CaskRenderCommand, Color, LayoutAndRenderCaskMut, LayoutDirection, Padding, Point, Rect,
     Sizing,
 };
 pub use crate::fenst::circuit_layout::{
@@ -13,6 +13,9 @@ pub use crate::fenst::circuit_layout::{
 };
 use crate::fenst::provider::XplrRegistry;
 use crate::fenst::xplr::{CircuitXplr, Xplr};
+use crate::silo::IArr;
+
+// Explorer-tree layout strategies and flat 2D node placement records.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -53,6 +56,7 @@ pub struct Cask2dColorScheme
 
 impl Default for Cask2dColorScheme
 {
+    // Construct the default Cask2dColorScheme
     fn default() -> Self { Self::DefaultDark() }
 }
 
@@ -128,6 +132,7 @@ pub struct Cask2dOptions
 
 impl Default for Cask2dOptions
 {
+    // Construct the default Cask2dOptions
     fn default() -> Self
     {
         Self { mode:           Cask2dLayoutMode::NestedBoxes,
@@ -147,32 +152,38 @@ impl Default for Cask2dOptions
 
 impl Cask2dOptions
 {
+    // Construct Cask2dOptions
     pub fn New() -> Self { Self::default() }
 
+    // Construct with mode
     pub fn WithMode(mut self, mode: Cask2dLayoutMode) -> Self
     {
         self.mode = mode;
         self
     }
 
+    // Construct with origin
     pub fn WithOrigin(mut self, x: f32, y: f32) -> Self
     {
         self.origin = Point::New(x, y);
         self
     }
 
+    // Construct with max depth
     pub fn WithMaxDepth(mut self, max_depth: u32) -> Self
     {
         self.max_depth = max_depth;
         self
     }
 
+    // Construct with max nodes
     pub fn WithMaxNodes(mut self, max_nodes: u32) -> Self
     {
         self.max_nodes = max_nodes;
         self
     }
 
+    // Construct with node size
     pub fn WithNodeSize(mut self, width: f32, height: f32) -> Self
     {
         self.node_width = width;
@@ -180,6 +191,7 @@ impl Cask2dOptions
         self
     }
 
+    // Construct with gaps
     pub fn WithGaps(mut self, horizontal: f32, vertical: f32) -> Self
     {
         self.horizontal_gap = horizontal;
@@ -187,26 +199,31 @@ impl Cask2dOptions
         self
     }
 
+    // Construct with padding
     pub fn WithPadding(mut self, padding: Padding) -> Self
     {
         self.padding = padding;
         self
     }
 
+    // Construct with colors
     pub fn WithColors(mut self, colors: Cask2dColorScheme) -> Self
     {
         self.colors = colors;
         self
     }
 
+    // Construct with color scheme
     pub fn WithColorScheme(self, colors: Cask2dColorScheme) -> Self { self.WithColors(colors) }
 
+    // Construct with icons
     pub fn WithIcons(mut self, show: bool) -> Self
     {
         self.show_icons = show;
         self
     }
 
+    // Construct with size display
     pub fn WithSizeDisplay(mut self, show: bool) -> Self
     {
         self.show_size = show;
@@ -454,6 +471,7 @@ pub fn XplrToCask(root: &dyn Xplr, options: &Cask2dOptions) -> Result<Cask, Stri
 // Tree Ingestion Helper
 //-------------------------------------------------------------------------------------------------
 
+// Collect xplr node
 fn CollectXplrNode(node: &dyn Xplr, depth: u32, max_depth: u32, max_nodes: u32,
                    nodes: &mut Vec<XplrTreeNode>)
                    -> Result<usize, String>
@@ -513,6 +531,7 @@ fn CollectXplrNode(node: &dyn Xplr, depth: u32, max_depth: u32, max_nodes: u32,
 // Mode 1: NestedBoxes Layout (Clay / Cask Container Model)
 //-------------------------------------------------------------------------------------------------
 
+// Build cask nested boxes
 fn BuildCaskNestedBoxes(node_idx: usize, nodes: &[XplrTreeNode], options: &Cask2dOptions) -> Cask
 {
     let node = &nodes[node_idx];
@@ -585,25 +604,30 @@ fn BuildCaskNestedBoxes(node_idx: usize, nodes: &[XplrTreeNode], options: &Cask2
     }
 }
 
+// Layout nested boxes
 fn LayoutNestedBoxes(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
                      -> Result<Cask2dLayout, String>
 {
-    let root_cask = BuildCaskNestedBoxes(0, tree_nodes, options);
-    let commands = LayoutAndRenderCask(&root_cask, options.origin.x, options.origin.y);
+    let mut root_cask = BuildCaskNestedBoxes(0, tree_nodes, options);
+    let commands = LayoutAndRenderCaskMut(&mut root_cask, options.origin.x, options.origin.y);
     let total_bounds = root_cask.Bounds();
 
-    let mut id_to_bounds = std::collections::HashMap::new();
+    let mut id_to_bounds: Vec<(String, Rect)> = Vec::with_capacity(tree_nodes.len());
     root_cask.TraverseDepth(|anc, enter| {
                  if enter {
                      let node = *anc.last().unwrap();
-                     id_to_bounds.insert(node.Id().to_string(), node.Bounds());
+                     id_to_bounds.push((node.Id().to_string(), node.Bounds()));
                  }
                  true
              });
+    id_to_bounds.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut result_nodes = Vec::with_capacity(tree_nodes.len());
-    for tn in tree_nodes {
-        let b = id_to_bounds.get(&tn.id).copied().unwrap_or(Rect::Zero());
+    crate::silo::Arr::from(tree_nodes).Traverse(|tn| {
+        let b = id_to_bounds
+            .binary_search_by(|(id, _)| id.as_str().cmp(tn.id.as_str()))
+            .map(|idx| id_to_bounds[idx].1)
+            .unwrap_or(Rect::Zero());
         result_nodes.push(Cask2dNode { id:               tn.id.clone(),
                                        name:             tn.name.clone(),
                                        path:             tn.path.clone(),
@@ -614,7 +638,7 @@ fn LayoutNestedBoxes(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
                                        bounds:           b,
                                        parent_index:     tn.parent,
                                        children_indices: tn.children.clone(), });
-    }
+    });
 
     Ok(Cask2dLayout { bounds: total_bounds,
                       nodes: result_nodes,
@@ -628,6 +652,7 @@ fn LayoutNestedBoxes(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
 // Mode 2: HorizontalTree Layout (Node-Link Left-to-Right)
 //-------------------------------------------------------------------------------------------------
 
+// Layout horizontal tree
 fn LayoutHorizontalTree(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
                         -> Result<Cask2dLayout, String>
 {
@@ -737,6 +762,7 @@ fn LayoutHorizontalTree(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
                       cask_tree: None })
 }
 
+// Position horizontal node
 fn position_horizontal_node(idx: usize, y_start: f32, nodes: &[XplrTreeNode], subtree_h: &[f32],
                             options: &Cask2dOptions, bounds: &mut [Rect])
 {
@@ -764,6 +790,7 @@ fn position_horizontal_node(idx: usize, y_start: f32, nodes: &[XplrTreeNode], su
 // Mode 3: VerticalTree Layout (Node-Link Top-to-Bottom)
 //-------------------------------------------------------------------------------------------------
 
+// Layout vertical tree
 fn LayoutVerticalTree(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
                       -> Result<Cask2dLayout, String>
 {
@@ -873,6 +900,7 @@ fn LayoutVerticalTree(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
                       cask_tree: None })
 }
 
+// Position vertical node
 fn position_vertical_node(idx: usize, x_start: f32, nodes: &[XplrTreeNode], subtree_w: &[f32],
                           options: &Cask2dOptions, bounds: &mut [Rect])
 {
@@ -900,6 +928,7 @@ fn position_vertical_node(idx: usize, x_start: f32, nodes: &[XplrTreeNode], subt
 // Mode 4: IndentedList Layout (Hierarchical Outline with Guide Lines)
 //-------------------------------------------------------------------------------------------------
 
+// Layout indented list
 fn LayoutIndentedList(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
                       -> Result<Cask2dLayout, String>
 {
@@ -994,6 +1023,7 @@ fn LayoutIndentedList(tree_nodes: &[XplrTreeNode], options: &Cask2dOptions)
 // Helpers: Labels, Icons, and Size Formatting
 //-------------------------------------------------------------------------------------------------
 
+// Format node label
 fn format_node_label(node: &XplrTreeNode, options: &Cask2dOptions) -> String
 {
     if options.show_icons {
@@ -1012,6 +1042,7 @@ fn format_node_label(node: &XplrTreeNode, options: &Cask2dOptions) -> String
     }
 }
 
+// Icon for node
 pub fn icon_for_node(name: &str, is_leaf: bool, ext: &str) -> &'static str
 {
     if !is_leaf {
@@ -1032,6 +1063,7 @@ pub fn icon_for_node(name: &str, is_leaf: bool, ext: &str) -> &'static str
     }
 }
 
+// Format size
 pub fn format_size(bytes: u64) -> String
 {
     if bytes < 1024 {

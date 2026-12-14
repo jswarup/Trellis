@@ -14,6 +14,8 @@ use crate::silo::{ Arr, Buff };
 use crate::swarm::CudaOxideEngine;
 use std::time::{ Duration, Instant };
 
+// Tagged affine commands and Karst memory-read work slots for cycle co-simulation.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Offer the word from a host read for one decoder position. The caller owns the outstanding
@@ -38,6 +40,7 @@ pub enum AffineExecution
     RubeCuda,
 }
 
+/// Identity record used to match an affine command with its completion.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AffineCommandId
 {
@@ -55,7 +58,8 @@ pub use AffineCommandId as CommandId;
 
 impl ICommandProtocolError for LabyrinthError
 {
-    fn	FromProtocol( message: &str) -> Self
+    // Construct from protocol
+    fn  FromProtocol( message: &str) -> Self
     {
         return ProtocolError( message);
     }
@@ -69,6 +73,7 @@ pub enum AffineOutcome
     Failed( LabyrinthError),
 }
 
+/// Outcome and execution-metric record for one affine command.
 pub struct AffineExecutionReport
 {
     pub command:             AffineCommandId,
@@ -84,6 +89,7 @@ pub struct AffineExecutionReport
 
 impl From< CommandReport< Buff< f32>>> for AffineExecutionReport
 {
+    // Convert the source value into the destination representation
     fn  from( report: CommandReport< Buff< f32>>) -> Self
     {
         return Self {
@@ -119,6 +125,7 @@ pub struct AffineCommand
 
 impl AffineCommand
 {
+    // Prepare resources for the next rendering pass
     pub fn  Prepare(
         id: AffineCommandId, model: &PreparedAffineModel,
         inputs: Arr< '_, f32>, weights: Arr< '_, f32>, bias: Arr< '_, f32>,
@@ -150,6 +157,7 @@ impl AffineCommand
         });
     }
 
+    // Run using the supplied execution resources
     pub(super) fn  RunWith(
         self, execution: AffineExecution, maxTicks: u32, wallBudget: Duration, cancel: &CancellationToken,
         execute: impl FnOnce( Self, Instant, &CancellationToken) -> DeviceReply< Buff< f32>> + Send + 'static,
@@ -159,6 +167,7 @@ impl AffineCommand
         return RunCommand( self, id, execution, maxTicks, wallBudget, cancel, execute).into();
     }
 
+    // Run CPU
     fn  RunCpu( &self) -> DeviceReply< Buff< f32>>
     {
         let     mut output = Buff::FromDispenser( self._Model.OutputDesc().ElementCount(), |_| 0.0);
@@ -169,6 +178,7 @@ impl AffineCommand
         return DeviceReply::New( self._Id, false, result.map( |()| output));
     }
 
+    // Run CUDA
     fn  RunCuda( &self, deadline: Instant, cancel: &CancellationToken) -> DeviceReply< Buff< f32>>
     {
         let     mut submitted = false;
@@ -201,6 +211,7 @@ impl AffineCommand
 
 //-------------------------------------------------------------------------------------------------
 
+// Validate command id
 pub(super) fn ValidateCommandId( id: CommandId) -> Result< (), LabyrinthError>
 {
     if !IsValidCommandTag( id.attempt)
@@ -210,13 +221,14 @@ pub(super) fn ValidateCommandId( id: CommandId) -> Result< (), LabyrinthError>
     return Ok(());
 }
 
+// Run command
 pub(super) fn RunCommand< C: Send + 'static, T: Send + 'static>(
     command: C, id: CommandId, execution: CommandExecution, maxTicks: u32,
     wallBudget: Duration, cancel: &CancellationToken,
     execute: impl FnOnce( C, Instant, &CancellationToken) -> DeviceReply< T> + Send + 'static,
 ) -> CommandReport< T>
 {
-    let  	dispatch = match execution
+    let     dispatch = match execution
     {
         CommandExecution::Cpu => CommandDispatch::Direct,
         CommandExecution::HeistCuda => CommandDispatch::HeistWorker,
@@ -235,6 +247,7 @@ pub(super) fn RunCommand< C: Send + 'static, T: Send + 'static>(
 
 //-------------------------------------------------------------------------------------------------
 
+/// Staged device completion retained until its matching command can consume it.
 pub(super) struct DeviceReply< T>
 {
     _Inner: CommandReply< T, LabyrinthError>,
@@ -242,6 +255,7 @@ pub(super) struct DeviceReply< T>
 
 impl< T> DeviceReply< T>
 {
+    // Construct DeviceReply
     pub(super) fn New( id: CommandId, submitted: bool, result: Result< T, LabyrinthError>) -> Self
     {
         return Self { _Inner: CommandReply::New( id.attempt, submitted, result) };
@@ -251,12 +265,14 @@ impl< T> DeviceReply< T>
 #[cfg( feature = "tests")]
 impl DeviceReply< Buff< f32>>
 {
+    // Inject the prepared transaction into the fabric
     pub(super) fn  Inject( command: AffineCommand, result: Result< Buff< f32>, LabyrinthError>) -> Self
     {
         return Self::New( command._Id, true, result);
     }
 }
 
+// Protocol error
 fn  ProtocolError( message: &str) -> LabyrinthError
 {
     return LabyrinthError::New( LabyrinthErrorKind::BackendExecution, message);
@@ -287,6 +303,7 @@ pub struct KarstReadSlot< 'a>
 
 impl< 'a> KarstReadSlot< 'a>
 {
+    // Construct KarstReadSlot
     pub fn  New( fabric: &'a mut KarstFabric, hostId: u32, basePos: u32, addresses: Arr< '_, u32>) -> Self
     {
         return Self {
@@ -314,6 +331,7 @@ impl< 'a> KarstReadSlot< 'a>
         };
     }
 
+    // Take published
     pub fn  TakePublished( &mut self) -> Option< ( u32, u32)> { return self._Published.take(); }
 
     /// Realigns an idle read slot cursor to match the downstream session's accepted position.
@@ -339,6 +357,7 @@ impl IStagedWork for KarstReadSlot< '_>
             && matches!( self._State, KarstReadState::Idle( c) if c < self._Addresses.Len());
     }
 
+    // Submit the prepared work
     fn  Submit( &mut self) -> Result< (), LabyrinthError>
     {
         let     KarstReadState::Idle( cursor) = self._State else
@@ -355,6 +374,7 @@ impl IStagedWork for KarstReadSlot< '_>
         return Ok(());
     }
 
+    // Poll for work completion
     fn  Poll( &mut self) -> PollStatus< LabyrinthError>
     {
         let     ( cursor, addr, retired) = match self._State
@@ -394,6 +414,7 @@ impl IStagedWork for KarstReadSlot< '_>
         return PollStatus::Pending;
     }
 
+    // Request cancellation of pending work
     fn  CancelPending( &mut self)
     {
         match self._State
@@ -404,6 +425,7 @@ impl IStagedWork for KarstReadSlot< '_>
         }
     }
 
+    // Publish the staged result
     fn  Publish( &mut self) -> Result< (), LabyrinthError>
     {
         let     KarstReadState::Ready( cursor, token) = self._State else
@@ -418,6 +440,7 @@ impl IStagedWork for KarstReadSlot< '_>
         return Ok(());
     }
 
+    // Discard the staged result
     fn  Discard( &mut self)
     {
         self._Published = None;

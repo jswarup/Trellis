@@ -1,3 +1,4 @@
+// _tests.rs -----------------------------------------------------------------------------------
 use crate::{jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test};
 // mod.rs ---------------------------------------------------------------------------------------------------------
 use crate::silo::arr::{Arr, MutArr};
@@ -13,6 +14,8 @@ use crate::silo::stash::Stash;
 use crate::silo::stk::Stk;
 use crate::silo::useg::USeg;
 use std::sync::atomic::AtomicU32;
+
+// Silo component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //-------------------------------------------------------------------------------------------------
 // USeg Tests
@@ -184,10 +187,13 @@ jeeves_test!(Silo, ArrSlicingAndSnipping, |ctx| {
     jeeves_assert_eq!(ctx, mid[2], 5);
 });
 jeeves_test!(Silo, ArrCopyWithoutElementClone, |ctx| {
+    /// Owned value fixture used to verify container construction and cleanup.
     struct Value
     {
         _Value: u32,
     }
+
+    // Clone the borrowed view without copying its elements
     fn CloneView<T: Clone>(value: &T) -> T { return value.clone(); }
     let values = [Value { _Value: 7 }];
     let view = Arr::from(&values);
@@ -240,16 +246,18 @@ jeeves_test!(Silo, ArrSliceClipping, |ctx| {
     jeeves_assert_eq!(ctx, mutableValues, [10, 99, 30, 40]);
 });
 jeeves_test!(Silo, MutArrSortPreservesOwnershipOnPanic, |ctx| {
+    /// Owned value fixture used to verify container construction and cleanup.
     struct Value<'a>
     {
         _Id:    u32,
-        _Drops: &'a std::cell::Cell<u32>,
+        _Drops: &'a std::sync::atomic::AtomicU32,
     }
     impl Drop for Value<'_>
     {
-        fn drop(&mut self) { self._Drops.set(self._Drops.get() + 1); }
+        // Release owned resources and finish scoped cleanup
+        fn drop(&mut self) { self._Drops.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }
     }
-    let drops = std::cell::Cell::new(0u32);
+    let drops = std::sync::atomic::AtomicU32::new(0);
     let mut values = Buff::FromDispenser(5, |i| {
         Value { _Id:    4 - i,
                 _Drops: &drops, }
@@ -265,7 +273,7 @@ jeeves_test!(Silo, MutArrSortPreservesOwnershipOnPanic, |ctx| {
                        });
     }));
     jeeves_assert!(ctx, result.is_err());
-    jeeves_assert_eq!(ctx, drops.get(), 0);
+    jeeves_assert_eq!(ctx, drops.load(std::sync::atomic::Ordering::Relaxed), 0);
     let mut seen = 0u32;
     values.Traverse(|value| seen |= 1 << value._Id);
     jeeves_assert_eq!(ctx, seen, 0b11111);
@@ -282,7 +290,7 @@ jeeves_test!(Silo, MutArrSortPreservesOwnershipOnPanic, |ctx| {
           .USeg()
           .Traverse(|i| jeeves_assert_eq!(ctx, values[i]._Id, 4 - i));
     drop(values);
-    jeeves_assert_eq!(ctx, drops.get(), 5);
+    jeeves_assert_eq!(ctx, drops.load(std::sync::atomic::Ordering::Relaxed), 5);
 });
 jeeves_test!(Silo, MutArrMutations, |ctx| {
     let mut data = [10, 20, 30, 40];
@@ -546,15 +554,15 @@ jeeves_test!(Silo, ArrCastBoundsAndAlignment, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!(Silo, ArrTextAndMutableBytesRespectViewContracts, |ctx| {
-    let  	valid = Arr::from( b"trellis");
+    let     valid = Arr::from( b"trellis");
     jeeves_assert_eq!( ctx, valid.TryStr().unwrap(), "trellis");
 
-    let  	invalidBytes = [0xffu8];
-    let  	invalid = Arr::from( &invalidBytes);
+    let     invalidBytes = [0xffu8];
+    let     invalid = Arr::from( &invalidBytes);
     jeeves_assert!( ctx, invalid.TryStr().is_err());
 
-    let  	mut writableBytes = [0u8; 4];
-    let  	mut writable = MutArr::from( &mut writableBytes);
+    let     mut writableBytes = [0u8; 4];
+    let     mut writable = MutArr::from( &mut writableBytes);
     writable.AsMutSlice().copy_from_slice( b"flow");
     jeeves_assert_eq!( ctx, writable.Arr().TryStr().unwrap(), "flow");
 });
@@ -694,12 +702,14 @@ jeeves_test!(Silo, ContiguousCollectionsAndViews, XplrExample, |ctx| {
 jeeves_test!(Silo, DropCountTracking, |ctx| {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static DROP_COUNT: AtomicUsize = AtomicUsize::new(0);
+    /// Value fixture recording destruction to check ownership and panic cleanup.
     struct DropTracker
     {
         _val: u32,
     }
     impl Drop for DropTracker
     {
+        // Release owned resources and finish scoped cleanup
         fn drop(&mut self) { DROP_COUNT.fetch_add(1, Ordering::SeqCst); }
     }
     DROP_COUNT.store(0, Ordering::SeqCst);
@@ -722,12 +732,14 @@ jeeves_test!(Silo, PanicUnwindGuard, |ctx| {
     use std::panic;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static DROP_COUNT: AtomicUsize = AtomicUsize::new(0);
+    /// Value fixture recording destruction to check ownership and panic cleanup.
     struct DropTracker
     {
         _dummy: u8,
     }
     impl Drop for DropTracker
     {
+        // Release owned resources and finish scoped cleanup
         fn drop(&mut self) { DROP_COUNT.fetch_add(1, Ordering::SeqCst); }
     }
     DROP_COUNT.store(0, Ordering::SeqCst);
@@ -748,6 +760,7 @@ jeeves_test!(Silo, PanicUnwindGuard, |ctx| {
 jeeves_test!(Silo, StashLifecycleDropCounts, |ctx| {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static DROP_COUNT: AtomicUsize = AtomicUsize::new(0);
+    /// Owned item fixture used to count construction and destruction.
     #[derive(Debug, Default)]
     struct TrackedItem
     {
@@ -755,6 +768,7 @@ jeeves_test!(Silo, StashLifecycleDropCounts, |ctx| {
     }
     impl Drop for TrackedItem
     {
+        // Release owned resources and finish scoped cleanup
         fn drop(&mut self) { DROP_COUNT.fetch_add(1, Ordering::SeqCst); }
     }
     DROP_COUNT.store(0, Ordering::SeqCst);
@@ -798,10 +812,12 @@ jeeves_test!(Silo, StashDispenserPanicUnwind, |ctx| {
     use std::panic;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static DROP_COUNT: AtomicUsize = AtomicUsize::new(0);
+    /// Value fixture recording destruction during container ownership transfers.
     #[allow(dead_code)]
     struct Tracked(u32);
     impl Drop for Tracked
     {
+        // Release owned resources and finish scoped cleanup
         fn drop(&mut self) { DROP_COUNT.fetch_add(1, Ordering::SeqCst); }
     }
     DROP_COUNT.store(0, Ordering::SeqCst);
@@ -873,10 +889,12 @@ jeeves_test!(Silo, StkConcurrentPushPop, |ctx| {
 jeeves_test!(Silo, StkDropCount, |ctx| {
     use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
     static DROP_COUNT: AtomicUsize = AtomicUsize::new(0);
+    /// Value fixture recording destruction during container ownership transfers.
     #[derive(Default)]
     struct Tracked(u32);
     impl Drop for Tracked
     {
+        // Release owned resources and finish scoped cleanup
         fn drop(&mut self) { DROP_COUNT.fetch_add(1, Ordering::SeqCst); }
     }
     DROP_COUNT.store(0, Ordering::SeqCst);
@@ -904,3 +922,5 @@ jeeves_test!(Silo, StkDropCount, |ctx| {
         jeeves_assert_eq!(ctx, stk.Size(), 0);
     }
 });
+
+//-------------------------------------------------------------------------------------------------

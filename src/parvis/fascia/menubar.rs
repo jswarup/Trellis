@@ -1,9 +1,12 @@
+// menubar.rs ----------------------------------------------------------------------------------
 // src/fascia/menubar.rs
 use crate::fascia::command::{CommandContext, CommandId, CommandRegistry};
 use crate::fascia::theme::{FasciaStyle, FasciaTheme, ThemePalette};
 use iced::widget::{Space, button, container, row, text};
 use iced::{Alignment, Element, Length};
 use iced_aw::menu::{Item, Menu, MenuBar};
+
+// Workbench menu construction and command bindings.
 
 /// Actions emitted by the menubar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +121,7 @@ fn menu_button<'a, Message: 'static + Clone>(label: &'static str, shortcut: Opti
     btn
 }
 
+// Menu action button
 fn menu_action_button<'a, Message: 'static + Clone>(label: &'static str, action: MenuAction,
                                                     context: Option<&CommandContext>,
                                                     map_action: impl Fn(MenuAction) -> Message + Copy + 'static,
@@ -132,6 +136,8 @@ fn menu_action_button<'a, Message: 'static + Clone>(label: &'static str, action:
     };
     return menu_button(label, shortcut, enabled.then(|| map_action(action)), palette);
 }
+
+// Root button
 fn root_button<'a, Message: 'static>(title: &'static str, palette: ThemePalette)
                                      -> button::Button<'a, Message>
 {
@@ -153,6 +159,7 @@ pub fn view_menubar<'a, Message: 'static + Clone>(palette: ThemePalette,
     return ViewMenubarWithContext(palette, None, map_action);
 }
 
+// Build the menubar with context view
 pub(super) fn ViewMenubarWithContext<'a, Message: 'static + Clone>(
     palette: ThemePalette,
     context: Option<&CommandContext>, map_action: impl Fn(MenuAction) -> Message + Copy + 'static,
@@ -188,3 +195,5 @@ pub(super) fn ViewMenubarWithContext<'a, Message: 'static + Clone>(
                        .style(move |_| FasciaStyle::menubar_container(palette))
                        .into()
 }
+
+//-------------------------------------------------------------------------------------------------

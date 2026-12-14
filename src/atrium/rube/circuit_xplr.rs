@@ -8,6 +8,8 @@ use crate::rube::{Layout, ModuleId};
 use crate::silo::{Buff, Stash};
 use std::sync::Arc;
 
+// Explorer/circuit adapters exposing module hierarchy, boundary ports, and netlist wires.
+
 /// Explorer adapter for a Rube module in a `Layout` hierarchy.
 pub struct RubeModuleXplr<'a>
 {
@@ -17,6 +19,7 @@ pub struct RubeModuleXplr<'a>
 
 impl<'a> RubeModuleXplr<'a>
 {
+    // Construct RubeModuleXplr
     pub fn New(layout: &'a Layout, id: ModuleId) -> Self
     {
         Self { _layout: layout, _id: id }
@@ -51,6 +54,7 @@ impl Xplr for RubeModuleXplr<'_>
     }
 }
 
+// Module kernel type
 fn ModuleKernelType(layout: &Layout, id: ModuleId) -> &'static str
 {
     match layout.Module(id).Kernel()
@@ -185,12 +189,14 @@ pub struct RubeCircuit
 
 impl RubeCircuit
 {
+    // Construct RubeCircuit
     pub fn New(layout: Arc<Layout>, id: ModuleId) -> Self
     {
         let name = layout.Module(id).Name().to_string();
         Self { _layout: layout, _id: id, _path: name }
     }
 
+    // Construct with path
     pub fn NewWithPath(layout: Arc<Layout>, id: ModuleId, path: String) -> Self
     {
         Self { _layout: layout, _id: id, _path: path }

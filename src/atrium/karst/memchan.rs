@@ -1,7 +1,10 @@
+// memchan.rs ----------------------------------------------------------------------------------
 // src/karst/memchan.rs
-use	crate::swarm::cpu::ComputeDevice;
-use	crate::swarm::traits::{ BufferUsage, ComputeBuffer };
-use	std::sync::atomic::{ AtomicU32, AtomicU64, Ordering };
+use crate::swarm::cpu::ComputeDevice;
+use crate::swarm::traits::{ BufferUsage, ComputeBuffer };
+use std::sync::atomic::{ AtomicU32, AtomicU64, Ordering };
+
+// Simulated memory-channel storage, transaction latency, and access statistics.
 
 //-------------------------------------------------------------------------------------------------
 // Channel performance and traffic metrics.
@@ -28,11 +31,12 @@ pub struct MemChan
 }
 impl MemChan
 {
-    pub fn	new( device: &ComputeDevice, chan_idx: u32, capacity: u64) -> Self
+    // Construct MemChan
+    pub fn  new( device: &ComputeDevice, chan_idx: u32, capacity: u64) -> Self
     {
-        let  	label = format!( "memchan_{}", chan_idx);
-        let  	usage = BufferUsage::Storage() | BufferUsage::ReadWrite();
-        let  	buffer = device.CreateBuffer( &label, capacity as usize, usage);
+        let     label = format!( "memchan_{}", chan_idx);
+        let     usage = BufferUsage::Storage() | BufferUsage::ReadWrite();
+        let     buffer = device.CreateBuffer( &label, capacity as usize, usage);
         Self {
             _chan_idx: chan_idx,
             _capacity: capacity,
@@ -44,22 +48,22 @@ impl MemChan
         }
     }
     #[inline]
-    pub fn	chan_idx( &self) -> u32
+    pub fn  chan_idx( &self) -> u32
     {
         self._chan_idx
     }
     #[inline]
-    pub fn	capacity( &self) -> u64
+    pub fn  capacity( &self) -> u64
     {
         self._capacity
     }
     #[inline]
-    pub fn	buffer( &self) -> &ComputeBuffer
+    pub fn  buffer( &self) -> &ComputeBuffer
     {
         &self._buffer
     }
     #[inline]
-    pub fn	stats( &self) -> MemChanStats
+    pub fn  stats( &self) -> MemChanStats
     {
         MemChanStats {
             _ReadsServiced: self._reads_serviced.load( Ordering::Relaxed),
@@ -68,15 +72,17 @@ impl MemChan
             _BytesRead: self._bytes_read.load( Ordering::Relaxed),
         }
     }
-    pub fn	write_word( &self, byte_addr: u32, val: u32) -> Result< (), &'static str> {
+
+    // Write word
+    pub fn  write_word( &self, byte_addr: u32, val: u32) -> Result< (), &'static str> {
         if !byte_addr.is_multiple_of( 4) {
             return Err( "Unaligned word access");
         }
-        let  	offset = byte_addr;
+        let     offset = byte_addr;
         if u64::from( offset) + 4 > self._capacity {
             return Err( "Out of bounds memory access");
         }
-        let  	bytes = val.to_le_bytes();
+        let     bytes = val.to_le_bytes();
         if self._buffer.WriteAt( offset, ( &bytes).into()).is_ok() {
             self._writes_serviced.fetch_add( 1, Ordering::Relaxed);
             self._bytes_written.fetch_add( 4, Ordering::Relaxed);
@@ -85,15 +91,17 @@ impl MemChan
             Err( "Failed to write to compute buffer")
         }
     }
-    pub fn	read_word( &self, byte_addr: u32) -> Result< u32, &'static str> {
+
+    // Read word
+    pub fn  read_word( &self, byte_addr: u32) -> Result< u32, &'static str> {
         if !byte_addr.is_multiple_of( 4) {
             return Err( "Unaligned word access");
         }
-        let  	offset = byte_addr;
+        let     offset = byte_addr;
         if u64::from( offset) + 4 > self._capacity {
             return Err( "Out of bounds memory access");
         }
-        let  	mut bytes = [0u8; 4];
+        let     mut bytes = [0u8; 4];
         if self._buffer.ReadAt( offset, ( &mut bytes).into()).is_ok() {
             self._reads_serviced.fetch_add( 1, Ordering::Relaxed);
             self._bytes_read.fetch_add( 4, Ordering::Relaxed);
@@ -102,12 +110,18 @@ impl MemChan
             Err( "Failed to read from compute buffer")
         }
     }
-    pub fn	fill( &self, pattern: u8)
+
+    // Fill the memory channel storage
+    pub fn  fill( &self, pattern: u8)
     {
-        let  	_ = self._buffer.Fill( pattern);
+        let     _ = self._buffer.Fill( pattern);
     }
-    pub fn	verify( &self, pattern: u8) -> bool
+
+    // Verify the memory contents against the supplied pattern
+    pub fn  verify( &self, pattern: u8) -> bool
     {
         self._buffer.Verify( pattern)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

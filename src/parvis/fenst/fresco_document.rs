@@ -9,6 +9,8 @@ use crate::silo::{Arr, Buff, Stash, USeg};
 use core::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+// Owned formula documents, named roots, revision tracking, and validation snapshots.
+
 //-------------------------------------------------------------------------------------------------
 
 static NEXT_DOC_ID: AtomicU64 = AtomicU64::new(1);
@@ -31,6 +33,7 @@ pub struct FrescoDocLimits
 
 impl Default for FrescoDocLimits
 {
+    // Construct the default FrescoDocLimits
     fn default() -> Self
     {
         Self { _MaxDepth:          128,
@@ -189,12 +192,14 @@ pub struct FrescoRoot
 
 impl FrescoRoot
 {
+    // Construct a scalar layout
     pub fn Scalar(name: impl Into<String>, exprId: u32) -> Self
     {
         Self { _Name: name.into(),
                _Kind: FrescoRootKind::Scalar { _ExprId: exprId }, }
     }
 
+    // Construct a tensor layout
     pub fn Tensor(name: impl Into<String>, shape: TensorShape, elems: Buff<u32>) -> Self
     {
         Self { _Name: name.into(),
@@ -203,6 +208,7 @@ impl FrescoRoot
                                                _Intent: None, }, }
     }
 
+    // Tensor with intent
     pub fn TensorWithIntent(
         name: impl Into<String>,
         shape: TensorShape,
@@ -568,6 +574,7 @@ impl FrescoDocument
         return self.ReplaceScalarRoot(foundIndex, newExprText, limits);
     }
 
+    // Validate shape
     fn ValidateShape(shape: &TensorShape) -> Result<u32, FrescoDocError>
     {
         if shape.Rank() > K_MAX_TENSOR_RANK as u32 {
@@ -588,6 +595,7 @@ impl FrescoDocument
         return Ok(count);
     }
 
+    // Validate text
     fn ValidateText(text: &str, limits: &FrescoDocLimits, total: &mut u32)
                     -> Result<(), FrescoDocError>
     {
@@ -599,6 +607,7 @@ impl FrescoDocument
         return Ok(());
     }
 
+    // Validate subtree
     fn ValidateSubtree(&self, rootId: u32, limits: &FrescoDocLimits, totalNodes: &mut u32,
                        totalTextBytes: &mut u32)
                        -> Result<(), FrescoDocError>

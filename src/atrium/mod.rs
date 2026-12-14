@@ -1,4 +1,7 @@
 // mod.rs ---------------------------------------------------------------------------------------------------------
+
+// Domain modules for geometry, mathematics, circuits, memory fabrics, and guest simulation.
+
 pub mod crew;
 pub mod fleck;
 pub mod fresco;
@@ -7,3 +10,5 @@ pub mod labyrinth;
 pub mod metron;
 pub mod rube;
 pub mod zephyr;
+
+//-------------------------------------------------------------------------------------------------

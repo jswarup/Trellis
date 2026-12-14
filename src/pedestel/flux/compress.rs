@@ -1,9 +1,11 @@
 //-- compress.rs -----------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------
 
-use	crate::silo::buff::Buff;
-use	crate::silo::stash::Stash;
-use	std::io::{ Read, Write };
+use crate::silo::buff::Buff;
+use crate::silo::stash::Stash;
+use std::io::{ Read, Write };
+
+// Flux payload compression and bounded chunked stream readers and writers.
 
 pub const K_DEFAULT_CHUNK_SIZE: usize = 65536;
 
@@ -20,12 +22,14 @@ pub enum FlxCompressKind
 
 impl FlxCompressKind
 {
-    pub const fn	ToU8( &self) -> u8
+    // Convert to u8
+    pub const fn    ToU8( &self) -> u8
     {
         *self as u8
     }
 
-    pub const fn	FromU8( val: u8) -> Self
+    // Construct from u8
+    pub const fn    FromU8( val: u8) -> Self
     {
         match val
         {
@@ -38,20 +42,20 @@ impl FlxCompressKind
 
 //--------------------------------------------------------------------------------------------------
 /// Fast run-length and sliding byte-match compression for repetitive payload blocks.
-pub fn	CompressBlock( data: &[u8]) -> Buff< u8>
+pub fn  CompressBlock( data: &[u8]) -> Buff< u8>
 {
     if data.is_empty()
     {
         return Buff::New();
     }
-    let  	mut out = Stash::New();
-    let  	len = data.len();
-    let  	mut i = 0usize;
+    let     mut out = Stash::New();
+    let     len = data.len();
+    let     mut i = 0usize;
 
     while i < len
     {
-        let  	b = data[i];
-        let  	mut run = 1usize;
+        let     b = data[i];
+        let     mut run = 1usize;
         while ( i + run) < len && data[i + run] == b && run < 255
         {
             run += 1;
@@ -84,11 +88,11 @@ pub fn	CompressBlock( data: &[u8]) -> Buff< u8>
 
 //--------------------------------------------------------------------------------------------------
 /// Decompresses a block encoded by CompressBlock.
-pub fn	DecompressBlock( compressed: &[u8], expectedLen: usize) -> Result< Buff< u8>, String>
+pub fn  DecompressBlock( compressed: &[u8], expectedLen: usize) -> Result< Buff< u8>, String>
 {
-    let  	mut out = Stash::WithCapacity( expectedLen as u32);
-    let  	len = compressed.len();
-    let  	mut i = 0usize;
+    let     mut out = Stash::WithCapacity( expectedLen as u32);
+    let     len = compressed.len();
+    let     mut i = 0usize;
 
     while i < len
     {
@@ -98,7 +102,7 @@ pub fn	DecompressBlock( compressed: &[u8], expectedLen: usize) -> Result< Buff< 
             {
                 return Err( "Truncated compression escape sequence".to_string());
             }
-            let  	count = compressed[i + 1] as usize;
+            let     count = compressed[i + 1] as usize;
             if count == 0
             {
                 out.Push( 0xFF);
@@ -110,8 +114,8 @@ pub fn	DecompressBlock( compressed: &[u8], expectedLen: usize) -> Result< Buff< 
                 {
                     return Err( "Truncated run-length sequence".to_string());
                 }
-                let  	val = compressed[i + 2];
-                let  	mut r = 0usize;
+                let     val = compressed[i + 2];
+                let     mut r = 0usize;
                 while r < count
                 {
                     out.Push( val);
@@ -152,12 +156,14 @@ pub struct ChunkedStreamWriter< W: Write>
 
 impl< W: Write> ChunkedStreamWriter< W>
 {
-    pub fn	New( writer: W, kind: FlxCompressKind) -> Self
+    // Construct ChunkedStreamWriter
+    pub fn  New( writer: W, kind: FlxCompressKind) -> Self
     {
         Self::WithChunkSize( writer, kind, K_DEFAULT_CHUNK_SIZE)
     }
 
-    pub fn	WithChunkSize( writer: W, kind: FlxCompressKind, chunkSize: usize) -> Self
+    // Construct with chunk size
+    pub fn  WithChunkSize( writer: W, kind: FlxCompressKind, chunkSize: usize) -> Self
     {
         Self {
             _Writer:    writer,
@@ -170,31 +176,31 @@ impl< W: Write> ChunkedStreamWriter< W>
     }
 
     #[inline]
-    pub const fn	BytesIn( &self) -> u64
+    pub const fn    BytesIn( &self) -> u64
     {
         self._BytesIn
     }
 
     #[inline]
-    pub const fn	BytesOut( &self) -> u64
+    pub const fn    BytesOut( &self) -> u64
     {
         self._BytesOut
     }
 
     /// Flushes the active internal buffer as a compressed chunk.
-    pub fn	FlushChunk( &mut self) -> Result< (), String>
+    pub fn  FlushChunk( &mut self) -> Result< (), String>
     {
         if self._Buffer.is_empty()
         {
             return Ok( ());
         }
 
-        let  	uncompressedLen = self._Buffer.len() as u32;
-        let  	chunkPayload = match self._Kind
+        let     uncompressedLen = self._Buffer.len() as u32;
+        let     chunkPayload = match self._Kind
         {
             FlxCompressKind::None => {
-                let  	mut b = Stash::WithCapacity( uncompressedLen);
-                let  	mut idx = 0usize;
+                let     mut b = Stash::WithCapacity( uncompressedLen);
+                let     mut idx = 0usize;
                 while idx < self._Buffer.len()
                 {
                     b.Push( self._Buffer[idx]);
@@ -207,11 +213,11 @@ impl< W: Write> ChunkedStreamWriter< W>
             }
         };
 
-        let  	compressedLen = chunkPayload.Size();
+        let     compressedLen = chunkPayload.Size();
         self._Writer.write_all( &uncompressedLen.to_le_bytes()).map_err( |e| e.to_string())?;
         self._Writer.write_all( &compressedLen.to_le_bytes()).map_err( |e| e.to_string())?;
 
-        let  	mut pIdx = 0u32;
+        let     mut pIdx = 0u32;
         while pIdx < compressedLen
         {
             self._Writer.write_all( &[chunkPayload[pIdx]]).map_err( |e| e.to_string())?;
@@ -224,13 +230,14 @@ impl< W: Write> ChunkedStreamWriter< W>
         Ok( ())
     }
 
-    pub fn	WriteBytes( &mut self, data: &[u8]) -> Result< usize, String>
+    // Write bytes
+    pub fn  WriteBytes( &mut self, data: &[u8]) -> Result< usize, String>
     {
-        let  	mut written = 0usize;
+        let     mut written = 0usize;
         while written < data.len()
         {
-            let  	space = self._ChunkSize - self._Buffer.len();
-            let  	toTake = space.min( data.len() - written);
+            let     space = self._ChunkSize - self._Buffer.len();
+            let     toTake = space.min( data.len() - written);
             self._Buffer.extend_from_slice( &data[written..written + toTake]);
             written += toTake;
 
@@ -242,7 +249,8 @@ impl< W: Write> ChunkedStreamWriter< W>
         Ok( written)
     }
 
-    pub fn	Finish( &mut self) -> Result< (), String>
+    // Finish the current output or operation
+    pub fn  Finish( &mut self) -> Result< (), String>
     {
         self.FlushChunk()?;
         self._Writer.flush().map_err( |e| e.to_string())?;
@@ -263,7 +271,8 @@ pub struct ChunkedStreamReader< R: Read>
 
 impl< R: Read> ChunkedStreamReader< R>
 {
-    pub fn	New( reader: R, kind: FlxCompressKind) -> Self
+    // Construct ChunkedStreamReader
+    pub fn  New( reader: R, kind: FlxCompressKind) -> Self
     {
         Self {
             _Reader:       reader,
@@ -275,9 +284,9 @@ impl< R: Read> ChunkedStreamReader< R>
     }
 
     /// Pulls the next chunk from the underlying reader.
-    fn	NextChunk( &mut self) -> Result< bool, String>
+    fn  NextChunk( &mut self) -> Result< bool, String>
     {
-        let  	mut header = [0u8; 8];
+        let     mut header = [0u8; 8];
         match self._Reader.read_exact( &mut header)
         {
             Ok( ()) => {}
@@ -288,17 +297,17 @@ impl< R: Read> ChunkedStreamReader< R>
             Err( e) => return Err( e.to_string()),
         }
 
-        let  	uncompressedLen = u32::from_le_bytes( [header[0], header[1], header[2], header[3]]) as usize;
-        let  	compressedLen = u32::from_le_bytes( [header[4], header[5], header[6], header[7]]) as usize;
+        let     uncompressedLen = u32::from_le_bytes( [header[0], header[1], header[2], header[3]]) as usize;
+        let     compressedLen = u32::from_le_bytes( [header[4], header[5], header[6], header[7]]) as usize;
 
-        let  	mut compressedBuf = vec![0u8; compressedLen];
+        let     mut compressedBuf = vec![0u8; compressedLen];
         self._Reader.read_exact( &mut compressedBuf).map_err( |e| e.to_string())?;
 
-        let  	decompressed = match self._Kind
+        let     decompressed = match self._Kind
         {
             FlxCompressKind::None => {
-                let  	mut s = Stash::WithCapacity( uncompressedLen as u32);
-                let  	mut i = 0usize;
+                let     mut s = Stash::WithCapacity( uncompressedLen as u32);
+                let     mut i = 0usize;
                 while i < uncompressedLen
                 {
                     s.Push( compressedBuf[i]);
@@ -317,9 +326,9 @@ impl< R: Read> ChunkedStreamReader< R>
     }
 
     /// Reads uncompressed bytes into the destination buffer across chunk boundaries.
-    pub fn	ReadBytes( &mut self, out: &mut [u8]) -> Result< usize, String>
+    pub fn  ReadBytes( &mut self, out: &mut [u8]) -> Result< usize, String>
     {
-        let  	mut totalRead = 0usize;
+        let     mut totalRead = 0usize;
         while totalRead < out.len()
         {
             if ( self._ChunkOffset as usize) >= ( self._CurrentChunk.Size() as usize)
@@ -328,9 +337,9 @@ impl< R: Read> ChunkedStreamReader< R>
                 break;
             }
 
-            let  	available = ( self._CurrentChunk.Size() - self._ChunkOffset) as usize;
-            let  	toCopy = available.min( out.len() - totalRead);
-            let  	mut i = 0usize;
+            let     available = ( self._CurrentChunk.Size() - self._ChunkOffset) as usize;
+            let     toCopy = available.min( out.len() - totalRead);
+            let     mut i = 0usize;
             while i < toCopy
             {
                 out[totalRead + i] = self._CurrentChunk[self._ChunkOffset + i as u32];
@@ -342,3 +351,5 @@ impl< R: Read> ChunkedStreamReader< R>
         Ok( totalRead)
     }
 }
+
+//-------------------------------------------------------------------------------------------------

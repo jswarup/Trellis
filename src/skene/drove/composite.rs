@@ -2,6 +2,9 @@
 
 //-------------------------------------------------------------------------------------------------
 // SPIR-V composition entry points for placing a viewport in the application target.
+
+// Host-side names for SPIR-V viewport-composition entry points.
+
 pub enum CompositeEntryPoint
 {
     Vertex,
@@ -10,7 +13,7 @@ pub enum CompositeEntryPoint
 }
 impl CompositeEntryPoint
 {
-    pub const fn	Str( &self) -> &'static str
+    pub const fn    Str( &self) -> &'static str
     {
         match self {
             Self::Vertex => "vs_quad",

@@ -3,6 +3,8 @@
 
 //-------------------------------------------------------------------------------------------------
 
+// Workbench command identifiers, shortcuts, context enablement, and dispatch registry.
+
 /// Stable identifier for a workbench command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CommandId(pub &'static str);
@@ -91,21 +93,25 @@ pub struct Shortcut
 
 impl Shortcut
 {
+    // Construct a Control-key shortcut
     pub const fn Ctrl(key: &'static str, display: &'static str) -> Self
     {
         return Self { ctrl: true, shift: false, alt: false, key, display };
     }
 
+    // Ctrl shift
     pub const fn CtrlShift(key: &'static str, display: &'static str) -> Self
     {
         return Self { ctrl: true, shift: true, alt: false, key, display };
     }
 
+    // Construct an Alt-key shortcut
     pub const fn Alt(key: &'static str, display: &'static str) -> Self
     {
         return Self { ctrl: false, shift: false, alt: true, key, display };
     }
 
+    // Ctrl alt
     pub const fn CtrlAlt(key: &'static str, display: &'static str) -> Self
     {
         return Self { ctrl: true, shift: false, alt: true, key, display };
@@ -144,6 +150,7 @@ pub struct CommandContext
 
 pub type AvailabilityPredicate = fn(&CommandContext) -> bool;
 
+// Enable the command in every context
 pub fn Always(_: &CommandContext) -> bool { true }
 pub fn RequiresActiveTab(ctx: &CommandContext) -> bool { ctx.has_active_tab }
 pub fn RequiresTabs(ctx: &CommandContext) -> bool { ctx.tab_count > 0 }
@@ -154,6 +161,8 @@ pub fn RequiresExplorer(ctx: &CommandContext) -> bool { ctx.has_visible_roots }
 pub fn CanRunExample(ctx: &CommandContext) -> bool { ctx.has_runnable_example }
 pub fn CanStop(ctx: &CommandContext) -> bool { ctx.has_active_job }
 pub fn RequiresFresco(ctx: &CommandContext) -> bool { ctx.has_active_fresco }
+
+// Disable the command in every context
 pub fn Never(_: &CommandContext) -> bool { false }
 
 //-------------------------------------------------------------------------------------------------
@@ -172,6 +181,7 @@ pub struct CommandDef
 
 impl CommandDef
 {
+    // Construct CommandDef
     pub const fn New(
         id: CommandId,
         label: &'static str,
@@ -190,6 +200,7 @@ impl CommandDef
         };
     }
 
+    // Construct with secondary shortcut
     pub const fn WithSecondaryShortcut(mut self, secondary: Shortcut) -> Self
     {
         self.secondary_shortcut = Some(secondary);
@@ -292,8 +303,10 @@ static COMMANDS: &[CommandDef] = &[
 
 impl CommandRegistry
 {
+    // Enumerate the registered commands
     pub fn All() -> &'static [CommandDef] { COMMANDS }
 
+    // Resolve the requested value
     pub fn Get(id: CommandId) -> Option<&'static CommandDef>
     {
         return COMMANDS.iter().find(|cmd| cmd.id == id);
@@ -304,11 +317,13 @@ impl CommandRegistry
         return Self::Get(id).map(|cmd| cmd.IsAvailable(ctx)).unwrap_or(false);
     }
 
+    // Resolve the shortcut registered for the command
     pub fn ShortcutFor(id: CommandId) -> Option<&'static str>
     {
         return Self::Get(id).and_then(|cmd| cmd.ShortcutDisplay());
     }
 
+    // Find by shortcut
     pub fn FindByShortcut(key: &str, modifiers: iced::keyboard::Modifiers) -> Option<CommandId>
     {
         return COMMANDS
@@ -328,3 +343,5 @@ pub enum CommandOutcome
     Disabled,
     NotFound,
 }
+
+//-------------------------------------------------------------------------------------------------

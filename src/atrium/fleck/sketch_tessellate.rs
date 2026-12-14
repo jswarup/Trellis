@@ -4,6 +4,8 @@
 use crate::fleck::sketch::{Circle, CircularArc, Ellipse, SketchPoint};
 use crate::silo::{Buff, Stash};
 
+// Bounded adaptive conversion of analytic sketch curves into polylines.
+
 //-------------------------------------------------------------------------------------------------
 // Adaptive Curve Tessellation Engine
 
@@ -107,6 +109,7 @@ impl SketchTessellate
         pts.IntoBuff()
     }
 
+    // Adaptively subdivide an ellipse segment
     fn SubdivideEllipseSegment(ellipse: &Ellipse, t0: f64, t1: f64, max_dev: f64, depth: u32,
                                out: &mut Stash<SketchPoint>)
     {

@@ -8,6 +8,8 @@ use iced::widget::{button, column, container, mouse_area, text};
 use iced::{Element, Length, Task};
 use std::sync::{Arc, Mutex};
 
+// Example explorer nodes, example execution, and result presentation.
+
 //-------------------------------------------------------------------------------------------------
 
 /// A cloneable, single-consumption delivery envelope for an owned result tree.
@@ -24,11 +26,13 @@ impl std::fmt::Debug for ExampleCompletion
 
 impl ExampleCompletion
 {
+    // Construct ExampleCompletion
     pub fn New(result: XplrExampleResult) -> Self
     {
         return Self(Arc::new(Mutex::new(Some(result))));
     }
 
+    // Transfer the selected entry to the caller
     pub fn Take(&self) -> Option<XplrExampleResult>
     {
         return self.0.lock().ok().and_then(|mut g| g.take());
@@ -44,6 +48,7 @@ pub enum ExampleAction
     Toggle(u32),
 }
 
+/// Explorer node describing one runnable example or artifact.
 struct ExampleNode
 {
     _Xplr:     Box<dyn Xplr>,
@@ -56,6 +61,7 @@ impl ExampleNode
     fn Xplr(&self) -> &dyn Xplr { return self._Xplr.as_ref(); }
 }
 
+/// Named root record identifying an entry in the example-browser node storage.
 struct ExampleRoot
 {
     _Title: String,
@@ -76,6 +82,7 @@ pub struct ExampleBrowser
 
 impl Default for ExampleBrowser
 {
+    // Construct the default ExampleBrowser
     fn default() -> Self
     {
         return Self { _Examples: XplrExample::Registered(),
@@ -108,6 +115,7 @@ impl ExampleBrowser
 
     pub fn Preview(&self) -> &str { return &self._Preview; }
 
+    // Apply an input event to the canvas state
     pub fn Update(&mut self, action: ExampleAction) -> Task<ExampleAction>
     {
         match action {
@@ -159,6 +167,7 @@ impl ExampleBrowser
         return Task::none();
     }
 
+    // Build a read-only inspection result
     fn Inspect(&mut self, index: u32)
     {
         if index >= self._Nodes.Size() {
@@ -285,6 +294,7 @@ impl ExampleBrowser
 
 //-------------------------------------------------------------------------------------------------
 
+// Execute the prepared work
 async fn Execute(example: &'static XplrExample) -> ExampleCompletion
 {
     let (reply, receiver) = iced::futures::channel::oneshot::channel();

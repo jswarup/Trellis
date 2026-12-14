@@ -6,6 +6,8 @@ use crate::fleck::sketch::{SketchDocument, SketchPlane, SketchPoint};
 use crate::fleck::sketch_extrude::SketchExtrude;
 use crate::silo::{Arr, Buff, IArr, Stash};
 
+// Solid mesh generation by revolving closed sketch profiles around a chosen axis.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Axis about which a 2D sketch profile is revolved.
@@ -32,6 +34,7 @@ pub struct SketchRevolveOptions
 
 impl Default for SketchRevolveOptions
 {
+    // Construct the default SketchRevolveOptions
     fn default() -> Self
     {
         Self {
@@ -44,6 +47,7 @@ impl Default for SketchRevolveOptions
 
 //-------------------------------------------------------------------------------------------------
 
+/// Groups solid-mesh construction by rotating a sketch profile around an axis.
 pub struct SketchRevolve;
 
 impl SketchRevolve
@@ -159,6 +163,7 @@ impl SketchRevolve
         )
     }
 
+    // Build the revolution mesh for one closed profile
     fn RevolveSingleProfile(
         raw_pts: Arr<'_, SketchPoint>,
         plane: &SketchPlane,
@@ -232,6 +237,7 @@ impl SketchRevolve
         }
     }
 
+    // Generate revolve vertices
     #[allow(clippy::too_many_arguments)]
     fn GenerateRevolveVertices(
         pts: Arr<'_, SketchPoint>,
@@ -271,6 +277,7 @@ impl SketchRevolve
         }
     }
 
+    // Generate revolve quads
     #[allow(clippy::too_many_arguments)]
     fn GenerateRevolveQuads(
         pts: Arr<'_, SketchPoint>,
@@ -322,6 +329,7 @@ impl SketchRevolve
         }
     }
 
+    // Push quad triangles
     fn PushQuadTriangles(
         v: [u32; 4],
         r0_zero: bool,
@@ -358,6 +366,7 @@ impl SketchRevolve
         }
     }
 
+    // Cap partial revolve
     #[allow(clippy::too_many_arguments)]
     fn CapPartialRevolve(
         pts: Arr<'_, SketchPoint>,
@@ -430,6 +439,7 @@ impl SketchRevolve
         }
     }
 
+    // Plane frame to world
     fn PlaneFrameToWorld(plane: &SketchPlane, px: f64, py: f64, pz: f64) -> [f64; 3]
     {
         let o = plane.Origin();
@@ -443,6 +453,7 @@ impl SketchRevolve
         ]
     }
 
+    // Normalize winding
     fn NormalizeWinding(pts: Arr<'_, SketchPoint>) -> Stash<SketchPoint>
     {
         let area = SketchExtrude::SignedArea(pts);
@@ -460,6 +471,7 @@ impl SketchRevolve
         out
     }
 
+    // Compute bounds f64
     fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
     {
         let mut min = [f64::INFINITY; 3];

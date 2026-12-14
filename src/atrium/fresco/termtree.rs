@@ -1,6 +1,8 @@
 // termtree.rs ------------------------------------------------------------------------------------
-use	crate::stalks::{ BinNode, BinOp };
-use	std::fmt;
+use crate::stalks::{ BinNode, BinOp };
+use std::fmt;
+
+// Term-node traversal contracts and expression-ID adapters for algebraic trees.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -17,7 +19,7 @@ pub enum Term
 
 impl fmt::Display for Term
 {
-    fn	fmt( &self, formatter: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, formatter: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self
         {
@@ -32,7 +34,8 @@ impl fmt::Display for Term
 
 impl From< char> for Term
 {
-    fn	from( value: char) -> Self
+    // Convert the source value into the destination representation
+    fn  from( value: char) -> Self
     { Self::String( value.to_string()) }
 }
 
@@ -40,7 +43,8 @@ impl From< char> for Term
 
 impl From< String> for Term
 {
-    fn	from( value: String) -> Self
+    // Convert the source value into the destination representation
+    fn  from( value: String) -> Self
     { Self::String( value) }
 }
 
@@ -48,7 +52,8 @@ impl From< String> for Term
 
 impl From< &str> for Term
 {
-    fn	from( value: &str) -> Self
+    // Convert the source value into the destination representation
+    fn  from( value: &str) -> Self
     { Self::String( value.to_string()) }
 }
 
@@ -56,37 +61,39 @@ impl From< &str> for Term
 
 impl From< f64> for Term
 {
-    fn	from( value: f64) -> Self
+    // Convert the source value into the destination representation
+    fn  from( value: f64) -> Self
     { Self::Real( value) }
 }
 
 //-------------------------------------------------------------------------------------------------
 
+/// Algebraic term-tree contract for identifying operations and visiting operand nodes.
 pub trait ITermNode
 {
-    fn	ChildrenCount( &self) -> u32;
+    fn  ChildrenCount( &self) -> u32;
 
-    fn	Child( &self, index: u32) -> &dyn ITermNode;
+    fn  Child( &self, index: u32) -> &dyn ITermNode;
 
-    fn	Op( &self) -> BinOp;
+    fn  Op( &self) -> BinOp;
 
-    fn	Leaf( &self) -> &Term;
+    fn  Leaf( &self) -> &Term;
 }
 
 //-------------------------------------------------------------------------------------------------
 
 impl ITermNode for Term
 {
-    fn	ChildrenCount( &self) -> u32
+    fn  ChildrenCount( &self) -> u32
     { 0 }
 
-    fn	Child( &self, _index: u32) -> &dyn ITermNode
+    fn  Child( &self, _index: u32) -> &dyn ITermNode
     { panic!( "Leaf has no children") }
 
-    fn	Op( &self) -> BinOp
+    fn  Op( &self) -> BinOp
     { BinOp::None }
 
-    fn	Leaf( &self) -> &Term
+    fn  Leaf( &self) -> &Term
     { self }
 }
 
@@ -94,16 +101,16 @@ impl ITermNode for Term
 
 impl< T: ITermNode + ?Sized> ITermNode for &T
 {
-    fn	ChildrenCount( &self) -> u32
+    fn  ChildrenCount( &self) -> u32
     { ( **self).ChildrenCount() }
 
-    fn	Child( &self, index: u32) -> &dyn ITermNode
+    fn  Child( &self, index: u32) -> &dyn ITermNode
     { ( **self).Child( index) }
 
-    fn	Op( &self) -> BinOp
+    fn  Op( &self) -> BinOp
     { ( **self).Op() }
 
-    fn	Leaf( &self) -> &Term
+    fn  Leaf( &self) -> &Term
     { ( **self).Leaf() }
 }
 
@@ -115,10 +122,10 @@ pub type TermBinNode< L, R> = BinNode< L, R>;
 
 impl< L: ITermNode, R: ITermNode> ITermNode for BinNode< L, R>
 {
-    fn	ChildrenCount( &self) -> u32
+    fn  ChildrenCount( &self) -> u32
     { 2 }
 
-    fn	Child( &self, index: u32) -> &dyn ITermNode
+    fn  Child( &self, index: u32) -> &dyn ITermNode
     {
         match index
         {
@@ -128,10 +135,10 @@ impl< L: ITermNode, R: ITermNode> ITermNode for BinNode< L, R>
         }
     }
 
-    fn	Op( &self) -> BinOp
+    fn  Op( &self) -> BinOp
     { self._Op }
 
-    fn	Leaf( &self) -> &Term
+    fn  Leaf( &self) -> &Term
     {
         static NULL_TERM: Term = Term::Null;
         &NULL_TERM
@@ -140,11 +147,13 @@ impl< L: ITermNode, R: ITermNode> ITermNode for BinNode< L, R>
 
 //-------------------------------------------------------------------------------------------------
 
+/// Adapter contract for exposing a value through the term-node interface.
 pub trait AsTermNode
 {
     type Node: ITermNode;
 
-    fn	TermNode( self) -> Self::Node;
+    // Term node
+    fn  TermNode( self) -> Self::Node;
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -153,7 +162,8 @@ impl< T: ITermNode> AsTermNode for T
 {
     type Node = T;
 
-    fn	TermNode( self) -> Self::Node
+    // Term node
+    fn  TermNode( self) -> Self::Node
     { self }
 }
 
@@ -163,7 +173,8 @@ impl AsTermNode for char
 {
     type Node = Term;
 
-    fn	TermNode( self) -> Self::Node
+    // Term node
+    fn  TermNode( self) -> Self::Node
     { Term::from( self) }
 }
 
@@ -173,7 +184,8 @@ impl AsTermNode for &str
 {
     type Node = Term;
 
-    fn	TermNode( self) -> Self::Node
+    // Term node
+    fn  TermNode( self) -> Self::Node
     { Term::from( self) }
 }
 
@@ -183,7 +195,8 @@ impl AsTermNode for String
 {
     type Node = Term;
 
-    fn	TermNode( self) -> Self::Node
+    // Term node
+    fn  TermNode( self) -> Self::Node
     { Term::from( self) }
 }
 
@@ -193,7 +206,8 @@ impl AsTermNode for f64
 {
     type Node = Term;
 
-    fn	TermNode( self) -> Self::Node
+    // Term node
+    fn  TermNode( self) -> Self::Node
     { Term::from( self) }
 }
 

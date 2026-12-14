@@ -11,10 +11,14 @@ use crate::silo::{Arr, Buff, Stash};
 use crate::stalks::BinOp;
 use core::any::Any;
 
+// Owned expression/variable storage, interning, transactional rollback, and Flux import.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Shared expression-node contract for cloning, type inspection, borrowed views, and Flux export.
 pub trait BaseExpr: Any + IFluxExportSource + Send + Sync
 {
+    // Clone the value behind its boxed interface
     fn  CloneBox( &self) -> Box< dyn BaseExpr>;
 
     fn  Any( &self) -> &dyn Any;
@@ -30,6 +34,7 @@ pub trait BaseExpr: Any + IFluxExportSource + Send + Sync
 
 impl Clone for Box< dyn BaseExpr>
 {
+    // Clone the value
     fn  clone( &self) -> Self
     { self.CloneBox() }
 }
@@ -48,6 +53,7 @@ pub enum ExprEntry
 
 impl Clone for ExprEntry
 {
+    // Clone the value
     fn  clone( &self) -> Self
     {
         match self
@@ -62,6 +68,7 @@ impl Clone for ExprEntry
 
 impl IFluxExportSource for ExprEntry
 {
+    // Expose fields to the Flux export sink
     fn  FetchFieldExp< 'a>( &'a self, field: &mut FieldExp< 'a>)
     {
         match self
@@ -74,6 +81,7 @@ impl IFluxExportSource for ExprEntry
 
 //-------------------------------------------------------------------------------------------------
 
+/// Stages imported node fields before constructing a concrete expression entry.
 #[derive( Default)]
 struct ExprNodeBuilder
 {
@@ -91,6 +99,7 @@ struct ExprNodeBuilder
     _Arg:      u32,
 }
 
+// Construct an expression from the imported node fields
 fn construct_expr_from_builder(b: ExprNodeBuilder) -> Option<ExprEntry>
 {
     match b._Type.as_str()
@@ -129,6 +138,7 @@ fn construct_expr_from_builder(b: ExprNodeBuilder) -> Option<ExprEntry>
 
 //-------------------------------------------------------------------------------------------------
 
+/// Borrows an expression entry and publishes a validated node after its fields are imported.
 struct ExprEntryImport<'a>
 {
     _Target:  &'a mut ExprEntry,
@@ -137,6 +147,7 @@ struct ExprEntryImport<'a>
 
 impl IObjectImport for ExprEntryImport<'_>
 {
+    // Resolve an import destination for the named field
     fn Field(&mut self, key: &str) -> Result<FieldImp<'_>, FluxError>
     {
         let b = &mut self._Builder;
@@ -157,6 +168,7 @@ impl IObjectImport for ExprEntryImport<'_>
         });
     }
 
+    // Commit the staged state
     fn Commit(self: Box<Self>) -> Result<(), FluxError>
     {
         let Self { _Target: target,
@@ -169,6 +181,7 @@ impl IObjectImport for ExprEntryImport<'_>
 
 impl IFluxImportSource for ExprEntry
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         *field = FieldImp::Obj(Box::new(ExprEntryImport { _Target:  self,
@@ -177,6 +190,7 @@ impl IFluxImportSource for ExprEntry
 }
 
 //-------------------------------------------------------------------------------------------------
+/// Compact hash-to-expression-ID entry used to find an existing equivalent node.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 struct InternEntry
 {
@@ -184,6 +198,7 @@ struct InternEntry
     _Id:   u32,
 }
 
+/// Snapshot of repository lengths used to roll back newly appended expression state.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExprCheckpoint
 {
@@ -230,12 +245,14 @@ impl< 'a> ExprTransaction< 'a>
         return self._Repos;
     }
 
+    // Commit the staged state
     #[inline]
     pub fn  Commit( mut self)
     {
         self._Committed = true;
     }
 
+    // Restore the repository to its checkpoint
     #[inline]
     pub fn  Rollback( mut self)
     {
@@ -246,6 +263,7 @@ impl< 'a> ExprTransaction< 'a>
 
 impl Drop for ExprTransaction< '_>
 {
+    // Release owned resources and finish scoped cleanup
     fn  drop( &mut self)
     {
         if !self._Committed
@@ -257,6 +275,7 @@ impl Drop for ExprTransaction< '_>
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns expression nodes, variables, and lookup indexes behind stable repository IDs.
 #[derive( Clone)]
 pub struct ExprRepos
 {
@@ -272,6 +291,7 @@ impl ExprRepos
 {
     pub const K_MAX_TREE_DEPTH: u32 = 128;
 
+    // Construct ExprRepos
     pub fn  New() -> Self
     {
         Self {
@@ -292,6 +312,7 @@ impl ExprRepos
         }
     }
 
+    // Restore the repository to its checkpoint
     pub fn  Rollback( &mut self, cp: ExprCheckpoint)
     {
         let     symbolChanged = self._VarAttribs.Size() != cp._VarCount
@@ -310,6 +331,7 @@ impl ExprRepos
         }
     }
 
+    // Begin transaction
     pub fn  BeginTransaction( &mut self) -> ExprTransaction< '_>
     {
         let     cp = self.Checkpoint();
@@ -320,6 +342,7 @@ impl ExprRepos
         };
     }
 
+    // Construct with transaction
     pub fn  WithTransaction< T, E, F>( &mut self, f: F) -> Result< T, E>
     where
         F: FnOnce( &mut Self) -> Result< T, E>,
@@ -333,6 +356,7 @@ impl ExprRepos
         return res;
     }
 
+    // Rebuild symbol index
     pub fn RebuildSymbolIndex( &mut self)
     {
         self._SymbolIndex.Clear();
@@ -350,6 +374,7 @@ impl ExprRepos
     pub fn  Size( &self) -> u32
     { self._Exprs.Size() }
 
+    // Clone extension box
     pub(crate) fn CloneExtensionBox(&self, id: u32) -> Option<Box<dyn BaseExpr>>
     {
         if id >= self._Exprs.Size()
@@ -363,6 +388,7 @@ impl ExprRepos
         };
     }
 
+    // Store an expression and return its repository ID
     pub fn  Store( &mut self, expression: Box< dyn BaseExpr>) -> u32
     {
         let     index = self.Size();
@@ -370,6 +396,7 @@ impl ExprRepos
         index
     }
 
+    // Create a variable expression
     pub fn VarCreate( &mut self, name: String, reuse: bool) -> u32
     {
         let (slot, found) = Self::FindSymbolSlot( &self._VarAttribs, &self._SymbolIndex, &name);
@@ -390,6 +417,7 @@ impl ExprRepos
         self.Store( Box::new( VarExpr::New( varIndex)))
     }
 
+    // Copy symbol index
     pub(crate) fn CopySymbolIndex( &self) -> Buff<u32>
     {
         return Buff::FromArr( self._SymbolIndex.Arr());
@@ -410,6 +438,7 @@ impl ExprRepos
         return Self::ResolveVarName( name, |key| self.FindVarExact( key));
     }
 
+    // Resolve variable name
     pub(super) fn ResolveVarName( name: &str, lookup: impl Fn(&str) -> u32) -> u32
     {
         let     exact = lookup( name);
@@ -425,6 +454,7 @@ impl ExprRepos
         u32::MAX
     }
 
+    // Find symbol slot
     fn FindSymbolSlot(
         varAttribs: &Stash< VarAttrib>,
         symbolIndex: &Stash< u32>,
@@ -448,6 +478,7 @@ impl ExprRepos
         (low, false)
     }
 
+    // Insert the symbol at its sorted index position
     fn InsertSymbolAt( symbolIndex: &mut Stash< u32>, pos: u32, varId: u32)
     {
         symbolIndex.Push( varId);
@@ -460,12 +491,14 @@ impl ExprRepos
         symbolIndex[pos] = varId;
     }
 
+    // Insert symbol index
     fn InsertSymbolIndex( &mut self, varId: u32, name: &str)
     {
         let (slot, _) = Self::FindSymbolSlot( &self._VarAttribs, &self._SymbolIndex, name);
         Self::InsertSymbolAt( &mut self._SymbolIndex, slot, varId);
     }
 
+    // Decode level coords
     fn  DecodeLevelCoords(
         shape: &TensorShape,
         level: usize,
@@ -495,6 +528,7 @@ impl ExprRepos
         coords
     }
 
+    // Format sub variable name
     fn  FormatSubVarName(
         name: &str,
         shape: &TensorShape,
@@ -518,6 +552,7 @@ impl ExprRepos
         s
     }
 
+    // Compute sub variable offset
     fn  ComputeSubVarOffset(
         shape: &TensorShape,
         level: usize,
@@ -557,6 +592,7 @@ impl ExprRepos
         aggrVarId + 1 + intermediateCount
     }
 
+    // Create a scalar variable expression
     pub fn ScalarVarCreate( &mut self, name: &str) -> Result< u32, ShapeError>
     {
         let (slot, found) = Self::FindSymbolSlot( &self._VarAttribs, &self._SymbolIndex, name);
@@ -570,18 +606,21 @@ impl ExprRepos
         Ok( varId)
     }
 
+    // Create a vector variable expression
     pub fn  VectorVarCreate( &mut self, name: &str, len: u32) -> Result< u32, ShapeError>
     {
         let     shape = TensorShape::Vector( len)?;
         self.TensorVarCreate( name, shape)
     }
 
+    // Create a matrix variable expression
     pub fn  MatrixVarCreate( &mut self, name: &str, rows: u32, cols: u32) -> Result< u32, ShapeError>
     {
         let     shape = TensorShape::Matrix( rows, cols)?;
         self.TensorVarCreate( name, shape)
     }
 
+    // Validate tensor variable names
     fn  ValidateTensorVarNames(
         &self,
         name: &str,
@@ -613,6 +652,7 @@ impl ExprRepos
         Ok( ())
     }
 
+    // Create the indexed variable levels for a tensor
     fn  MaterializeTensorLevels(
         &mut self,
         name: &str,
@@ -668,6 +708,7 @@ impl ExprRepos
         Ok( ())
     }
 
+    // Create a tensor variable expression
     pub fn  TensorVarCreate(
         &mut self,
         name: &str,
@@ -769,6 +810,7 @@ impl ExprRepos
         Ok( leafStart + attr.SubVarOffset() + flatIndex)
     }
 
+    // Resolve the expression for a tensor subvariable
     pub fn  SubVarExpr( &mut self, parentVarId: u32, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
     {
         let     subVarId = self.SubVar( parentVarId, indices)?;
@@ -783,6 +825,7 @@ impl ExprRepos
         Ok( self.Store( Box::new( VarExpr::New( subVarId))))
     }
 
+    // Resolve a tensor subvariable expression by linear index
     pub fn  SubVarLinearExpr( &mut self, parentVarId: u32, flatIndex: u32) -> Result< u32, ShapeError>
     {
         let     subVarId = self.SubVarLinear( parentVarId, flatIndex)?;
@@ -804,6 +847,7 @@ impl ExprRepos
         self.VarAttrAt( varId).SubVarOffset()
     }
 
+    // Set variable dep expression
     pub fn  SetVarDepExpr( &mut self, varId: u32, depExpr: u32) -> Result< (), ShapeError>
     {
         if !self.IsValidVarId( varId)
@@ -855,22 +899,26 @@ impl ExprRepos
         return Ok( aggrVarId);
     }
 
+    // Create a real expression
     pub fn  RealCreate( &mut self, value: f64) -> u32
     {
         self.Store( Box::new( RealExpr::New( value)))
     }
 
+    // Create a sum expression
     pub fn  SumCreate( &mut self, adds: Arr< '_, u32>, subs: Arr< '_, u32>) -> u32
     {
         self.Store( Box::new( SumExpr::New( Self::Join( adds, subs), adds.Size())))
     }
 
+    // Create a add expression
     pub fn  AddCreate( &mut self, first: impl Into< u32>, second: impl Into< u32>) -> u32
     {
         let     children = [first.into(), second.into()];
         self.SumCreate( Arr::from( &children), Arr::Empty())
     }
 
+    // Create a diff expression
     pub fn  DiffCreate( &mut self, first: impl Into< u32>, second: impl Into< u32>) -> u32
     {
         let     adds = [first.into()];
@@ -878,17 +926,20 @@ impl ExprRepos
         self.SumCreate( Arr::from( &adds), Arr::from( &subs))
     }
 
+    // Create a prod expression
     pub fn  ProdCreate( &mut self, numers: Arr< '_, u32>, denoms: Arr< '_, u32>) -> u32
     {
         self.Store( Box::new( ProdExpr::New( Self::Join( numers, denoms), numers.Size())))
     }
 
+    // Create a mult expression
     pub fn  MultCreate( &mut self, first: impl Into< u32>, second: impl Into< u32>) -> u32
     {
         let     children = [first.into(), second.into()];
         self.ProdCreate( Arr::from( &children), Arr::Empty())
     }
 
+    // Create a div expression
     pub fn  DivCreate( &mut self, first: impl Into< u32>, second: impl Into< u32>) -> u32
     {
         let     numers = [first.into()];
@@ -896,11 +947,13 @@ impl ExprRepos
         self.ProdCreate( Arr::from( &numers), Arr::from( &denoms))
     }
 
+    // Create a power expression
     pub fn  PowCreate( &mut self, bases: Arr< '_, u32>, exps: Arr< '_, u32>) -> u32
     {
         self.Store( Box::new( PowExpr::New( Self::Join( bases, exps), bases.Size())))
     }
 
+    // Create a power expression
     pub fn  PowerCreate( &mut self, base: impl Into< u32>, exp: impl Into< u32>) -> u32
     {
         let     bases = [base.into()];
@@ -908,31 +961,37 @@ impl ExprRepos
         self.PowCreate( Arr::from( &bases), Arr::from( &exps))
     }
 
+    // Create a logic expression
     pub fn  LogicCreate( &mut self, op: LogicOp, left: impl Into< u32>, right: impl Into< u32>) -> u32
     {
         self.Store( Box::new( LogicExpr::New( op, left, right)))
     }
 
+    // Create a logic unary expression
     pub fn  LogicUnaryCreate( &mut self, op: LogicOp, operand: impl Into< u32>) -> u32
     {
         self.Store( Box::new( LogicExpr::Unary( op, operand)))
     }
 
+    // Create a cond expression
     pub fn  CondCreate( &mut self, cond: impl Into< u32>, ifTrue: impl Into< u32>, ifFalse: impl Into< u32>) -> u32
     {
         self.Store( Box::new( CondExpr::New( cond, ifTrue, ifFalse)))
     }
 
+    // Create a func expression
     pub fn  FuncCreate( &mut self, name: String, arg: impl Into< u32>) -> u32
     {
         self.Store( Box::new( FuncExpr::New( name, arg)))
     }
 
+    // Intern index size
     pub fn InternIndexSize(&self) -> u32
     {
         return self._InternIndex.Size();
     }
 
+    // Filter intern index
     fn FilterInternIndex(&mut self, maxId: u32)
     {
         let len = self._InternIndex.Size();
@@ -951,6 +1010,7 @@ impl ExprRepos
         self._InternIndex.Resize(write, |_| InternEntry { _Hash: 0, _Id: u32::MAX });
     }
 
+    // Find intern range start
     fn FindInternRangeStart(&self, hash: u64) -> u32
     {
         let mut low = 0u32;
@@ -970,6 +1030,7 @@ impl ExprRepos
         return low;
     }
 
+    // Insert the intern entry at its sorted index position
     fn InsertInternAt(&mut self, slot: u32, entry: InternEntry)
     {
         let len = self._InternIndex.Size();
@@ -1001,6 +1062,7 @@ impl ExprRepos
         return (i, u32::MAX);
     }
 
+    // Intern or store with hash
     pub(crate) fn InternOrStoreWithHash<F>(
         &mut self,
         hash: u64,
@@ -1020,6 +1082,7 @@ impl ExprRepos
         return newId;
     }
 
+    // Validate children
     fn ValidateChildren(&self, children: Arr<'_, u32>) -> Result<(), &'static str>
     {
         let mut i = 0u32;
@@ -1034,6 +1097,7 @@ impl ExprRepos
         return Ok(());
     }
 
+    // Create an interned real expression
     pub fn InternRealCreate(&mut self, value: f64) -> u32
     {
         let view = ExprView::Real(value);
@@ -1041,6 +1105,7 @@ impl ExprRepos
         return self.InternOrStoreWithHash(hash, &view, |r| r.RealCreate(value));
     }
 
+    // Create an interned variable ref expression
     pub fn InternVarRefCreate(&mut self, varIndex: u32) -> Result<u32, &'static str>
     {
         if !self.IsValidVarId(varIndex)
@@ -1054,6 +1119,7 @@ impl ExprRepos
         }));
     }
 
+    // Create an interned sum expression
     pub fn InternSumCreate(
         &mut self,
         adds: Arr<'_, u32>,
@@ -1077,6 +1143,7 @@ impl ExprRepos
         return Ok(newId);
     }
 
+    // Create an interned add expression
     pub fn InternAddCreate(
         &mut self,
         first: impl Into<u32>,
@@ -1087,6 +1154,7 @@ impl ExprRepos
         return self.InternSumCreate(Arr::from(&children), Arr::Empty());
     }
 
+    // Create an interned diff expression
     pub fn InternDiffCreate(
         &mut self,
         first: impl Into<u32>,
@@ -1098,6 +1166,7 @@ impl ExprRepos
         return self.InternSumCreate(Arr::from(&adds), Arr::from(&subs));
     }
 
+    // Create an interned prod expression
     pub fn InternProdCreate(
         &mut self,
         numers: Arr<'_, u32>,
@@ -1121,6 +1190,7 @@ impl ExprRepos
         return Ok(newId);
     }
 
+    // Create an interned mult expression
     pub fn InternMultCreate(
         &mut self,
         first: impl Into<u32>,
@@ -1131,6 +1201,7 @@ impl ExprRepos
         return self.InternProdCreate(Arr::from(&children), Arr::Empty());
     }
 
+    // Create an interned div expression
     pub fn InternDivCreate(
         &mut self,
         first: impl Into<u32>,
@@ -1142,6 +1213,7 @@ impl ExprRepos
         return self.InternProdCreate(Arr::from(&numers), Arr::from(&denoms));
     }
 
+    // Create an interned power expression
     pub fn InternPowCreate(
         &mut self,
         bases: Arr<'_, u32>,
@@ -1165,6 +1237,7 @@ impl ExprRepos
         return Ok(newId);
     }
 
+    // Create an interned power expression
     pub fn InternPowerCreate(
         &mut self,
         base: impl Into<u32>,
@@ -1176,6 +1249,7 @@ impl ExprRepos
         return self.InternPowCreate(Arr::from(&bases), Arr::from(&exps));
     }
 
+    // Create an interned func expression
     pub fn InternFuncCreate(
         &mut self,
         name: String,
@@ -1199,6 +1273,7 @@ impl ExprRepos
         return Ok(newId);
     }
 
+    // Create an interned cond expression
     pub fn InternCondCreate(
         &mut self,
         cond: impl Into<u32>,
@@ -1218,6 +1293,7 @@ impl ExprRepos
         return Ok(self.InternOrStoreWithHash(hash, &view, |r| r.CondCreate(c, t, f)));
     }
 
+    // Create an interned logic expression
     pub fn InternLogicCreate(
         &mut self,
         op: LogicOp,
@@ -1240,6 +1316,7 @@ impl ExprRepos
         return Ok(self.InternOrStoreWithHash(hash, &view, |repo| repo.LogicCreate(op, l, r)));
     }
 
+    // Create an interned logic unary expression
     pub fn InternLogicUnaryCreate(
         &mut self,
         op: LogicOp,
@@ -1260,6 +1337,7 @@ impl ExprRepos
         return Ok(self.InternOrStoreWithHash(hash, &view, |repo| repo.LogicUnaryCreate(op, l)));
     }
 
+    // Parse expression
     pub fn  ParseExpr( &mut self, text: &str) -> Result< u32, String>
     {
         ExprShard::Parse( self, text)
@@ -1278,16 +1356,19 @@ impl ExprRepos
         }
     }
 
+    // Resolve the variable name at the requested index
     pub fn  VarNameAt( &self, index: impl Into< u32>) -> &str
     {
         self._VarAttribs[index.into()].Name()
     }
 
+    // Resolve variable attributes at the requested index
     pub fn  VarAttrAt( &self, index: impl Into< u32>) -> &VarAttrib
     {
         &self._VarAttribs[index.into()]
     }
 
+    // Set variable kind
     pub fn  SetVarKind(
         &mut self,
         varIndex: impl Into< u32>,
@@ -1322,6 +1403,7 @@ impl ExprRepos
         };
     }
 
+    // Try to resolve the requested repository entry
     pub fn  TryAt< T: BaseExpr>( &self, index: u32) -> Option< &T>
     {
         if index >= self._Exprs.Size()
@@ -1335,6 +1417,7 @@ impl ExprRepos
         }
     }
 
+    // Create a checked power expression
     pub fn  CheckedPowerCreate(
         &mut self,
         base: impl Into< u32>,
@@ -1350,6 +1433,7 @@ impl ExprRepos
         Ok( self.PowerCreate( b, e))
     }
 
+    // Create a checked logic expression
     pub fn  CheckedLogicCreate(
         &mut self,
         op: LogicOp,
@@ -1370,6 +1454,7 @@ impl ExprRepos
         Ok( self.LogicCreate( op, l, r))
     }
 
+    // Create a checked logic unary expression
     pub fn  CheckedLogicUnaryCreate(
         &mut self,
         op: LogicOp,
@@ -1388,6 +1473,7 @@ impl ExprRepos
         Ok( self.LogicUnaryCreate( op, o))
     }
 
+    // Create a checked cond expression
     pub fn  CheckedCondCreate(
         &mut self,
         cond: impl Into< u32>,
@@ -1405,6 +1491,7 @@ impl ExprRepos
         Ok( self.CondCreate( c, t, f))
     }
 
+    // Create a checked func expression
     pub fn  CheckedFuncCreate(
         &mut self,
         name: String,
@@ -1423,6 +1510,7 @@ impl ExprRepos
         Ok( self.FuncCreate( name, a))
     }
 
+    // Post term tree
     pub fn  PostTermTree( &mut self, root: &dyn ITermNode) -> u32
     {
         let     mut expressions = Stash::New();
@@ -1432,6 +1520,7 @@ impl ExprRepos
 
     //---------------------------------------------------------------------------------------------
 
+    // Join algebraic operands in the repository
     fn  Join( first: Arr< '_, u32>, second: Arr< '_, u32>) -> Buff< u32>
     {
         let     mut children = Stash::WithCapacity( first.Size() + second.Size());
@@ -1440,6 +1529,7 @@ impl ExprRepos
         children.IntoBuff()
     }
 
+    // Collect additive
     fn  CollectAdditive(
         repos: &mut Self,
         node: &dyn ITermNode,
@@ -1481,6 +1571,7 @@ impl ExprRepos
         }
     }
 
+    // Collect multiplicative
     fn  CollectMultiplicative(
         repos: &mut Self,
         node: &dyn ITermNode,
@@ -1522,6 +1613,7 @@ impl ExprRepos
         }
     }
 
+    // Traverse tree
     fn  TraverseTree( repos: &mut Self, node: &dyn ITermNode, depth: u32, expressions: &mut Stash< u32>)
     {
         assert!( depth < Self::K_MAX_TREE_DEPTH, "Term tree nesting exceeds maximum supported depth");
@@ -1585,6 +1677,7 @@ impl ExprRepos
 
 impl Default for ExprRepos
 {
+    // Construct the default ExprRepos
     fn  default() -> Self
     { Self::New() }
 }
@@ -1593,6 +1686,7 @@ impl Default for ExprRepos
 
 impl IFluxExportSource for ExprRepos
 {
+    // Expose fields to the Flux export sink
     fn  FetchFieldExp< 'a>( &'a self, field: &mut FieldExp< 'a>)
     {
         let     mut step = 0u32;
@@ -1617,6 +1711,7 @@ impl IFluxExportSource for ExprRepos
 
 //-------------------------------------------------------------------------------------------------
 
+/// Stages imported repository contents before replacing the destination repository.
 struct ExprReposImport<'a>
 {
     _Target: &'a mut ExprRepos,
@@ -1625,6 +1720,7 @@ struct ExprReposImport<'a>
 
 impl IObjectImport for ExprReposImport<'_>
 {
+    // Resolve an import destination for the named field
     fn Field(&mut self, key: &str) -> Result<FieldImp<'_>, FluxError>
     {
         return match key {
@@ -1634,6 +1730,7 @@ impl IObjectImport for ExprReposImport<'_>
         };
     }
 
+    // Commit the staged state
     fn Commit(self: Box<Self>) -> Result<(), FluxError>
     {
         let Self { _Target: target,
@@ -1646,6 +1743,7 @@ impl IObjectImport for ExprReposImport<'_>
 
 impl IFluxImportSource for ExprRepos
 {
+    // Expose writable fields to the Flux importer
     fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
     {
         // Preserve partial-update semantics while keeping failed imports isolated.
@@ -1660,6 +1758,7 @@ impl IFluxImportSource for ExprRepos
 
 //-------------------------------------------------------------------------------------------------
 
+// Mix bytes into the FNV hash
 #[inline]
 fn FnvMixBytes(mut h: u64, bytes: &[u8]) -> u64
 {
@@ -1673,12 +1772,14 @@ fn FnvMixBytes(mut h: u64, bytes: &[u8]) -> u64
     return h;
 }
 
+// Mix a u32 value into the FNV hash
 #[inline]
 fn FnvMixU32(h: u64, v: u32) -> u64
 {
     return FnvMixBytes(h, &v.to_le_bytes());
 }
 
+// Hash poly view
 fn HashPolyView(mut h: u64, tag: u8, poly: &PolyView<'_>) -> u64
 {
     h = FnvMixBytes(h, &[tag]);
@@ -1693,6 +1794,7 @@ fn HashPolyView(mut h: u64, tag: u8, poly: &PolyView<'_>) -> u64
     return h;
 }
 
+// Hash expression view
 fn HashExprView(view: &ExprView<'_>) -> u64
 {
     let h = 0xcbf29ce484222325u64;
@@ -1734,6 +1836,7 @@ fn HashExprView(view: &ExprView<'_>) -> u64
     };
 }
 
+// Poly views equal
 fn PolyViewsEqual(a: &PolyView<'_>, b: &PolyView<'_>) -> bool
 {
     if a.CommonSize() != b.CommonSize() || a.SizeChild() != b.SizeChild()
@@ -1752,6 +1855,7 @@ fn PolyViewsEqual(a: &PolyView<'_>, b: &PolyView<'_>) -> bool
     return true;
 }
 
+// Expression views structurally equal
 fn ExprViewsStructurallyEqual(a: &ExprView<'_>, b: &ExprView<'_>) -> bool
 {
     return match (a, b)

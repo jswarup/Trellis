@@ -6,6 +6,8 @@ use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use crate::labyrinth::tensor::{ TensorDesc, ValidateFiniteF32 };
 use crate::silo::{ Arr, Buff, USeg };
 
+// Prepared affine/ReLU models, owned run state, and staged training-step publication.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Passive configuration record for a row-major `f32` affine + ReLU layer.
@@ -54,6 +56,7 @@ pub struct PreparedAffineModel
 
 impl PreparedAffineModel
 {
+    // Prepare resources for the next rendering pass
     pub fn  Prepare( config: AffineConfig) -> Result< Self, LabyrinthError>
     {
         if !config.learning_rate.is_finite() || config.learning_rate < 0.0
@@ -112,6 +115,7 @@ impl PreparedAffineModel
         return &self._OutputDesc;
     }
 
+    // Allocate run
     pub fn  AllocRun(
         &self, initialWeights: Arr< '_, f32>, initialBias: Arr< '_, f32>,
     ) -> Result< AffineRun, LabyrinthError>
@@ -137,12 +141,14 @@ impl PreparedAffineModel
         });
     }
 
+    // Validate inputs
     pub(super) fn  ValidateInputs( &self, inputs: Arr< '_, f32>) -> Result< (), LabyrinthError>
     {
         self.InputDesc().ValidateElements( inputs.Len(), "inputs")?;
         return ValidateFiniteF32( inputs, "inputs");
     }
 
+    // Validate parameters
     pub(super) fn  ValidateParameters( &self, weights: Arr< '_, f32>, bias: Arr< '_, f32>) -> Result< (), LabyrinthError>
     {
         self.WeightDesc().ValidateElements( weights.Len(), "weights")?;
@@ -172,6 +178,7 @@ pub struct AffineRun
     _Staged:      Option< StagedAffineStep>,
 }
 
+/// Holds one affine operation's candidate result until publication or discard.
 struct StagedAffineStep
 {
     _Loss:    f32,
@@ -244,6 +251,7 @@ impl AffineRun
         return self._LastLoss;
     }
 
+    // Forward CPU
     pub fn  ForwardCpu(
         &mut self, inputs: Arr< '_, f32>, workers: u32,
     ) -> Result< Arr< '_, f32>, LabyrinthError>
@@ -253,6 +261,7 @@ impl AffineRun
         return Ok( self._Output.Arr());
     }
 
+    // Evaluate CPU
     fn  EvaluateCpu( &mut self, inputs: Arr< '_, f32>, executor: &ScopedExecutor) -> Result< (), LabyrinthError>
     {
         ComputeForward(
@@ -371,6 +380,7 @@ impl AffineRun
         return Ok( self.BuildReport( AffineStopReason::Completed, staged._Workers));
     }
 
+    // Execute one bounded step
     pub fn  Step(
         &mut self,
         inputs: Arr< '_, f32>,
@@ -387,6 +397,7 @@ impl AffineRun
         return self.CommitStaged( cancel);
     }
 
+    // Build report
     fn  BuildReport( &self, stopReason: AffineStopReason, workers: u32) -> AffineStepReport
     {
         return AffineStepReport {
@@ -433,6 +444,7 @@ pub fn  ForwardPreActIntoPartition(
 
 //-------------------------------------------------------------------------------------------------
 
+// Forward checked
 fn  ForwardChecked(
     model: &PreparedAffineModel,
     inputs: Arr< '_, f32>,
@@ -452,6 +464,7 @@ fn  ForwardChecked(
 
 //-------------------------------------------------------------------------------------------------
 
+// Validate partition range
 fn  ValidatePartitionRange(
     partition: &CpuOutputPartition< '_, f32>, expectedTotal: u32, label: &'static str,
 ) -> Result< (), LabyrinthError>
@@ -478,6 +491,7 @@ fn  ValidatePartitionRange(
     return Ok( ());
 }
 
+// Compute forward
 fn  ComputeForward(
     model: &PreparedAffineModel,
     inputs: Arr< '_, f32>,
@@ -503,11 +517,13 @@ fn  ComputeForward(
     });
 }
 
+// Clamp negative inputs to zero
 fn  Relu( value: f32) -> f32
 {
     return if value.is_finite() { 0.0f32.max( value) } else { value };
 }
 
+// Compute half mean squared error
 fn  ComputeHalfMeanSquaredError( output: Arr< '_, f32>, targets: Arr< '_, f32>) -> Result< f32, LabyrinthError>
 {
     let     mut sumSq = 0.0f64;
@@ -526,6 +542,7 @@ fn  ComputeHalfMeanSquaredError( output: Arr< '_, f32>, targets: Arr< '_, f32>) 
     return Ok( loss);
 }
 
+// Backward pre act into partition
 fn  BackwardPreActIntoPartition(
     preAct: Arr< '_, f32>,
     output: Arr< '_, f32>,
@@ -547,6 +564,7 @@ fn  BackwardPreActIntoPartition(
     });
 }
 
+// Backward weights into partition
 fn  BackwardWeightsIntoPartition(
     model: &PreparedAffineModel,
     inputs: Arr< '_, f32>,
@@ -569,6 +587,7 @@ fn  BackwardWeightsIntoPartition(
     });
 }
 
+// Backward bias into partition
 fn  BackwardBiasIntoPartition(
     model: &PreparedAffineModel,
     gradPre: Arr< '_, f32>,
@@ -587,6 +606,7 @@ fn  BackwardBiasIntoPartition(
     });
 }
 
+// Stage SGD update
 fn  StageSgdUpdate(
     params: Arr< '_, f32>,
     grads: Arr< '_, f32>,

@@ -10,19 +10,24 @@ use crate::silo::{Arr, IArr, IArrMut, Stash, USeg};
 use iced::widget::text_editor;
 use std::sync::atomic::Ordering;
 
+// Workbench document contracts, editor variants, and owned open-document storage.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Common document contract for dirty-state queries, close confirmation, and job cancellation.
 pub trait IWorkbenchDocument
 {
     fn IsDirty(&self) -> bool { return false; }
 
     fn RequiresCloseConfirmation(&self) -> bool { return self.IsDirty(); }
 
+    // Cancel jobs
     fn CancelJobs(&mut self) {}
 }
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns one editor document and exposes its shared workbench operations.
 pub struct EditorDocument
 {
     _Content: text_editor::Content,
@@ -31,6 +36,7 @@ pub struct EditorDocument
 
 impl EditorDocument
 {
+    // Construct EditorDocument
     pub fn New(content: text_editor::Content) -> Self
     {
         return Self { _Content: content,
@@ -56,16 +62,19 @@ impl IWorkbenchDocument for SketchViewerState
 {
     fn IsDirty(&self) -> bool { return SketchViewerState::IsDirty(self); }
 
+    // Cancel jobs
     fn CancelJobs(&mut self) { self.job_cancellation.store(true, Ordering::Release); }
 }
 
 impl IWorkbenchDocument for PythonConsoleState
 {
+    // Cancel jobs
     fn CancelJobs(&mut self) { self.cancel(); }
 }
 
 impl IWorkbenchDocument for GeometryViewerState
 {
+    // Cancel jobs
     fn CancelJobs(&mut self) { self.Cancellation().store(true, Ordering::Release); }
 }
 
@@ -113,6 +122,7 @@ impl IWorkbenchDocument for TabDocument
         return DelegateLifecycle!(self, RequiresCloseConfirmation);
     }
 
+    // Cancel jobs
     fn CancelJobs(&mut self)
     {
         DelegateLifecycle!(self, CancelJobs);
@@ -121,6 +131,7 @@ impl IWorkbenchDocument for TabDocument
 
 impl TabDocument
 {
+    // Request cancellation of the active operation
     pub fn cancel(&mut self) { self.CancelJobs(); }
 
     pub fn MatchesKind(&self, kind: TabKind) -> bool
@@ -140,6 +151,7 @@ impl TabDocument
 
 //-------------------------------------------------------------------------------------------------
 
+/// Owns open tab documents and resolves them by stable tab ID.
 pub(crate) struct DocumentStore
 {
     _Entries: Stash<(TabId, TabDocument)>,
@@ -184,6 +196,7 @@ macro_rules! DocumentAccessors {
 
 impl DocumentStore
 {
+    // Construct DocumentStore
     pub fn New() -> Self { return Self { _Entries: Stash::New(), }; }
 
     pub fn Entries(&self) -> Arr<'_, (TabId, TabDocument)> { return self._Entries.Arr(); }
@@ -203,12 +216,14 @@ impl DocumentStore
         return Some(&self._Entries[index].1);
     }
 
+    // Get mutable
     pub fn GetMut(&mut self, id: TabId) -> Option<&mut TabDocument>
     {
         let index = self.Find(id).ok()?;
         return Some(&mut self._Entries[index].1);
     }
 
+    // Insert the prepared entry
     pub fn Insert(&mut self, id: TabId, document: TabDocument)
     {
         let index = match self.Find(id) {
@@ -226,6 +241,7 @@ impl DocumentStore
                                            });
     }
 
+    // Remove the selected entry
     pub fn Remove(&mut self, id: TabId) -> Option<TabDocument>
     {
         let index = self.Find(id).ok()?;
@@ -239,6 +255,7 @@ impl DocumentStore
         return Some(document);
     }
 
+    // Clear the stored contents
     pub fn Clear(&mut self)
     {
         self._Entries
@@ -247,6 +264,7 @@ impl DocumentStore
         self._Entries.Clear();
     }
 
+    // Visit elements with exclusive access
     pub fn TraverseMut(&mut self, mut action: impl FnMut(&mut TabDocument))
     {
         self._Entries
@@ -262,6 +280,7 @@ impl DocumentStore
         };
     }
 
+    // Editor mutable
     pub fn EditorMut(&mut self, id: TabId) -> Option<&mut text_editor::Content>
     {
         return match self.GetMut(id) {
@@ -281,12 +300,14 @@ impl DocumentStore
         return count;
     }
 
+    // Insert editor
     pub fn InsertEditor(&mut self, id: TabId, content: text_editor::Content)
     {
         self.Insert(id,
                     TabDocument::Editor(Box::new(EditorDocument::New(content))));
     }
 
+    // Set editor dirty
     pub fn SetEditorDirty(&mut self, id: TabId, dirty: bool)
     {
         if let Some(TabDocument::Editor(state)) = self.GetMut(id) {
@@ -340,6 +361,7 @@ impl DocumentStore
 
 impl Drop for DocumentStore
 {
+    // Release owned resources and finish scoped cleanup
     fn drop(&mut self) { self.Clear(); }
 }
 

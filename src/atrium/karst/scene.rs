@@ -8,6 +8,8 @@ use crate::karst::circuit_xplr::KarstDieXplr;
 use crate::karst::fabric::KarstFabric;
 use std::sync::atomic::AtomicBool;
 
+// Karst hierarchy adapters for backend-neutral 2D and 3D circuit presentation.
+
 /// Solves classical 2D schematic layout for the full Karst multi-die SoC fabric.
 pub fn FabricSchematic(fabric: &KarstFabric, colors: Cask2dColorScheme) -> Cask2dLayout
 {
@@ -31,3 +33,5 @@ pub fn FabricScene(fabric: &KarstFabric, cancelled: &AtomicBool) -> Result<CaskS
 {
     CaskScene::FromCircuit(&fabric.AsCircuit(), cancelled)
 }
+
+//-------------------------------------------------------------------------------------------------

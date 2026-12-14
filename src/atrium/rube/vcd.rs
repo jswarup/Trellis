@@ -5,6 +5,8 @@ use crate::rube::port::PortId;
 use crate::silo::{Buff, Stash, USeg};
 use std::fmt::Write;
 
+// VCD emission from digital simulation state and cycle transitions.
+
 //-------------------------------------------------------------------------------------------------
 /// Serializes digital circuit simulation state and transition cycles into IEEE-1364 VCD format.
 pub struct VcdWriter {
@@ -15,6 +17,7 @@ pub struct VcdWriter {
 //-------------------------------------------------------------------------------------------------
 
 impl VcdWriter {
+    // Construct VcdWriter
     pub fn New(layout: &Layout, engine: &SimEngine) -> Self {
         let trigCount = engine.Triggers().Size();
         let mut trigToIdStr = Stash::WithCapacity(trigCount);
@@ -94,6 +97,7 @@ impl VcdWriter {
         self.DumpEdges(engine, out);
     }
 
+    // Dump timestamp
     pub(crate) fn DumpTimestamp(cycle: usize, out: &mut String) {
         writeln!(out, "#{cycle}").unwrap();
     }
@@ -117,6 +121,7 @@ impl VcdWriter {
 
     //---------------------------------------------------------------------------------------------
 
+    // Generate id string
     fn GenerateIdStr(mut val: u32) -> String {
         let mut res = String::new();
         loop {
@@ -138,6 +143,7 @@ impl VcdWriter {
 
     //---------------------------------------------------------------------------------------------
 
+    // Format value
     fn FormatVal(val: u64, bits: u32, isX: bool, isZ: bool, id: &str, out: &mut String) {
         if bits <= 1 {
             if isZ {

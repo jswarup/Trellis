@@ -1,5 +1,8 @@
 //-- fluximport.rs -----------------------------------------------------------------------------------------------------------------------
-use	std::fmt;
+use std::fmt;
+
+// Import descriptors, staged object/array import contracts, and checked value conversion.
+
 /// Child descriptors borrow their importer until that child has been consumed.
 ///
 /// Fields must be consumed before looking up another field or committing:
@@ -63,8 +66,10 @@ use	std::fmt;
 /// ```
 pub trait IObjectImport
 {
+    // Resolve an import destination for the named field
     fn Field(&mut self, key: &str) -> Result<FieldImp<'_>, FluxError>;
 
+    // Commit the staged state
     fn Commit(self: Box<Self>) -> Result<(), FluxError> { return Ok(()); }
 }
 
@@ -86,6 +91,7 @@ pub trait IObjectImport
 /// ```
 pub trait IArrayImport
 {
+    // Advance to the next item
     fn Next(&mut self) -> Result<FieldImp<'_>, FluxError>;
 }
 
@@ -99,7 +105,7 @@ pub enum FluxError {
     Overflow,
 }
 impl fmt::Display for FluxError {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         match self {
             FluxError::InvalidSyntax => write!( f, "Invalid syntax"),
             FluxError::TypeMismatch => write!( f, "Type mismatch"),
@@ -132,12 +138,16 @@ pub enum FieldImp<'a>
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Accepts import descriptors and reports conversion failures.
 pub trait IFluxImportSink {
-    fn	FromFieldImp( &mut self, field: FieldImp) -> bool
+    // Import the supplied Flux field descriptor
+    fn  FromFieldImp( &mut self, field: FieldImp) -> bool
     {
         self.TryFromFieldImp( field).is_ok()
     }
-    fn	TryFromFieldImp( &mut self, field: FieldImp) -> Result< (), FluxError>
+
+    // Import a Flux field and report conversion failures
+    fn  TryFromFieldImp( &mut self, field: FieldImp) -> Result< (), FluxError>
     {
         if self.FromFieldImp( field) {
             Ok( ())
@@ -151,16 +161,19 @@ pub trait IFluxImportSink {
 
 impl<'a> FieldImp<'a>
 {
-    pub fn	Resolve( &mut self)
+    // Resolve the requested resource or value
+    pub fn  Resolve( &mut self)
     {
-        let  	mut temp = FieldImp::Null;
+        let     mut temp = FieldImp::Null;
         std::mem::swap( self, &mut temp);
-        if let  	FieldImp::FluxSource( src) = temp {
+        if let      FieldImp::FluxSource( src) = temp {
             src.FetchFieldImp( self);
         } else {
             *self = temp;
         }
     }
+
+    // Commit the staged state
     pub fn Commit(self) -> Result<(), FluxError>
     {
         match self {
@@ -168,7 +181,9 @@ impl<'a> FieldImp<'a>
             _ => Ok( ()),
         }
     }
-    pub fn	TryPostU64( mut self, val: u64) -> Result< (), FluxError>
+
+    // Try to post u64
+    pub fn  TryPostU64( mut self, val: u64) -> Result< (), FluxError>
     {
         self.Resolve();
         match self {
@@ -177,17 +192,19 @@ impl<'a> FieldImp<'a>
                 Ok( ())
             }
             FieldImp::FluxSink( flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::U64( &mut temp))
             }
             FieldImp::BoxedSink( mut flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::U64( &mut temp))
             }
             _ => Err( FluxError::TypeMismatch),
         }
     }
-    pub fn	TryPostF64( mut self, val: f64) -> Result< (), FluxError>
+
+    // Try to post f64
+    pub fn  TryPostF64( mut self, val: f64) -> Result< (), FluxError>
     {
         self.Resolve();
         match self {
@@ -196,16 +213,18 @@ impl<'a> FieldImp<'a>
                 Ok( ())
             }
             FieldImp::FluxSink( flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::F64( &mut temp))
             }
             FieldImp::BoxedSink( mut flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::F64( &mut temp))
             }
             _ => Err( FluxError::TypeMismatch),
         }
     }
+
+    // Try to post string
     pub fn TryPostString(mut self, val: String) -> Result<(), FluxError>
     {
         self.Resolve();
@@ -226,7 +245,9 @@ impl<'a> FieldImp<'a>
             _ => Err(FluxError::TypeMismatch),
         }
     }
-    pub fn	TryPostStr( mut self, val: &'a str) -> Result<(), FluxError> {
+
+    // Try to post string
+    pub fn  TryPostStr( mut self, val: &'a str) -> Result<(), FluxError> {
         self.Resolve();
         match self {
             FieldImp::Str( dst) => {
@@ -238,17 +259,19 @@ impl<'a> FieldImp<'a>
                 Ok( ())
             }
             FieldImp::FluxSink( flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::Str( &mut temp))
             }
             FieldImp::BoxedSink( mut flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::Str( &mut temp))
             }
             _ => Err( FluxError::TypeMismatch),
         }
     }
-    pub fn	TryPostBool( mut self, val: bool) -> Result< (), FluxError>
+
+    // Try to post bool
+    pub fn  TryPostBool( mut self, val: bool) -> Result< (), FluxError>
     {
         self.Resolve();
         match self {
@@ -257,58 +280,73 @@ impl<'a> FieldImp<'a>
                 Ok( ())
             }
             FieldImp::FluxSink( flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::Bool( &mut temp))
             }
             FieldImp::BoxedSink( mut flx) => {
-                let  	mut temp = val;
+                let     mut temp = val;
                 flx.TryFromFieldImp( FieldImp::Bool( &mut temp))
             }
             _ => Err( FluxError::TypeMismatch),
         }
     }
-    pub fn	TryPostParsed( mut self, s: &'a str) -> Result<(), FluxError> {
+
+    // Try to post parsed
+    pub fn  TryPostParsed( mut self, s: &'a str) -> Result<(), FluxError> {
         self.Resolve();
-        if let  	Ok( v) = s.parse::< u64>() {
+        if let      Ok( v) = s.parse::< u64>() {
             self.TryPostU64( v)
-        } else if let  	Ok( v) = s.parse::< f64>() {
+        } else if let   Ok( v) = s.parse::< f64>() {
             self.TryPostF64( v)
-        } else if let  	Ok( v) = s.parse::< bool>() {
+        } else if let   Ok( v) = s.parse::< bool>() {
             self.TryPostBool( v)
         } else {
             self.TryPostStr( s)
         }
     }
-    pub fn	PostU64( self, val: u64) -> bool
+
+    // Post u64
+    pub fn  PostU64( self, val: u64) -> bool
     {
         self.TryPostU64( val).is_ok()
     }
-    pub fn	PostF64( self, val: f64) -> bool
+
+    // Post f64
+    pub fn  PostF64( self, val: f64) -> bool
     {
         self.TryPostF64( val).is_ok()
     }
-    pub fn	PostStr( self, val: &'a str) -> bool {
+
+    // Post string
+    pub fn  PostStr( self, val: &'a str) -> bool {
         self.TryPostStr( val).is_ok()
     }
-    pub fn	PostBool( self, val: bool) -> bool
+
+    // Post bool
+    pub fn  PostBool( self, val: bool) -> bool
     {
         self.TryPostBool( val).is_ok()
     }
-    pub fn	PostParsed( self, s: &'a str) -> bool {
+
+    // Post parsed
+    pub fn  PostParsed( self, s: &'a str) -> bool {
         self.TryPostParsed( s).is_ok()
     }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Exposes writable import descriptors whose lifetime is tied to the destination.
 pub trait IFluxImportSource {
-    fn	FetchFieldImp< 'a>(&'a mut self, _field: &mut FieldImp< 'a>) {}
+    // Expose writable fields to the Flux importer
+    fn  FetchFieldImp< 'a>(&'a mut self, _field: &mut FieldImp< 'a>) {}
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< T: IFluxImportSource + ?Sized> IFluxImportSource for &mut T {
-    fn	FetchFieldImp< 'a>(&'a mut self, field: &mut FieldImp< 'a>) {
+    // Expose writable fields to the Flux importer
+    fn  FetchFieldImp< 'a>(&'a mut self, field: &mut FieldImp< 'a>) {
         ( **self).FetchFieldImp( field);
     }
 }

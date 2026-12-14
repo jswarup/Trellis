@@ -1,10 +1,12 @@
 // smt.rs -----------------------------------------------------------------------------------------
-use	crate::metron::{
+use crate::metron::{
     ArithResult, ArithWorkspace, DiffConstraint, Lit, SatLimits, SatPrepError, SatProblem,
     SatResult, SatStats, SatVar, SatWorkspace, UnknownReason,
 };
-use	crate::silo::{ Arr, Buff, Stash, USeg };
-use	core::fmt;
+use crate::silo::{ Arr, Buff, Stash, USeg };
+use core::fmt;
+
+// Boolean/theory integration for solving guarded integer difference constraints.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -19,6 +21,7 @@ pub enum SmtPrepError
 
 impl From< SatPrepError> for SmtPrepError
 {
+    // Convert the source value into the destination representation
     fn  from( e: SatPrepError) -> Self { return Self::Sat( e); }
 }
 
@@ -39,6 +42,7 @@ impl fmt::Display for SmtPrepError
 
 //-------------------------------------------------------------------------------------------------
 
+/// Solution record containing Boolean and integer assignments from a satisfiable SMT problem.
 #[derive( Clone, Debug, PartialEq, Eq)]
 pub struct SmtModel
 {
@@ -71,11 +75,13 @@ pub struct SmtProblem
 
 impl Default for SmtProblem
 {
+    // Construct the default SmtProblem
     fn  default() -> Self { return Self::New(); }
 }
 
 impl SmtProblem
 {
+    // Construct SmtProblem
     pub fn  New() -> Self
     {
         return Self {
@@ -85,6 +91,7 @@ impl SmtProblem
         };
     }
 
+    // Construct bool variable
     pub fn  NewBoolVar( &mut self) -> Result< SatVar, SmtPrepError>
     {
         return Ok( self._Sat.NewVar()?);
@@ -92,11 +99,13 @@ impl SmtProblem
 
     pub const K_MAX_INT_VARS: u32 = SatProblem::K_DEFAULT_MAX_VARS;
 
+    // Construct int variable
     pub fn  NewIntVar( &mut self) -> u32
     {
         return self.TryNewIntVar().expect( "Integer variable limit exceeded");
     }
 
+    // Try to new int variable
     pub fn  TryNewIntVar( &mut self) -> Result< u32, SmtPrepError>
     {
         if self._NumIntVars >= Self::K_MAX_INT_VARS
@@ -108,32 +117,38 @@ impl SmtProblem
         return Ok( id);
     }
 
+    // Set SAT limits
     pub fn  SetSatLimits( &mut self, vars: u32, clauses: u32, literals: u32)
     {
         self._Sat.SetLimits( vars, clauses, literals);
     }
 
+    // Add the Boolean assertion to the problem
     pub fn  Assert( &mut self, lit: Lit) -> Result< (), SmtPrepError>
     {
         return Ok( self._Sat.Assert( lit)?);
     }
 
+    // Encode and
     pub fn  EncodeAnd( &mut self, z: Lit, a: Lit, b: Lit) -> Result< (), SmtPrepError>
     {
         return Ok( self._Sat.EncodeAnd( z, a, b)?);
     }
 
+    // Encode or
     pub fn  EncodeOr( &mut self, z: Lit, a: Lit, b: Lit) -> Result< (), SmtPrepError>
     {
         return Ok( self._Sat.EncodeOr( z, a, b)?);
     }
 
+    // Add clause
     pub fn  AddClause( &mut self, lits: Arr< '_, Lit>) -> Result< (), SmtPrepError>
     {
         self._Sat.AddClause( lits)?;
         return Ok( ());
     }
 
+    // Add diff constraint
     pub fn  AddDiffConstraint(
         &mut self,
         x:      u32,
@@ -167,11 +182,13 @@ pub struct SmtWorkspace
 
 impl Default for SmtWorkspace
 {
+    // Construct the default SmtWorkspace
     fn  default() -> Self { return Self::New(); }
 }
 
 impl SmtWorkspace
 {
+    // Construct SmtWorkspace
     pub fn  New() -> Self
     {
         return Self {
@@ -189,6 +206,7 @@ impl SmtWorkspace
 
     pub fn  LastTheoryChecks( &self) -> u64 { return self._TheoryChecks; }
 
+    // Solve the prepared constraint problem
     pub fn  Solve( &mut self, problem: &mut SmtProblem, limits: &SatLimits< '_>) -> SmtResult
     {
         self._TheoryChecks = 0;

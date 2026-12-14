@@ -5,6 +5,8 @@
 use crate::silo::Arr;
 use std::sync::{OnceLock, RwLock};
 
+// Domain-neutral signal/timeline contracts and waveform-provider registration.
+
 /// A single signal timeline with discrete value change events.
 pub trait WaveformSignal: Send + Sync
 {
@@ -19,6 +21,8 @@ pub trait WaveformSignal: Send + Sync
     fn ChangesBetween(&self, start: u64, end: u64) -> Arr<'_, (u64, String)>;
     fn ValueAt(&self, time: u64) -> &str;
     fn PreviousChange(&self, time: u64) -> Option<u64>;
+
+    // Next change
     fn NextChange(&self, time: u64) -> Option<u64>;
 }
 
@@ -27,10 +31,18 @@ pub trait WaveformModel: Send + Sync
 {
     fn TimeMin(&self) -> u64;
     fn TimeMax(&self) -> u64;
+
+    // Signal count
     fn SignalCount(&self) -> u32;
+
+    // Resolve the requested waveform signal
     fn Signal(&self, index: u32) -> Option<&dyn WaveformSignal>;
+
+    // Find signal
     fn FindSignal(&self, name: &str) -> u32;
     fn Timescale(&self) -> &str { "" }
+
+    // Next transition
     fn NextTransition(&self, _time: u64) -> Option<u64> { None }
     fn PreviousTransition(&self, _time: u64) -> Option<u64> { None }
 }
@@ -39,14 +51,18 @@ pub trait WaveformModel: Send + Sync
 pub trait WaveformProvider: Send + Sync
 {
     fn CanLoad(&self, extension: &str) -> bool;
+
+    // Parse the supplied input
     fn Parse(&self, content: &str) -> Result<Box<dyn WaveformModel>, String>;
 }
 
+/// Static registration record for a waveform-loading provider.
 pub struct WaveformProviderRegistration(pub &'static dyn WaveformProvider);
 inventory::collect!(WaveformProviderRegistration);
 
 static WAVEFORM_PROVIDERS: OnceLock<RwLock<Vec<Box<dyn WaveformProvider>>>> = OnceLock::new();
 
+// Resolve the waveform provider registry
 fn Providers() -> &'static RwLock<Vec<Box<dyn WaveformProvider>>>
 {
     WAVEFORM_PROVIDERS.get_or_init(|| RwLock::new(Vec::new()))
@@ -95,6 +111,7 @@ pub enum WaveformRadix
 
 impl WaveformRadix
 {
+    // Advance to the next item
     pub fn Next(&self) -> Self
     {
         match self
@@ -117,6 +134,7 @@ impl WaveformRadix
         }
     }
 
+    // Format the selected waveform value
     pub fn Format(&self, raw: &str, bits: u32) -> String
     {
         let trimmed = raw.trim();
@@ -197,3 +215,4 @@ impl CursorMarker
     }
 }
 
+//-------------------------------------------------------------------------------------------------

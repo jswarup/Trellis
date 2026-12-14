@@ -1,11 +1,14 @@
 // exprshard.rs -----------------------------------------------------------------------------------
-use	crate::fresco::{ ExprRepos, LogicOp };
-use	crate::shard::{ IGrammar, ParseError, Parser, WSpc };
-use	crate::silo::{ Buff, Stash };
-use	core::fmt;
+use crate::fresco::{ ExprRepos, LogicOp };
+use crate::shard::{ IGrammar, ParseError, Parser, WSpc };
+use crate::silo::{ Buff, Stash };
+use core::fmt;
+
+// Expression text grammar, staged parsing, and bounded repository publication.
 
 //-------------------------------------------------------------------------------------------------
 
+/// Resource-limit record bounding publication of parsed expressions into a repository.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PublishLimits
 {
@@ -16,7 +19,8 @@ pub struct PublishLimits
 
 impl Default for PublishLimits
 {
-    fn	default() -> Self
+    // Construct the default PublishLimits
+    fn  default() -> Self
     {
         Self {
             _MaxDepth: ExprGrammar::K_MAX_EXPR_DEPTH,
@@ -42,7 +46,7 @@ pub enum PublishError
 
 impl fmt::Display for PublishError
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self
         {
@@ -78,6 +82,7 @@ pub enum StagedNode
 
 //-------------------------------------------------------------------------------------------------
 
+/// Parser state that builds expressions against a destination repository.
 pub struct ExprParseCtx< 'a>
 {
     pub _Repos:       &'a mut ExprRepos,
@@ -92,7 +97,8 @@ pub struct ExprParseCtx< 'a>
 
 impl< 'a> ExprParseCtx< 'a>
 {
-    pub fn	New( repos: &'a mut ExprRepos) -> Self
+    // Construct ExprParseCtx
+    pub fn  New( repos: &'a mut ExprRepos) -> Self
     {
         Self {
             _Repos:       repos,
@@ -104,7 +110,8 @@ impl< 'a> ExprParseCtx< 'a>
         }
     }
 
-    pub fn	WithReuse( repos: &'a mut ExprRepos, reuseVars: bool) -> Self
+    // Construct with reuse
+    pub fn  WithReuse( repos: &'a mut ExprRepos, reuseVars: bool) -> Self
     {
         Self {
             _Repos:       repos,
@@ -117,56 +124,58 @@ impl< 'a> ExprParseCtx< 'a>
     }
 
     #[inline]
-    pub fn	RootToken( &self) -> u32
+    pub fn  RootToken( &self) -> u32
     {
         return self._RootToken;
     }
 
     #[inline]
-    pub fn	StagedRoot( &self) -> u32
+    pub fn  StagedRoot( &self) -> u32
     { self._StagedRoot }
 
     #[inline]
-    pub fn	IsPublished( &self) -> bool
+    pub fn  IsPublished( &self) -> bool
     { self._IsPublished }
 
-    pub fn	Publish( &mut self) -> Result< u32, PublishError>
+    // Publish the staged result
+    pub fn  Publish( &mut self) -> Result< u32, PublishError>
     {
         return self.PublishWithLimits( &PublishLimits::default());
     }
 
-    pub fn	PublishWithLimits( &mut self, limits: &PublishLimits) -> Result< u32, PublishError>
+    // Publish with limits
+    pub fn  PublishWithLimits( &mut self, limits: &PublishLimits) -> Result< u32, PublishError>
     {
         if self._IsPublished
         {
             return Ok( self._RootToken);
         }
-        let  	postOrder = self.ValidateStaged( limits)?;
-        let  	stagingCount = self._Staging.Size();
-        let  	reuseVars = self._ReuseVars;
-        let  	staging = &self._Staging;
-        let  	stagedRoot = self._StagedRoot;
+        let     postOrder = self.ValidateStaged( limits)?;
+        let     stagingCount = self._Staging.Size();
+        let     reuseVars = self._ReuseVars;
+        let     staging = &self._Staging;
+        let     stagedRoot = self._StagedRoot;
 
-        let  	root = self._Repos.WithTransaction( |repos| {
-            let  	mut finalIds = Buff::< u32>::FromDispenser( stagingCount, |_| u32::MAX);
-            let  	count = postOrder.Size();
-            let  	mut i = 0u32;
+        let     root = self._Repos.WithTransaction( |repos| {
+            let     mut finalIds = Buff::< u32>::FromDispenser( stagingCount, |_| u32::MAX);
+            let     count = postOrder.Size();
+            let     mut i = 0u32;
             while i < count
             {
-                let  	localId = postOrder[i];
-                let  	res = match &staging[localId]
+                let     localId = postOrder[i];
+                let     res = match &staging[localId]
                 {
                     StagedNode::Real( val) => repos.RealCreate( *val),
                     StagedNode::Var( name) => repos.VarCreate( name.clone(), reuseVars),
                     StagedNode::VarDef( name, body) =>
                     {
-                        let  	exprId = repos.VarCreate( name.clone(), reuseVars);
+                        let     exprId = repos.VarCreate( name.clone(), reuseVars);
                         if let Some( varExpr) = repos.TryAt::< crate::fresco::VarExpr>( exprId)
                         {
-                            let  	varId = varExpr.VarIndex();
+                            let     varId = varExpr.VarIndex();
                             if repos.VarAttrAt( varId).DepExpr() == u32::MAX
                             {
-                                let  	_ = repos.SetVarDepExpr( varId, finalIds[*body]);
+                                let     _ = repos.SetVarDepExpr( varId, finalIds[*body]);
                             }
                         }
                         exprId
@@ -192,25 +201,26 @@ impl< 'a> ExprParseCtx< 'a>
         return Ok( root);
     }
 
-    fn	ValidateStaged( &self, limits: &PublishLimits) -> Result< Buff< u32>, PublishError>
+    // Validate staged
+    fn  ValidateStaged( &self, limits: &PublishLimits) -> Result< Buff< u32>, PublishError>
     {
         if self._StagedRoot == u32::MAX
         {
             return Err( PublishError::NoAcceptedExpression);
         }
-        let  	stagingCount = self._Staging.Size();
+        let     stagingCount = self._Staging.Size();
         if self._StagedRoot >= stagingCount
         {
             return Err( PublishError::InvalidStagedId( self._StagedRoot));
         }
 
-        let  	mut state = Buff::< u8>::FromDispenser( stagingCount, |_| 0);
-        let  	mut postOrder = Stash::< u32>::WithCapacity( stagingCount);
-        let  	mut stack = Stash::< ( u32, u32, bool)>::WithCapacity( 64);
+        let     mut state = Buff::< u8>::FromDispenser( stagingCount, |_| 0);
+        let     mut postOrder = Stash::< u32>::WithCapacity( stagingCount);
+        let     mut stack = Stash::< ( u32, u32, bool)>::WithCapacity( 64);
         stack.Push( ( self._StagedRoot, 0, false));
 
-        let  	mut nodesVisited = 0u32;
-        let  	mut edgesTraversed = 0u32;
+        let     mut nodesVisited = 0u32;
+        let     mut edgesTraversed = 0u32;
 
         while let Some( ( localId, depth, postVisit)) = stack.Pop()
         {
@@ -247,8 +257,8 @@ impl< 'a> ExprParseCtx< 'a>
             state[localId] = 1;
             stack.Push( ( localId, depth, true));
 
-            let  	children: [u32; 3];
-            let  	childCount: u32;
+            let     children: [u32; 3];
+            let     childCount: u32;
             match &self._Staging[localId]
             {
                 StagedNode::Real( _) | StagedNode::Var( _) =>
@@ -300,11 +310,11 @@ impl< 'a> ExprParseCtx< 'a>
                 }
             }
 
-            let  	mut idx = childCount;
+            let     mut idx = childCount;
             while idx > 0
             {
                 idx -= 1;
-                let  	childId = children[idx as usize];
+                let     childId = children[idx as usize];
                 edgesTraversed = edgesTraversed.saturating_add( 1);
                 if edgesTraversed > limits._MaxEdges
                 {
@@ -325,97 +335,110 @@ impl< 'a> ExprParseCtx< 'a>
         return Ok( postOrder.IntoBuff());
     }
 
-    pub fn	RealCreate( &mut self, val: f64) -> u32
+    // Create a real expression
+    pub fn  RealCreate( &mut self, val: f64) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Real( val));
         idx
     }
 
-    pub fn	VarCreate( &mut self, name: String) -> u32
+    // Create a variable expression
+    pub fn  VarCreate( &mut self, name: String) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Var( name));
         idx
     }
 
-    pub fn	VarDefCreate( &mut self, name: String, body: u32) -> u32
+    // Create a variable def expression
+    pub fn  VarDefCreate( &mut self, name: String, body: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::VarDef( name, body));
         idx
     }
 
-    pub fn	AddCreate( &mut self, a: u32, b: u32) -> u32
+    // Create a add expression
+    pub fn  AddCreate( &mut self, a: u32, b: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Add( a, b));
         idx
     }
 
-    pub fn	DiffCreate( &mut self, a: u32, b: u32) -> u32
+    // Create a diff expression
+    pub fn  DiffCreate( &mut self, a: u32, b: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Diff( a, b));
         idx
     }
 
-    pub fn	MultCreate( &mut self, a: u32, b: u32) -> u32
+    // Create a mult expression
+    pub fn  MultCreate( &mut self, a: u32, b: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Mult( a, b));
         idx
     }
 
-    pub fn	DivCreate( &mut self, a: u32, b: u32) -> u32
+    // Create a div expression
+    pub fn  DivCreate( &mut self, a: u32, b: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Div( a, b));
         idx
     }
 
-    pub fn	PowCreate( &mut self, a: u32, b: u32) -> u32
+    // Create a power expression
+    pub fn  PowCreate( &mut self, a: u32, b: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Power( a, b));
         idx
     }
 
-    pub fn	LogicCreate( &mut self, op: LogicOp, a: u32, b: u32) -> u32
+    // Create a logic expression
+    pub fn  LogicCreate( &mut self, op: LogicOp, a: u32, b: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Logic( op, a, b));
         idx
     }
 
-    pub fn	LogicUnaryCreate( &mut self, op: LogicOp, a: u32) -> u32
+    // Create a logic unary expression
+    pub fn  LogicUnaryCreate( &mut self, op: LogicOp, a: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::LogicUnary( op, a));
         idx
     }
 
-    pub fn	CondCreate( &mut self, cond: u32, ifTrue: u32, ifFalse: u32) -> u32
+    // Create a cond expression
+    pub fn  CondCreate( &mut self, cond: u32, ifTrue: u32, ifFalse: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Cond( cond, ifTrue, ifFalse));
         idx
     }
 
-    pub fn	FuncCreate( &mut self, name: String, arg: u32) -> u32
+    // Create a func expression
+    pub fn  FuncCreate( &mut self, name: String, arg: u32) -> u32
     {
-        let  	idx = self._Staging.Size();
+        let     idx = self._Staging.Size();
         self._Staging.Push( StagedNode::Func( name, arg));
         idx
     }
 
-    pub fn	Transaction< T, F>( &mut self, parser: &mut Parser, op: F) -> Option< T>
+    // Roll back the parse cursor and staged nodes if matching fails
+    pub fn  Transaction< T, F>( &mut self, parser: &mut Parser, op: F) -> Option< T>
     where
         F: FnOnce( &mut Self, &mut Parser) -> Option< T>,
     {
-        let  	mark = parser.CurrMark();
-        let  	staged = self._Staging.Size();
-        let  	res = op( self, parser);
+        let     mark = parser.CurrMark();
+        let     staged = self._Staging.Size();
+        let     res = op( self, parser);
         if res.is_none() {
             parser.SetCurrMark( mark);
             self._Staging.Resize( staged, |_| StagedNode::Real( 0.0));
@@ -426,6 +449,7 @@ impl< 'a> ExprParseCtx< 'a>
 
 //-------------------------------------------------------------------------------------------------
 
+/// Composes the text grammar for Fresco scalar and logical expressions.
 pub struct ExprGrammar;
 pub type ExprShard = ExprGrammar;
 
@@ -433,9 +457,10 @@ impl ExprGrammar
 {
     pub const K_MAX_EXPR_DEPTH: u32 = 256;
 
-    pub fn	Parse( repos: &mut ExprRepos, text: &str) -> Result< u32, String>
+    // Parse the supplied input
+    pub fn  Parse( repos: &mut ExprRepos, text: &str) -> Result< u32, String>
     {
-        let  	mut ctx = ExprParseCtx::New( repos);
+        let     mut ctx = ExprParseCtx::New( repos);
         match ExprGrammar.ParseStr( text, &mut ctx)
         {
             Ok( _) => ctx.Publish().map_err( |e| e.to_string()),
@@ -450,23 +475,25 @@ impl ExprGrammar
 
     //---------------------------------------------------------------------------------------------
 
-    fn	SkipWs( parser: &mut Parser)
+    // Skip whitespace
+    fn  SkipWs( parser: &mut Parser)
     {
-        let  	_ = parser.Parse( &WSpc, parser.CurrMark());
+        let     _ = parser.Parse( &WSpc, parser.CurrMark());
     }
 
-    fn	MatchExact( parser: &mut Parser, target: &str, caseInsensitive: bool) -> bool
+    // Match exact
+    fn  MatchExact( parser: &mut Parser, target: &str, caseInsensitive: bool) -> bool
     {
-        let  	m = parser.CurrMark();
-        let  	len = target.len() as u32;
+        let     m = parser.CurrMark();
+        let     len = target.len() as u32;
         if m + len > parser.InStream().Size()
         {
             return false;
         }
-        let  	bytes = parser.InStream().BytesAt( m, len);
-        let  	slice: &[u8] = bytes.into();
-        let  	targetBytes = target.as_bytes();
-        let  	matched = if caseInsensitive
+        let     bytes = parser.InStream().BytesAt( m, len);
+        let     slice: &[u8] = bytes.into();
+        let     targetBytes = target.as_bytes();
+        let     matched = if caseInsensitive
         {
             slice.eq_ignore_ascii_case( targetBytes)
         }
@@ -485,17 +512,18 @@ impl ExprGrammar
         }
     }
 
-    fn	MatchKeyword( parser: &mut Parser, kw: &str) -> bool
+    // Match keyword
+    fn  MatchKeyword( parser: &mut Parser, kw: &str) -> bool
     {
-        let  	origMark = parser.CurrMark();
+        let     origMark = parser.CurrMark();
         if !Self::MatchExact( parser, kw, true)
         {
             return false;
         }
-        let  	m = parser.CurrMark();
+        let     m = parser.CurrMark();
         if m < parser.InStream().Size()
         {
-            let  	nextByte = parser.GetAt( m);
+            let     nextByte = parser.GetAt( m);
             if Self::IsIdentChar( nextByte)
             {
                 parser.SetCurrMark( origMark);
@@ -505,9 +533,10 @@ impl ExprGrammar
         true
     }
 
-    fn	MatchChar( parser: &mut Parser, ch: u8) -> bool
+    // Match char
+    fn  MatchChar( parser: &mut Parser, ch: u8) -> bool
     {
-        let  	m = parser.CurrMark();
+        let     m = parser.CurrMark();
         if m < parser.InStream().Size() && parser.GetAt( m) == ch
         {
             parser.SetCurrMark( m + 1);
@@ -519,9 +548,10 @@ impl ExprGrammar
         }
     }
 
-    fn	PeekChar( parser: &mut Parser) -> Option< u8>
+    // Peek char
+    fn  PeekChar( parser: &mut Parser) -> Option< u8>
     {
-        let  	m = parser.CurrMark();
+        let     m = parser.CurrMark();
         if m < parser.InStream().Size()
         {
             Some( parser.GetAt( m))
@@ -532,31 +562,32 @@ impl ExprGrammar
         }
     }
 
-    fn	IsIdentStart( b: u8) -> bool
+    fn  IsIdentStart( b: u8) -> bool
     {
         b.is_ascii_alphabetic() || b == b'_'
     }
 
-    fn	IsIdentChar( b: u8) -> bool
+    fn  IsIdentChar( b: u8) -> bool
     {
         b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'@' || b == b'#' || b == b'$'
     }
 
-    fn	MatchRawNumber( parser: &mut Parser) -> Option< f64>
+    // Match raw number
+    fn  MatchRawNumber( parser: &mut Parser) -> Option< f64>
     {
-        let  	origMark = parser.CurrMark();
-        let  	mut m = origMark;
-        let  	size = parser.InStream().Size();
+        let     origMark = parser.CurrMark();
+        let     mut m = origMark;
+        let     size = parser.InStream().Size();
         if m >= size
         {
             return None;
         }
-        let  	c0 = parser.GetAt( m);
+        let     c0 = parser.GetAt( m);
         if !c0.is_ascii_digit() && c0 != b'.'
         {
             return None;
         }
-        let  	mut hasDigits = false;
+        let     mut hasDigits = false;
         while m < size && parser.GetAt( m).is_ascii_digit()
         {
             hasDigits = true;
@@ -578,7 +609,7 @@ impl ExprGrammar
         }
         if m < size && ( parser.GetAt( m) == b'e' || parser.GetAt( m) == b'E')
         {
-            let  	mut expM = m + 1;
+            let     mut expM = m + 1;
             if expM < size && ( parser.GetAt( expM) == b'+' || parser.GetAt( expM) == b'-')
             {
                 expM += 1;
@@ -589,10 +620,10 @@ impl ExprGrammar
             }
             m = expM;
         }
-        let  	cleanStr = {
-            let  	bytes = parser.InStream().BytesAt( origMark, m - origMark);
-            let  	slice: &[u8] = bytes.into();
-            let  	s = std::str::from_utf8( slice).ok()?;
+        let     cleanStr = {
+            let     bytes = parser.InStream().BytesAt( origMark, m - origMark);
+            let     slice: &[u8] = bytes.into();
+            let     s = std::str::from_utf8( slice).ok()?;
             if s.ends_with( 'e') || s.ends_with( 'E')
             {
                 s[..s.len() - 1].to_string()
@@ -606,33 +637,35 @@ impl ExprGrammar
                 s.to_string()
             }
         };
-        let  	val = cleanStr.parse::< f64>().ok()?;
+        let     val = cleanStr.parse::< f64>().ok()?;
         parser.SetCurrMark( m);
         Some( val)
     }
 
-    fn	MatchNumber( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>) -> Option< u32>
+    // Match number
+    fn  MatchNumber( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>) -> Option< u32>
     {
         Self::MatchRawNumber( parser).map( |val| ctx.RealCreate( val))
     }
 
-    fn	MatchIdentStr( parser: &mut Parser) -> Option< String>
+    // Match identifier string
+    fn  MatchIdentStr( parser: &mut Parser) -> Option< String>
     {
-        let  	origMark = parser.CurrMark();
-        let  	size = parser.InStream().Size();
+        let     origMark = parser.CurrMark();
+        let     size = parser.InStream().Size();
         if origMark >= size
         {
             return None;
         }
-        let  	c0 = parser.GetAt( origMark);
+        let     c0 = parser.GetAt( origMark);
         if !Self::IsIdentStart( c0)
         {
             return None;
         }
-        let  	mut m = origMark + 1;
+        let     mut m = origMark + 1;
         while m < size
         {
-            let  	ch = parser.GetAt( m);
+            let     ch = parser.GetAt( m);
             if Self::IsIdentChar( ch)
                 || ( ch == b'!' && ( m + 1 >= size || parser.GetAt( m + 1) != b'='))
             {
@@ -643,9 +676,9 @@ impl ExprGrammar
                 break;
             }
         }
-        let  	s = {
-            let  	bytes = parser.InStream().BytesAt( origMark, m - origMark);
-            let  	slice: &[u8] = bytes.into();
+        let     s = {
+            let     bytes = parser.InStream().BytesAt( origMark, m - origMark);
+            let     slice: &[u8] = bytes.into();
             std::str::from_utf8( slice).ok()?.to_string()
         };
         if s.eq_ignore_ascii_case( "if")
@@ -660,20 +693,21 @@ impl ExprGrammar
         Some( s)
     }
 
-    fn	MatchPrimary( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match primary
+    fn  MatchPrimary( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
         Self::SkipWs( parser);
-        let  	origMark = parser.CurrMark();
-        let  	origStaged = ctx._Staging.Size();
+        let     origMark = parser.CurrMark();
+        let     origStaged = ctx._Staging.Size();
 
         // 1. Bracketed ( ... ) or { ... }
-        if let  	Some( ch) = Self::PeekChar( parser)
+        if let      Some( ch) = Self::PeekChar( parser)
             && ( ch == b'(' || ch == b'{')
         {
-            let  	closeCh = if ch == b'(' { b')' } else { b'}' };
-            let  	_ = Self::MatchChar( parser, ch);
+            let     closeCh = if ch == b'(' { b')' } else { b'}' };
+            let     _ = Self::MatchChar( parser, ch);
             Self::SkipWs( parser);
-            let  	inner = match self.MatchExpr( parser, ctx, depth + 1)
+            let     inner = match self.MatchExpr( parser, ctx, depth + 1)
             {
                 Some( node) => node,
                 None =>
@@ -694,21 +728,21 @@ impl ExprGrammar
         }
 
         // 2. Number
-        if let  	Some( numNode) = self.MatchNumber( parser, ctx)
+        if let      Some( numNode) = self.MatchNumber( parser, ctx)
         {
             return Some( numNode);
         }
 
         // 3. Identifier: Function call or Variable
-        if let  	Some( ident) = Self::MatchIdentStr( parser)
+        if let      Some( ident) = Self::MatchIdentStr( parser)
         {
-            let  	afterIdentMark = parser.CurrMark();
-            let  	afterIdentStaged = ctx._Staging.Size();
+            let     afterIdentMark = parser.CurrMark();
+            let     afterIdentStaged = ctx._Staging.Size();
             Self::SkipWs( parser);
             if Self::MatchChar( parser, b'(')
             {
                 Self::SkipWs( parser);
-                let  	argNode = match self.MatchExpr( parser, ctx, depth + 1)
+                let     argNode = match self.MatchExpr( parser, ctx, depth + 1)
                 {
                     Some( node) => node,
                     None =>
@@ -730,7 +764,7 @@ impl ExprGrammar
             else if Self::MatchChar( parser, b'{')
             {
                 Self::SkipWs( parser);
-                let  	bodyNode = match self.MatchExpr( parser, ctx, depth + 1)
+                let     bodyNode = match self.MatchExpr( parser, ctx, depth + 1)
                 {
                     Some( node) => node,
                     None =>
@@ -762,7 +796,8 @@ impl ExprGrammar
         None
     }
 
-    fn	MatchUnary( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match unary
+    fn  MatchUnary( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
         if depth >= Self::K_MAX_EXPR_DEPTH
         {
@@ -775,16 +810,16 @@ impl ExprGrammar
         }
         else if Self::MatchChar( parser, b'-')
         {
-            let  	saveMark = parser.CurrMark();
-            let  	saveStaged = ctx._Staging.Size();
+            let     saveMark = parser.CurrMark();
+            let     saveStaged = ctx._Staging.Size();
             Self::SkipWs( parser);
-            if let  	Some( val) = Self::MatchRawNumber( parser)
+            if let      Some( val) = Self::MatchRawNumber( parser)
             {
                 Some( ctx.RealCreate( -val))
             }
-            else if let  	Some( operand) = self.MatchUnary( parser, ctx, depth + 1)
+            else if let     Some( operand) = self.MatchUnary( parser, ctx, depth + 1)
             {
-                let  	zeroNode = ctx.RealCreate( 0.0);
+                let     zeroNode = ctx.RealCreate( 0.0);
                 Some( ctx.DiffCreate( zeroNode, operand))
             }
             else
@@ -796,10 +831,10 @@ impl ExprGrammar
         }
         else if Self::MatchChar( parser, b'!') || Self::MatchKeyword( parser, "not")
         {
-            let  	saveMark = parser.CurrMark();
-            let  	saveStaged = ctx._Staging.Size();
+            let     saveMark = parser.CurrMark();
+            let     saveStaged = ctx._Staging.Size();
             Self::SkipWs( parser);
-            if let  	Some( operand) = self.MatchUnary( parser, ctx, depth + 1)
+            if let      Some( operand) = self.MatchUnary( parser, ctx, depth + 1)
             {
                 Some( ctx.LogicUnaryCreate( LogicOp::Not, operand))
             }
@@ -816,12 +851,13 @@ impl ExprGrammar
         }
     }
 
-    fn	MatchPow( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match power
+    fn  MatchPow( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
-        let  	mut left = self.MatchUnary( parser, ctx, depth)?;
+        let     mut left = self.MatchUnary( parser, ctx, depth)?;
         loop
         {
-            let  	next = ctx.Transaction( parser, |ctx, parser| {
+            let     next = ctx.Transaction( parser, |ctx, parser| {
                 Self::SkipWs( parser);
                 if Self::MatchChar( parser, b'^')
                 {
@@ -833,7 +869,7 @@ impl ExprGrammar
                     None
                 }
             });
-            if let  	Some( right) = next {
+            if let      Some( right) = next {
                 left = ctx.PowCreate( left, right);
             } else {
                 break;
@@ -842,12 +878,13 @@ impl ExprGrammar
         Some( left)
     }
 
-    fn	MatchMulDiv( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match mul div
+    fn  MatchMulDiv( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
-        let  	mut left = self.MatchPow( parser, ctx, depth)?;
+        let     mut left = self.MatchPow( parser, ctx, depth)?;
         loop
         {
-            let  	next = ctx.Transaction( parser, |ctx, parser| {
+            let     next = ctx.Transaction( parser, |ctx, parser| {
                 Self::SkipWs( parser);
                 if Self::MatchChar( parser, b'*')
                 {
@@ -873,12 +910,13 @@ impl ExprGrammar
         Some( left)
     }
 
-    fn	MatchAddSub( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match add sub
+    fn  MatchAddSub( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
-        let  	mut left = self.MatchMulDiv( parser, ctx, depth)?;
+        let     mut left = self.MatchMulDiv( parser, ctx, depth)?;
         loop
         {
-            let  	next = ctx.Transaction( parser, |ctx, parser| {
+            let     next = ctx.Transaction( parser, |ctx, parser| {
                 Self::SkipWs( parser);
                 if Self::MatchChar( parser, b'+')
                 {
@@ -904,14 +942,15 @@ impl ExprGrammar
         Some( left)
     }
 
-    fn	MatchComparison( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match comparison
+    fn  MatchComparison( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
-        let  	mut left = self.MatchAddSub( parser, ctx, depth)?;
+        let     mut left = self.MatchAddSub( parser, ctx, depth)?;
         loop
         {
-            let  	next = ctx.Transaction( parser, |ctx, parser| {
+            let     next = ctx.Transaction( parser, |ctx, parser| {
                 Self::SkipWs( parser);
-                let  	op = if Self::MatchExact( parser, "==", false) {
+                let     op = if Self::MatchExact( parser, "==", false) {
                     Some( LogicOp::Eq)
                 } else if Self::MatchExact( parser, "!=", false) {
                     Some( LogicOp::Ne)
@@ -929,10 +968,10 @@ impl ExprGrammar
                     None
                 }?;
                 Self::SkipWs( parser);
-                let  	right = self.MatchAddSub( parser, ctx, depth)?;
+                let     right = self.MatchAddSub( parser, ctx, depth)?;
                 Some( (op, right))
             });
-            if let  	Some( (logicOp, right)) = next {
+            if let      Some( (logicOp, right)) = next {
                 left = ctx.LogicCreate( logicOp, left, right);
             } else {
                 break;
@@ -941,12 +980,13 @@ impl ExprGrammar
         Some( left)
     }
 
-    fn	MatchLogicalAnd( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match logical and
+    fn  MatchLogicalAnd( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
-        let  	mut left = self.MatchComparison( parser, ctx, depth)?;
+        let     mut left = self.MatchComparison( parser, ctx, depth)?;
         loop
         {
-            let  	next = ctx.Transaction( parser, |ctx, parser| {
+            let     next = ctx.Transaction( parser, |ctx, parser| {
                 Self::SkipWs( parser);
                 if Self::MatchKeyword( parser, "and")
                 {
@@ -958,7 +998,7 @@ impl ExprGrammar
                     None
                 }
             });
-            if let  	Some( right) = next {
+            if let      Some( right) = next {
                 left = ctx.LogicCreate( LogicOp::And, left, right);
             } else {
                 break;
@@ -967,12 +1007,13 @@ impl ExprGrammar
         Some( left)
     }
 
-    fn	MatchLogicalOr( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match logical or
+    fn  MatchLogicalOr( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
-        let  	mut left = self.MatchLogicalAnd( parser, ctx, depth)?;
+        let     mut left = self.MatchLogicalAnd( parser, ctx, depth)?;
         loop
         {
-            let  	next = ctx.Transaction( parser, |ctx, parser| {
+            let     next = ctx.Transaction( parser, |ctx, parser| {
                 Self::SkipWs( parser);
                 if Self::MatchKeyword( parser, "or")
                 {
@@ -984,7 +1025,7 @@ impl ExprGrammar
                     None
                 }
             });
-            if let  	Some( right) = next {
+            if let      Some( right) = next {
                 left = ctx.LogicCreate( LogicOp::Or, left, right);
             } else {
                 break;
@@ -993,10 +1034,11 @@ impl ExprGrammar
         Some( left)
     }
 
-    fn	MatchIf( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match if
+    fn  MatchIf( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
-        let  	origMark = parser.CurrMark();
-        let  	origStaged = ctx._Staging.Size();
+        let     origMark = parser.CurrMark();
+        let     origStaged = ctx._Staging.Size();
         Self::SkipWs( parser);
         if !Self::MatchKeyword( parser, "if")
         {
@@ -1005,13 +1047,13 @@ impl ExprGrammar
         }
         Self::SkipWs( parser);
 
-        let  	cond = if let  	Some( ch) = Self::PeekChar( parser)
+        let     cond = if let   Some( ch) = Self::PeekChar( parser)
             && ( ch == b'(' || ch == b'{')
         {
-            let  	closeCh = if ch == b'(' { b')' } else { b'}' };
-            let  	_ = Self::MatchChar( parser, ch);
+            let     closeCh = if ch == b'(' { b')' } else { b'}' };
+            let     _ = Self::MatchChar( parser, ch);
             Self::SkipWs( parser);
-            let  	c = match self.MatchExpr( parser, ctx, depth + 1)
+            let     c = match self.MatchExpr( parser, ctx, depth + 1)
             {
                 Some( n) => n,
                 None =>
@@ -1050,13 +1092,13 @@ impl ExprGrammar
             Self::SkipWs( parser);
         }
 
-        let  	ifTrue = if let  	Some( ch) = Self::PeekChar( parser)
+        let     ifTrue = if let     Some( ch) = Self::PeekChar( parser)
             && ( ch == b'(' || ch == b'{')
         {
-            let  	closeCh = if ch == b'(' { b')' } else { b'}' };
-            let  	_ = Self::MatchChar( parser, ch);
+            let     closeCh = if ch == b'(' { b')' } else { b'}' };
+            let     _ = Self::MatchChar( parser, ch);
             Self::SkipWs( parser);
-            let  	t = match self.MatchExpr( parser, ctx, depth + 1)
+            let     t = match self.MatchExpr( parser, ctx, depth + 1)
             {
                 Some( n) => n,
                 None =>
@@ -1098,13 +1140,13 @@ impl ExprGrammar
         }
         Self::SkipWs( parser);
 
-        let  	ifFalse = if let  	Some( ch) = Self::PeekChar( parser)
+        let     ifFalse = if let    Some( ch) = Self::PeekChar( parser)
             && ( ch == b'(' || ch == b'{')
         {
-            let  	closeCh = if ch == b'(' { b')' } else { b'}' };
-            let  	_ = Self::MatchChar( parser, ch);
+            let     closeCh = if ch == b'(' { b')' } else { b'}' };
+            let     _ = Self::MatchChar( parser, ch);
             Self::SkipWs( parser);
-            let  	f = match self.MatchExpr( parser, ctx, depth + 1)
+            let     f = match self.MatchExpr( parser, ctx, depth + 1)
             {
                 Some( n) => n,
                 None =>
@@ -1140,16 +1182,17 @@ impl ExprGrammar
         Some( ctx.CondCreate( cond, ifTrue, ifFalse))
     }
 
-    pub fn	MatchExpr( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
+    // Match expression
+    pub fn  MatchExpr( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< '_>, depth: u32) -> Option< u32>
     {
         if depth >= Self::K_MAX_EXPR_DEPTH
         {
             return None;
         }
         Self::SkipWs( parser);
-        let  	saveMark = parser.CurrMark();
-        let  	saveStaged = ctx._Staging.Size();
-        if let  	Some( ifNode) = self.MatchIf( parser, ctx, depth)
+        let     saveMark = parser.CurrMark();
+        let     saveStaged = ctx._Staging.Size();
+        if let      Some( ifNode) = self.MatchIf( parser, ctx, depth)
         {
             Some( ifNode)
         }
@@ -1166,12 +1209,13 @@ impl ExprGrammar
 
 impl< 'a> IGrammar< ExprParseCtx< 'a>> for ExprGrammar
 {
-    fn	Match( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< 'a>) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut Parser, ctx: &mut ExprParseCtx< 'a>) -> bool
     {
-        let  	origStreamMark = parser.CurrMark();
-        let  	origStagedCount = ctx._Staging.Size();
+        let     origStreamMark = parser.CurrMark();
+        let     origStagedCount = ctx._Staging.Size();
         Self::SkipWs( parser);
-        if let  	Some( root) = self.MatchExpr( parser, ctx, 0)
+        if let      Some( root) = self.MatchExpr( parser, ctx, 0)
         {
             ctx._StagedRoot = root;
             Self::SkipWs( parser);
@@ -1192,7 +1236,7 @@ impl< 'a> IGrammar< ExprParseCtx< 'a>> for ExprGrammar
 
 impl fmt::Display for ExprGrammar
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         write!( f, "ExprGrammar")
     }
@@ -1202,7 +1246,7 @@ impl fmt::Display for ExprGrammar
 
 impl fmt::Debug for ExprGrammar
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         write!( f, "ExprGrammar")
     }

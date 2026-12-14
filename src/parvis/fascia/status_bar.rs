@@ -1,9 +1,13 @@
+// status_bar.rs -------------------------------------------------------------------------------
 // src/fascia/status_bar.rs
 // src/fascia/status_bar.rs
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::theme::{FasciaStyle, FasciaTheme, ThemePalette};
 use iced::widget::{Space, container, row, text};
 use iced::{Alignment, Color, Element, Length};
+
+// Workbench status snapshots and status-bar presentation.
+
 /// Information displayed in the status bar.
 #[derive( Debug, Clone)]
 pub struct StatusBarInfo
@@ -17,7 +21,8 @@ pub struct StatusBarInfo
     pub language: String,
 }
 impl Default for StatusBarInfo {
-    fn	default() -> Self
+    // Construct the default StatusBarInfo
+    fn  default() -> Self
     {
         Self {
             branch: "main".to_string(),
@@ -31,7 +36,7 @@ impl Default for StatusBarInfo {
     }
 }
 /// Constructs the bottom Status Bar.
-pub fn	view_status_bar< 'a, Message: 'static>( 
+pub fn  view_status_bar< 'a, Message: 'static>(
     info: &'a StatusBarInfo, theme: FasciaTheme, palette: ThemePalette,
 ) -> Element< 'a, Message> {
     let os_badge = if cfg!(target_os = "windows") {
@@ -66,7 +71,7 @@ pub fn	view_status_bar< 'a, Message: 'static>(
     ]
     .spacing(4)
     .align_y(Alignment::Center);
-    let  	bar = row![left, Space::new().width( Length::Fill), right]
+    let     bar = row![left, Space::new().width( Length::Fill), right]
         .align_y( Alignment::Center)
         .padding( [2, 10]);
     container( bar)
@@ -74,3 +79,5 @@ pub fn	view_status_bar< 'a, Message: 'static>(
         .style( move |_| FasciaStyle::status_bar_container( palette))
         .into()
 }
+
+//-------------------------------------------------------------------------------------------------

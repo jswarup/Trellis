@@ -8,6 +8,8 @@ use crate::fresco::{
 };
 use crate::silo::{Arr, Buff, Stash};
 
+// Compact expression-store prototype and reachable-node collection through borrowed views.
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive(Clone)]
@@ -73,6 +75,7 @@ pub enum ReachableCompactError
 
 //-------------------------------------------------------------------------------------------------
 
+/// Traversal state for collecting repository nodes reachable from selected expression roots.
 struct ReachableCollectCtx
 {
     _MaxDepth:   u32,
@@ -108,6 +111,7 @@ pub struct CompactExprStore
 
 impl Default for CompactExprStore
 {
+    // Construct the default CompactExprStore
     fn default() -> Self
     {
         return Self::New();
@@ -116,6 +120,7 @@ impl Default for CompactExprStore
 
 impl CompactExprStore
 {
+    // Construct CompactExprStore
     pub fn New() -> Self
     {
         return Self {
@@ -127,6 +132,7 @@ impl CompactExprStore
         };
     }
 
+    // Construct from repos
     pub fn FromRepos(repos: &ExprRepos) -> Self
     {
         let nodeCount = repos.Size();
@@ -372,6 +378,7 @@ impl CompactExprStore
         return Ok( ( ctx._Order, ctx._Remap));
     }
 
+    // Collect reachable post order
     fn CollectReachablePostOrder(
         repos: &dyn crate::fresco::eval::IExprRead,
         id: u32,
@@ -491,6 +498,7 @@ impl CompactExprStore
         };
     }
 
+    // Restore the repository to its checkpoint
     pub fn Rollback(&mut self, cp: CompactCheckpoint)
     {
         self._Nodes.Resize(cp._NodeCount, |_| CompactNode::Empty);
@@ -498,6 +506,7 @@ impl CompactExprStore
         self._FuncNames.Resize(cp._NameByteCount, |_| 0);
     }
 
+    // Append children raw
     fn AppendChildrenRaw(&mut self, children: Arr<'_, u32>) -> u32
     {
         let first = self._Children.Size();
@@ -511,6 +520,7 @@ impl CompactExprStore
         return first;
     }
 
+    // Append name bytes
     fn AppendNameBytes(&mut self, name: &str) -> (u32, u32)
     {
         let start = self._FuncNames.Size();
@@ -525,6 +535,7 @@ impl CompactExprStore
         return (start, len);
     }
 
+    // Append pool children
     pub fn AppendPoolChildren(&mut self, children: Arr<'_, u32>) -> Result<u32, &'static str>
     {
         let first = self._Children.Size();
@@ -541,6 +552,7 @@ impl CompactExprStore
         return Ok(first);
     }
 
+    // Publish sum
     pub fn PublishSum(
         &mut self,
         first: u32,
@@ -589,6 +601,7 @@ impl CompactExprStore
         return self._VarAttribs.Size();
     }
 
+    // Find variable exact
     pub fn FindVarExact(&self, name: &str) -> u32
     {
         return self._SymbolIndex.Arr().USeg().BinarySearch( |i| {
@@ -601,11 +614,13 @@ impl CompactExprStore
         return ExprRepos::ResolveVarName( name, |key| self.FindVarExact( key));
     }
 
+    // Resolve the variable name at the requested index
     pub fn VarNameAt(&self, index: u32) -> &str
     {
         return self._VarAttribs[index].Name();
     }
 
+    // Resolve variable attributes at the requested index
     pub fn VarAttrAt(&self, index: u32) -> &VarAttrib
     {
         return &self._VarAttribs[index];
@@ -626,6 +641,7 @@ impl CompactExprStore
         ));
     }
 
+    // Build a read-only inspection result
     pub fn Inspect(&self, id: u32) -> Result<ExprView<'_>, ExprReadError>
     {
         let Some(node) = self._Nodes.Arr().Get(id) else {
@@ -692,6 +708,7 @@ impl CompactExprStore
         return (self.MemoryFootprintBytes() as f64) / f64::from(self._Nodes.Size());
     }
 
+    // Evaluate the current expression or geometry
     pub fn Evaluate(&self, root: u32, bindings: Arr<'_, f64>) -> Result<f64, EvalError>
     {
         return crate::fresco::eval::EvaluateCompactMemoized( self, root, bindings);
@@ -702,6 +719,7 @@ impl CompactExprStore
 
 impl IFluxExportSource for CompactExprStore
 {
+    // Expose fields to the Flux export sink
     fn FetchFieldExp<'a>(&'a self, field: &mut FieldExp<'a>)
     {
         let mut step = 0u32;
@@ -738,6 +756,7 @@ impl IFluxExportSource for CompactExprStore
 
 impl CompactExprStore
 {
+    // Node flux field
     fn NodeFluxField<'a>(&'a self, id: u32) -> FieldExp<'a>
     {
         return match &self._Nodes[id]
@@ -753,6 +772,7 @@ impl CompactExprStore
         };
     }
 
+    // Build owned node flux
     fn BuildOwnedNodeFlux<'a>(&'a self, id: u32) -> FieldExp<'a>
     {
         match &self._Nodes[id]

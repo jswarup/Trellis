@@ -3,6 +3,8 @@ use super::DerivedAggregate;
 use crate::fresco::{ ExprRepos, ExprView, LogicOp, PublishLimits };
 use crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
 
+// Quasi model assembly from named inputs, intermediate terms, and canonical expressions.
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -15,6 +17,7 @@ enum Kind
     Dynamic,
 }
 
+/// Quasi graph-node record linking a source expression, node kind, and canonical output.
 #[derive( Clone, Copy)]
 struct Node
 {
@@ -23,6 +26,7 @@ struct Node
     _Output:    u32,
 }
 
+/// Owns the indexed graph inputs and aggregate counts used to construct a Quasi model.
 struct Inputs
 {
     _Params:    u32,
@@ -114,6 +118,7 @@ impl Inputs
 
 //-------------------------------------------------------------------------------------------------
 
+/// Accumulates positive and negative expression IDs during canonicalization.
 #[derive( Default)]
 struct Terms
 {
@@ -128,6 +133,7 @@ impl Terms
         return self._Positive.IsEmpty() && self._Negative.IsEmpty();
     }
 
+    // Append an item to the container
     fn  Push( &mut self, id: u32, flip: bool)
     {
         if flip
@@ -158,6 +164,7 @@ impl Terms
         return negative;
     }
 
+    // Build the completed value
     fn  Build( &mut self, repos: &mut ExprRepos, product: bool, sort: bool) -> Result< u32, String>
     {
         if self._Positive.Size() == 1 && self._Negative.IsEmpty()
@@ -181,6 +188,7 @@ impl Terms
 
 //-------------------------------------------------------------------------------------------------
 
+/// Borrows the repository and owns temporary graph/reference storage during canonicalization.
 struct Canon< 'a>
 {
     _Repos:         &'a mut ExprRepos,
@@ -190,6 +198,7 @@ struct Canon< 'a>
     _References:    Buff< u32>,
 }
 
+// Insert unique
 fn  InsertUnique( ids: &mut Stash< u32>, id: u32)
 {
     if let Err( pos) = ids.USeg().BinarySearch( |i| ids[i].cmp( &id))
@@ -216,6 +225,7 @@ impl Canon< '_>
         return self._References[index];
     }
 
+    // Non zero
     fn  NonZero( &mut self, term: u32) -> Result< u32, String>
     {
         let     zero = self._Repos.InternRealCreate( 0.0);
@@ -227,6 +237,7 @@ impl Canon< '_>
         return Ok( test);
     }
 
+    // Canonicalize the expression term
     fn  Term( &mut self, id: u32, extract: bool) -> Result< u32, String>
     {
         let     id = self._Nodes[id]._Source;
@@ -244,6 +255,7 @@ impl Canon< '_>
         return Ok( result);
     }
 
+    // Rewrite the expression into canonical form
     fn  Rewrite( &mut self, id: u32, dynamic: bool) -> Result< u32, String>
     {
         let     view = self._Repos.Inspect( id).map_err( |e| e.to_string())?;
@@ -303,6 +315,7 @@ impl Canon< '_>
         return Ok( result);
     }
 
+    // Flatten the nested representation
     fn  Flatten( &self, id: u32, product: bool, flip: bool, terms: &mut Stash< ( u32, bool)>)
         -> Result< (), String>
     {
@@ -410,6 +423,7 @@ impl Canon< '_>
         return Ok( ( scale, self._Repos.InternCondCreate( guard, normalized, x)?));
     }
 
+    // Split the expression into operand groups
     fn  Split( &mut self, product: bool, terms: Arr< '_, ( u32, bool)>)
         -> Result< ( Terms, Terms, bool), String>
     {
@@ -453,6 +467,7 @@ impl Canon< '_>
         return Ok( ( fixed, varying, hasParam));
     }
 
+    // Group compatible algebraic terms
     fn  Group( &mut self, product: bool, terms: Arr< '_, ( u32, bool)>, dynamic: bool)
         -> Result< u32, String>
     {
@@ -476,6 +491,7 @@ impl Canon< '_>
 
 //-------------------------------------------------------------------------------------------------
 
+// Register the prepared entries
 fn  Register( repos: &mut ExprRepos, name: &str, prefix: &str, definitions: Arr< '_, u32>)
     -> Result< u32, String>
 {
@@ -492,6 +508,7 @@ fn  Register( repos: &mut ExprRepos, name: &str, prefix: &str, definitions: Arr<
     return Ok( aggr);
 }
 
+// Canonicalize the Quasi model definitions and rates
 pub(super) fn  Canonize(
     repos:      &mut ExprRepos,
     params:     u32,

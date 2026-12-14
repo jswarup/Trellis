@@ -12,6 +12,8 @@ use iced::{Alignment, Element, Event, Length, Point, Rectangle, keyboard, mouse}
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+// Geometry-tab ownership, canvas interaction, and GPU viewport presentation.
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Debug, Clone)]
@@ -48,6 +50,7 @@ pub enum DragTool
 
 impl DragTool
 {
+    // Resolve the requested resource or value
     pub(super) fn   Resolve( self, button: mouse::Button, shift: bool) -> Option<Self>
     {
         match button
@@ -68,7 +71,7 @@ pub enum PointColor {
     Height,
 }
 impl std::fmt::Display for PointColor {
-    fn	fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result
+    fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result
     {
         f.write_str( match self {
             Self::Rgb => "RGB",
@@ -77,6 +80,8 @@ impl std::fmt::Display for PointColor {
         })
     }
 }
+
+/// Owns a geometry tab's asset, camera, render resources, and interaction settings.
 pub struct GeometryViewerState
 {
     _Loading:       bool,
@@ -98,6 +103,7 @@ pub struct GeometryViewerState
 }
 impl Default for GeometryViewerState
 {
+    // Construct the default GeometryViewerState
     fn default() -> Self
     {
         Self {
@@ -121,13 +127,15 @@ impl Default for GeometryViewerState
     }
 }
 impl Drop for GeometryViewerState {
-    fn	drop( &mut self)
+    // Release owned resources and finish scoped cleanup
+    fn  drop( &mut self)
     {
         self._Cancelled.store( true, Ordering::Release);
     }
 }
 impl GeometryViewerState
 {
+    // Begin reload
     pub fn BeginReload( &mut self) -> Arc<AtomicBool>
     {
         self._Cancelled.store( true, Ordering::Release);
@@ -141,6 +149,7 @@ impl GeometryViewerState
     pub fn RootDepth( &self) -> u32 { self._RootDepth }
     pub fn Opacity( &self) -> f32 { self._Opacity }
 
+    // Reload error
     pub fn    ReloadError( &self) -> Option<&str>
     {
         self._ReloadError.as_deref()
@@ -152,15 +161,15 @@ impl GeometryViewerState
     }
 
     pub fn CameraMatrix( &self) -> [f32; 16] { self._Camera.Matrix( 1.0) }
-    pub fn	Cancellation( &self) -> Arc< AtomicBool>
+    pub fn  Cancellation( &self) -> Arc< AtomicBool>
     {
         self._Cancelled.clone()
     }
-    pub fn	Asset( &self) -> Option< &GeometryAsset>
+    pub fn  Asset( &self) -> Option< &GeometryAsset>
     {
         self._Asset.as_deref()
     }
-    pub fn	Error( &self) -> Option< &str>
+    pub fn  Error( &self) -> Option< &str>
     {
         self._Error.as_deref()
     }
@@ -172,6 +181,8 @@ impl GeometryViewerState
         }
         return Some( self._Camera.ViewBox( self._Size, asset.Bounds()));
     }
+
+    // Apply the completed background result
     pub fn Complete( &mut self, result: Result<Arc<GeometryAsset>, String>)
     {
         if self._Cancelled.load( Ordering::Acquire) {
@@ -213,9 +224,11 @@ impl GeometryViewerState
             }
         }
     }
+
+    // Apply an input event to the canvas state
     pub fn Update( &mut self, action: GeometryAction)
     {
-        let  	aspect = self._Size[0] / self._Size[1].max( 1.0);
+        let     aspect = self._Size[0] / self._Size[1].max( 1.0);
         match action {
             GeometryAction::Tool( tool) => self._Tool = tool,
             GeometryAction::Orbit( dx, dy) => self._Camera.Orbit( dx, dy),
@@ -258,6 +271,7 @@ impl GeometryViewerState
 
 //-------------------------------------------------------------------------------------------------
 
+// Build the geometry view
 pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryViewerState,
                                                   palette: ThemePalette,
                                                   map: impl Fn( GeometryAction) -> Message
@@ -265,8 +279,8 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
                                                   + 'static)
                                                   -> Element<'a, Message>
 {
-    if let  	Some( error) = state.Error() {
-        return container( 
+    if let      Some( error) = state.Error() {
+        return container(
             column![
                 text( "Unable to display geometry").size( 20),
                 text( error).size( 14),
@@ -280,8 +294,8 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
         .style( move |_| FasciaStyle::content_container( palette))
         .into();
     }
-    let  	Some( asset) = &state._Asset else {
-        return container( 
+    let     Some( asset) = &state._Asset else {
+        return container(
             column![
                 text( "Loading geometry...").size( 20),
                 text( "Reading and preparing the file in the background.").size( 13),
@@ -295,7 +309,7 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
     };
     let toolbar = ViewToolbar( state, palette, map);
     let inspector = ViewInspector( state, palette, map);
-    let  	viewport = shader( GeometryProgram {
+    let     viewport = shader( GeometryProgram {
         _Id:        id,
         _View:      state,
         _Palette:   palette,
@@ -303,7 +317,7 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
     })
     .width( Length::Fill)
     .height( Length::Fill);
-    let  	footer = row![
+    let     footer = row![
         text( format!(
             "{} {}  |  {} faces  |  {:?}",
             if state._Mode == RenderMode::Points { asset.PointCount() } else { asset.VertexCount() },
@@ -324,18 +338,19 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
         .into()
 }
 
+// Build the toolbar view
 fn ViewToolbar<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
                                                 palette: ThemePalette,
                                                 map: impl Fn( GeometryAction) -> Message + Copy + 'static)
                                                 -> Element<'a, Message>
 {
     let asset = state._Asset.as_ref().unwrap();
-    let  	control = |label, action| {
-        let  	selected = matches!( &action, GeometryAction::Mode( mode) if *mode == state._Mode);
+    let     control = |label, action| {
+        let     selected = matches!( &action, GeometryAction::Mode( mode) if *mode == state._Mode);
         button( text( label).size( 12))
             .padding( [6, 10])
             .style( move |_, status| {
-                let  	mut style = FasciaStyle::toolbar_button( palette, status);
+                let     mut style = FasciaStyle::toolbar_button( palette, status);
                 if selected {
                     style.text_color = palette.accent;
                     style.border.color = palette.accent;
@@ -345,18 +360,18 @@ fn ViewToolbar<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
             })
             .on_press( map( action))
     };
-    let  	mut modes = row![].spacing( 3);
+    let     mut modes = row![].spacing( 3);
     if !asset.IsPointCloud() {
         modes = modes
             .push( control( "Solid", GeometryAction::Mode( RenderMode::Solid)))
-            .push( control( 
+            .push( control(
                 "Edges",
                 GeometryAction::Mode( RenderMode::ShadedWire),
             ))
             .push( control( "Wire", GeometryAction::Mode( RenderMode::Wireframe)));
     }
     modes = modes.push( control( "Points", GeometryAction::Mode( RenderMode::Points)));
-    let  	toolbar = row![
+    let     toolbar = row![
         text( if state._RootDepth > 0 {
             "CASK 3D"
         }
@@ -369,7 +384,7 @@ fn ViewToolbar<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
         .size( 12),
         modes,
         Space::new().width( Length::Fill),
-        control( 
+        control(
             if state._Camera.IsOrthographic() {
                 "Orthographic"
             }
@@ -388,6 +403,7 @@ fn ViewToolbar<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
     toolbar.into()
 }
 
+// Build the inspector view
 fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
                                                 palette: ThemePalette,
                                                 map: impl Fn( GeometryAction) -> Message + Copy + 'static)
@@ -465,6 +481,7 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
 
 //-------------------------------------------------------------------------------------------------
 
+/// Transient pointer interaction state for a geometry canvas.
 #[derive( Default)]
 struct Interaction
 {
@@ -474,6 +491,8 @@ struct Interaction
     _Size:          [f32; 2],
     _Probes:        u8,
 }
+
+/// Borrows geometry-tab state to render the canvas and process input events.
 struct GeometryProgram< 'a, F>
 {
     _Id:        u64,
@@ -485,7 +504,9 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
 {
     type State = Interaction;
     type Primitive = GeometryPrimitive;
-    fn	update( 
+
+    // Apply an input event to the canvas state
+    fn  update(
         &self, state: &mut Interaction, event: &Event, bounds: Rectangle, cursor: mouse::Cursor,
     ) -> Option< shader::Action< Message>>
     {
@@ -495,10 +516,10 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
                 ..Default::default()
             };
         }
-        let  	publish = |action| Some( shader::Action::publish( ( self._Map)( action)).and_capture());
+        let     publish = |action| Some( shader::Action::publish( ( self._Map)( action)).and_capture());
         match event {
             Event::Window( iced::window::Event::RedrawRequested( _)) => {
-                if let  	Some( error) = self._View._GpuError.lock().unwrap().take() {
+                if let      Some( error) = self._View._GpuError.lock().unwrap().take() {
                     return publish( GeometryAction::GpuError( error));
                 }
                 if state._Size != [bounds.width, bounds.height] {
@@ -546,7 +567,7 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
                 }
             }
             Event::Mouse( mouse::Event::WheelScrolled { delta }) if cursor.is_over( bounds) => {
-                let  	steps = match delta {
+                let     steps = match delta {
                     mouse::ScrollDelta::Lines { y, .. } => *y,
                     mouse::ScrollDelta::Pixels { y, .. } => *y / 40.0,
                 };
@@ -575,6 +596,8 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
         }
         None
     }
+
+    // Draw the current canvas contents
     fn draw( &self, _state: &Interaction, _cursor: mouse::Cursor, _bounds: Rectangle)
             -> GeometryPrimitive
     {
@@ -592,7 +615,7 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
             _Error:         self._View._GpuError.clone(),
         }
     }
-    fn	mouse_interaction( 
+    fn  mouse_interaction(
         &self, state: &Interaction, bounds: Rectangle, cursor: mouse::Cursor,
     ) -> mouse::Interaction
     {
@@ -611,6 +634,8 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
         }
     }
 }
+
+/// Canvas primitive retaining the GPU resources needed for one geometry view.
 #[derive( Debug)]
 struct GeometryPrimitive
 {
@@ -627,11 +652,14 @@ struct GeometryPrimitive
     _Error:         Arc< Mutex< Option< String>>>,
 }
 impl shader::Pipeline for ViewportRenderer {
-    fn	new( device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self
+    // Construct ViewportRenderer
+    fn  new( device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self
     {
         Self::New( device, format)
     }
-    fn	trim( &mut self)
+
+    // Release cached views whose assets have been dropped
+    fn  trim( &mut self)
     {
         self.Trim();
     }
@@ -639,19 +667,21 @@ impl shader::Pipeline for ViewportRenderer {
 impl shader::Primitive for GeometryPrimitive
 {
     type Pipeline = ViewportRenderer;
+
+    // Prepare resources for the next rendering pass
     fn prepare( &self, pipeline: &mut ViewportRenderer, device: &wgpu::Device, queue: &wgpu::Queue,
                bounds: &Rectangle, viewport: &shader::Viewport)
     {
         if bounds.width < 1.0 || bounds.height < 1.0 {
             return;
         }
-        let  	scale = viewport.scale_factor();
-        let  	window = viewport.physical_size();
-        let  	size = [
+        let     scale = viewport.scale_factor();
+        let     window = viewport.physical_size();
+        let     size = [
             ( bounds.width * scale).ceil() as u32,
             ( bounds.height * scale).ceil() as u32,
         ];
-        let  	region = [
+        let     region = [
             bounds.x * scale / window.width.max( 1) as f32,
             bounds.y * scale / window.height.max( 1) as f32,
             bounds.width * scale / window.width.max( 1) as f32,
@@ -666,16 +696,18 @@ impl shader::Primitive for GeometryPrimitive
                                    self._PointSize * scale).WithOpacity( self._Opacity)
                                                            .WithDepth( self._MaxDepth)
                                                            .WithDirectional( self._Directional);
-        if let  	Err( error) = pipeline.Prepare( self._Id, &self._Asset, device, queue, frame) {
+        if let      Err( error) = pipeline.Prepare( self._Id, &self._Asset, device, queue, frame) {
             *self._Error.lock().unwrap() = Some( error);
         }
     }
-    fn	render( 
+
+    // Render the prepared primitive
+    fn  render(
         &self, pipeline: &ViewportRenderer, encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView, clip: &Rectangle< u32>,
     )
     {
-        pipeline.Render( 
+        pipeline.Render(
             self._Id,
             encoder,
             target,

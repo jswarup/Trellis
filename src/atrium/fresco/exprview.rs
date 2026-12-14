@@ -5,6 +5,8 @@ use crate::fresco::{LogicOp, PolyExpr};
 use crate::silo::Arr;
 use core::fmt;
 
+// Borrowed expression descriptions independent of concrete repository storage.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Ordered children, with common operands followed by flipped operands.
@@ -17,6 +19,7 @@ pub struct PolyView<'a>
 
 impl<'a> PolyView<'a>
 {
+    // Construct from parts
     pub fn FromParts(children: Arr<'a, u32>, coSize: u32) -> Self
     {
         assert!(coSize <= children.Size(), "Common child count exceeds child count");
@@ -42,6 +45,7 @@ impl<'a> PolyView<'a>
 
 impl<'a> From<&'a PolyExpr> for PolyView<'a>
 {
+    // Convert the source value into the destination representation
     fn from(poly: &'a PolyExpr) -> Self
     { return Self::FromParts(poly.Children().Arr(), poly.CommonSize()); }
 }

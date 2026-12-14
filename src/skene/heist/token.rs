@@ -1,8 +1,10 @@
 //-- token.rs --------------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------
 
-use	std::sync::Arc;
-use	std::sync::atomic::{ AtomicBool, AtomicU64, Ordering };
+use std::sync::Arc;
+use std::sync::atomic::{ AtomicBool, AtomicU64, Ordering };
+
+// Cooperative cancellation and preemption epochs shared with running work.
 
 //--------------------------------------------------------------------------------------------------
 /// Cooperative cancellation token supporting epoch-based preemption for long-running jobs.
@@ -14,7 +16,8 @@ pub struct CancellationToken
 }
 
 impl Default for CancellationToken {
-    fn	default() -> Self
+    // Construct the default CancellationToken
+    fn  default() -> Self
     {
         Self::New()
     }
@@ -22,7 +25,8 @@ impl Default for CancellationToken {
 
 impl CancellationToken
 {
-    pub fn	New() -> Self
+    // Construct CancellationToken
+    pub fn  New() -> Self
     {
         Self {
             _Cancelled: Arc::new( AtomicBool::new( false)),
@@ -30,7 +34,8 @@ impl CancellationToken
         }
     }
 
-    pub fn	WithEpoch( initialEpoch: u64) -> Self
+    // Construct with epoch
+    pub fn  WithEpoch( initialEpoch: u64) -> Self
     {
         Self {
             _Cancelled: Arc::new( AtomicBool::new( false)),
@@ -38,15 +43,16 @@ impl CancellationToken
         }
     }
 
+    // Request cancellation and advance the preemption epoch
     #[inline]
-    pub fn	Cancel( &self)
+    pub fn  Cancel( &self)
     {
         self._Cancelled.store( true, Ordering::Release);
         self._Epoch.fetch_add( 1, Ordering::Release);
     }
 
     #[inline]
-    pub fn	IsCancelled( &self) -> bool
+    pub fn  IsCancelled( &self) -> bool
     {
         self._Cancelled.load( Ordering::Acquire)
     }
@@ -58,19 +64,20 @@ impl CancellationToken
     }
 
     #[inline]
-    pub fn	Epoch( &self) -> u64
+    pub fn  Epoch( &self) -> u64
     {
         self._Epoch.load( Ordering::Acquire)
     }
 
+    // Advance epoch
     #[inline]
-    pub fn	AdvanceEpoch( &self) -> u64
+    pub fn  AdvanceEpoch( &self) -> u64
     {
         self._Epoch.fetch_add( 1, Ordering::AcqRel) + 1
     }
 
     #[inline]
-    pub fn	ShouldPreempt( &self, expectedEpoch: u64) -> bool
+    pub fn  ShouldPreempt( &self, expectedEpoch: u64) -> bool
     {
         self.IsCancelled() || self.Epoch() > expectedEpoch
     }
@@ -84,7 +91,8 @@ pub struct PreemptionEpoch
 }
 
 impl Default for PreemptionEpoch {
-    fn	default() -> Self
+    // Construct the default PreemptionEpoch
+    fn  default() -> Self
     {
         Self::New( 0)
     }
@@ -92,7 +100,8 @@ impl Default for PreemptionEpoch {
 
 impl PreemptionEpoch
 {
-    pub fn	New( initial: u64) -> Self
+    // Construct PreemptionEpoch
+    pub fn  New( initial: u64) -> Self
     {
         Self {
             _Value: AtomicU64::new( initial),
@@ -100,20 +109,23 @@ impl PreemptionEpoch
     }
 
     #[inline]
-    pub fn	Current( &self) -> u64
+    pub fn  Current( &self) -> u64
     {
         self._Value.load( Ordering::Acquire)
     }
 
+    // Advance the current execution state
     #[inline]
-    pub fn	Advance( &self) -> u64
+    pub fn  Advance( &self) -> u64
     {
         self._Value.fetch_add( 1, Ordering::AcqRel) + 1
     }
 
     #[inline]
-    pub fn	ShouldYield( &self, jobEpoch: u64) -> bool
+    pub fn  ShouldYield( &self, jobEpoch: u64) -> bool
     {
         self.Current() > jobEpoch
     }
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -1,11 +1,13 @@
 // checkpoint.rs ----------------------------------------------------------------------------------
-use	crate::flux::{
+use crate::flux::{
     FluxFile, FluxFileError, FluxFileFormat, FluxFileMetadata, FluxReadLimits, FluxValue,
 };
-use	crate::labyrinth::decoder::{ DecoderConfig, DecoderInference, DecoderRun, OptimizerKind, PreparedDecoderModel };
-use	crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
-use	crate::silo::{ Arr, Buff, Stash };
-use	std::path::Path;
+use crate::labyrinth::decoder::{ DecoderConfig, DecoderInference, DecoderRun, OptimizerKind, PreparedDecoderModel };
+use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
+use crate::silo::{ Arr, Buff, Stash };
+use std::path::Path;
+
+// Flux decoder checkpoints and validated restoration of training state.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -18,7 +20,8 @@ pub const K_BYTE_TOKENIZER_ID: &str = "byte-258";
 
 impl From< FluxFileError> for LabyrinthError
 {
-    fn	from( err: FluxFileError) -> Self
+    // Convert the source value into the destination representation
+    fn  from( err: FluxFileError) -> Self
     {
         return Self::New( LabyrinthErrorKind::BackendExecution, err.to_string());
     }
@@ -26,9 +29,10 @@ impl From< FluxFileError> for LabyrinthError
 
 //-------------------------------------------------------------------------------------------------
 
-pub fn	BuildModelArtifactFile( run: &DecoderRun) -> Result< FluxFile, LabyrinthError>
+// Build model artifact file
+pub fn  BuildModelArtifactFile( run: &DecoderRun) -> Result< FluxFile, LabyrinthError>
 {
-    let  	payload = BuildPayload( run, None)?;
+    let     payload = BuildPayload( run, None)?;
     return Ok( FluxFile::New(
         K_MODEL_ARTIFACT_SCHEMA,
         K_ARTIFACT_SCHEMA_VERSION,
@@ -36,11 +40,12 @@ pub fn	BuildModelArtifactFile( run: &DecoderRun) -> Result< FluxFile, LabyrinthE
     )?);
 }
 
-pub fn	BuildTrainingCheckpointFile(
+// Build training checkpoint file
+pub fn  BuildTrainingCheckpointFile(
     run: &DecoderRun, dataId: &str,
 ) -> Result< FluxFile, LabyrinthError>
 {
-    let  	payload = BuildPayload( run, Some( dataId))?;
+    let     payload = BuildPayload( run, Some( dataId))?;
     return Ok( FluxFile::New(
         K_TRAINING_CHECKPOINT_SCHEMA,
         K_ARTIFACT_SCHEMA_VERSION,
@@ -48,48 +53,53 @@ pub fn	BuildTrainingCheckpointFile(
     )?);
 }
 
-pub fn	EncodeModelArtifact( run: &DecoderRun) -> Result< Buff< u8>, LabyrinthError>
+// Encode model artifact
+pub fn  EncodeModelArtifact( run: &DecoderRun) -> Result< Buff< u8>, LabyrinthError>
 {
-    let  	file = BuildModelArtifactFile( run)?;
+    let     file = BuildModelArtifactFile( run)?;
     return Ok( file.Encode( FluxFileFormat::Binary)?);
 }
 
-pub fn	EncodeTrainingCheckpoint(
+// Encode training checkpoint
+pub fn  EncodeTrainingCheckpoint(
     run: &DecoderRun, dataId: &str,
 ) -> Result< Buff< u8>, LabyrinthError>
 {
-    let  	file = BuildTrainingCheckpointFile( run, dataId)?;
+    let     file = BuildTrainingCheckpointFile( run, dataId)?;
     return Ok( file.Encode( FluxFileFormat::Binary)?);
 }
 
-pub fn	SaveModelArtifact( run: &DecoderRun, path: &Path) -> Result< (), LabyrinthError>
+// Save model artifact
+pub fn  SaveModelArtifact( run: &DecoderRun, path: &Path) -> Result< (), LabyrinthError>
 {
-    let  	file = BuildModelArtifactFile( run)?;
+    let     file = BuildModelArtifactFile( run)?;
     file.Save( path)?;
     return Ok( ());
 }
 
-pub fn	SaveTrainingCheckpoint(
+// Save training checkpoint
+pub fn  SaveTrainingCheckpoint(
     run: &DecoderRun, dataId: &str, path: &Path,
 ) -> Result< (), LabyrinthError>
 {
-    let  	file = BuildTrainingCheckpointFile( run, dataId)?;
+    let     file = BuildTrainingCheckpointFile( run, dataId)?;
     file.Save( path)?;
     return Ok( ());
 }
 
 /// Restore weights from either a model artifact or a training checkpoint's accepted weights.
-pub fn	DecodeModelArtifact(
+pub fn  DecodeModelArtifact(
     bytes: Arr< '_, u8>, limits: FluxReadLimits,
 ) -> Result< DecoderRun, LabyrinthError>
 {
-    let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
+    let     file = FluxFile::DecodeWithLimits( bytes, limits)?;
     return RestoreFromFluxFile( &file, false, None, limits._MaxAllocationBytes)?.IntoTrainingRun();
 }
 
-pub fn	LoadModelArtifact( path: &Path) -> Result< DecoderRun, LabyrinthError>
+// Load model artifact
+pub fn  LoadModelArtifact( path: &Path) -> Result< DecoderRun, LabyrinthError>
 {
-    let  	file = FluxFile::Read( path)?;
+    let     file = FluxFile::Read( path)?;
     return RestoreFromFluxFile( &file, false, None, FluxReadLimits::default()._MaxAllocationBytes)?.IntoTrainingRun();
 }
 
@@ -109,33 +119,36 @@ pub fn  LoadDecoderInference( path: &Path, capacity: u32) -> Result< DecoderInfe
     return RestoreFromFluxFile( &file, false, None, FluxReadLimits::default()._MaxAllocationBytes)?.IntoInference( capacity);
 }
 
-pub fn	DecodeTrainingCheckpoint(
+// Decode training checkpoint
+pub fn  DecodeTrainingCheckpoint(
     bytes: Arr< '_, u8>, expectedDataId: Option< &str>, limits: FluxReadLimits,
 ) -> Result< DecoderRun, LabyrinthError>
 {
-    let  	file = FluxFile::DecodeWithLimits( bytes, limits)?;
+    let     file = FluxFile::DecodeWithLimits( bytes, limits)?;
     return RestoreFromFluxFile( &file, true, expectedDataId, limits._MaxAllocationBytes)?.IntoTrainingRun();
 }
 
-pub fn	LoadTrainingCheckpoint(
+// Load training checkpoint
+pub fn  LoadTrainingCheckpoint(
     path: &Path, expectedDataId: Option< &str>,
 ) -> Result< DecoderRun, LabyrinthError>
 {
-    let  	file = FluxFile::Read( path)?;
+    let     file = FluxFile::Read( path)?;
     return RestoreFromFluxFile( &file, true, expectedDataId, FluxReadLimits::default()._MaxAllocationBytes)?.IntoTrainingRun();
 }
 
 //-------------------------------------------------------------------------------------------------
 
-fn	BuildPayload(
+// Build payload
+fn  BuildPayload(
     run: &DecoderRun, dataId: Option< &str>,
 ) -> Result< FluxValue, LabyrinthError>
 {
-    let  	model = run.Model();
-    let  	cfg = model.Config();
-    let  	regions = model.ParamRegions();
+    let     model = run.Model();
+    let     cfg = model.Config();
+    let     regions = model.ParamRegions();
 
-    let  	configVal = FluxValue::Record( crate::Buff![
+    let     configVal = FluxValue::Record( crate::Buff![
         ("VocabSize", FluxValue::U64( u64::from( cfg.vocab_size))),
         ("ContextLen", FluxValue::U64( u64::from( cfg.context_len))),
         ("ModelWidth", FluxValue::U64( u64::from( cfg.model_width))),
@@ -147,14 +160,14 @@ fn	BuildPayload(
         ("LayerNormEps", FluxValue::F64( f64::from( cfg.layer_norm_eps))),
     ]);
 
-    let  	tensors = FluxValue::Array( Buff::FromDispenser( regions.Len(), |idx| {
-        let  	region = &regions[idx];
-        let  	shape = region.shape.Shape();
-        let  	shapeArr = FluxValue::Array( Buff::FromDispenser( shape.Rank(), |axis| {
+    let     tensors = FluxValue::Array( Buff::FromDispenser( regions.Len(), |idx| {
+        let     region = &regions[idx];
+        let     shape = region.shape.Shape();
+        let     shapeArr = FluxValue::Array( Buff::FromDispenser( shape.Rank(), |axis| {
             FluxValue::U64( u64::from( shape.Dim( axis)))
         }));
-        let  	slice = run.ParamSlice( region);
-        let  	valsArr = FluxValue::Array( Buff::FromDispenser( region.len, |j| {
+        let     slice = run.ParamSlice( region);
+        let     valsArr = FluxValue::Array( Buff::FromDispenser( region.len, |j| {
             FluxValue::F64( f64::from( slice[j]))
         }));
         return FluxValue::Record( crate::Buff![
@@ -165,7 +178,7 @@ fn	BuildPayload(
         ]);
     }));
 
-    let  	mut fields = Stash::WithCapacity( 12);
+    let     mut fields = Stash::WithCapacity( 12);
     fields.Push( ( "Tokenizer", FluxValue::String( K_BYTE_TOKENIZER_ID.into())));
     fields.Push( ( "Precision", FluxValue::String( "f32".into())));
     fields.Push( ( "Layout", FluxValue::String( "row-major".into())));
@@ -175,17 +188,17 @@ fn	BuildPayload(
 
     if let Some( dataset) = dataId
     {
-        let  	optimizer = match run.Optimizer()
+        let     optimizer = match run.Optimizer()
         {
             OptimizerKind::Sgd => FluxValue::Record( crate::Buff![
                 ("Kind", FluxValue::String( "sgd".into())),
                 ("LearningRate", FluxValue::F64( f64::from( cfg.learning_rate))),
             ]),
             OptimizerKind::Adam { beta1, beta2, eps } => {
-                let  	m1 = run.Moment1();
-                let  	m2 = run.Moment2();
-                let  	m1Arr = FluxValue::Array( Buff::FromDispenser( m1.Len(), |j| FluxValue::F64( f64::from( m1[j]))));
-                let  	m2Arr = FluxValue::Array( Buff::FromDispenser( m2.Len(), |j| FluxValue::F64( f64::from( m2[j]))));
+                let     m1 = run.Moment1();
+                let     m2 = run.Moment2();
+                let     m1Arr = FluxValue::Array( Buff::FromDispenser( m1.Len(), |j| FluxValue::F64( f64::from( m1[j]))));
+                let     m2Arr = FluxValue::Array( Buff::FromDispenser( m2.Len(), |j| FluxValue::F64( f64::from( m2[j]))));
                 FluxValue::Record( crate::Buff![
                     ("Kind", FluxValue::String( "adam".into())),
                     ("LearningRate", FluxValue::F64( f64::from( cfg.learning_rate))),
@@ -212,6 +225,7 @@ fn	BuildPayload(
     return Ok( FluxValue::Record( fields.IntoBuff()));
 }
 
+/// Owns decoded checkpoint state awaiting validation and installation into a decoder run.
 struct RestoredDecoder
 {
     _Model:             PreparedDecoderModel,
@@ -229,6 +243,7 @@ struct RestoredDecoder
 
 impl RestoredDecoder
 {
+    // Transfer into training run
     fn  IntoTrainingRun( self) -> Result< DecoderRun, LabyrinthError>
     {
         let     mut run = self._Model.AllocWithParams(
@@ -246,17 +261,19 @@ impl RestoredDecoder
         return Ok( run);
     }
 
+    // Transfer into inference
     fn  IntoInference( self, capacity: u32) -> Result< DecoderInference, LabyrinthError>
     {
         return DecoderInference::New( self._Model, self._Params, self._Revision, capacity);
     }
 }
 
-fn	RestoreFromFluxFile(
+// Restore from flux file
+fn  RestoreFromFluxFile(
     file: &FluxFile, requireCheckpoint: bool, expectedDataId: Option< &str>, maxBytes: usize,
 ) -> Result< RestoredDecoder, LabyrinthError>
 {
-    let  	meta = FluxFileMetadata::Extract( file.Metadata())?;
+    let     meta = FluxFileMetadata::Extract( file.Metadata())?;
     if meta.SchemaVersion() != K_ARTIFACT_SCHEMA_VERSION
     {
         return Err( LabyrinthError::New(
@@ -264,9 +281,9 @@ fn	RestoreFromFluxFile(
             format!( "Unsupported Labyrinth schema version {}", meta.SchemaVersion()),
         ));
     }
-    let  	schema = meta.Schema();
-    let  	isCheckpoint = schema == K_TRAINING_CHECKPOINT_SCHEMA;
-    let  	isModel = schema == K_MODEL_ARTIFACT_SCHEMA;
+    let     schema = meta.Schema();
+    let     isCheckpoint = schema == K_TRAINING_CHECKPOINT_SCHEMA;
+    let     isModel = schema == K_MODEL_ARTIFACT_SCHEMA;
     if requireCheckpoint && !isCheckpoint
     {
         return Err( LabyrinthError::New(
@@ -282,7 +299,7 @@ fn	RestoreFromFluxFile(
         ));
     }
 
-    let  	payload = file.Payload();
+    let     payload = file.Payload();
     if payload.Get( "Tokenizer")?.Text()? != K_BYTE_TOKENIZER_ID
     {
         return Err( LabyrinthError::New(
@@ -299,9 +316,9 @@ fn	RestoreFromFluxFile(
         ));
     }
 
-    let  	weightRevision = payload.Get( "WeightRevision")?.UInt()?;
-    let  	cfgVal = payload.Get( "Config")?;
-    let  	config = DecoderConfig {
+    let     weightRevision = payload.Get( "WeightRevision")?.UInt()?;
+    let     cfgVal = payload.Get( "Config")?;
+    let     config = DecoderConfig {
         vocab_size:     ToU32( cfgVal.Get( "VocabSize")?.UInt()?, "VocabSize")?,
         context_len:    ToU32( cfgVal.Get( "ContextLen")?.UInt()?, "ContextLen")?,
         model_width:    ToU32( cfgVal.Get( "ModelWidth")?.UInt()?, "ModelWidth")?,
@@ -312,10 +329,10 @@ fn	RestoreFromFluxFile(
         learning_rate:  NarrowF32( cfgVal.Get( "LearningRate")?.Real()?, "LearningRate")?,
         layer_norm_eps: NarrowF32( cfgVal.Get( "LayerNormEps")?.Real()?, "LayerNormEps")?,
     };
-    let  	model = PreparedDecoderModel::PrepareWithAllocationLimit( config, maxBytes)?;
-    let  	regions = model.ParamRegions();
+    let     model = PreparedDecoderModel::PrepareWithAllocationLimit( config, maxBytes)?;
+    let     regions = model.ParamRegions();
 
-    let  	tensorsVal = payload.Get( "Tensors")?.Items()?;
+    let     tensorsVal = payload.Get( "Tensors")?.Items()?;
     if tensorsVal.Len() != regions.Len()
     {
         return Err( LabyrinthError::New(
@@ -328,13 +345,13 @@ fn	RestoreFromFluxFile(
         ));
     }
 
-    let  	mut seenIds = Buff::FromDispenser( regions.Len(), |_| false);
+    let     mut seenIds = Buff::FromDispenser( regions.Len(), |_| false);
 
-    let  	mut t = 0u32;
+    let     mut t = 0u32;
     while t < tensorsVal.Len()
     {
-        let  	rec = &tensorsVal[t];
-        let  	id = ToU32( rec.Get( "Id")?.UInt()?, "Tensor Id")?;
+        let     rec = &tensorsVal[t];
+        let     id = ToU32( rec.Get( "Id")?.UInt()?, "Tensor Id")?;
         if id >= regions.Len()
         {
             return Err( LabyrinthError::New(
@@ -351,8 +368,8 @@ fn	RestoreFromFluxFile(
         }
         seenIds[id] = true;
 
-        let  	region = &regions[id];
-        let  	name = rec.Get( "Name")?.Text()?;
+        let     region = &regions[id];
+        let     name = rec.Get( "Name")?.Text()?;
         if name != region.name.as_str()
         {
             return Err( LabyrinthError::New(
@@ -361,8 +378,8 @@ fn	RestoreFromFluxFile(
             ));
         }
 
-        let  	shapeItems = rec.Get( "Shape")?.Items()?;
-        let  	expectedShape = region.shape.Shape();
+        let     shapeItems = rec.Get( "Shape")?.Items()?;
+        let     expectedShape = region.shape.Shape();
         if shapeItems.Len() != expectedShape.Rank()
         {
             return Err( LabyrinthError::New(
@@ -370,10 +387,10 @@ fn	RestoreFromFluxFile(
                 format!( "Tensor '{}' rank mismatch", region.name),
             ));
         }
-        let  	mut axis = 0u32;
+        let     mut axis = 0u32;
         while axis < shapeItems.Len()
         {
-            let  	dim = ToU32( shapeItems[axis].UInt()?, "Shape dim")?;
+            let     dim = ToU32( shapeItems[axis].UInt()?, "Shape dim")?;
             if dim != expectedShape.Dim( axis)
             {
                 return Err( LabyrinthError::New(
@@ -390,7 +407,7 @@ fn	RestoreFromFluxFile(
             axis += 1;
         }
 
-        let  	values = rec.Get( "Values")?.Items()?;
+        let     values = rec.Get( "Values")?.Items()?;
         if values.Len() != region.len
         {
             return Err( LabyrinthError::New(
@@ -404,10 +421,10 @@ fn	RestoreFromFluxFile(
             ));
         }
 
-        let  	mut j = 0u32;
+        let     mut j = 0u32;
         while j < region.len
         {
-            let  	num = values[j].Real()?;
+            let     num = values[j].Real()?;
             NarrowF32( num, "Tensor scalar")?;
             j += 1;
         }
@@ -415,19 +432,19 @@ fn	RestoreFromFluxFile(
         t += 1;
     }
 
-    let  	mut step = 0u64;
-    let  	mut cursor = 0u32;
-    let  	mut rngState = 0u64;
-    let  	mut lastLoss = 0.0f32;
+    let     mut step = 0u64;
+    let     mut cursor = 0u32;
+    let     mut rngState = 0u64;
+    let     mut lastLoss = 0.0f32;
     let     mut corpusFingerprint = None;
     let     mut optimizer = OptimizerKind::Sgd;
     let     mut moment1 = Buff::New();
     let     mut moment2 = Buff::New();
     if isCheckpoint && requireCheckpoint
     {
-        let  	opt = payload.Get( "Optimizer")?;
-        let  	kindStr = opt.Get( "Kind")?.Text()?;
-        let  	optLr = NarrowF32( opt.Get( "LearningRate")?.Real()?, "Optimizer LearningRate")?;
+        let     opt = payload.Get( "Optimizer")?;
+        let     kindStr = opt.Get( "Kind")?.Text()?;
+        let     optLr = NarrowF32( opt.Get( "LearningRate")?.Real()?, "Optimizer LearningRate")?;
         if optLr != config.learning_rate
         {
             return Err( LabyrinthError::New(
@@ -441,13 +458,13 @@ fn	RestoreFromFluxFile(
         }
         else if kindStr == "adam"
         {
-            let  	beta1 = NarrowF32( opt.Get( "Beta1")?.Real()?, "Adam Beta1")?;
-            let  	beta2 = NarrowF32( opt.Get( "Beta2")?.Real()?, "Adam Beta2")?;
-            let  	eps = NarrowF32( opt.Get( "Eps")?.Real()?, "Adam Eps")?;
+            let     beta1 = NarrowF32( opt.Get( "Beta1")?.Real()?, "Adam Beta1")?;
+            let     beta2 = NarrowF32( opt.Get( "Beta2")?.Real()?, "Adam Beta2")?;
+            let     eps = NarrowF32( opt.Get( "Eps")?.Real()?, "Adam Eps")?;
             optimizer = OptimizerKind::Adam { beta1, beta2, eps };
             optimizer.Validate()?;
-            let  	m1Items = opt.Get( "Moment1")?.Items()?;
-            let  	m2Items = opt.Get( "Moment2")?.Items()?;
+            let     m1Items = opt.Get( "Moment1")?.Items()?;
+            let     m2Items = opt.Get( "Moment2")?.Items()?;
             if m1Items.Len() != model.TotalParams() || m2Items.Len() != model.TotalParams()
             {
                 return Err( LabyrinthError::New(
@@ -455,9 +472,9 @@ fn	RestoreFromFluxFile(
                     "Checkpoint Adam moment length mismatch",
                 ));
             }
-            let  	mut m1Buf = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
-            let  	mut m2Buf = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
-            let  	mut idx = 0u32;
+            let     mut m1Buf = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
+            let     mut m2Buf = Buff::FromDispenser( model.TotalParams(), |_| 0.0f32);
+            let     mut idx = 0u32;
             while idx < model.TotalParams()
             {
                 m1Buf[idx] = NarrowF32( m1Items[idx].Real()?, "Adam Moment1 scalar")?;
@@ -474,7 +491,7 @@ fn	RestoreFromFluxFile(
                 "Unsupported optimizer kind in training checkpoint",
             ));
         }
-        let  	dataId = payload.Get( "DataId")?.Text()?;
+        let     dataId = payload.Get( "DataId")?.Text()?;
         if let Some( expected) = expectedDataId && dataId != expected
         {
             return Err( LabyrinthError::New(
@@ -516,7 +533,8 @@ fn	RestoreFromFluxFile(
     });
 }
 
-fn	ToU32( value: u64, label: &str) -> Result< u32, LabyrinthError>
+// Convert to u32
+fn  ToU32( value: u64, label: &str) -> Result< u32, LabyrinthError>
 {
     return u32::try_from( value).map_err( |_| {
         LabyrinthError::New(
@@ -526,7 +544,8 @@ fn	ToU32( value: u64, label: &str) -> Result< u32, LabyrinthError>
     });
 }
 
-fn	NarrowF32( value: f64, label: &str) -> Result< f32, LabyrinthError>
+// Narrow f32
+fn  NarrowF32( value: f64, label: &str) -> Result< f32, LabyrinthError>
 {
     if !value.is_finite()
     {
@@ -535,7 +554,7 @@ fn	NarrowF32( value: f64, label: &str) -> Result< f32, LabyrinthError>
             format!( "{} scalar is non-finite", label),
         ));
     }
-    let  	narrowed = value as f32;
+    let     narrowed = value as f32;
     if !narrowed.is_finite()
     {
         return Err( LabyrinthError::New(

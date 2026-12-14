@@ -1,5 +1,7 @@
 //-- coro.rs -------------------------------------------------------------------------------------------------------------------------
-use	corosensei::{ Coroutine, CoroutineResult, Yielder };
+use corosensei::{ Coroutine, CoroutineResult, Yielder };
+
+// Coroutine resume/yield contracts and the owned corosensei execution wrapper.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 /// Represents the result of a coroutine resuming.
@@ -11,8 +13,9 @@ pub enum CoroRes< Y, R> {
 //---------------------------------------------------------------------------------------------------------------------------------
 /// Trait for interacting with a coroutine.
 pub trait ICoro< In, Yield, Out> {
-    fn	Resume( &mut self, input: In) -> CoroRes< Yield, Out>;
-    fn	IsDone( &self) -> bool;
+    // Resume the coroutine until it yields or completes
+    fn  Resume( &mut self, input: In) -> CoroRes< Yield, Out>;
+    fn  IsDone( &self) -> bool;
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -22,7 +25,8 @@ pub struct CoroYielder< 'a, In, Yield> {
 }
 impl< 'a, In, Yield> CoroYielder<'a, In, Yield>
 {
-    pub fn	Suspend( &self, val: Yield) -> In
+    // Yield the coroutine value and wait for the next resume
+    pub fn  Suspend( &self, val: Yield) -> In
     {
         self._Yielder.suspend( val)
     }
@@ -41,13 +45,14 @@ unsafe impl< In: Sync + 'static, Yield: Sync + 'static, Out: Sync + 'static> Syn
     for Coro< In, Yield, Out> {
 }
 impl< In: 'static, Yield: 'static, Out: 'static> Coro<In, Yield, Out> {
-    pub fn	New< F>( f: F) -> Self
+    // Construct Coro
+    pub fn  New< F>( f: F) -> Self
     where
         F: FnOnce( CoroYielder< '_, In, Yield>, In) -> Out + Send + 'static,
     {
         Self {
             _Coro: Coroutine::new( move |yielder, input| {
-                let  	y = CoroYielder { _Yielder: yielder };
+                let     y = CoroYielder { _Yielder: yielder };
                 f( y, input)
             }),
             _IsDone: false,
@@ -58,7 +63,8 @@ impl< In: 'static, Yield: 'static, Out: 'static> Coro<In, Yield, Out> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< In: 'static, Yield: 'static, Out: 'static> ICoro<In, Yield, Out> for Coro<In, Yield, Out> {
-    fn	Resume( &mut self, input: In) -> CoroRes< Yield, Out>
+    // Resume the coroutine until it yields or completes
+    fn  Resume( &mut self, input: In) -> CoroRes< Yield, Out>
     {
         if self._IsDone {
             panic!( "Coroutine is already done");
@@ -71,7 +77,7 @@ impl< In: 'static, Yield: 'static, Out: 'static> ICoro<In, Yield, Out> for Coro<
             }
         }
     }
-    fn	IsDone( &self) -> bool
+    fn  IsDone( &self) -> bool
     {
         self._IsDone
     }

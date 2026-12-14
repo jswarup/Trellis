@@ -1,14 +1,16 @@
 //-- wgpu_engine.rs ---------------------------------------------------------------------------------
 //--------------------------------------------------------------------------------------------------
 
-use	crate::silo::arr::Arr;
-use	crate::silo::buff::Buff;
-use	crate::silo::stash::Stash;
-use	crate::swarm::backend::IComputeBackend;
-use	crate::swarm::ops::{ StandardOp, StandardOpDescriptor, StandardOpWgsl };
-use	crate::swarm::traits::{ BackendKind, BufferUsage, KernelSource, KernelSourceKind, SwarmError, WorkgroupDim };
-use	iced::futures::executor::block_on;
-use	wgpu::util::DeviceExt;
+use crate::silo::arr::Arr;
+use crate::silo::buff::Buff;
+use crate::silo::stash::Stash;
+use crate::swarm::backend::IComputeBackend;
+use crate::swarm::ops::{ StandardOp, StandardOpDescriptor, StandardOpWgsl };
+use crate::swarm::traits::{ BackendKind, BufferUsage, KernelSource, KernelSourceKind, SwarmError, WorkgroupDim };
+use iced::futures::executor::block_on;
+use wgpu::util::DeviceExt;
+
+// WGPU compute allocation, pipeline preparation, dispatch, and readback ownership.
 
 //--------------------------------------------------------------------------------------------------
 /// Compiled compute kernel executing on WGPU.
@@ -23,7 +25,7 @@ pub struct WgpuKernel
 impl std::ops::Deref for WgpuKernel
 {
     type Target = wgpu::ComputePipeline;
-    fn	deref( &self) -> &Self::Target
+    fn  deref( &self) -> &Self::Target
     {
         &self._Pipeline
     }
@@ -31,15 +33,15 @@ impl std::ops::Deref for WgpuKernel
 
 impl WgpuKernel
 {
-    pub fn	Pipeline( &self) -> &wgpu::ComputePipeline
+    pub fn  Pipeline( &self) -> &wgpu::ComputePipeline
     {
         &self._Pipeline
     }
-    pub fn	Label( &self) -> &str
+    pub fn  Label( &self) -> &str
     {
         &self._Label
     }
-    pub fn	Op( &self) -> Option< StandardOp>
+    pub fn  Op( &self) -> Option< StandardOp>
     {
         self._Op
     }
@@ -57,7 +59,7 @@ pub struct WgpuReadback
 impl WgpuReadback
 {
     /// Polls the WGPU device non-blockingly and returns `Some(bytes)` once ready.
-    pub fn	TryReadBytes( &mut self, engine: &WgpuComputeEngine) -> Result< Option< Buff< u8>>, SwarmError>
+    pub fn  TryReadBytes( &mut self, engine: &WgpuComputeEngine) -> Result< Option< Buff< u8>>, SwarmError>
     {
         if self._Done
         {
@@ -84,7 +86,7 @@ impl WgpuReadback
     }
 
     /// Blocks until the queued copy and mapping complete and returns the copied bytes.
-    pub fn	WaitBytes( mut self, engine: &WgpuComputeEngine) -> Result< Buff< u8>, SwarmError>
+    pub fn  WaitBytes( mut self, engine: &WgpuComputeEngine) -> Result< Buff< u8>, SwarmError>
     {
         self.WaitForMap( engine)?;
         return Ok( Self::CopyMapped( &self._Staging, self._Size));
@@ -98,6 +100,7 @@ impl WgpuReadback
         return Ok(());
     }
 
+    // Wait for map
     fn  WaitForMap( &mut self, engine: &WgpuComputeEngine) -> Result< (), SwarmError>
     {
         if self._Done
@@ -115,11 +118,12 @@ impl WgpuReadback
         return Ok(());
     }
 
-    fn	CopyMapped( staging: &wgpu::Buffer, size: u64) -> Buff< u8>
+    // Copy mapped
+    fn  CopyMapped( staging: &wgpu::Buffer, size: u64) -> Buff< u8>
     {
-        let  	mapped = staging.slice( ..size).get_mapped_range();
-        let  	mut stash = Stash::WithCapacity( size as u32);
-        let  	mut i = 0usize;
+        let     mapped = staging.slice( ..size).get_mapped_range();
+        let     mut stash = Stash::WithCapacity( size as u32);
+        let     mut i = 0usize;
         while i < mapped.len()
         {
             stash.Push( mapped[i]);
@@ -148,6 +152,7 @@ impl WgpuPreparedDispatch< '_>
         return self._Engine;
     }
 
+    // Submit the prepared work
     pub(crate) fn  Submit( &self)
     {
         self._Engine.DispatchCompute(
@@ -168,19 +173,19 @@ pub struct WgpuComputeEngine
 impl WgpuComputeEngine
 {
     /// Attempts to initialize the WGPU compute engine with default adapter.
-    pub fn	TryNew() -> Option< Self>
+    pub fn  TryNew() -> Option< Self>
     {
-        let  	backends = wgpu::Backends::from_env().unwrap_or( wgpu::Backends::PRIMARY);
-        let  	instance = wgpu::Instance::new( &wgpu::InstanceDescriptor {
+        let     backends = wgpu::Backends::from_env().unwrap_or( wgpu::Backends::PRIMARY);
+        let     instance = wgpu::Instance::new( &wgpu::InstanceDescriptor {
             backends,
             ..Default::default()
         });
-        let  	adapter = block_on(
+        let     adapter = block_on(
             instance.request_adapter( &wgpu::RequestAdapterOptions::default()),
         ).ok()?;
-        let  	adapterInfo = adapter.get_info();
-        let  	name = adapterInfo.name.clone();
-        let  	( device, queue) = block_on(
+        let     adapterInfo = adapter.get_info();
+        let     name = adapterInfo.name.clone();
+        let     ( device, queue) = block_on(
             adapter.request_device( &wgpu::DeviceDescriptor::default()),
         ).ok()?;
         Some( Self {
@@ -190,12 +195,14 @@ impl WgpuComputeEngine
         })
     }
 
-    pub fn	New() -> Result< Self, SwarmError>
+    // Construct WgpuComputeEngine
+    pub fn  New() -> Result< Self, SwarmError>
     {
         Self::TryNew().ok_or_else( || SwarmError::DeviceUnavailable( "No compatible WGPU adapter"))
     }
 
-    pub fn	WithDevice( device: wgpu::Device, queue: wgpu::Queue, name: String) -> Self
+    // Construct with device
+    pub fn  WithDevice( device: wgpu::Device, queue: wgpu::Queue, name: String) -> Self
     {
         Self {
             _Device:      device,
@@ -205,25 +212,25 @@ impl WgpuComputeEngine
     }
 
     #[inline]
-    pub fn	Device( &self) -> &wgpu::Device
+    pub fn  Device( &self) -> &wgpu::Device
     {
         &self._Device
     }
 
     #[inline]
-    pub fn	Queue( &self) -> &wgpu::Queue
+    pub fn  Queue( &self) -> &wgpu::Queue
     {
         &self._Queue
     }
 
     #[inline]
-    pub fn	AdapterName( &self) -> &str
+    pub fn  AdapterName( &self) -> &str
     {
         &self._AdapterName
     }
 
     /// Creates an uninitialized GPU storage buffer.
-    pub fn	CreateBuffer( &self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer
+    pub fn  CreateBuffer( &self, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer
     {
         self._Device.create_buffer( &wgpu::BufferDescriptor {
             label:              Some( label),
@@ -234,7 +241,7 @@ impl WgpuComputeEngine
     }
 
     /// Creates an initialized GPU buffer from raw byte slice.
-    pub fn	CreateBufferInit(
+    pub fn  CreateBufferInit(
         &self, label: &str, data: &[u8], usage: wgpu::BufferUsages,
     ) -> wgpu::Buffer
     {
@@ -246,7 +253,7 @@ impl WgpuComputeEngine
     }
 
     /// Creates a reusable WGSL shader module that can back multiple compute entry points.
-    pub fn	CreateShaderModule( &self, label: &str, wgslSource: &str) -> wgpu::ShaderModule
+    pub fn  CreateShaderModule( &self, label: &str, wgslSource: &str) -> wgpu::ShaderModule
     {
         return self._Device.create_shader_module( wgpu::ShaderModuleDescriptor {
             label:  Some( label),
@@ -255,7 +262,7 @@ impl WgpuComputeEngine
     }
 
     /// Creates a compute pipeline from an existing WGSL shader module.
-    pub fn	CreatePipelineFromModule(
+    pub fn  CreatePipelineFromModule(
         &self, module: &wgpu::ShaderModule, label: &str, entryPoint: &str,
     ) -> wgpu::ComputePipeline
     {
@@ -270,11 +277,11 @@ impl WgpuComputeEngine
     }
 
     /// Builds a group-0 bind group binding `buffers` at consecutive slot indices `0..N`.
-    pub fn	CreateBindGroup(
+    pub fn  CreateBindGroup(
         &self, label: &str, pipeline: &wgpu::ComputePipeline, buffers: Arr< '_, &wgpu::Buffer>,
     ) -> wgpu::BindGroup
     {
-        let  	entries = Buff::FromDispenser( buffers.Len(), |idx| wgpu::BindGroupEntry {
+        let     entries = Buff::FromDispenser( buffers.Len(), |idx| wgpu::BindGroupEntry {
             binding:  idx,
             resource: buffers[idx].as_entire_binding(),
         });
@@ -286,11 +293,11 @@ impl WgpuComputeEngine
     }
 
     /// Begins async map on a `MAP_READ | COPY_DST` staging buffer after its encoder was submitted.
-    pub fn	BeginMappedReadback( &self, staging: wgpu::Buffer, size: u64) -> WgpuReadback
+    pub fn  BeginMappedReadback( &self, staging: wgpu::Buffer, size: u64) -> WgpuReadback
     {
-        let  	( sender, receiver) = std::sync::mpsc::channel();
+        let     ( sender, receiver) = std::sync::mpsc::channel();
         staging.slice( ..size).map_async( wgpu::MapMode::Read, move |res| {
-            let  	_ = sender.send( res);
+            let     _ = sender.send( res);
         });
         return WgpuReadback {
             _Staging:  staging,
@@ -301,21 +308,21 @@ impl WgpuComputeEngine
     }
 
     /// Compiles a WGSL compute shader and creates its compute pipeline.
-    pub fn	CompileComputePipeline(
+    pub fn  CompileComputePipeline(
         &self, label: &str, wgslSource: &str, entryPoint: &str,
     ) -> Result< wgpu::ComputePipeline, SwarmError>
     {
-        let  	shader = self.CreateShaderModule( label, wgslSource);
-        let  	pipeline = self.CreatePipelineFromModule( &shader, label, entryPoint);
+        let     shader = self.CreateShaderModule( label, wgslSource);
+        let     pipeline = self.CreatePipelineFromModule( &shader, label, entryPoint);
         Ok( pipeline)
     }
 
     /// Compiles the compute pipeline corresponding to a StandardOp.
-    pub fn	CompileStandardOp( &self, op: StandardOp) -> Result< WgpuKernel, SwarmError>
+    pub fn  CompileStandardOp( &self, op: StandardOp) -> Result< WgpuKernel, SwarmError>
     {
-        let  	desc = StandardOpDescriptor::ForOp( op);
-        let  	wgsl = StandardOpWgsl( op);
-        let  	pipeline = self.CompileComputePipeline( desc.label, wgsl, desc.wgsl_entry_point)?;
+        let     desc = StandardOpDescriptor::ForOp( op);
+        let     wgsl = StandardOpWgsl( op);
+        let     pipeline = self.CompileComputePipeline( desc.label, wgsl, desc.wgsl_entry_point)?;
         Ok( WgpuKernel {
             _Pipeline: pipeline,
             _Op:       Some( op),
@@ -355,14 +362,14 @@ impl WgpuComputeEngine
     }
 
     /// Dispatches a compute pass with the given pipeline, bind group, and workgroups.
-    pub fn	DispatchCompute(
+    pub fn  DispatchCompute(
         &self, pipeline: &wgpu::ComputePipeline, bindGroup: &wgpu::BindGroup,
         workgroups: ( u32, u32, u32),
     )
     {
-        let  	mut encoder = self._Device.create_command_encoder( &Default::default());
+        let     mut encoder = self._Device.create_command_encoder( &Default::default());
         {
-            let  	mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
+            let     mut pass = encoder.begin_compute_pass( &wgpu::ComputePassDescriptor::default());
             pass.set_pipeline( pipeline);
             pass.set_bind_group( 0, bindGroup, &[]);
             pass.dispatch_workgroups( workgroups.0, workgroups.1, workgroups.2);
@@ -371,22 +378,22 @@ impl WgpuComputeEngine
     }
 
     /// Synchronously reads back buffer bytes via an intermediate staging buffer.
-    pub fn	ReadbackBuffer(
+    pub fn  ReadbackBuffer(
         &self, source: &wgpu::Buffer, size: u64,
     ) -> Result< Buff< u8>, SwarmError>
     {
-        let  	staging = self.CreateBuffer(
+        let     staging = self.CreateBuffer(
             "Readback staging",
             size,
             wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         );
-        let  	mut encoder = self._Device.create_command_encoder( &Default::default());
+        let     mut encoder = self._Device.create_command_encoder( &Default::default());
         encoder.copy_buffer_to_buffer( source, 0, &staging, 0, size);
         self._Queue.submit( [encoder.finish()]);
 
-        let  	( sender, receiver) = std::sync::mpsc::channel();
+        let     ( sender, receiver) = std::sync::mpsc::channel();
         staging.slice( ..).map_async( wgpu::MapMode::Read, move |res| {
-            let  	_ = sender.send( res);
+            let     _ = sender.send( res);
         });
         self._Device.poll( wgpu::PollType::Wait {
             submission_index: None,
@@ -397,9 +404,9 @@ impl WgpuComputeEngine
             .map_err( |_| SwarmError::ExecutionError( "GPU readback timeout"))?
             .map_err( |_| SwarmError::ExecutionError( "GPU device lost during readback"))?;
 
-        let  	mapped = staging.slice( ..).get_mapped_range();
-        let  	mut stash = Stash::WithCapacity( size as u32);
-        let  	mut i = 0usize;
+        let     mapped = staging.slice( ..).get_mapped_range();
+        let     mut stash = Stash::WithCapacity( size as u32);
+        let     mut i = 0usize;
         while i < mapped.len()
         {
             stash.Push( mapped[i]);
@@ -411,19 +418,19 @@ impl WgpuComputeEngine
     }
 
     /// Reads back typed u32 data from a GPU buffer.
-    pub fn	ReadbackU32(
+    pub fn  ReadbackU32(
         &self, source: &wgpu::Buffer, count: usize,
     ) -> Result< Buff< u32>, SwarmError>
     {
-        let  	byteSize = ( count * 4) as u64;
-        let  	bytes = self.ReadbackBuffer( source, byteSize)?;
-        let  	mut stash = Stash::WithCapacity( count as u32);
-        let  	mut idx = 0u32;
-        let  	countU32 = count as u32;
+        let     byteSize = ( count * 4) as u64;
+        let     bytes = self.ReadbackBuffer( source, byteSize)?;
+        let     mut stash = Stash::WithCapacity( count as u32);
+        let     mut idx = 0u32;
+        let     countU32 = count as u32;
         while idx < countU32
         {
-            let  	offset = idx * 4;
-            let  	val = u32::from_ne_bytes( [
+            let     offset = idx * 4;
+            let     val = u32::from_ne_bytes( [
                 bytes[offset],
                 bytes[offset + 1],
                 bytes[offset + 2],
@@ -436,19 +443,19 @@ impl WgpuComputeEngine
     }
 
     /// Reads back typed f32 data from a GPU buffer.
-    pub fn	ReadbackF32(
+    pub fn  ReadbackF32(
         &self, source: &wgpu::Buffer, count: usize,
     ) -> Result< Buff< f32>, SwarmError>
     {
-        let  	byteSize = ( count * 4) as u64;
-        let  	bytes = self.ReadbackBuffer( source, byteSize)?;
-        let  	mut stash = Stash::WithCapacity( count as u32);
-        let  	mut idx = 0u32;
-        let  	countU32 = count as u32;
+        let     byteSize = ( count * 4) as u64;
+        let     bytes = self.ReadbackBuffer( source, byteSize)?;
+        let     mut stash = Stash::WithCapacity( count as u32);
+        let     mut idx = 0u32;
+        let     countU32 = count as u32;
         while idx < countU32
         {
-            let  	offset = idx * 4;
-            let  	val = f32::from_ne_bytes( [
+            let     offset = idx * 4;
+            let     val = f32::from_ne_bytes( [
                 bytes[offset],
                 bytes[offset + 1],
                 bytes[offset + 2],
@@ -466,12 +473,12 @@ impl IComputeBackend for WgpuComputeEngine
     type Buffer = wgpu::Buffer;
     type Kernel = WgpuKernel;
 
-    fn	Backend( &self) -> BackendKind
+    fn  Backend( &self) -> BackendKind
     {
         BackendKind::RustGpu
     }
 
-    fn	EntryPoint( &self, op: StandardOp) -> &'static str
+    fn  EntryPoint( &self, op: StandardOp) -> &'static str
     {
         if crate::drove::ComputeSpirV( op).is_some() {
             crate::swarm::ops::StandardOpEntryPoint( op, BackendKind::RustGpu)
@@ -480,7 +487,7 @@ impl IComputeBackend for WgpuComputeEngine
         }
     }
 
-    fn	Source( &self, op: StandardOp) -> Result< KernelSource, SwarmError>
+    fn  Source( &self, op: StandardOp) -> Result< KernelSource, SwarmError>
     {
         if let Some( spirv) = crate::drove::ComputeSpirV( op) {
             Ok( KernelSource::SpirV( spirv))
@@ -489,11 +496,12 @@ impl IComputeBackend for WgpuComputeEngine
         }
     }
 
-    fn	CreateBuffer(
+    // Create buffer
+    fn  CreateBuffer(
         &self, label: &str, size: usize, usage: BufferUsage,
     ) -> Result< Self::Buffer, SwarmError>
     {
-        let  	mut wgpu_usage = wgpu::BufferUsages::empty();
+        let     mut wgpu_usage = wgpu::BufferUsages::empty();
         if usage.Contains( BufferUsage::STORAGE) {
             wgpu_usage |= wgpu::BufferUsages::STORAGE;
         }
@@ -512,11 +520,12 @@ impl IComputeBackend for WgpuComputeEngine
         Ok( self.CreateBuffer( label, size as u64, wgpu_usage))
     }
 
-    fn	CreateBufferInit(
+    // Create buffer init
+    fn  CreateBufferInit(
         &self, label: &str, data: Arr< '_, u8>, usage: BufferUsage,
     ) -> Result< Self::Buffer, SwarmError>
     {
-        let  	mut wgpu_usage = wgpu::BufferUsages::empty();
+        let     mut wgpu_usage = wgpu::BufferUsages::empty();
         if usage.Contains( BufferUsage::STORAGE) {
             wgpu_usage |= wgpu::BufferUsages::STORAGE;
         }
@@ -532,15 +541,16 @@ impl IComputeBackend for WgpuComputeEngine
         if wgpu_usage.contains( wgpu::BufferUsages::STORAGE) {
             wgpu_usage |= wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
         }
-        let  	slice: &[u8] = data.into();
+        let     slice: &[u8] = data.into();
         Ok( self.CreateBufferInit( label, slice, wgpu_usage))
     }
 
-    fn	CompileKernel(
+    // Compile kernel
+    fn  CompileKernel(
         &self, label: &str, entry_point: &str, source: &KernelSource,
     ) -> Result< Self::Kernel, SwarmError>
     {
-        let  	op = match label {
+        let     op = match label {
             "Double" | "double_kernel" | "double_cs" => Some( StandardOp::Double),
             "VectorAdd" | "vecadd_kernel" | "vecadd_cs" => Some( StandardOp::VectorAdd),
             "Collatz" | "collatz_kernel" | "collatz_cs" => Some( StandardOp::Collatz),
@@ -561,7 +571,7 @@ impl IComputeBackend for WgpuComputeEngine
         };
         match source.Kind() {
             KernelSourceKind::Wgsl => {
-                let  	pipeline = self.CompileComputePipeline( label, source.Code(), entry_point)?;
+                let     pipeline = self.CompileComputePipeline( label, source.Code(), entry_point)?;
                 Ok( WgpuKernel {
                     _Pipeline: pipeline,
                     _Op:       op,
@@ -569,13 +579,13 @@ impl IComputeBackend for WgpuComputeEngine
                 })
             }
             KernelSourceKind::SpirV => {
-                let  	words = source.ByteCode();
-                let  	slice: &[u8] = words.into();
-                let  	shader = self._Device.create_shader_module( wgpu::ShaderModuleDescriptor {
+                let     words = source.ByteCode();
+                let     slice: &[u8] = words.into();
+                let     shader = self._Device.create_shader_module( wgpu::ShaderModuleDescriptor {
                     label:  Some( label),
                     source: wgpu::util::make_spirv( slice),
                 });
-                let  	pipeline = self._Device.create_compute_pipeline(
+                let     pipeline = self._Device.create_compute_pipeline(
                     &wgpu::ComputePipelineDescriptor {
                         label:               Some( label),
                         layout:              None,
@@ -597,7 +607,8 @@ impl IComputeBackend for WgpuComputeEngine
         }
     }
 
-    fn	Dispatch(
+    // Dispatch the prepared compute work
+    fn  Dispatch(
         &self, kernel: &Self::Kernel, buffers: Arr< '_, &Self::Buffer>, dim: WorkgroupDim,
     ) -> Result< (), SwarmError>
     {
@@ -605,7 +616,8 @@ impl IComputeBackend for WgpuComputeEngine
         Ok( ())
     }
 
-    fn	Synchronize( &self) -> Result< (), SwarmError>
+    // Wait for submitted device work to complete
+    fn  Synchronize( &self) -> Result< (), SwarmError>
     {
         self._Device.poll( wgpu::PollType::Wait {
             submission_index: None,
@@ -614,3 +626,5 @@ impl IComputeBackend for WgpuComputeEngine
         Ok( ())
     }
 }
+
+//-------------------------------------------------------------------------------------------------

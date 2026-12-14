@@ -1,13 +1,16 @@
+// fabric_node.rs ------------------------------------------------------------------------------
 // src/karst/fabric_node.rs
 use crate::karst::address::{ DecodeLocalWord, MemoryFault };
-use	crate::karst::config::{ K_KL_PORTS_PER_HIND, K_MC_PORTS_PER_HIND, K_MEM_CHAN_CAPACITY };
-use	crate::karst::link::KarstFlit;
-use	crate::karst::memchan::MemChan;
-use	crate::karst::noc::KarstNoc;
-use	crate::karst::pipe::KarstPipe;
-use	crate::karst::vpu::Vpu;
-use	crate::silo::fifo::Fifo;
-use	crate::swarm::cpu::ComputeDevice;
+use crate::karst::config::{ K_KL_PORTS_PER_HIND, K_MC_PORTS_PER_HIND, K_MEM_CHAN_CAPACITY };
+use crate::karst::link::KarstFlit;
+use crate::karst::memchan::MemChan;
+use crate::karst::noc::KarstNoc;
+use crate::karst::pipe::KarstPipe;
+use crate::karst::vpu::Vpu;
+use crate::silo::fifo::Fifo;
+use crate::swarm::cpu::ComputeDevice;
+
+// One fabric die combining its crossbar, retiming pipes, memory channels, and VPUs.
 
 //-------------------------------------------------------------------------------------------------
 // KarstFabricNode — KarstHind Memory Fabric die composite model.
@@ -26,9 +29,10 @@ pub struct KarstFabricNode
 }
 impl KarstFabricNode
 {
-    pub fn	new( device: &ComputeDevice, die_id: u32) -> Self
+    // Construct KarstFabricNode
+    pub fn  new( device: &ComputeDevice, die_id: u32) -> Self
     {
-        let  	base_chan = die_id * ( K_MC_PORTS_PER_HIND as u32);
+        let     base_chan = die_id * ( K_MC_PORTS_PER_HIND as u32);
         Self {
             _die_id: die_id,
             _noc: KarstNoc::new( die_id),
@@ -55,47 +59,53 @@ impl KarstFabricNode
         }
     }
     #[inline]
-    pub fn	die_id( &self) -> u32
+    pub fn  die_id( &self) -> u32
     {
         self._die_id
     }
     #[inline]
-    pub fn	noc( &self) -> &KarstNoc
+    pub fn  noc( &self) -> &KarstNoc
     {
         &self._noc
     }
     #[inline]
-    pub fn	noc_mut( &mut self) -> &mut KarstNoc
+    pub fn  noc_mut( &mut self) -> &mut KarstNoc
     {
         &mut self._noc
     }
     #[inline]
-    pub fn	pipe( &self, idx: usize) -> &KarstPipe
+    pub fn  pipe( &self, idx: usize) -> &KarstPipe
     {
         &self._pipes[idx]
     }
     #[inline]
-    pub fn	mem_chan( &self, idx: usize) -> &MemChan
+    pub fn  mem_chan( &self, idx: usize) -> &MemChan
     {
         &self._mem_chans[idx]
     }
+
+    // Mem chan mutable
     #[inline]
-    pub fn	mem_chan_mut( &mut self, idx: usize) -> &mut MemChan
+    pub fn  mem_chan_mut( &mut self, idx: usize) -> &mut MemChan
     {
         &mut self._mem_chans[idx]
     }
     #[inline]
-    pub fn	vpu( &self, idx: usize) -> &Vpu
+    pub fn  vpu( &self, idx: usize) -> &Vpu
     {
         &self._vpus[idx]
     }
+
+    // Vpu mutable
     #[inline]
-    pub fn	vpu_mut( &mut self, idx: usize) -> &mut Vpu
+    pub fn  vpu_mut( &mut self, idx: usize) -> &mut Vpu
     {
         &mut self._vpus[idx]
     }
+
+    // Execute one bounded step
     #[allow( clippy::needless_range_loop)]
-    pub fn	step(
+    pub fn  step(
         &mut self, kl_rx_valid: &[bool; K_KL_PORTS_PER_HIND],
         kl_rx_data: &[u64; K_KL_PORTS_PER_HIND], kl_tx_ready: &[bool; K_KL_PORTS_PER_HIND],
     )
@@ -107,13 +117,13 @@ impl KarstFabricNode
             }
         }
         // 2. Process requests emerging from retiming pipe to Memory Controller
-        let  	mut mc_down_ready = [false; K_MC_PORTS_PER_HIND];
+        let     mut mc_down_ready = [false; K_MC_PORTS_PER_HIND];
         for m in 0..K_MC_PORTS_PER_HIND {
-            let  	pipe_out_valid = self._pipes[m].out_valid();
-            let  	pipe_out_data = self._pipes[m].out_data();
+            let     pipe_out_valid = self._pipes[m].out_valid();
+            let     pipe_out_data = self._pipes[m].out_data();
             mc_down_ready[m] = !pipe_out_valid;
             if pipe_out_valid {
-                let  	flit = KarstFlit::Unpack( pipe_out_data);
+                let     flit = KarstFlit::Unpack( pipe_out_data);
                 match DecodeLocalWord( flit._Addr, self._mem_chans[m].capacity()) {
                     Err( fault) if !self._mc_resp_queue[m].IsFull() => {
                         let response = KarstFlit::PackFaultResponse( flit._Addr, flit._SrcId, fault);
@@ -149,16 +159,16 @@ impl KarstFabricNode
             }
         }
         // 3. Step each mpipe retimer between NoC and MC
-        let  	mut mc_req_ready = [false; K_MC_PORTS_PER_HIND];
+        let     mut mc_req_ready = [false; K_MC_PORTS_PER_HIND];
         for m in 0..K_MC_PORTS_PER_HIND {
             mc_req_ready[m] = self._pipes[m].up_ready();
-            let  	noc_req_valid = self._noc.mc_req_valid( m);
-            let  	noc_req_data = self._noc.mc_req_data( m);
+            let     noc_req_valid = self._noc.mc_req_valid( m);
+            let     noc_req_data = self._noc.mc_req_data( m);
             self._pipes[m].step( noc_req_valid, noc_req_data, mc_down_ready[m]);
         }
         // 4. Form MC response presentation signals to NoC
-        let  	mut mc_resp_valid = [false; K_MC_PORTS_PER_HIND];
-        let  	mut mc_resp_data = [0u64; K_MC_PORTS_PER_HIND];
+        let     mut mc_resp_valid = [false; K_MC_PORTS_PER_HIND];
+        let     mut mc_resp_data = [0u64; K_MC_PORTS_PER_HIND];
         for m in 0..K_MC_PORTS_PER_HIND {
             if !self._mc_resp_queue[m].IsEmpty() {
                 mc_resp_valid[m] = true;
@@ -177,3 +187,5 @@ impl KarstFabricNode
         );
     }
 }
+
+//-------------------------------------------------------------------------------------------------

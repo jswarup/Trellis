@@ -1,7 +1,10 @@
+// shell.rs ------------------------------------------------------------------------------------
 // src/fascia/shell.rs
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use iced::widget::{Space, column, container, mouse_area, row};
 use iced::{Element, Length, Point, mouse};
+
+// Workbench region layout, splitter handling, focus, and keyboard routing.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -49,6 +52,7 @@ pub struct WorkbenchLayout
 
 impl Default for WorkbenchLayout
 {
+    // Construct the default WorkbenchLayout
     fn default() -> Self
     {
         return Self {
@@ -66,6 +70,7 @@ impl WorkbenchLayout
 {
     pub fn IsDragging(&self) -> bool { return self._ActiveDrag.is_some(); }
 
+    // Begin drag
     pub fn BeginDrag(&mut self, target: SplitTarget, cursor: Point)
     {
         let start_val = match target {
@@ -76,6 +81,7 @@ impl WorkbenchLayout
         self._ActiveDrag = Some((target, cursor, start_val));
     }
 
+    // Update drag
     pub fn UpdateDrag(&mut self, cursor: Point)
     {
         let Some((target, origin, start_val)) = self._ActiveDrag else { return; };
@@ -92,8 +98,10 @@ impl WorkbenchLayout
         }
     }
 
+    // End drag
     pub fn EndDrag(&mut self) { self._ActiveDrag = None; }
 
+    // Reset split
     pub fn ResetSplit(&mut self, target: SplitTarget)
     {
         match target {
@@ -106,6 +114,7 @@ impl WorkbenchLayout
 
 //-------------------------------------------------------------------------------------------------
 
+// Vertical splitter
 fn vertical_splitter<'a, Message: 'static + Clone>(
     target: SplitTarget,
     layout: &WorkbenchLayout,
@@ -126,6 +135,7 @@ fn vertical_splitter<'a, Message: 'static + Clone>(
         .into();
 }
 
+// Horizontal splitter
 fn horizontal_splitter<'a, Message: 'static + Clone>(
     target: SplitTarget,
     layout: &WorkbenchLayout,
@@ -262,3 +272,5 @@ pub fn view_shell<'a, Message: 'static>(
         .height(Length::Fill)
         .into();
 }
+
+//-------------------------------------------------------------------------------------------------

@@ -3,6 +3,8 @@ use crate::fresco::{ ShapeError, TensorShape };
 use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
 use crate::silo::Arr;
 
+// Validated row-major tensor layouts and bounded CPU tensor math operations.
+
 //-------------------------------------------------------------------------------------------------
 
 pub const K_F32_BYTE_WIDTH: u32 = size_of::< f32>() as u32;
@@ -19,6 +21,7 @@ pub struct TensorDesc
 
 impl TensorDesc
 {
+    // Construct from shape
     pub fn  FromShape( shape: TensorShape) -> Result< Self, LabyrinthError>
     {
         let     dims = shape.DimsArray();
@@ -31,6 +34,7 @@ impl TensorDesc
         return Self::FromCheckedShape( TensorShape::FromArr( dims.Slice( 0, rank))?);
     }
 
+    // Construct from checked shape
     fn  FromCheckedShape( shape: TensorShape) -> Result< Self, LabyrinthError>
     {
         return Ok( Self {
@@ -39,11 +43,13 @@ impl TensorDesc
         });
     }
 
+    // Construct a vector-shaped value
     pub fn  Vector( len: u32) -> Result< Self, LabyrinthError>
     {
         return Self::FromCheckedShape( TensorShape::Vector( len)?);
     }
 
+    // Construct a matrix layout
     pub fn  Matrix( rows: u32, cols: u32) -> Result< Self, LabyrinthError>
     {
         return Self::FromCheckedShape( TensorShape::Matrix( rows, cols)?);
@@ -67,6 +73,7 @@ impl TensorDesc
         return self._ByteCount;
     }
 
+    // Validate elements
     pub fn  ValidateElements( &self, actual: u32, label: &'static str) -> Result< (), LabyrinthError>
     {
         let     expected = self.ElementCount();
@@ -83,6 +90,7 @@ impl TensorDesc
         return Ok( ());
     }
 
+    // Validate min bytes
     pub fn  ValidateMinBytes( &self, availableBytes: usize, label: &'static str) -> Result< (), LabyrinthError>
     {
         let     needed = self._ByteCount as usize;
@@ -102,6 +110,7 @@ impl TensorDesc
 
 //-------------------------------------------------------------------------------------------------
 
+// Checked f32 bytes
 pub fn  CheckedF32Bytes( elements: u32) -> Result< u32, LabyrinthError>
 {
     return elements.checked_mul( K_F32_BYTE_WIDTH).ok_or_else( || {
@@ -114,6 +123,7 @@ pub fn  CheckedF32Bytes( elements: u32) -> Result< u32, LabyrinthError>
 
 //-------------------------------------------------------------------------------------------------
 
+// Validate finite f32
 pub fn  ValidateFiniteF32( values: Arr< '_, f32>, label: &'static str) -> Result< (), LabyrinthError>
 {
     let     mut badIndex = u32::MAX;

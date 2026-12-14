@@ -22,6 +22,8 @@ use crate::fenst::xplr::{
 use crate::karst::fabric::KarstFabric;
 use crate::silo::{Buff, Stash, USeg};
 
+// Explorer and circuit adapters for Karst systems, fabric dies, and memory channels.
+
 //-------------------------------------------------------------------------------------------------
 // System-Level Ports and Wires (Hosts <-> Karst Fabric Module <-> DDR5 Memory Channels)
 
@@ -34,6 +36,7 @@ pub fn SystemPorts() -> Vec<PortDescriptor>
          PortDescriptor::New("Interrupt", PortDirection::Out).WithSide(PortSide::East),]
 }
 
+// System wires
 pub fn SystemWires(root_name: &str, module_name: &str) -> Vec<WireDescriptor>
 {
     let mut wires = Vec::new();
@@ -75,11 +78,13 @@ pub fn FabricPorts() -> Vec<PortDescriptor>
     KarstModulePorts()
 }
 
+// Fabric wires
 pub fn FabricWires() -> Vec<WireDescriptor>
 {
     KarstModuleWires("KarstFabric", "Die 0", "Die 1")
 }
 
+// Karst module ports
 pub fn KarstModulePorts() -> Vec<PortDescriptor>
 {
     let mut ports = Vec::new();
@@ -104,6 +109,7 @@ pub fn KarstModulePorts() -> Vec<PortDescriptor>
     ports
 }
 
+// Karst module wires
 pub fn KarstModuleWires(root_name: &str, die1_name: &str, die2_name: &str) -> Vec<WireDescriptor>
 {
     let mut wires = Vec::new();
@@ -172,6 +178,7 @@ pub fn DiePorts() -> Vec<PortDescriptor>
     ports
 }
 
+// Die wires
 pub fn DieWires(die_id: u32, die_name: &str) -> Vec<WireDescriptor>
 {
     let noc_name = format!("NoC {}", die_id);
@@ -204,6 +211,7 @@ pub fn DieWires(die_id: u32, die_name: &str) -> Vec<WireDescriptor>
     wires
 }
 
+// Die submodules
 pub fn DieSubmodules(die_id: u32) -> Vec<Box<dyn CircuitXplr + 'static>>
 {
     vec![Box::new(KarstComponentXplr::NewNoc(die_id))]
@@ -219,6 +227,7 @@ pub struct KarstFabricXplr<'a>
 
 impl<'a> KarstFabricXplr<'a>
 {
+    // Construct KarstFabricXplr
     pub fn New(fabric: &'a KarstFabric) -> Self { Self { _fabric: fabric } }
 
     pub fn Fabric(&self) -> &'a KarstFabric { self._fabric }
@@ -261,6 +270,7 @@ pub struct KarstDieXplr<'a>
 
 impl<'a> KarstDieXplr<'a>
 {
+    // Construct KarstDieXplr
     pub fn New(fabric: &'a KarstFabric, die_id: u32) -> Self
     {
         Self { _fabric: fabric,
@@ -310,11 +320,13 @@ pub struct KarstComponentXplr
 
 impl KarstComponentXplr
 {
+    // Construct host
     pub fn NewHost(id: u32) -> Self
     {
         Self::NewHostWithPath(id, format!("karst://fabric/host/{}", id))
     }
 
+    // Construct host with path
     pub fn NewHostWithPath(id: u32, path: String) -> Self
     {
         Self { _name:  format!("Host {}", id),
@@ -324,11 +336,13 @@ impl KarstComponentXplr
                             PortDescriptor::New("Resp", PortDirection::In).WithSide(PortSide::East),], }
     }
 
+    // Construct noc
     pub fn NewNoc(die_id: u32) -> Self
     {
         Self::NewNocWithPath(die_id, format!("karst://fabric/noc/{}", die_id))
     }
 
+    // Construct noc with path
     pub fn NewNocWithPath(die_id: u32, path: String) -> Self
     {
         let mut ports = Vec::new();
@@ -357,11 +371,13 @@ impl KarstComponentXplr
                _ports: ports, }
     }
 
+    // Construct mem chan
     pub fn NewMemChan(id: u32) -> Self
     {
         Self::NewMemChanWithPath(id, format!("karst://fabric/memchan/{}", id))
     }
 
+    // Construct mem chan with path
     pub fn NewMemChanWithPath(id: u32, path: String) -> Self
     {
         Self { _name:  format!("MemChan {}", id),
@@ -373,11 +389,13 @@ impl KarstComponentXplr
                             PortDescriptor::New("Vpu_In", PortDirection::In).WithSide(PortSide::East),], }
     }
 
+    // Construct vpu
     pub fn NewVpu(id: u32) -> Self
     {
         Self::NewVpuWithPath(id, format!("karst://fabric/vpu/{}", id))
     }
 
+    // Construct vpu with path
     pub fn NewVpuWithPath(id: u32, path: String) -> Self
     {
         Self { _name:  format!("VPU {}", id),
@@ -421,8 +439,10 @@ pub struct KarstMemChanCircuit
 
 impl KarstMemChanCircuit
 {
+    // Construct KarstMemChanCircuit
     pub fn New(id: u32) -> Self { Self::NewWithPath(id, format!("karst://fabric/memchan/{}", id)) }
 
+    // Construct with path
     pub fn NewWithPath(id: u32, path: impl Into<String>) -> Self
     {
         Self { _id:   id,
@@ -501,8 +521,10 @@ pub struct KarstFabricCircuit
 
 impl KarstFabricCircuit
 {
+    // Construct KarstFabricCircuit
     pub fn New() -> Self { Self::NewNamed("KarstModule", "example://Karst/System/KarstModule") }
 
+    // Construct named
     pub fn NewNamed(name: impl Into<String>, path: impl Into<String>) -> Self
     {
         Self { _name: name.into(),
@@ -512,6 +534,7 @@ impl KarstFabricCircuit
 
 impl Default for KarstFabricCircuit
 {
+    // Construct the default KarstFabricCircuit
     fn default() -> Self { Self::New() }
 }
 
@@ -571,6 +594,7 @@ pub struct KarstDieCircuit
 
 impl KarstDieCircuit
 {
+    // Construct KarstDieCircuit
     pub fn New(die_id: u32) -> Self
     {
         let name = if die_id == 0 {
@@ -586,6 +610,7 @@ impl KarstDieCircuit
         Self::NewWithLabel(die_id, name, path)
     }
 
+    // Construct with label
     pub fn NewWithLabel(die_id: u32, name: impl Into<String>, path: impl Into<String>) -> Self
     {
         Self { _die_id: die_id,
@@ -647,6 +672,7 @@ pub struct KarstSystemCircuit;
 
 impl KarstSystemCircuit
 {
+    // Construct KarstSystemCircuit
     pub fn New() -> Self { Self }
 }
 

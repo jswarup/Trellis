@@ -10,6 +10,8 @@ use crate::silo::Arr;
 use crate::swarm::ops::{ StandardOp, StandardOpEntryPoint, StandardOpKernelSource };
 use crate::swarm::traits::{ BufferUsage, KernelSource, SwarmError, WorkgroupDim };
 
+// Backend-associated buffer/kernel contracts for allocation, dispatch, and synchronization.
+
 /// Compute operations that a Swarm backend must provide.
 pub trait IComputeBackend
 {
@@ -25,17 +27,29 @@ pub trait IComputeBackend
     {
         StandardOpKernelSource( op, self.Backend())
     }
+
+    // Create buffer
     fn CreateBuffer(
         &self, label: &str, size: usize, usage: BufferUsage,
     ) -> Result<Self::Buffer, SwarmError>;
+
+    // Create buffer init
     fn CreateBufferInit(
         &self, label: &str, data: Arr<'_, u8>, usage: BufferUsage,
     ) -> Result<Self::Buffer, SwarmError>;
+
+    // Compile kernel
     fn CompileKernel(
         &self, label: &str, entry_point: &str, source: &KernelSource,
     ) -> Result<Self::Kernel, SwarmError>;
+
+    // Dispatch the prepared compute work
     fn Dispatch(
         &self, kernel: &Self::Kernel, buffers: Arr<'_, &Self::Buffer>, dim: WorkgroupDim,
     ) -> Result<(), SwarmError>;
+
+    // Wait for submitted device work to complete
     fn Synchronize(&self) -> Result<(), SwarmError>;
 }
+
+//-------------------------------------------------------------------------------------------------

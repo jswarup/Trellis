@@ -3,8 +3,11 @@
 
 use crate::fleck::geometry::GeometryVertex;
 
+// Persistent weighted-blended transparency targets and composition passes.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Owns per-viewport accumulation/revealage targets for transparent rendering.
 pub( super) struct TransparencyTargets
 {
     _Accumulation: wgpu::TextureView,
@@ -12,6 +15,7 @@ pub( super) struct TransparencyTargets
     _Resolve:      wgpu::BindGroup,
 }
 
+/// Owns the pipelines and bindings used by weighted-blended transparency passes.
 pub( super) struct Transparency
 {
     _Layout:  wgpu::BindGroupLayout,
@@ -22,6 +26,7 @@ pub( super) struct Transparency
 
 impl Transparency
 {
+    // Construct Transparency
     pub fn New( device: &wgpu::Device, geometryLayout: &wgpu::PipelineLayout,
                shader: &wgpu::ShaderModule)
                -> Self
@@ -120,6 +125,7 @@ impl Transparency
                               _Resolve:      resolve, }
     }
 
+    // Draw the current canvas contents
     pub fn Draw( &self, encoder: &mut wgpu::CommandEncoder, targets: &TransparencyTargets,
                 view: &super::GpuView, points: bool)
     {

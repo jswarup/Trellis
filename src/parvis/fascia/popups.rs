@@ -12,6 +12,8 @@ use iced::{Alignment, Background, Element, Length, Point};
 use std::path::PathBuf;
 use std::time::Instant;
 
+// Quick Open, command palette, context-menu, and toast overlay state.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Active modal popup mode.
@@ -55,6 +57,7 @@ pub struct ContextMenuItem
 
 impl ContextMenuItem
 {
+    // Construct ContextMenuItem
     pub fn New(label: impl Into<String>, action: ContextAction) -> Self
     {
         return Self {
@@ -66,12 +69,14 @@ impl ContextMenuItem
         };
     }
 
+    // Construct with icon
     pub fn WithIcon(mut self, icon: IconId) -> Self
     {
         self.icon = Some(icon);
         return self;
     }
 
+    // Construct with shortcut
     pub fn WithShortcut(mut self, shortcut: &'static str) -> Self
     {
         self.shortcut = Some(shortcut);
@@ -141,11 +146,13 @@ pub struct PopupState
 
 impl Default for PopupState
 {
+    // Construct the default PopupState
     fn default() -> Self { return Self::New(); }
 }
 
 impl PopupState
 {
+    // Construct PopupState
     pub fn New() -> Self
     {
         return Self {
@@ -160,6 +167,7 @@ impl PopupState
 
     pub fn IsModalOpen(&self) -> bool { return self.mode != PopupMode::None; }
 
+    // Open the requested input resource
     pub fn Open(&mut self, mode: PopupMode)
     {
         self.mode = mode;
@@ -168,6 +176,7 @@ impl PopupState
         self.context_menu = None;
     }
 
+    // Close modal
     pub fn CloseModal(&mut self)
     {
         self.mode = PopupMode::None;
@@ -175,6 +184,7 @@ impl PopupState
         self.selected_index = 0;
     }
 
+    // Show context menu
     pub fn ShowContextMenu(&mut self, position: Point, items: Vec<ContextMenuItem>)
     {
         let actionable: Vec<ContextMenuItem> = items.into_iter().filter(|i| i.enabled).collect();
@@ -188,11 +198,13 @@ impl PopupState
         });
     }
 
+    // Dismiss context menu
     pub fn DismissContextMenu(&mut self)
     {
         self.context_menu = None;
     }
 
+    // Push toast
     pub fn PushToast(
         &mut self,
         level: ToastLevel,
@@ -214,11 +226,13 @@ impl PopupState
         }
     }
 
+    // Dismiss toast
     pub fn DismissToast(&mut self, id: u64)
     {
         self.toasts.retain(|t| t.id != id);
     }
 
+    // Prune expired toasts
     pub fn PruneExpiredToasts(&mut self)
     {
         let now = Instant::now();
@@ -236,6 +250,7 @@ pub enum QuickOpenEntry
     Command(CommandId, &'static str, &'static str, Option<&'static str>, bool),
 }
 
+// Collect palette entries
 pub fn CollectPaletteEntries(
     mode: PopupMode,
     query: &str,
@@ -293,6 +308,7 @@ pub fn ViewPopupOverlay<'a, Message: 'static + Clone>(
     return ViewPopupEntries(base, state, entries, palette, on_action);
 }
 
+// Build the popup entries view
 pub(super) fn  ViewPopupEntries<'a, Message: 'static + Clone>(
     base: Element<'a, Message>,
     state: &'a PopupState,
@@ -547,3 +563,5 @@ pub(super) fn  ViewPopupEntries<'a, Message: 'static + Clone>(
 
     return stack(layers).into();
 }
+
+//-------------------------------------------------------------------------------------------------

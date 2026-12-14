@@ -10,6 +10,8 @@ use crate::fenst::xplr::CircuitXplr;
 use crate::fenst::geometry::GeometryAsset;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+// Circuit-scene construction and presentation helpers for schematic viewers.
+
 /// Solves the 2D classical schematic layout for any `CircuitXplr` entity adhering to the theme palette.
 pub fn CircuitSchematic(circuit: &dyn CircuitXplr, palette: &ThemePalette) -> Cask2dLayout
 {
@@ -35,3 +37,5 @@ pub fn CircuitBuild(circuit: &dyn CircuitXplr, cancelled: &AtomicBool) -> Result
     let scene = CircuitScene(circuit, cancelled)?;
     crate::fascia::cask_scene::Build(scene, cancelled)
 }
+
+//-------------------------------------------------------------------------------------------------

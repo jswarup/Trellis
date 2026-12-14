@@ -1,6 +1,8 @@
 // shape.rs ---------------------------------------------------------------------------------------
-use	core::fmt;
-use	crate::silo::Arr;
+use core::fmt;
+use crate::silo::Arr;
+
+// Bounded tensor dimensions, rank validation, and element-count calculations.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -39,7 +41,7 @@ pub enum ShapeError
 
 impl fmt::Display for ShapeError
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self
         {
@@ -79,6 +81,7 @@ impl fmt::Display for ShapeError
 
 //-------------------------------------------------------------------------------------------------
 
+/// Validated fixed-capacity tensor dimensions with explicit rank and element count.
 #[derive( Clone, Copy, PartialEq, Eq)]
 pub struct TensorShape
 {
@@ -95,7 +98,8 @@ pub struct TensorShape
 
 impl TensorShape
 {
-    pub const fn	Scalar() -> Self
+    // Construct a scalar layout
+    pub const fn    Scalar() -> Self
     {
         Self {
             _Rank: 0,
@@ -108,7 +112,8 @@ impl TensorShape
         }
     }
 
-    pub fn	Vector( len: u32) -> Result< Self, ShapeError>
+    // Construct a vector-shaped value
+    pub fn  Vector( len: u32) -> Result< Self, ShapeError>
     {
         if len == 0
         {
@@ -125,7 +130,8 @@ impl TensorShape
         })
     }
 
-    pub fn	Matrix( rows: u32, cols: u32) -> Result< Self, ShapeError>
+    // Construct a matrix layout
+    pub fn  Matrix( rows: u32, cols: u32) -> Result< Self, ShapeError>
     {
         if rows == 0
         {
@@ -147,18 +153,19 @@ impl TensorShape
         })
     }
 
-    pub fn	FromArr( dims: Arr< '_, u32>) -> Result< Self, ShapeError>
+    // Construct from array
+    pub fn  FromArr( dims: Arr< '_, u32>) -> Result< Self, ShapeError>
     {
-        let  	rank = dims.Size() as usize;
+        let     rank = dims.Size() as usize;
         if rank > K_MAX_TENSOR_RANK
         {
             return Err( ShapeError::RankOverflow( rank));
         }
-        let  	mut total = 1u32;
-        let  	mut i = 0usize;
+        let     mut total = 1u32;
+        let     mut i = 0usize;
         while i < rank
         {
-            let  	d = dims[i as u32];
+            let     d = dims[i as u32];
             if d == 0
             {
                 return Err( ShapeError::ZeroDimension( i as u32));
@@ -170,8 +177,8 @@ impl TensorShape
         // Validate strides computation does not overflow
         if rank > 0
         {
-            let  	mut s = 1u32;
-            let  	mut j = rank - 1;
+            let     mut s = 1u32;
+            let     mut j = rank - 1;
             while j > 0
             {
                 s = s.checked_mul( dims[j as u32]).ok_or( ShapeError::Overflow)?;
@@ -179,9 +186,9 @@ impl TensorShape
             }
         }
 
-        let  	mut shape = Self::Scalar();
+        let     mut shape = Self::Scalar();
         shape._Rank = rank as u8;
-        let  	mut k = 0usize;
+        let     mut k = 0usize;
         while k < rank
         {
             shape.SetDim( k as u32, dims[k as u32]);
@@ -190,17 +197,18 @@ impl TensorShape
         return Ok( shape);
     }
 
-    pub fn	FromSlice( dims: &[u32]) -> Result< Self, ShapeError>
+    // Construct from slice
+    pub fn  FromSlice( dims: &[u32]) -> Result< Self, ShapeError>
     {
         Self::FromArr( Arr::from( dims))
     }
 
-    pub fn	Rank( &self) -> u32
+    pub fn  Rank( &self) -> u32
     {
         return self._Rank as u32;
     }
 
-    pub fn	Dim( &self, axis: u32) -> u32
+    pub fn  Dim( &self, axis: u32) -> u32
     {
         match axis
         {
@@ -214,7 +222,8 @@ impl TensorShape
         }
     }
 
-    pub fn	SetDim( &mut self, axis: u32, val: u32)
+    // Set dimension
+    pub fn  SetDim( &mut self, axis: u32, val: u32)
     {
         match axis
         {
@@ -228,35 +237,35 @@ impl TensorShape
         }
     }
 
-    pub fn	DimsArray( &self) -> [u32; K_MAX_TENSOR_RANK]
+    pub fn  DimsArray( &self) -> [u32; K_MAX_TENSOR_RANK]
     {
         return [self._D0, self._D1, self._D2, self._D3, self._D4, self._D5];
     }
 
-    pub fn	IsScalar( &self) -> bool
+    pub fn  IsScalar( &self) -> bool
     {
         return self._Rank == 0;
     }
 
-    pub fn	IsVector( &self) -> bool
+    pub fn  IsVector( &self) -> bool
     {
         return self._Rank == 1;
     }
 
-    pub fn	IsMatrix( &self) -> bool
+    pub fn  IsMatrix( &self) -> bool
     {
         return self._Rank == 2;
     }
 
-    pub fn	TotalElements( &self) -> u32
+    pub fn  TotalElements( &self) -> u32
     {
         if self._Rank == 0
         {
             return 1;
         }
-        let  	dims = self.DimsArray();
-        let  	mut total = 1u32;
-        let  	mut i = 0usize;
+        let     dims = self.DimsArray();
+        let     mut total = 1u32;
+        let     mut i = 0usize;
         while i < self._Rank as usize
         {
             total = total.saturating_mul( dims[i]);
@@ -265,17 +274,17 @@ impl TensorShape
         return total;
     }
 
-    pub fn	Strides( &self) -> [u32; K_MAX_TENSOR_RANK]
+    pub fn  Strides( &self) -> [u32; K_MAX_TENSOR_RANK]
     {
-        let  	mut strides = [0u32; K_MAX_TENSOR_RANK];
+        let     mut strides = [0u32; K_MAX_TENSOR_RANK];
         if self._Rank == 0
         {
             return strides;
         }
-        let  	dims = self.DimsArray();
-        let  	rank = self._Rank as usize;
+        let     dims = self.DimsArray();
+        let     rank = self._Rank as usize;
         strides[rank - 1] = 1;
-        let  	mut i = rank - 1;
+        let     mut i = rank - 1;
         while i > 0
         {
             strides[i - 1] = strides[i] * dims[i];
@@ -284,9 +293,9 @@ impl TensorShape
         return strides;
     }
 
-    pub fn	LinearIndex( &self, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
+    pub fn  LinearIndex( &self, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
     {
-        let  	rank = self._Rank as usize;
+        let     rank = self._Rank as usize;
         if indices.Size() as usize != rank
         {
             return Err( ShapeError::RankMismatch {
@@ -298,13 +307,13 @@ impl TensorShape
         {
             return Ok( 0);
         }
-        let  	dims = self.DimsArray();
-        let  	strides = self.Strides();
-        let  	mut linear = 0u32;
-        let  	mut i = 0usize;
+        let     dims = self.DimsArray();
+        let     strides = self.Strides();
+        let     mut linear = 0u32;
+        let     mut i = 0usize;
         while i < rank
         {
-            let  	idx = indices[i as u32];
+            let     idx = indices[i as u32];
             if idx >= dims[i]
             {
                 return Err( ShapeError::IndexOutOfBounds {
@@ -313,21 +322,21 @@ impl TensorShape
                     dim:   dims[i],
                 });
             }
-            let  	term = idx.checked_mul( strides[i]).ok_or( ShapeError::Overflow)?;
+            let     term = idx.checked_mul( strides[i]).ok_or( ShapeError::Overflow)?;
             linear = linear.checked_add( term).ok_or( ShapeError::Overflow)?;
             i += 1;
         }
         return Ok( linear);
     }
 
-    pub fn	LinearIndexSlice( &self, indices: &[u32]) -> Result< u32, ShapeError>
+    pub fn  LinearIndexSlice( &self, indices: &[u32]) -> Result< u32, ShapeError>
     {
         self.LinearIndex( Arr::from( indices))
     }
 
-    pub fn	MultiIndex( &self, linearIndex: u32) -> Result< [u32; K_MAX_TENSOR_RANK], ShapeError>
+    pub fn  MultiIndex( &self, linearIndex: u32) -> Result< [u32; K_MAX_TENSOR_RANK], ShapeError>
     {
-        let  	total = self.TotalElements();
+        let     total = self.TotalElements();
         if linearIndex >= total
         {
             return Err( ShapeError::LinearIndexOutOfBounds {
@@ -335,15 +344,15 @@ impl TensorShape
                 total,
             });
         }
-        let  	mut coords = [0u32; K_MAX_TENSOR_RANK];
+        let     mut coords = [0u32; K_MAX_TENSOR_RANK];
         if self._Rank == 0
         {
             return Ok( coords);
         }
-        let  	strides = self.Strides();
-        let  	mut rem = linearIndex;
-        let  	rank = self._Rank as usize;
-        let  	mut i = 0usize;
+        let     strides = self.Strides();
+        let     mut rem = linearIndex;
+        let     rank = self._Rank as usize;
+        let     mut i = 0usize;
         while i < rank
         {
             coords[i] = rem / strides[i];
@@ -353,7 +362,7 @@ impl TensorShape
         return Ok( coords);
     }
 
-    pub fn	SubShape( &self) -> Result< Self, ShapeError>
+    pub fn  SubShape( &self) -> Result< Self, ShapeError>
     {
         if self._Rank == 0
         {
@@ -363,7 +372,7 @@ impl TensorShape
         {
             return Ok( Self::Scalar());
         }
-        let  	mut shape = Self::Scalar();
+        let     mut shape = Self::Scalar();
         shape._Rank = self._Rank - 1;
         shape._D0 = self._D1;
         shape._D1 = self._D2;
@@ -374,9 +383,9 @@ impl TensorShape
         return Ok( shape);
     }
 
-    pub fn	SliceShape( &self, numLeadingIndices: usize) -> Result< Self, ShapeError>
+    pub fn  SliceShape( &self, numLeadingIndices: usize) -> Result< Self, ShapeError>
     {
-        let  	rank = self._Rank as usize;
+        let     rank = self._Rank as usize;
         if numLeadingIndices > rank
         {
             return Err( ShapeError::RankMismatch {
@@ -392,11 +401,11 @@ impl TensorShape
         {
             return Ok( Self::Scalar());
         }
-        let  	dims = self.DimsArray();
-        let  	newRank = rank - numLeadingIndices;
-        let  	mut shape = Self::Scalar();
+        let     dims = self.DimsArray();
+        let     newRank = rank - numLeadingIndices;
+        let     mut shape = Self::Scalar();
         shape._Rank = newRank as u8;
-        let  	mut i = 0usize;
+        let     mut i = 0usize;
         while i < newRank
         {
             shape.SetDim( i as u32, dims[numLeadingIndices + i]);
@@ -405,10 +414,10 @@ impl TensorShape
         return Ok( shape);
     }
 
-    pub fn	LeadingOffset( &self, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
+    pub fn  LeadingOffset( &self, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
     {
-        let  	rank = self._Rank as usize;
-        let  	idxLen = indices.Size() as usize;
+        let     rank = self._Rank as usize;
+        let     idxLen = indices.Size() as usize;
         if idxLen > rank
         {
             return Err( ShapeError::RankMismatch {
@@ -420,14 +429,14 @@ impl TensorShape
         {
             return Ok( 0);
         }
-        let  	dims = self.DimsArray();
-        let  	strides = self.Strides();
-        let  	mut offset = 0u32;
-        let  	mut i = 0usize;
+        let     dims = self.DimsArray();
+        let     strides = self.Strides();
+        let     mut offset = 0u32;
+        let     mut i = 0usize;
         while i < idxLen
         {
-            let  	dim = dims[i];
-            let  	idx = indices[i as u32];
+            let     dim = dims[i];
+            let     idx = indices[i as u32];
             if idx >= dim
             {
                 return Err( ShapeError::IndexOutOfBounds {
@@ -436,49 +445,50 @@ impl TensorShape
                     dim,
                 });
             }
-            let  	term = idx.checked_mul( strides[i]).ok_or( ShapeError::Overflow)?;
+            let     term = idx.checked_mul( strides[i]).ok_or( ShapeError::Overflow)?;
             offset = offset.checked_add( term).ok_or( ShapeError::Overflow)?;
             i += 1;
         }
         return Ok( offset);
     }
 
-    pub fn	LeadingOffsetSlice( &self, indices: &[u32]) -> Result< u32, ShapeError>
+    pub fn  LeadingOffsetSlice( &self, indices: &[u32]) -> Result< u32, ShapeError>
     {
         self.LeadingOffset( Arr::from( indices))
     }
 
-    pub fn	SubShapeElementCount( &self, numLeadingIndices: usize) -> Result< u32, ShapeError>
+    pub fn  SubShapeElementCount( &self, numLeadingIndices: usize) -> Result< u32, ShapeError>
     {
-        let  	subShape = self.SliceShape( numLeadingIndices)?;
+        let     subShape = self.SliceShape( numLeadingIndices)?;
         return Ok( subShape.TotalElements());
     }
 
-    pub fn	CanBroadcastWith( &self, other: &Self) -> bool
+    pub fn  CanBroadcastWith( &self, other: &Self) -> bool
     {
         return self.BroadcastWith( other).is_ok();
     }
 
-    pub fn	BroadcastWith( &self, other: &Self) -> Result< Self, ShapeError>
+    // Compute the compatible broadcast shape
+    pub fn  BroadcastWith( &self, other: &Self) -> Result< Self, ShapeError>
     {
-        let  	rankA = self._Rank as usize;
-        let  	rankB = other._Rank as usize;
-        let  	maxRank = if rankA > rankB { rankA } else { rankB };
+        let     rankA = self._Rank as usize;
+        let     rankB = other._Rank as usize;
+        let     maxRank = if rankA > rankB { rankA } else { rankB };
         if maxRank > K_MAX_TENSOR_RANK
         {
             return Err( ShapeError::RankOverflow( maxRank));
         }
 
-        let  	dimsA = self.DimsArray();
-        let  	dimsB = other.DimsArray();
-        let  	mut result = Self::Scalar();
+        let     dimsA = self.DimsArray();
+        let     dimsB = other.DimsArray();
+        let     mut result = Self::Scalar();
         result._Rank = maxRank as u8;
 
-        let  	mut i = 0usize;
+        let     mut i = 0usize;
         while i < maxRank
         {
-            let  	dimA = if i < rankA { dimsA[rankA - 1 - i] } else { 1 };
-            let  	dimB = if i < rankB { dimsB[rankB - 1 - i] } else { 1 };
+            let     dimA = if i < rankA { dimsA[rankA - 1 - i] } else { 1 };
+            let     dimB = if i < rankB { dimsB[rankB - 1 - i] } else { 1 };
 
             if dimA == dimB
             {
@@ -500,9 +510,9 @@ impl TensorShape
         }
 
         // Validate broadcasted shape does not overflow
-        let  	resDims = result.DimsArray();
-        let  	mut checkTotal = 1u32;
-        let  	mut c = 0usize;
+        let     resDims = result.DimsArray();
+        let     mut checkTotal = 1u32;
+        let     mut c = 0usize;
         while c < maxRank
         {
             checkTotal = checkTotal.checked_mul( resDims[c]).ok_or( ShapeError::Overflow)?;
@@ -512,21 +522,22 @@ impl TensorShape
         return Ok( result);
     }
 
-    pub fn	BroadcastCoord(
+    // Broadcast coord
+    pub fn  BroadcastCoord(
         targetCoords: Arr< '_, u32>,
         origShape: &TensorShape,
     ) -> [u32; K_MAX_TENSOR_RANK]
     {
-        let  	mut mapped = [0u32; K_MAX_TENSOR_RANK];
-        let  	targetRank = targetCoords.Size() as usize;
-        let  	origRank = origShape.Rank() as usize;
-        let  	origDims = origShape.DimsArray();
+        let     mut mapped = [0u32; K_MAX_TENSOR_RANK];
+        let     targetRank = targetCoords.Size() as usize;
+        let     origRank = origShape.Rank() as usize;
+        let     origDims = origShape.DimsArray();
 
-        let  	mut i = 0usize;
+        let     mut i = 0usize;
         while i < origRank
         {
-            let  	tIdx = ( targetRank - 1 - i) as u32;
-            let  	origDim = origDims[origRank - 1 - i];
+            let     tIdx = ( targetRank - 1 - i) as u32;
+            let     origDim = origDims[origRank - 1 - i];
             if origDim == 1
             {
                 mapped[origRank - 1 - i] = 0;
@@ -540,7 +551,8 @@ impl TensorShape
         return mapped;
     }
 
-    pub fn	BroadcastCoordSlice(
+    // Broadcast coord slice
+    pub fn  BroadcastCoordSlice(
         targetCoords: &[u32],
         origShape: &TensorShape,
     ) -> [u32; K_MAX_TENSOR_RANK]
@@ -553,7 +565,8 @@ impl TensorShape
 
 impl Default for TensorShape
 {
-    fn	default() -> Self
+    // Construct the default TensorShape
+    fn  default() -> Self
     {
         return Self::Scalar();
     }
@@ -563,15 +576,15 @@ impl Default for TensorShape
 
 impl fmt::Debug for TensorShape
 {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         if self._Rank == 0
         {
             return write!( f, "Shape()");
         }
         write!( f, "Shape(")?;
-        let  	dims = self.DimsArray();
-        let  	mut i = 0usize;
+        let     dims = self.DimsArray();
+        let     mut i = 0usize;
         while i < self._Rank as usize
         {
             if i > 0

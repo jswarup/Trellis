@@ -1,17 +1,20 @@
 // viewport.rs ------------------------------------------------------------------------------------
 //! Persistent GPU geometry and per-view targets. The host supplies its device, queue and encoder.
-use	crate::drove::{ CompositeEntryPoint, GeometryEntryPoint, GeometryFragmentEntryPoint };
-use	crate::fleck::geometry::{ GeometryAsset, GeometryVertex };
-use	crate::silo::Arr;
-use	std::collections::BTreeMap;
-use	std::sync::{ Arc, Weak };
-use	wgpu::util::DeviceExt;
+use crate::drove::{ CompositeEntryPoint, GeometryEntryPoint, GeometryFragmentEntryPoint };
+use crate::fleck::geometry::{ GeometryAsset, GeometryVertex };
+use crate::silo::Arr;
+use std::collections::BTreeMap;
+use std::sync::{ Arc, Weak };
+use wgpu::util::DeviceExt;
 #[path = "labels.rs"]
 mod labels;
 #[path = "transparency.rs"]
 mod transparency;
 use labels::{GpuLabels, LabelRenderer};
 use transparency::{Transparency, TransparencyTargets};
+
+// Persistent GPU geometry, camera uniforms, viewport targets, and rendering passes.
+
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -24,6 +27,8 @@ pub enum RenderMode {
     ShadedWire,
     Points,
 }
+
+/// GPU-compatible camera and viewport parameter record.
 #[repr( C)]
 #[derive( Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ViewUniforms
@@ -33,6 +38,8 @@ struct ViewUniforms
     _Settings:      [f32; 4],
     _Appearance:    [f32; 4],
 }
+
+/// Value record describing camera uniforms, viewport region, display mode, and clear color.
 #[derive( Clone, Copy)]
 pub struct ViewFrame
 {
@@ -45,21 +52,28 @@ pub struct ViewFrame
 }
 impl ViewFrame
 {
+    // Construct with opacity
     pub fn WithOpacity( mut self, opacity: f32) -> Self
     {
         self._Uniforms._Appearance[0] = opacity.clamp( 0.0, 1.0);
         self
     }
+
+    // Construct with directional
     pub fn WithDirectional( mut self, enabled: bool) -> Self
     {
         self._Uniforms._Appearance[1] = if enabled { 1.0 } else { 0.0 };
         self
     }
+
+    // Construct with depth
     pub fn WithDepth( mut self, depth: u32) -> Self
     {
         self._MaxDepth = depth;
         self
     }
+
+    // Construct ViewFrame
     pub fn New( matrix: [f32; 16], size: [u32; 2], region: [f32; 4], clear: [f32; 4],
                mode: RenderMode, colorMode: u32, pointSize: f32)
                -> Self
@@ -79,6 +93,8 @@ impl ViewFrame
         }
     }
 }
+
+/// Owns persistent per-view GPU targets and camera resources.
 struct GpuView
 {
     _Transparency: Option<TransparencyTargets>,
@@ -100,6 +116,8 @@ struct GpuView
     _Composite:    wgpu::BindGroup,
     _Frame:        ViewFrame,
 }
+
+/// Owns shared geometry-rendering pipelines and prepares viewport render passes.
 pub struct ViewportRenderer
 {
     _Transparency: Transparency,
@@ -117,9 +135,10 @@ pub struct ViewportRenderer
 }
 impl ViewportRenderer
 {
+    // Construct ViewportRenderer
     pub fn New( device: &wgpu::Device, format: wgpu::TextureFormat) -> Self
     {
-        let  	layout = device.create_bind_group_layout( &wgpu::BindGroupLayoutDescriptor {
+        let     layout = device.create_bind_group_layout( &wgpu::BindGroupLayoutDescriptor {
             label: Some( "Geometry uniforms"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -132,16 +151,16 @@ impl ViewportRenderer
                 count: None,
             }],
         });
-        let  	pipelineLayout = device.create_pipeline_layout( &wgpu::PipelineLayoutDescriptor {
+        let     pipelineLayout = device.create_pipeline_layout( &wgpu::PipelineLayoutDescriptor {
             label: Some( "Geometry layout"),
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let  	shader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
+        let     shader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
             label: Some( "Geometry shader"),
             source: wgpu::ShaderSource::Wgsl( include_str!( "../symph/viewport.wgsl").into()),
         });
-        let  	pipeline = |label, entry, fragment, topology, step, write, bias| {
+        let     pipeline = |label, entry, fragment, topology, step, write, bias| {
             device.create_render_pipeline( &wgpu::RenderPipelineDescriptor {
                 label: Some( label), layout: Some( &pipelineLayout),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some( entry), compilation_options: Default::default(),
@@ -184,7 +203,7 @@ impl ViewportRenderer
             true,
             0,
         );
-        let  	quadLayout = device.create_bind_group_layout( &wgpu::BindGroupLayoutDescriptor {
+        let     quadLayout = device.create_bind_group_layout( &wgpu::BindGroupLayoutDescriptor {
             label: Some( "Viewport composite layout"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -215,16 +234,16 @@ impl ViewportRenderer
                 },
             ],
         });
-        let  	quadPipelineLayout = device.create_pipeline_layout( &wgpu::PipelineLayoutDescriptor {
+        let     quadPipelineLayout = device.create_pipeline_layout( &wgpu::PipelineLayoutDescriptor {
             label: Some( "Viewport composition"),
             bind_group_layouts: &[&quadLayout],
             push_constant_ranges: &[],
         });
-        let  	quadShader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
+        let     quadShader = device.create_shader_module( wgpu::ShaderModuleDescriptor {
             label: Some( "Viewport composite shader"),
             source: wgpu::ShaderSource::Wgsl( include_str!( "../symph/composite.wgsl").into()),
         });
-        let  	quad = device.create_render_pipeline( &wgpu::RenderPipelineDescriptor {
+        let     quad = device.create_render_pipeline( &wgpu::RenderPipelineDescriptor {
             label: Some( "Viewport composite"),
             layout: Some( &quadPipelineLayout),
             vertex: wgpu::VertexState {
@@ -273,11 +292,13 @@ impl ViewportRenderer
             _SampleUploads: 0,
         }
     }
+
+    // Prepare resources for the next rendering pass
     pub fn Prepare( &mut self, id: u64, asset: &Arc<GeometryAsset>, device: &wgpu::Device,
                    queue: &wgpu::Queue, frame: ViewFrame)
                    -> Result<(), String>
     {
-        let  	limits = device.limits();
+        let     limits = device.limits();
         if frame._Size.contains( &0) {
             return Ok( ());
         }
@@ -316,7 +337,7 @@ impl ViewportRenderer
         {
             return Err( "Point samples exceed this GPU's buffer limit.".into());
         }
-        let  	replace = self
+        let     replace = self
             ._Views
             .get( &id)
             .is_none_or( |v| !v._Owner.ptr_eq( &Arc::downgrade( asset)));
@@ -417,6 +438,8 @@ impl ViewportRenderer
         view._EdgeCount = counts[2] * 2;
         Ok( ())
     }
+
+    // Upload the supplied data to device storage
     fn Upload<T: bytemuck::Pod>( device: &wgpu::Device, label: &str, data: Arr<'_, T>,
                                 usage: wgpu::BufferUsages)
                                 -> wgpu::Buffer
@@ -435,7 +458,7 @@ impl ViewportRenderer
     fn Targets( &self, device: &wgpu::Device, size: [u32; 2], region: &wgpu::Buffer)
                -> ( wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)
     {
-        let  	texture = |label, format, usage| {
+        let     texture = |label, format, usage| {
             device
                 .create_texture( &wgpu::TextureDescriptor {
                     label: Some( label),
@@ -463,7 +486,7 @@ impl ViewportRenderer
             DEPTH_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
-        let  	composite = device.create_bind_group( &wgpu::BindGroupDescriptor {
+        let     composite = device.create_bind_group( &wgpu::BindGroupDescriptor {
             label: Some( "Viewport texture"),
             layout: &self._QuadLayout,
             entries: &[
@@ -483,10 +506,12 @@ impl ViewportRenderer
         });
         ( target, depth, composite)
     }
+
+    // Render the prepared primitive
     pub fn Render( &self, id: u64, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView,
                   clip: [u32; 4])
     {
-        let  	Some( view) = self._Views.get( &id) else {
+        let     Some( view) = self._Views.get( &id) else {
             return;
         };
         if clip[2] == 0 || clip[3] == 0 {
@@ -502,8 +527,8 @@ impl ViewportRenderer
             view._Frame._Uniforms._Appearance[0]
         };
         {
-            let  	clear = view._Frame._Clear;
-            let  	mut pass = encoder.begin_render_pass( &wgpu::RenderPassDescriptor {
+            let     clear = view._Frame._Clear;
+            let     mut pass = encoder.begin_render_pass( &wgpu::RenderPassDescriptor {
                 label: Some( "Geometry depth pass"),
                 color_attachments: &[Some( wgpu::RenderPassColorAttachment {
                     view: &view._Target,
@@ -573,7 +598,7 @@ impl ViewportRenderer
             pass.set_index_buffer( view._Edges.slice( ..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed( 0..view._EdgeCount, 0, 0..1);
         }
-        let  	mut pass = encoder.begin_render_pass( &wgpu::RenderPassDescriptor {
+        let     mut pass = encoder.begin_render_pass( &wgpu::RenderPassDescriptor {
             label: Some( "Viewport UI composite"),
             color_attachments: &[Some( wgpu::RenderPassColorAttachment {
                 view: target,
@@ -593,15 +618,17 @@ impl ViewportRenderer
         pass.set_bind_group( 0, &view._Composite, &[]);
         pass.draw( 0..3, 0..1);
     }
-    pub fn	Trim( &mut self)
+
+    // Release cached views whose assets have been dropped
+    pub fn  Trim( &mut self)
     {
         self._Views.retain( |_, v| v._Owner.strong_count() != 0);
     }
-    pub fn	UploadCount( &self) -> u64
+    pub fn  UploadCount( &self) -> u64
     {
         self._Uploads
     }
-    pub fn	ResidentViews( &self) -> usize
+    pub fn  ResidentViews( &self) -> usize
     {
         self._Views.len()
     }

@@ -19,8 +19,11 @@ use crate::rube::vcdio::VcdModel;
 use crate::silo::{Buff, IArr, Stash, USeg};
 use std::path::PathBuf;
 
+// Interactive 2D/3D circuit tabs, navigation, probing, and simulation controls.
+
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Owns the rendering resources used by a circuit scene view.
 #[derive(Debug, Clone)]
 pub struct CaskRenderer
 {
@@ -29,17 +32,20 @@ pub struct CaskRenderer
 }
 impl CaskRenderer
 {
+    // Construct CaskRenderer
     pub fn New(commands: Vec<CaskRenderCommand>) -> Self
     {
         Self { commands, opacity: 1.0 }
     }
 
+    // Construct from root
     pub fn FromRoot(root: &Cask, origin_x: f32, origin_y: f32) -> Self
     {
         let commands = LayoutAndRenderCask(root, origin_x, origin_y);
         Self { commands, opacity: 1.0 }
     }
 
+    // Construct from cask2d
     pub fn FromCask2d(layout: &Cask2dLayout) -> Self
     {
         Self {
@@ -53,6 +59,7 @@ impl CaskRenderer
         &self.commands
     }
 
+    // Construct with opacity
     pub fn WithOpacity(mut self, opacity: f32) -> Self
     {
         self.opacity = opacity.clamp(0.0, 1.0);
@@ -64,6 +71,7 @@ impl<Message> Program<Message> for CaskRenderer
 {
     type State = ();
 
+    // Draw the current canvas contents
     fn draw(
         &self,
         _state: &Self::State,
@@ -123,6 +131,7 @@ impl<Message> Program<Message> for CaskRenderer
     }
 }
 
+// Build the cask view
 pub fn view_cask<'a, Message: 'static>(
     commands: Vec<CaskRenderCommand>,
     width: Length,
@@ -135,6 +144,7 @@ pub fn view_cask<'a, Message: 'static>(
         .into()
 }
 
+// Build the cask root view
 pub fn view_cask_root<'a, Message: 'static>(
     root: &Cask,
     origin_x: f32,
@@ -149,6 +159,7 @@ pub fn view_cask_root<'a, Message: 'static>(
         .into()
 }
 
+// Build the cask2d view
 pub fn view_cask2d<'a, Message: 'static>(
     layout: &Cask2dLayout,
     width: Length,
@@ -230,6 +241,7 @@ pub struct SchematicProbeState
 
 impl SchematicProbeState
 {
+    // Construct SchematicProbeState
     pub fn New() -> Self
     {
         Self {
@@ -239,12 +251,14 @@ impl SchematicProbeState
         }
     }
 
+    // Construct with signal
     pub fn WithSignal(mut self, net_name: impl Into<String>, level: LogicLevel) -> Self
     {
         self.SetSignal(&net_name.into(), level);
         self
     }
 
+    // Set signal
     pub fn SetSignal(&mut self, net_name: &str, level: LogicLevel)
     {
         let mut stash = Stash::WithCapacity(self._Signals.Size() + 1);
@@ -265,6 +279,7 @@ impl SchematicProbeState
         self._Signals = stash.IntoBuff();
     }
 
+    // Get signal
     pub fn GetSignal(&self, net_name: &str) -> Option<LogicLevel>
     {
         let mut found = None;
@@ -281,6 +296,7 @@ impl SchematicProbeState
         found
     }
 
+    // Construct from engine
     pub fn FromEngine(engine: &SimEngine, layout: &Layout) -> Self
     {
         let mut stash = Stash::New();
@@ -318,10 +334,13 @@ impl SchematicProbeState
         }
     }
 
+    // Construct from VCD
     pub fn FromVcd(model: &VcdModel, timestamp: u64) -> Self
     {
         let mut stash = Stash::New();
         let mut id_to_name: Stash<(String, String)> = Stash::New();
+
+        // Collect variables
         fn collect_vars(scopes: crate::silo::Arr<'_, crate::rube::vcdio::VcdScope>, out: &mut Stash<(String, String)>) {
             scopes.Traverse(|s| {
                 s._Vars.Arr().Traverse(|v| {
@@ -390,6 +409,7 @@ pub struct BreadcrumbSegment
 
 impl BreadcrumbSegment
 {
+    // Construct BreadcrumbSegment
     pub fn New(name: impl Into<String>, uri: impl Into<String>) -> Self
     {
         Self {
@@ -471,6 +491,7 @@ pub struct Cask2dViewerState
     _Readouts:        Buff<WireReadout>,
 }
 
+/// Display record for a probed wire's identity and current signal value.
 #[derive( Clone, Debug)]
 pub(super) struct WireReadout
 {
@@ -480,11 +501,13 @@ pub(super) struct WireReadout
 
 impl Cask2dViewerState
 {
+    // Construct Cask2dViewerState
     pub fn New(path: PathBuf) -> Self
     {
         Self::NewWithPalette(path, crate::fascia::theme::FasciaTheme::default().palette())
     }
 
+    // Construct with palette
     pub fn NewWithPalette(path: PathBuf, palette: ThemePalette) -> Self
     {
         let path_str = path.to_string_lossy();
@@ -498,11 +521,13 @@ impl Cask2dViewerState
         Self::FromUriWithPalette(uri, palette)
     }
 
+    // Construct from uri
     pub fn FromUri(uri: String) -> Self
     {
         Self::FromUriWithPalette(uri, crate::fascia::theme::FasciaTheme::default().palette())
     }
 
+    // Construct from uri with palette
     pub fn FromUriWithPalette(uri: String, palette: ThemePalette) -> Self
     {
         let mode = if let Ok((_, branch)) = crate::fenst::XplrRegistry::New().OpenRoot(&uri) {
@@ -519,6 +544,7 @@ impl Cask2dViewerState
         return state;
     }
 
+    // Construct view
     fn  NewView( uri: String, mode: Cask2dLayoutMode, palette: ThemePalette) -> Self
     {
         return Self {
@@ -545,6 +571,7 @@ impl Cask2dViewerState
         };
     }
 
+    // Set palette
     pub fn SetPalette(&mut self, palette: ThemePalette)
     {
         self.palette = Some(palette);
@@ -552,6 +579,7 @@ impl Cask2dViewerState
         self.Recompute();
     }
 
+    // Rebuild layout after the view state changes
     pub fn Recompute(&mut self)
     {
         let scheme = if let Some(pal) = self.palette {
@@ -659,6 +687,7 @@ impl Cask2dViewerState
         !self.history.is_empty()
     }
 
+    // Push hierarchy
     pub fn PushHierarchy(&mut self, child_name: &str) -> bool
     {
         let prev_uri = self.uri.clone();
@@ -681,6 +710,7 @@ impl Cask2dViewerState
         self.layout.is_some()
     }
 
+    // Pop hierarchy
     pub fn PopHierarchy(&mut self) -> bool
     {
         if let Some(entry) = self.history.pop() {
@@ -699,6 +729,7 @@ impl Cask2dViewerState
         }
     }
 
+    // Navigate to breadcrumb
     pub fn NavigateToBreadcrumb(&mut self, target_idx: usize) -> bool
     {
         let crumbs = self.Breadcrumbs();
@@ -725,6 +756,7 @@ impl Cask2dViewerState
         false
     }
 
+    // Apply an input event to the canvas state
     pub fn Update(&mut self, action: Cask2dAction)
     {
         match action {
@@ -756,6 +788,7 @@ impl Cask2dViewerState
         }
     }
 
+    // Update interaction
     fn  UpdateInteraction( &mut self, action: Cask2dAction)
     {
         match action {
@@ -833,6 +866,7 @@ pub struct RunSchematic
 
 impl RunSchematic
 {
+    // Construct RunSchematic
     pub(super) fn  New( root: &dyn CircuitXplr, palette: ThemePalette) -> Self
     {
         let     mut view = Cask2dViewerState::NewView(root.Path().to_string(),
@@ -846,16 +880,19 @@ impl RunSchematic
         return &self._View;
     }
 
+    // Set readouts
     pub(super) fn   SetReadouts( &mut self, readouts: Buff<WireReadout>)
     {
         self._View._Readouts = readouts;
     }
 
+    // Update the hovered geometry highlight
     pub(super) fn   Highlight( &mut self, net: String)
     {
         self._View.UpdateInteraction( Cask2dAction::SelectNet( Some( net)));
     }
 
+    // Inspect module
     pub(super) fn  InspectModule<T>( &self, root: &dyn CircuitXplr,
                                    inspect: impl FnOnce( &dyn CircuitXplr) -> T) -> Option<T>
     {
@@ -869,6 +906,7 @@ impl RunSchematic
         return Self::InspectPath(root, &path, inspect);
     }
 
+    // Set palette
     pub(super) fn  SetPalette( &mut self, root: &dyn CircuitXplr, palette: ThemePalette)
     {
         if self._View.palette != Some(palette)
@@ -880,6 +918,7 @@ impl RunSchematic
         }
     }
 
+    // Apply an input event to the canvas state
     pub(super) fn  Update( &mut self, root: &dyn CircuitXplr, action: Cask2dAction)
     {
         let     palette = self._View.palette.expect("Run schematic owns its palette");
@@ -954,6 +993,7 @@ impl RunSchematic
         }
     }
 
+    // Find the adjacent selectable schematic node
     fn  Adjacent( current: Option<usize>, count: usize, delta: i32) -> Option<usize>
     {
         if count == 0
@@ -967,6 +1007,7 @@ impl RunSchematic
         });
     }
 
+    // Inspect path
     fn  InspectPath<T>( root: &dyn CircuitXplr, path: &str,
                        inspect: impl FnOnce( &dyn CircuitXplr) -> T) -> Option<T>
     {
@@ -978,11 +1019,13 @@ impl RunSchematic
         return WithCircuitAtPath(root, relative, inspect);
     }
 
+    // Compute the schematic placement
     fn  Layout( root: &dyn CircuitXplr, path: &str, palette: ThemePalette) -> Option<Cask2dLayout>
     {
         return Self::InspectPath(root, path, |module| crate::fascia::circuit_scene::CircuitSchematic(module, &palette));
     }
 
+    // Render the stored layout commands
     fn  Show( &mut self, path: String, layout: Cask2dLayout, zoom: f32, pan: [f32; 2])
     {
         self._View.uri = path;
@@ -1007,6 +1050,7 @@ pub struct Cask2dCanvasInteraction
     pub click_origin: Option<Point>,
 }
 
+/// Borrows schematic view state to draw the canvas and translate input events.
 pub struct Cask2dCanvasProgram<'a, Message, F>
 {
     pub state: &'a Cask2dViewerState,
@@ -1018,6 +1062,7 @@ pub struct Cask2dCanvasProgram<'a, Message, F>
 impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'static>
     Cask2dCanvasProgram<'a, Message, F>
 {
+    // Draw grid
     fn draw_grid(&self, frame: &mut Frame, bounds: Rectangle, zoom: f32, pan: [f32; 2])
     {
         let grid_spacing = 40.0 * zoom;
@@ -1038,6 +1083,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
         }
     }
 
+    // Draw commands
     fn draw_commands(&self, frame: &mut Frame, layout: &Cask2dLayout, bounds: Rectangle, zoom: f32, pan: [f32; 2])
     {
         for cmd in layout.Commands() {
@@ -1102,6 +1148,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
         }
     }
 
+    // Draw highlights
     fn draw_highlights(&self, frame: &mut Frame, layout: &Cask2dLayout, zoom: f32, pan: [f32; 2])
     {
         // Draw a dark/light casing behind each route so unrelated crossings remain distinct.
@@ -1222,6 +1269,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
         }
     }
 
+    // Draw selection and tooltips
     fn draw_selection_and_tooltips(&self, frame: &mut Frame, bounds: Rectangle, zoom: f32, pan: [f32; 2])
     {
         if let Some(pin) = self.state.SelectedPin() {
@@ -1324,6 +1372,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
         }
     }
 
+    // Handle click
     fn handle_click(&self, orig: Point, pos: Point) -> Option<Cask2dAction>
     {
         let dist = ((pos.x - orig.x).powi(2) + (pos.y - orig.y).powi(2)).sqrt();
@@ -1345,6 +1394,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
         Some(Cask2dAction::SelectNode(hit))
     }
 
+    // Handle hover
     fn handle_hover(&self, pos: Point) -> Option<Cask2dAction>
     {
         let layout = self.state.layout.as_ref()?;
@@ -1370,6 +1420,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
 {
     type State = Cask2dCanvasInteraction;
 
+    // Draw the current canvas contents
     fn draw(
         &self,
         _state: &Self::State,
@@ -1398,6 +1449,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
         vec![frame.into_geometry()]
     }
 
+    // Apply an input event to the canvas state
     fn update(
         &self,
         state: &mut Self::State,
@@ -1489,6 +1541,7 @@ pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
     return ViewCask2d(state, false, palette, map_action);
 }
 
+// Build the run schematic view
 pub(super) fn  ViewRunSchematic<'a, Message: 'static + Clone>(
     schematic: &'a RunSchematic,
     palette: ThemePalette,
@@ -1498,6 +1551,7 @@ pub(super) fn  ViewRunSchematic<'a, Message: 'static + Clone>(
     return ViewCask2d(schematic.Viewer(), true, palette, mapAction);
 }
 
+// Build the cask2d view
 fn  ViewCask2d<'a, Message: 'static + Clone>(
     state: &'a Cask2dViewerState,
     retained: bool,

@@ -1,6 +1,8 @@
 //-- point.rs -------------------------------------------------------------------------------------------------------------------
-use	crate::fleck::vex::{ Vex2f, Vex3f, Vex4f };
-use	crate::silo::Arr;
+use crate::fleck::vex::{ Vex2f, Vex3f, Vex4f };
+use crate::silo::Arr;
+
+// Point, direction, weighted-coordinate, and bounding-box records for 3D geometry.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 /// Represents a 3D point with 32-bit floating-point coordinates (x, y, z).
@@ -16,7 +18,8 @@ pub struct Pt3f
 
 impl Pt3f
 {
-    pub fn	New( x: f32, y: f32, z: f32) -> Self
+    // Construct Pt3f
+    pub fn  New( x: f32, y: f32, z: f32) -> Self
     {
         Self {
             _X: x,
@@ -24,7 +27,7 @@ impl Pt3f
             _Z: z,
         }
     }
-    pub fn	Pos( &self) -> [f32; 3]
+    pub fn  Pos( &self) -> [f32; 3]
     {
         [self._X, self._Y, self._Z]
     }
@@ -33,25 +36,29 @@ impl Pt3f
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl From< [f32; 3]> for Pt3f {
-    fn	from( p: [f32; 3]) -> Self
+    // Convert the source value into the destination representation
+    fn  from( p: [f32; 3]) -> Self
     {
         Self::New( p[0], p[1], p[2])
     }
 }
 impl From< Pt3f> for [f32; 3] {
-    fn	from( pt: Pt3f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( pt: Pt3f) -> Self
     {
         [pt._X, pt._Y, pt._Z]
     }
 }
 impl From< Vex3f> for Pt3f {
-    fn	from( v: Vex3f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( v: Vex3f) -> Self
     {
         Self::New( v._Data[0], v._Data[1], v._Data[2])
     }
 }
 impl From< Pt3f> for Vex3f {
-    fn	from( pt: Pt3f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( pt: Pt3f) -> Self
     {
         Vex3f::New3( pt._X, pt._Y, pt._Z)
     }
@@ -72,7 +79,8 @@ pub struct WPt3f
 
 impl WPt3f
 {
-    pub fn	New( x: f32, y: f32, z: f32) -> Self
+    // Construct WPt3f
+    pub fn  New( x: f32, y: f32, z: f32) -> Self
     {
         Self {
             _X: x,
@@ -81,7 +89,9 @@ impl WPt3f
             _W: 1.0,
         }
     }
-    pub fn	WithW( x: f32, y: f32, z: f32, w: f32) -> Self
+
+    // Construct with the supplied homogeneous weight
+    pub fn  WithW( x: f32, y: f32, z: f32, w: f32) -> Self
     {
         Self {
             _X: x,
@@ -90,7 +100,7 @@ impl WPt3f
             _W: w,
         }
     }
-    pub fn	Pos( &self) -> [f32; 3]
+    pub fn  Pos( &self) -> [f32; 3]
     {
         [self._X, self._Y, self._Z]
     }
@@ -99,13 +109,15 @@ impl WPt3f
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl From< Vex4f> for WPt3f {
-    fn	from( v: Vex4f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( v: Vex4f) -> Self
     {
         Self::WithW( v._Data[0], v._Data[1], v._Data[2], v._Data[3])
     }
 }
 impl From< WPt3f> for Vex4f {
-    fn	from( pt: WPt3f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( pt: WPt3f) -> Self
     {
         Vex4f::New4( pt._X, pt._Y, pt._Z, pt._W)
     }
@@ -125,7 +137,8 @@ pub struct Dir3f
 
 impl Dir3f
 {
-    pub fn	New( x: f32, y: f32, z: f32) -> Self
+    // Construct Dir3f
+    pub fn  New( x: f32, y: f32, z: f32) -> Self
     {
         Self {
             _X: x,
@@ -133,7 +146,7 @@ impl Dir3f
             _Z: z,
         }
     }
-    pub fn	Vec( &self) -> [f32; 3]
+    pub fn  Vec( &self) -> [f32; 3]
     {
         [self._X, self._Y, self._Z]
     }
@@ -142,25 +155,29 @@ impl Dir3f
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl From< [f32; 3]> for Dir3f {
-    fn	from( d: [f32; 3]) -> Self
+    // Convert the source value into the destination representation
+    fn  from( d: [f32; 3]) -> Self
     {
         Self::New( d[0], d[1], d[2])
     }
 }
 impl From< Dir3f> for [f32; 3] {
-    fn	from( d: Dir3f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( d: Dir3f) -> Self
     {
         [d._X, d._Y, d._Z]
     }
 }
 impl From< Vex3f> for Dir3f {
-    fn	from( v: Vex3f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( v: Vex3f) -> Self
     {
         Self::New( v._Data[0], v._Data[1], v._Data[2])
     }
 }
 impl From< Dir3f> for Vex3f {
-    fn	from( d: Dir3f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( d: Dir3f) -> Self
     {
         Vex3f::New3( d._X, d._Y, d._Z)
     }
@@ -180,7 +197,8 @@ pub struct WPt2f
 
 impl WPt2f
 {
-    pub fn	New( u: f32, v: f32) -> Self
+    // Construct WPt2f
+    pub fn  New( u: f32, v: f32) -> Self
     {
         Self {
             _U: u,
@@ -188,7 +206,9 @@ impl WPt2f
             _W: 0.0,
         }
     }
-    pub fn	WithW( u: f32, v: f32, w: f32) -> Self
+
+    // Construct with the supplied homogeneous weight
+    pub fn  WithW( u: f32, v: f32, w: f32) -> Self
     {
         Self {
             _U: u,
@@ -196,7 +216,7 @@ impl WPt2f
             _W: w,
         }
     }
-    pub fn	Pos( &self) -> [f32; 2]
+    pub fn  Pos( &self) -> [f32; 2]
     {
         [self._U, self._V]
     }
@@ -205,13 +225,15 @@ impl WPt2f
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl From< Vex2f> for WPt2f {
-    fn	from( v: Vex2f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( v: Vex2f) -> Self
     {
         Self::New( v._Data[0], v._Data[1])
     }
 }
 impl From< WPt2f> for Vex2f {
-    fn	from( pt: WPt2f) -> Self
+    // Convert the source value into the destination representation
+    fn  from( pt: WPt2f) -> Self
     {
         Vex2f::New2( pt._U, pt._V)
     }
@@ -230,7 +252,8 @@ pub struct BBox3f
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl Default for BBox3f {
-    fn	default() -> Self
+    // Construct the default BBox3f
+    fn  default() -> Self
     {
         Self::Empty()
     }
@@ -240,30 +263,37 @@ impl Default for BBox3f {
 
 impl BBox3f
 {
-    pub fn	New( min: Pt3f, max: Pt3f) -> Self
+    // Construct BBox3f
+    pub fn  New( min: Pt3f, max: Pt3f) -> Self
     {
         Self {
             _Min: min,
             _Max: max,
         }
     }
-    pub fn	Empty() -> Self
+
+    // Construct an empty value
+    pub fn  Empty() -> Self
     {
         Self {
             _Min: Pt3f::New( f32::MAX, f32::MAX, f32::MAX),
             _Max: Pt3f::New( f32::MIN, f32::MIN, f32::MIN),
         }
     }
-    pub fn	FromPoints( points: Arr< '_, [f32; 3]>) -> Self
+
+    // Construct from points
+    pub fn  FromPoints( points: Arr< '_, [f32; 3]>) -> Self
     {
-        let  	mut bbox = Self::Empty();
+        let     mut bbox = Self::Empty();
         points.USeg().Traverse( |i| bbox.Extend( Pt3f::from( points[i])));
         if bbox.IsEmpty() {
             bbox = Self::New( Pt3f::New( -50.0, -50.0, -50.0), Pt3f::New( 50.0, 50.0, 50.0));
         }
         return bbox;
     }
-    pub fn	Extend( &mut self, pt: Pt3f)
+
+    // Extend the bounds to include the point
+    pub fn  Extend( &mut self, pt: Pt3f)
     {
         self._Min._X = self._Min._X.min( pt._X);
         self._Min._Y = self._Min._Y.min( pt._Y);
@@ -272,41 +302,49 @@ impl BBox3f
         self._Max._Y = self._Max._Y.max( pt._Y);
         self._Max._Z = self._Max._Z.max( pt._Z);
     }
-    pub fn	IsEmpty( &self) -> bool
+    pub fn  IsEmpty( &self) -> bool
     {
         self._Min._X > self._Max._X || self._Min._Y > self._Max._Y || self._Min._Z > self._Max._Z
     }
-    pub fn	Center( &self) -> Pt3f
+
+    // Compute the center coordinates
+    pub fn  Center( &self) -> Pt3f
     {
-        Pt3f::New( 
+        Pt3f::New(
             ( self._Min._X + self._Max._X) * 0.5,
             ( self._Min._Y + self._Max._Y) * 0.5,
             ( self._Min._Z + self._Max._Z) * 0.5,
         )
     }
-    pub fn	Extent( &self) -> Pt3f
+
+    // Compute the axis extents
+    pub fn  Extent( &self) -> Pt3f
     {
-        Pt3f::New( 
+        Pt3f::New(
             self._Max._X - self._Min._X,
             self._Max._Y - self._Min._Y,
             self._Max._Z - self._Min._Z,
         )
     }
-    pub fn	MaxDim( &self) -> f32
+
+    // Max dimension
+    pub fn  MaxDim( &self) -> f32
     {
-        let  	ext = self.Extent();
+        let     ext = self.Extent();
         ext._X.max( ext._Y).max( ext._Z)
     }
-    pub fn	ScaleNorm( &self, targetExtent: f32) -> f32
+
+    // Compute the bounding-box normalization scale
+    pub fn  ScaleNorm( &self, targetExtent: f32) -> f32
     {
-        let  	maxDim = self.MaxDim();
+        let     maxDim = self.MaxDim();
         if maxDim > 1e-4 {
             targetExtent / maxDim
         } else {
             1.0
         }
     }
-    pub fn	Corners( &self) -> [Pt3f; 8]
+    pub fn  Corners( &self) -> [Pt3f; 8]
     {
         [
             Pt3f::New( self._Min._X, self._Min._Y, self._Min._Z),
@@ -319,7 +357,9 @@ impl BBox3f
             Pt3f::New( self._Min._X, self._Max._Y, self._Max._Z),
         ]
     }
-    pub const fn	BoxEdges() -> [( usize, usize); 12]
+
+    // Box edges
+    pub const fn    BoxEdges() -> [( usize, usize); 12]
     {
         [
             ( 0, 1), ( 1, 2), ( 2, 3), ( 3, 0),
@@ -327,11 +367,15 @@ impl BBox3f
             ( 0, 4), ( 1, 5), ( 2, 6), ( 3, 7),
         ]
     }
-    pub fn	Min( &self) -> [f32; 3]
+
+    // Compute the componentwise minimum
+    pub fn  Min( &self) -> [f32; 3]
     {
         self._Min.Pos()
     }
-    pub fn	Max( &self) -> [f32; 3]
+
+    // Compute the componentwise maximum
+    pub fn  Max( &self) -> [f32; 3]
     {
         self._Max.Pos()
     }

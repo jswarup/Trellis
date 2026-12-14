@@ -16,6 +16,8 @@ pub use crate::fenst::xplr::PortSide;
 use crate::fenst::xplr::{CircuitXplr, PortDescriptor, PortDirection, WireDescriptor};
 use crate::silo::USeg;
 
+// Indexed circuit placement, pin positioning, Manhattan routing, and schematic emission.
+
 //-------------------------------------------------------------------------------------------------
 // Layout Constants & Geometry Metrics
 
@@ -48,6 +50,7 @@ pub struct Cask2dPinNode
 
 impl Cask2dPinNode
 {
+    // Construct Cask2dPinNode
     pub fn New(
         moduleName: impl Into<String>,
         portName: impl Into<String>,
@@ -60,6 +63,7 @@ impl Cask2dPinNode
         Self::NewWithSide(moduleName, portName, direction, PortSide::West, bounds, point, netName)
     }
 
+    // Construct with side
     pub fn NewWithSide(
         moduleName: impl Into<String>,
         portName: impl Into<String>,
@@ -117,6 +121,7 @@ pub struct Cask2dWire
 
 impl Cask2dWire
 {
+    // Construct Cask2dWire
     pub fn New(
         netName: impl Into<String>,
         driverModule: impl Into<String>,
@@ -198,6 +203,7 @@ struct ModuleRecord
     rank:            u32,
 }
 
+/// Port-placement record linking an indexed port to its schematic position.
 struct PlacedPortRecord
 {
     module_name: String,
@@ -209,6 +215,7 @@ struct PlacedPortRecord
     net_name:    String,
 }
 
+/// Groups one routed signal's driving port and destination ports.
 struct DriverSinkGroup
 {
     driver:   (String, String),
@@ -255,6 +262,7 @@ fn ExtractModuleModel(
     }
 }
 
+// Find module index
 fn FindModuleIndex(modules: &[ModuleRecord], name: &str) -> u32
 {
     let mut found = INVALID_INDEX;
@@ -293,6 +301,7 @@ fn DfsRank(
     color[u as usize] = 2;
 }
 
+// Rank modules
 fn RankModules(modules: &mut [ModuleRecord], wires: &[WireDescriptor]) -> (u32, Vec<Vec<u32>>)
 {
     let n = modules.len() as u32;
@@ -470,6 +479,7 @@ fn DeterminePortSide(
     }
 }
 
+// Determine root port side
 fn DetermineRootPortSide(
     port: &PortDescriptor,
     modules: &[ModuleRecord],
@@ -528,6 +538,7 @@ fn DetermineRootPortSide(
     }
 }
 
+// Sort columns by connectivity
 fn SortColumnsByConnectivity(
     cols: &mut [Vec<u32>],
     modules: &[ModuleRecord],
@@ -665,6 +676,7 @@ fn SortColumnsByConnectivity(
     }
 }
 
+// Port peer row order
 fn PortPeerRowOrder(
     modIdx: usize,
     port: &PortDescriptor,
@@ -1002,6 +1014,7 @@ fn PlaceModulesAndPorts(
     (totalBounds, placedPorts)
 }
 
+// Find placed port record
 fn FindPlacedPortRecord<'a>(
     ports: &'a [PlacedPortRecord],
     moduleName: &str,
@@ -1022,6 +1035,7 @@ fn FindPlacedPortRecord<'a>(
     found
 }
 
+// Find placed port
 fn FindPlacedPort(
     ports: &[PlacedPortRecord],
     moduleName: &str,
@@ -1048,6 +1062,7 @@ fn PinFacingDirection(port: &PlacedPortRecord, totalWidth: f32) -> PortSide
     }
 }
 
+// Route manhattan wires
 fn RouteManhattanWires(
     wires: &[WireDescriptor],
     placedPorts: &mut [PlacedPortRecord],

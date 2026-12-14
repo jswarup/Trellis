@@ -1,9 +1,11 @@
 // vcd_stream.rs ----------------------------------------------------------------------------------
-use	crate::rube::engine::SimEngine;
-use	crate::rube::layout::Layout;
-use	crate::rube::port::PortId;
-use	crate::silo::{ Buff, Stash, USeg };
-use	std::io::Write;
+use crate::rube::engine::SimEngine;
+use crate::rube::layout::Layout;
+use crate::rube::port::PortId;
+use crate::silo::{ Buff, Stash, USeg };
+use std::io::Write;
+
+// Bounded-memory streaming VCD emission and signal registration.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -19,29 +21,31 @@ pub struct VcdStreamingWriter< W: Write>
 
 impl< W: Write> VcdStreamingWriter< W>
 {
-    pub fn	New( writer: W, layout: &Layout, engine: &SimEngine) -> Self
+    // Construct VcdStreamingWriter
+    pub fn  New( writer: W, layout: &Layout, engine: &SimEngine) -> Self
     {
         Self::WithTimescale( writer, layout, engine, "1ns")
     }
 
-    pub fn	WithTimescale(
+    // Construct with timescale
+    pub fn  WithTimescale(
         writer: W,
         layout: &Layout,
         engine: &SimEngine,
         timescale: impl Into< String>,
     ) -> Self
     {
-        let  	trigCount = engine.Triggers().Size();
-        let  	mut trigToIdStr = Stash::WithCapacity( trigCount);
-        let  	mut trigBits = Stash::WithCapacity( trigCount);
+        let     trigCount = engine.Triggers().Size();
+        let     mut trigToIdStr = Stash::WithCapacity( trigCount);
+        let     mut trigBits = Stash::WithCapacity( trigCount);
         USeg::FromLen( trigCount).Traverse( |i| {
             trigToIdStr.Push( Self::GenerateIdStr( i));
             trigBits.Push( 1);
         });
-        let  	portCount = layout.Ports().Size();
+        let     portCount = layout.Ports().Size();
         USeg::FromLen( portCount).Traverse( |pIdx| {
-            let  	portId = PortId::In( pIdx);
-            let  	trigId = engine.GetPortTrigger( portId);
+            let     portId = PortId::In( pIdx);
+            let     trigId = engine.GetPortTrigger( portId);
             if trigId != u32::MAX && trigId < trigCount
                 && let Some( port ) = layout.Ports().Get( pIdx)
             {
@@ -57,16 +61,17 @@ impl< W: Write> VcdStreamingWriter< W>
         }
     }
 
-    #[inline] pub const fn	IsHeaderDone( &self) -> bool { self._HeaderDone }
-    #[inline] pub fn	Timescale( &self) -> &str { &self._Timescale }
+    #[inline] pub const fn  IsHeaderDone( &self) -> bool { self._HeaderDone }
+    #[inline] pub fn    Timescale( &self) -> &str { &self._Timescale }
 
-    pub fn	WriteHeader( &mut self, layout: &Layout, engine: &SimEngine) -> std::io::Result< ()>
+    // Write header
+    pub fn  WriteHeader( &mut self, layout: &Layout, engine: &SimEngine) -> std::io::Result< ()>
     {
         writeln!( self._Writer, "$version\n   Trellis Rube Engine\n$end")?;
         writeln!( self._Writer, "$timescale {} $end", self._Timescale)?;
 
-        let  	writer = &mut self._Writer;
-        let  	trigToIdStr = &self._TrigToIdStr;
+        let     writer = &mut self._Writer;
+        let     trigToIdStr = &self._TrigToIdStr;
 
         layout.TraverseModules( |module, _, enter| {
             if !enter
@@ -75,17 +80,17 @@ impl< W: Write> VcdStreamingWriter< W>
                 return true;
             }
             let _ = writeln!( writer, "$scope module {} $end", layout.LocalName( module.Id()));
-            let  	writePort = |pId: PortId, w: &mut W| {
-                let  	port = layout.Port( pId);
-                let  	trigId = engine.GetPortTrigger( pId);
+            let     writePort = |pId: PortId, w: &mut W| {
+                let     port = layout.Port( pId);
+                let     trigId = engine.GetPortTrigger( pId);
                 if trigId < trigToIdStr.Size()
                 {
-                    let  	name = port
+                    let     name = port
                         .Name()
                         .strip_prefix( module.Name())
                         .and_then( |suffix| suffix.strip_prefix( '.'))
                         .unwrap_or( port.Name());
-                    let _ = writeln!( 
+                    let _ = writeln!(
                         w,
                         "$var wire {} {} {} $end",
                         port.Type().Bits(),
@@ -102,16 +107,16 @@ impl< W: Write> VcdStreamingWriter< W>
         writeln!( self._Writer, "$enddefinitions $end")?;
         writeln!( self._Writer, "$dumpvars")?;
 
-        let  	trigCount = engine.Triggers().Size();
-        let  	writer = &mut self._Writer;
-        let  	trigBits = &self._TrigBits;
+        let     trigCount = engine.Triggers().Size();
+        let     writer = &mut self._Writer;
+        let     trigBits = &self._TrigBits;
 
         USeg::FromLen( trigCount).Traverse( |i| {
-            let  	val = engine.GetTrigger( i);
-            let  	bits = if i < trigBits.Size() { trigBits[i] } else { 1 };
-            let  	isX = engine.Triggers().IsX( i);
-            let  	isZ = engine.Triggers().IsI( i);
-            let  	vcdId = &trigToIdStr[i];
+            let     val = engine.GetTrigger( i);
+            let     bits = if i < trigBits.Size() { trigBits[i] } else { 1 };
+            let     isX = engine.Triggers().IsX( i);
+            let     isZ = engine.Triggers().IsI( i);
+            let     vcdId = &trigToIdStr[i];
             let _ = Self::WriteFormattedVal( writer, val, bits, isX, isZ, vcdId);
         });
 
@@ -120,34 +125,37 @@ impl< W: Write> VcdStreamingWriter< W>
         self._Writer.flush()
     }
 
-    pub fn	DumpCycle( &mut self, engine: &SimEngine) -> std::io::Result< ()>
+    // Dump cycle
+    pub fn  DumpCycle( &mut self, engine: &SimEngine) -> std::io::Result< ()>
     {
         self.DumpTimestamp( engine.CycleCount() as u64)?;
-        let  	trigCount = engine.Triggers().Size();
-        let  	writer = &mut self._Writer;
-        let  	trigToIdStr = &self._TrigToIdStr;
-        let  	trigBits = &self._TrigBits;
+        let     trigCount = engine.Triggers().Size();
+        let     writer = &mut self._Writer;
+        let     trigToIdStr = &self._TrigToIdStr;
+        let     trigBits = &self._TrigBits;
 
         USeg::FromLen( trigCount).Traverse( |i| {
             if engine.Triggers().IsEdge( i)
             {
-                let  	val = engine.GetTrigger( i);
-                let  	bits = if i < trigBits.Size() { trigBits[i] } else { 1 };
-                let  	isX = engine.Triggers().IsX( i);
-                let  	isZ = engine.Triggers().IsI( i);
-                let  	vcdId = &trigToIdStr[i];
+                let     val = engine.GetTrigger( i);
+                let     bits = if i < trigBits.Size() { trigBits[i] } else { 1 };
+                let     isX = engine.Triggers().IsX( i);
+                let     isZ = engine.Triggers().IsI( i);
+                let     vcdId = &trigToIdStr[i];
                 let _ = Self::WriteFormattedVal( writer, val, bits, isX, isZ, vcdId);
             }
         });
         Ok( ())
     }
 
-    pub fn	DumpTimestamp( &mut self, timestamp: u64) -> std::io::Result< ()>
+    // Dump timestamp
+    pub fn  DumpTimestamp( &mut self, timestamp: u64) -> std::io::Result< ()>
     {
         writeln!( self._Writer, "#{}", timestamp)
     }
 
-    pub fn	DumpValueChange(
+    // Dump value change
+    pub fn  DumpValueChange(
         &mut self,
         trigId: u32,
         val: u64,
@@ -157,30 +165,32 @@ impl< W: Write> VcdStreamingWriter< W>
     {
         if trigId < self._TrigToIdStr.Size()
         {
-            let  	bits = self._TrigBits[trigId];
-            let  	id = &self._TrigToIdStr[trigId];
+            let     bits = self._TrigBits[trigId];
+            let     id = &self._TrigToIdStr[trigId];
             Self::WriteFormattedVal( &mut self._Writer, val, bits, isX, isZ, id)?;
         }
         Ok( ())
     }
 
-    pub fn	Flush( &mut self) -> std::io::Result< ()>
+    // Flush pending output to the writer
+    pub fn  Flush( &mut self) -> std::io::Result< ()>
     {
         self._Writer.flush()
     }
 
-    pub fn	IntoInner( self) -> W
+    // Transfer into inner
+    pub fn  IntoInner( self) -> W
     {
         self._Writer
     }
 
     // Helpers
-    fn	GenerateIdStr( mut val: u32) -> String
+    fn  GenerateIdStr( mut val: u32) -> String
     {
-        let  	mut res = String::new();
+        let     mut res = String::new();
         loop
         {
-            let  	mut ch = ( ( val % 92) as u8) + 33;
+            let     mut ch = ( ( val % 92) as u8) + 33;
             if ch >= b'#'
             {
                 ch += 1;
@@ -199,7 +209,8 @@ impl< W: Write> VcdStreamingWriter< W>
         res
     }
 
-    fn	WriteFormattedVal(
+    // Write formatted value
+    fn  WriteFormattedVal(
         w: &mut W,
         val: u64,
         bits: u32,
@@ -210,7 +221,7 @@ impl< W: Write> VcdStreamingWriter< W>
     {
         if bits <= 1
         {
-            let  	c = if isZ {
+            let     c = if isZ {
                 'z'
             } else if isX {
                 'x'
@@ -234,9 +245,9 @@ impl< W: Write> VcdStreamingWriter< W>
             }
             else
             {
-                let  	mut started = false;
+                let     mut started = false;
                 USeg::FromLen( bits).TraverseRev( |i| {
-                    let  	mask = 1u64 << i;
+                    let     mask = 1u64 << i;
                     if ( val & mask) != 0
                     {
                         let _ = write!( w, "1");
@@ -252,3 +263,5 @@ impl< W: Write> VcdStreamingWriter< W>
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

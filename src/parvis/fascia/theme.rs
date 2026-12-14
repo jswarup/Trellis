@@ -1,6 +1,9 @@
+// theme.rs ------------------------------------------------------------------------------------
 // src/fascia/theme.rs
 use iced::widget::{button, container};
 use iced::{Background, Border, Color, Font, Shadow};
+
+// Workbench palettes, theme selection, and reusable widget styling.
 
 //-------------------------------------------------------------------------------------------------
 /// Predefined native visual themes supported by Fascia.
@@ -15,6 +18,7 @@ pub enum FasciaTheme
 }
 impl Default for FasciaTheme
 {
+    // Construct the default FasciaTheme
     fn default() -> Self { Self::native_default() }
 }
 impl FasciaTheme
@@ -355,6 +359,7 @@ impl ThemePalette
 pub struct FasciaStyle;
 impl FasciaStyle
 {
+    // Menubar container
     pub fn menubar_container(palette: ThemePalette) -> container::Style
     {
         container::Style { background: Some(Background::Color(palette.menubar_bg)),
@@ -365,6 +370,8 @@ impl FasciaStyle
                            shadow:     Shadow::default(),
                            snap:       true, }
     }
+
+    // Toolbar container
     pub fn toolbar_container(palette: ThemePalette) -> container::Style
     {
         container::Style { background: Some(Background::Color(palette.toolbar_bg)),
@@ -375,6 +382,8 @@ impl FasciaStyle
                            shadow:     Shadow::default(),
                            snap:       true, }
     }
+
+    // Activity bar container
     pub fn activity_bar_container(palette: ThemePalette) -> container::Style
     {
         container::Style { background: Some(Background::Color(palette.activity_bar_bg)),
@@ -385,6 +394,8 @@ impl FasciaStyle
                            shadow:     Shadow::default(),
                            snap:       true, }
     }
+
+    // Sidebar container
     pub fn sidebar_container(palette: ThemePalette) -> container::Style
     {
         container::Style { background: Some(Background::Color(palette.sidebar_bg)),
@@ -395,6 +406,8 @@ impl FasciaStyle
                            shadow:     Shadow::default(),
                            snap:       true, }
     }
+
+    // Tab bar container
     pub fn tab_bar_container(palette: ThemePalette) -> container::Style
     {
         container::Style { background: Some(Background::Color(palette.tab_bar_bg)),
@@ -405,6 +418,8 @@ impl FasciaStyle
                            shadow:     Shadow::default(),
                            snap:       true, }
     }
+
+    // Content container
     pub fn content_container(palette: ThemePalette) -> container::Style
     {
         container::Style { background: Some(Background::Color(palette.content_bg)),
@@ -413,6 +428,8 @@ impl FasciaStyle
                            shadow:     Shadow::default(),
                            snap:       true, }
     }
+
+    // Status bar container
     pub fn status_bar_container(palette: ThemePalette) -> container::Style
     {
         container::Style { background: Some(Background::Color(palette.status_bar_bg)),
@@ -421,6 +438,8 @@ impl FasciaStyle
                            shadow:     Shadow::default(),
                            snap:       true, }
     }
+
+    // Activity bar button
     pub fn activity_bar_button(palette: ThemePalette, is_active: bool, status: button::Status)
                                -> button::Style
     {
@@ -449,6 +468,8 @@ impl FasciaStyle
                         shadow:     Shadow::default(),
                         snap:       true, }
     }
+
+    // Toolbar button
     pub fn toolbar_button(palette: ThemePalette, status: button::Status) -> button::Style
     {
         let bg = match status {
@@ -464,6 +485,8 @@ impl FasciaStyle
                         shadow:     Shadow::default(),
                         snap:       true, }
     }
+
+    // Menu item button
     pub fn menu_item_button(palette: ThemePalette, status: button::Status) -> button::Style
     {
         let bg = match status {
@@ -479,6 +502,8 @@ impl FasciaStyle
                         shadow:     Shadow::default(),
                         snap:       true, }
     }
+
+    // Tab button
     pub fn tab_button(palette: ThemePalette, is_active: bool, status: button::Status)
                       -> button::Style
     {
@@ -507,6 +532,8 @@ impl FasciaStyle
                         shadow:     Shadow::default(),
                         snap:       true, }
     }
+
+    // Tab close button
     pub fn tab_close_button(palette: ThemePalette, status: button::Status) -> button::Style
     {
         let bg = match status {
@@ -520,6 +547,8 @@ impl FasciaStyle
                         shadow:     Shadow::default(),
                         snap:       true, }
     }
+
+    // Tree row button
     pub fn tree_row_button(palette: ThemePalette, is_selected: bool, status: button::Status)
                            -> button::Style
     {
@@ -543,6 +572,7 @@ impl FasciaStyle
                         snap:       true, }
     }
 
+    // Overlay container
     pub fn overlay_container(palette: ThemePalette) -> container::Style
     {
         return container::Style {
@@ -558,6 +588,7 @@ impl FasciaStyle
         };
     }
 
+    // Card container
     pub fn card_container(palette: ThemePalette) -> container::Style
     {
         return container::Style {
@@ -573,6 +604,7 @@ impl FasciaStyle
         };
     }
 
+    // Toast container
     pub fn toast_container(palette: ThemePalette, accent_border: Color) -> container::Style
     {
         return container::Style {
@@ -588,6 +620,7 @@ impl FasciaStyle
         };
     }
 
+    // Splitter handle
     pub fn splitter_handle(palette: ThemePalette, is_hovered: bool, is_dragging: bool) -> container::Style
     {
         let bg = if is_dragging {
@@ -653,3 +686,5 @@ pub fn default_code_font(theme: FasciaTheme) -> Font
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

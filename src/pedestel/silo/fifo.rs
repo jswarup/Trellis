@@ -1,5 +1,7 @@
 // fifo.rs ---------------------------------------------------------------------------------------------------------
-use	std::mem::MaybeUninit;
+use std::mem::MaybeUninit;
+
+// Fixed-capacity FIFO storage with reusable slots and explicit enqueue/dequeue operations.
 
 //-------------------------------------------------------------------------------------------------
 // Fifo — static, fixed-size circular buffer queue.
@@ -14,7 +16,8 @@ pub struct Fifo< T, const N: usize>
 }
 impl< T, const N: usize> Fifo< T, N>
 {
-    pub const fn	New() -> Self
+    // Construct Fifo
+    pub const fn    New() -> Self
     {
         assert!( N > 0, "Fifo capacity must be > 0");
         Self {
@@ -25,26 +28,28 @@ impl< T, const N: usize> Fifo< T, N>
         }
     }
     #[inline]
-    pub const fn	IsEmpty( &self) -> bool
+    pub const fn    IsEmpty( &self) -> bool
     {
         self._Size == 0
     }
     #[inline]
-    pub const fn	IsFull( &self) -> bool
+    pub const fn    IsFull( &self) -> bool
     {
         self._Size == N as u32
     }
     #[inline]
-    pub const fn	Size( &self) -> u32
+    pub const fn    Size( &self) -> u32
     {
         self._Size
     }
     #[inline]
-    pub const fn	Capacity( &self) -> u32
+    pub const fn    Capacity( &self) -> u32
     {
         N as u32
     }
-    pub fn	PushBack( &mut self, val: T) -> bool
+
+    // Enqueue an item at the back
+    pub fn  PushBack( &mut self, val: T) -> bool
     {
         if self.IsFull() {
             return false;
@@ -57,12 +62,14 @@ impl< T, const N: usize> Fifo< T, N>
         self._Size += 1;
         true
     }
-    pub fn	PopFront( &mut self) -> Option< T>
+
+    // Dequeue the oldest item
+    pub fn  PopFront( &mut self) -> Option< T>
     {
         if self.IsEmpty() {
             None
         } else {
-            let  	val = unsafe { self._Data[self._Head as usize].assume_init_read() };
+            let     val = unsafe { self._Data[self._Head as usize].assume_init_read() };
             self._Head += 1;
             if self._Head == N as u32 {
                 self._Head = 0;
@@ -71,7 +78,7 @@ impl< T, const N: usize> Fifo< T, N>
             Some( val)
         }
     }
-    pub fn	Front( &self) -> Option< &T>
+    pub fn  Front( &self) -> Option< &T>
     {
         if self.IsEmpty() {
             None
@@ -79,20 +86,26 @@ impl< T, const N: usize> Fifo< T, N>
             unsafe { Some( self._Data[self._Head as usize].assume_init_ref()) }
         }
     }
-    pub fn	Clear( &mut self)
+
+    // Clear the stored contents
+    pub fn  Clear( &mut self)
     {
         while self.PopFront().is_some() {}
     }
 }
 impl< T, const N: usize> Default for Fifo< T, N> {
-    fn	default() -> Self
+    // Construct the default Fifo
+    fn  default() -> Self
     {
         Self::New()
     }
 }
 impl< T, const N: usize> Drop for Fifo< T, N> {
-    fn	drop( &mut self)
+    // Release owned resources and finish scoped cleanup
+    fn  drop( &mut self)
     {
         self.Clear();
     }
 }
+
+//-------------------------------------------------------------------------------------------------

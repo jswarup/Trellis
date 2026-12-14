@@ -6,6 +6,8 @@ use crate::fleck::sketch::{CircularArc, LineSegment, SketchDocument, SketchEntit
 use crate::fleck::sketch_edit::{SketchPatch, SketchPatchBuilder};
 use crate::silo::{IArr, Stash};
 
+// Tangent fillet and chamfer calculations for pairs of sketch line segments.
+
 //-------------------------------------------------------------------------------------------------
 
 /// Result of a 2D corner fillet calculation between two line segments.
@@ -33,6 +35,7 @@ pub struct ChamferResult
 
 //-------------------------------------------------------------------------------------------------
 
+/// Groups tangent fillet and chamfer construction for sketch line corners.
 pub struct SketchFillet;
 
 impl SketchFillet

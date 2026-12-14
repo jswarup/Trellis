@@ -1,8 +1,10 @@
 // sat.rs -----------------------------------------------------------------------------------------
-use	crate::silo::{ Arr, Buff, Stash, USeg };
-use	core::fmt;
-use	std::sync::atomic::{ AtomicBool, Ordering };
-use	std::time::Instant;
+use crate::silo::{ Arr, Buff, Stash, USeg };
+use core::fmt;
+use std::sync::atomic::{ AtomicBool, Ordering };
+use std::time::Instant;
+
+// Boolean clauses, watched-literal propagation, bounded search, and SAT diagnostics.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -14,8 +16,11 @@ impl SatVar
 {
     pub const K_INVALID: u32 = u32::MAX;
 
+    // Construct the invalid identifier sentinel
     pub fn  Invalid() -> Self { return Self( Self::K_INVALID); }
     pub fn  IsValid( self) -> bool { return self.0 < SatProblem::K_DEFAULT_MAX_VARS; }
+
+    // Resolve a shared indexed element
     pub fn  Index( self) -> u32 { return self.0; }
 }
 
@@ -27,16 +32,19 @@ pub struct Lit( pub u32);
 
 impl Lit
 {
+    // Construct a positive SAT literal
     pub fn  Pos( var: SatVar) -> Self
     {
         return Self::FromVar( var, false);
     }
 
+    // Negate the operand
     pub fn  Neg( var: SatVar) -> Self
     {
         return Self::FromVar( var, true);
     }
 
+    // Construct from variable
     pub fn  FromVar( var: SatVar, negated: bool) -> Self
     {
         // Never let the sign-bit shift turn an invalid ID into an existing variable.
@@ -44,14 +52,20 @@ impl Lit
         return Self( ( index << 1) | u32::from( negated));
     }
 
+    // Read the encoded literal bits
     pub fn  Raw( self) -> u32 { return self.0; }
+
+    // Resolve the literal variable
     pub fn  Var( self) -> SatVar { return SatVar( self.0 >> 1); }
     pub fn  IsNeg( self) -> bool { return ( self.0 & 1) != 0; }
+
+    // Invert the literal polarity
     pub fn  Negated( self) -> Self { return Self( self.0 ^ 1); }
 }
 
 //-------------------------------------------------------------------------------------------------
 
+/// Start/count record locating one clause within contiguous literal storage.
 #[derive( Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ClauseRange
 {
@@ -101,6 +115,7 @@ pub enum UnknownReason
     InvalidTheoryInput,
 }
 
+/// Search-counter record reporting Boolean propagation, decisions, and conflicts.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct SatStats
 {
@@ -109,6 +124,7 @@ pub struct SatStats
     pub _Conflicts:    u64,
 }
 
+/// Resource-limit record bounding SAT search work.
 #[derive( Clone, Debug)]
 pub struct SatLimits< 'a>
 {
@@ -120,6 +136,7 @@ pub struct SatLimits< 'a>
 
 impl Default for SatLimits< '_>
 {
+    // Construct the default SatLimits
     fn  default() -> Self
     {
         return Self {
@@ -133,6 +150,7 @@ impl Default for SatLimits< '_>
 
 impl SatLimits< '_>
 {
+    // Check interrupt
     pub(crate) fn  CheckInterrupt( &self) -> Option< UnknownReason>
     {
         if let Some( cancel) = self._Cancel
@@ -177,6 +195,7 @@ pub struct SatProblem
 
 impl Default for SatProblem
 {
+    // Construct the default SatProblem
     fn  default() -> Self { return Self::New(); }
 }
 
@@ -186,6 +205,7 @@ impl SatProblem
     pub const K_DEFAULT_MAX_CLAUSES:  u32 = 1 << 26;
     pub const K_DEFAULT_MAX_LITERALS: u32 = 1 << 28;
 
+    // Construct SatProblem
     pub fn  New() -> Self
     {
         return Self {
@@ -199,6 +219,7 @@ impl SatProblem
         };
     }
 
+    // Construct with variables
     pub fn  WithVars( numVars: u32) -> Result< Self, SatPrepError>
     {
         if numVars > Self::K_DEFAULT_MAX_VARS
@@ -210,6 +231,7 @@ impl SatProblem
         return Ok( prob);
     }
 
+    // Set limits
     pub fn  SetLimits( &mut self, maxVars: u32, maxClauses: u32, maxLiterals: u32)
     {
         self._MaxVars = maxVars.min( Self::K_DEFAULT_MAX_VARS);
@@ -219,6 +241,8 @@ impl SatProblem
 
     pub fn  VarCount( &self) -> u32 { return self._NumVars; }
     pub fn  ClauseCount( &self) -> u32 { return self._Clauses.Size(); }
+
+    // Literal count
     pub fn  LiteralCount( &self) -> u32 { return self._Literals.Size(); }
     pub fn  HasEmptyClause( &self) -> bool { return self._HasEmptyClause; }
 
@@ -228,6 +252,7 @@ impl SatProblem
         return self._Literals.Arr().Slice( r._Start, r._Len);
     }
 
+    // Construct variable
     pub fn  NewVar( &mut self) -> Result< SatVar, SatPrepError>
     {
         if self._NumVars >= self._MaxVars
@@ -239,6 +264,7 @@ impl SatProblem
         return Ok( v);
     }
 
+    // Resolve the literal variable
     pub fn  Var( &self, index: u32) -> Result< SatVar, SatPrepError>
     {
         if index >= self._NumVars
@@ -248,6 +274,7 @@ impl SatProblem
         return Ok( SatVar( index));
     }
 
+    // Add the Boolean assertion to the problem
     pub fn  Assert( &mut self, lit: Lit) -> Result< (), SatPrepError>
     {
         return self.AddClause( Arr::from( &[lit]));
@@ -269,6 +296,7 @@ impl SatProblem
         return result;
     }
 
+    // Encode or
     pub fn  EncodeOr( &mut self, z: Lit, a: Lit, b: Lit) -> Result< (), SatPrepError>
     {
         return self.EncodeAnd( z.Negated(), a.Negated(), b.Negated());
@@ -364,6 +392,7 @@ impl SatProblem
         return Ok( ());
     }
 
+    // Verify model
     pub fn  VerifyModel( &self, model: Arr< '_, bool>) -> bool
     {
         if self._HasEmptyClause || model.Size() != self._NumVars
@@ -401,6 +430,7 @@ impl SatProblem
 
 //-------------------------------------------------------------------------------------------------
 
+/// Backtracking state retained for one Boolean search decision.
 #[derive( Copy, Clone)]
 struct DecisionFrame
 {
@@ -420,11 +450,13 @@ pub struct SatWorkspace
 
 impl Default for SatWorkspace
 {
+    // Construct the default SatWorkspace
     fn  default() -> Self { return Self::New(); }
 }
 
 impl SatWorkspace
 {
+    // Construct SatWorkspace
     pub fn  New() -> Self
     {
         return Self {
@@ -437,12 +469,14 @@ impl SatWorkspace
 
     pub fn  LastStats( &self) -> SatStats { return self._Stats; }
 
+    // Literal value
     fn  LitVal( &self, lit: Lit) -> i8
     {
         let     a = self._Assignments[lit.Var().Index()];
         return if lit.IsNeg() { -a } else { a };
     }
 
+    // Assign literal
     fn  AssignLit( &mut self, lit: Lit)
     {
         let     val = if lit.IsNeg() { -1 } else { 1 };
@@ -450,6 +484,7 @@ impl SatWorkspace
         self._Trail.Push( lit);
     }
 
+    // Undo assignments back to the recorded trail position
     fn  UndoTrailTo( &mut self, mark: u32)
     {
         while self._Trail.Size() > mark
@@ -461,6 +496,7 @@ impl SatWorkspace
         }
     }
 
+    // Solve the prepared constraint problem
     pub fn  Solve( &mut self, problem: &SatProblem, limits: &SatLimits< '_>) -> SatResult
     {
         let     numVars = problem.VarCount();

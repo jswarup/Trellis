@@ -4,6 +4,8 @@
 use crate::fleck::sketch::{Circle, CircularArc, Ellipse, LineSegment, SketchPoint, SketchPrimitive};
 use crate::silo::{Arr, Stash};
 
+// Sketch hit testing, nearest-point queries, snapping, and selection bounds.
+
 //-------------------------------------------------------------------------------------------------
 // Snap Candidate Records
 
@@ -17,6 +19,7 @@ pub enum SnapKind
     Grid,
 }
 
+/// Candidate snap record pairing a location and kind with its entity ID and distance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SnapCandidate
 {
@@ -28,6 +31,7 @@ pub struct SnapCandidate
 
 impl SnapCandidate
 {
+    // Construct SnapCandidate
     pub fn New(point: SketchPoint, kind: SnapKind, entity_id: u32, distance: f64) -> Self
     {
         Self {

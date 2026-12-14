@@ -1,6 +1,8 @@
 //-- vcd_model.rs -------------------------------------------------------------------------------------------------
-use	crate::rube::vcdio::{ VcdModel, VcdScope };
-use	crate::silo::{ Arr, Buff, IArr, Stash };
+use crate::rube::vcdio::{ VcdModel, VcdScope };
+use crate::silo::{ Arr, Buff, IArr, Stash };
+
+// Display-oriented signal timelines and waveform-provider adaptation.
 
 //-------------------------------------------------------------------------------------------------
 /// A flattened, display-optimized timeline signal extracted from a VCD model.
@@ -71,6 +73,7 @@ impl VcdSignal
         return self._Changes.Arr().Slice( first, last.saturating_sub( first));
     }
 
+    // Next change
     pub fn  NextChange( &self, time: u64) -> Option<u64>
     {
         return self._Changes.Arr().Get( self.FirstAfter( time)).map( |change| change.0);
@@ -89,19 +92,19 @@ impl VcdSignal
     }
 
     #[inline]
-    pub fn	IsSingleBit( &self) -> bool
+    pub fn  IsSingleBit( &self) -> bool
     {
         self._Bits <= 1
     }
     /// Queries the signal value at an arbitrary simulation time using binary search.
-    pub fn	ValueAt( &self, time: u64) -> &str
+    pub fn  ValueAt( &self, time: u64) -> &str
     {
-        let  	arr = self._Changes.Arr();
+        let     arr = self._Changes.Arr();
         if arr.IsEmpty() {
             return "x";
         }
-        let  	res = arr.USeg().BinarySearch( |idx| arr[idx].0.cmp( &time));
-        let  	changeIdx = match res {
+        let     res = arr.USeg().BinarySearch( |idx| arr[idx].0.cmp( &time));
+        let     changeIdx = match res {
             Ok( idx) => idx,
             Err( ins) => {
                 if ins == 0 {
@@ -116,6 +119,7 @@ impl VcdSignal
 
 //-------------------------------------------------------------------------------------------------
 
+/// Accumulates value changes for one signal while building a display timeline.
 #[derive( Default)]
 struct SignalAccum
 {
@@ -140,7 +144,8 @@ pub struct VcdDisplayModel
     _Scopes:    Buff< VcdScope>,
 }
 impl Default for VcdDisplayModel {
-    fn	default() -> Self
+    // Construct the default VcdDisplayModel
+    fn  default() -> Self
     {
         Self::New()
     }
@@ -172,7 +177,8 @@ impl VcdDisplayModel
         return self._Scopes.Arr();
     }
 
-    pub fn	New() -> Self
+    // Construct VcdDisplayModel
+    pub fn  New() -> Self
     {
         Self {
             _Signals: Buff::New(),
@@ -182,13 +188,17 @@ impl VcdDisplayModel
             _Scopes: Buff::New(),
         }
     }
+
+    // Signal count
     #[inline]
-    pub fn	SignalCount( &self) -> u32
+    pub fn  SignalCount( &self) -> u32
     {
         self._Signals.Size()
     }
+
+    // Resolve the requested waveform signal
     #[inline]
-    pub fn	Signal( &self, idx: u32) -> Option< &VcdSignal>
+    pub fn  Signal( &self, idx: u32) -> Option< &VcdSignal>
     {
         if idx < self._Signals.Size() {
             Some( &self._Signals[idx])
@@ -196,10 +206,12 @@ impl VcdDisplayModel
             None
         }
     }
-    pub fn	SignalByName( &self, name: &str) -> Option< &VcdSignal>
+
+    // Signal by name
+    pub fn  SignalByName( &self, name: &str) -> Option< &VcdSignal>
     {
         let mut foundIdx    = u32::MAX;
-        let  	arr = self._Signals.Arr();
+        let     arr = self._Signals.Arr();
         arr.USeg().Span( |idx| {
             if arr[idx]._FullName == name || arr[idx]._Name == name {
                 foundIdx = idx;
@@ -210,7 +222,7 @@ impl VcdDisplayModel
         return self.Signal( foundIdx);
     }
     #[inline]
-    pub fn	ValueAt( &self, name: &str, time: u64) -> Option< &str>
+    pub fn  ValueAt( &self, name: &str, time: u64) -> Option< &str>
     {
         self.SignalByName( name).map( |sig| sig.ValueAt( time))
     }
@@ -281,18 +293,20 @@ impl VcdDisplayModel
             _Scopes:    model._Scopes.clone(),
         };
     }
-    fn	CollectSignals( 
+
+    // Collect signals
+    fn  CollectSignals(
         scopes: Arr< '_, VcdScope>, parentPath: &str, signals: &mut Stash<SignalAccum>,
     )
     {
         scopes.Traverse( |scope| {
-            let  	scopePath = if parentPath.is_empty() {
+            let     scopePath = if parentPath.is_empty() {
                 scope._Name.clone()
             } else {
                 format!( "{}.{}", parentPath, scope._Name)
             };
             scope._Vars.Arr().Traverse( |var| {
-                let  	fullName = format!( "{}.{}", scopePath, var._Name);
+                let     fullName = format!( "{}.{}", scopePath, var._Name);
                 signals.Push( SignalAccum {
                     _Scope: scopePath.clone(),
                     _Name: var._Name.clone(),
@@ -323,6 +337,8 @@ impl crate::fenst::waveform::WaveformSignal for VcdSignal
     fn ChangesBetween(&self, start: u64, end: u64) -> Arr<'_, (u64, String)> { self.ChangesBetween(start, end) }
     fn ValueAt(&self, time: u64) -> &str { self.ValueAt(time) }
     fn PreviousChange(&self, time: u64) -> Option<u64> { self.PreviousChange(time) }
+
+    // Next change
     fn NextChange(&self, time: u64) -> Option<u64> { self.NextChange(time) }
 }
 
@@ -330,11 +346,17 @@ impl crate::fenst::waveform::WaveformModel for VcdDisplayModel
 {
     fn TimeMin(&self) -> u64 { self.TimeMin() }
     fn TimeMax(&self) -> u64 { self.TimeMax() }
+
+    // Signal count
     fn SignalCount(&self) -> u32 { self.SignalCount() }
+
+    // Resolve the requested waveform signal
     fn Signal(&self, index: u32) -> Option<&dyn crate::fenst::waveform::WaveformSignal>
     {
         self.Signal(index).map(|s| s as &dyn crate::fenst::waveform::WaveformSignal)
     }
+
+    // Find signal
     fn FindSignal(&self, name: &str) -> u32
     {
         let arr = self._Signals.Arr();
@@ -351,6 +373,7 @@ impl crate::fenst::waveform::WaveformModel for VcdDisplayModel
     fn Timescale(&self) -> &str { self.Timescale() }
 }
 
+/// Adapts parsed VCD data to the domain-neutral waveform-provider contract.
 pub struct VcdWaveformProvider;
 
 impl crate::fenst::waveform::WaveformProvider for VcdWaveformProvider
@@ -360,6 +383,7 @@ impl crate::fenst::waveform::WaveformProvider for VcdWaveformProvider
         extension.eq_ignore_ascii_case("vcd")
     }
 
+    // Parse the supplied input
     fn Parse(&self, content: &str) -> Result<Box<dyn crate::fenst::waveform::WaveformModel>, String>
     {
         let model = crate::rube::vcdio::ParseVcd(content)?;

@@ -1,3 +1,4 @@
+// python_console.rs ---------------------------------------------------------------------------
 // src/fascia/python_console.rs -----------------------------------------------------------------
 
 //! # Fascia In-Process Python Console Tab
@@ -15,6 +16,9 @@ use std::sync::Arc;
 #[cfg(feature = "python")]
 pub use crate::python::console::{ConsoleExecutionResult, PythonConsoleEngine};
 
+// Persistent Python-console tab state, command history, execution, and output display.
+
+/// Result record carrying captured console output and execution status.
 #[cfg(not(feature = "python"))]
 #[derive(Debug, Clone)]
 pub struct ConsoleExecutionResult
@@ -67,6 +71,7 @@ pub struct PythonConsoleState
 
 impl Default for PythonConsoleState
 {
+    // Construct the default PythonConsoleState
     fn default() -> Self
     {
         #[cfg(feature = "python")]
@@ -106,6 +111,7 @@ impl Default for PythonConsoleState
 
 impl PythonConsoleState
 {
+    // Construct PythonConsoleState
     pub fn new() -> Self
     {
         return Self::default();
@@ -386,3 +392,4 @@ pub fn view_python_console<'a, Message: 'static + Clone>(
     .into();
 }
 
+//-------------------------------------------------------------------------------------------------

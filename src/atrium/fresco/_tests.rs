@@ -9,6 +9,8 @@ use crate::shard::{JsonGrammar, JsonParseCtx, Parser};
 use crate::silo::{Arr, USeg};
 use crate::{TermTree, jeeves_assert, jeeves_assert_eq, jeeves_test};
 
+// Fresco component tests and fixtures for the registered Cove/Rust test harnesses.
+
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!(
@@ -20,6 +22,7 @@ jeeves_test!(
                  };
                  use crate::silo::Buff;
 
+                 /// Read-only constant-expression fixture for the borrowed expression contract.
                  struct ConstantView
     {
                      _Value: f64,
@@ -27,6 +30,7 @@ jeeves_test!(
                  crate::ImplFluxExportSource!(ConstantView, _Value);
                  impl BaseExpr for ConstantView
                  {
+        // Clone the value behind its boxed interface
         fn CloneBox(&self) -> Box<dyn BaseExpr>
         {
             panic!("Inspection must not clone nodes");
@@ -35,6 +39,7 @@ jeeves_test!(
         fn View(&self) -> Option<ExprView<'_>> { return Some(ExprView::Real(self._Value)); }
     }
 
+                 /// Read-only sum-expression fixture for the borrowed expression contract.
                  struct SumView
     {
                      _Children: Buff<u32>,
@@ -43,6 +48,7 @@ jeeves_test!(
                  crate::ImplFluxExportSource!(SumView, _Children, _CoSize);
                  impl BaseExpr for SumView
                  {
+        // Clone the value behind its boxed interface
         fn CloneBox(&self) -> Box<dyn BaseExpr>
         {
             panic!("Inspection must not clone nodes");
@@ -97,6 +103,7 @@ jeeves_test!(Fresco, ExpressionInspectionFailuresRemainFallible, |ctx| {
     use crate::fresco::{BaseExpr, CanonicalPolynomial, Differentiate, ExprReadError};
     use crate::silo::Buff;
 
+    /// Extension-expression fixture whose semantics are intentionally unavailable to the evaluator.
     struct OpaqueExpr
     {
         _Value: f64,
@@ -104,6 +111,7 @@ jeeves_test!(Fresco, ExpressionInspectionFailuresRemainFallible, |ctx| {
     crate::ImplFluxExportSource!(OpaqueExpr, _Value);
     impl BaseExpr for OpaqueExpr
     {
+        // Clone the value behind its boxed interface
         fn CloneBox(&self) -> Box<dyn BaseExpr>
         {
             panic!("Rejected nodes must not be cloned");
@@ -2132,6 +2140,7 @@ jeeves_test!(
 // Interactive XplrExample Showcase Suite for Fascia
 //-------------------------------------------------------------------------------------------------
 
+// Build symbolic parsing doc
 fn build_symbolic_parsing_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2199,6 +2208,7 @@ jeeves_test!(Fresco, SymbolicParsingAndDag, XplrExample, |ctx| {
     )));
 });
 
+// Build polynomials doc
 fn build_polynomials_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2224,6 +2234,7 @@ jeeves_test!(Fresco, PolynomialsAndFunctions, |ctx| {
     jeeves_assert_eq!(ctx, doc.RootCount(), 3);
 });
 
+// Build logic doc
 fn build_logic_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2264,6 +2275,7 @@ jeeves_test!(Fresco, LogicAndConditionals, |ctx| {
     jeeves_assert_eq!(ctx, doc.RootCount(), 2);
 });
 
+// Build tensors doc
 fn build_tensors_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2297,6 +2309,7 @@ jeeves_test!(Fresco, TensorsAndShapes, |ctx| {
     jeeves_assert_eq!(ctx, doc.RootCount(), 2);
 });
 
+// Build diff doc
 fn build_diff_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2342,6 +2355,7 @@ jeeves_test!(Fresco, SymbolicDiffAndJacobian, |ctx| {
     jeeves_assert_eq!(ctx, doc.RootCount(), 4);
 });
 
+// Build compiled doc
 fn build_compiled_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2377,6 +2391,7 @@ jeeves_test!(Fresco, CompiledProgramAndAd, |ctx| {
     jeeves_assert_eq!(ctx, doc.RootCount(), 1);
 });
 
+// Build tensors and calculus doc
 fn build_tensors_and_calculus_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2455,6 +2470,7 @@ jeeves_test!(Fresco, TensorsAndDifferentialCalculus, XplrExample, |ctx| {
     )));
 });
 
+// Build least squares doc
 fn build_least_squares_doc() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2528,6 +2544,7 @@ jeeves_test!(Fresco, LeastSquaresOptimization, XplrExample, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+// Build plotting document
 fn BuildPlottingDocument() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -3731,7 +3748,7 @@ jeeves_test!(Fresco, MetronBooleanAndIntegerConstraints, |ctx| {
     let     diag = PrepareFrescoConstraints(&intRepos, Arr::from(&[bad]), Arr::from(&xyDecls))
         .err()
         .expect("2*x + y <= 7 must produce a preparation diagnostic");
-    jeeves_assert!(ctx, diag._ExprId.is_some());
+    jeeves_assert!(ctx, diag._ExprId != u32::MAX);
 });
 
 //-------------------------------------------------------------------------------------------------

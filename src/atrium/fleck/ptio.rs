@@ -1,5 +1,5 @@
 //-- ptio.rs -----------------------------------------------------------------------------------------------------------------------
-use	crate::{
+use crate::{
     ShardTree,
     fleck::
     { BBox3f, Pt3f, PtsPointsDto },
@@ -10,10 +10,13 @@ use	crate::{
     silo::
     { Arr, Buff, Stash, traits::IArr },
 };
-use	std::fmt;
+use std::fmt;
+
+// PTS point-cloud records, text grammar, and import/export adapters.
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+/// Three-channel color record for a point-cloud sample.
 #[derive( Clone, Copy, Debug, PartialEq)]
 #[derive( Default)]
 pub struct RGB
@@ -38,7 +41,8 @@ pub struct PtsPoint
 
 impl PtsPoint
 {
-    pub fn	New( x: f32, y: f32, z: f32) -> Self
+    // Construct PtsPoint
+    pub fn  New( x: f32, y: f32, z: f32) -> Self
     {
         Self {
             _Pos: Pt3f::New( x, y, z),
@@ -46,7 +50,9 @@ impl PtsPoint
             _Color: None,
         }
     }
-    pub fn	WithIntensity( x: f32, y: f32, z: f32, intensity: f32) -> Self
+
+    // Construct with intensity
+    pub fn  WithIntensity( x: f32, y: f32, z: f32, intensity: f32) -> Self
     {
         Self {
             _Pos: Pt3f::New( x, y, z),
@@ -54,7 +60,9 @@ impl PtsPoint
             _Color: None,
         }
     }
-    pub fn	WithColor( x: f32, y: f32, z: f32, color: RGB) -> Self
+
+    // Construct with color
+    pub fn  WithColor( x: f32, y: f32, z: f32, color: RGB) -> Self
     {
         Self {
             _Pos: Pt3f::New( x, y, z),
@@ -62,7 +70,9 @@ impl PtsPoint
             _Color: Some( color),
         }
     }
-    pub fn	WithIntensityAndColor( x: f32, y: f32, z: f32, intensity: f32, color: RGB) -> Self
+
+    // Construct with intensity and color
+    pub fn  WithIntensityAndColor( x: f32, y: f32, z: f32, intensity: f32, color: RGB) -> Self
     {
         Self {
             _Pos: Pt3f::New( x, y, z),
@@ -78,13 +88,14 @@ impl PtsPoint
 pub struct PtsCloud
 {
     pub _Points: Buff< PtsPoint>,
-    pub _HeaderCount: Option< u32>,
+    pub _HeaderCount: u32,
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl Default for PtsCloud {
-    fn	default() -> Self
+    // Construct the default PtsCloud
+    fn  default() -> Self
     {
         Self::New()
     }
@@ -94,29 +105,32 @@ impl Default for PtsCloud {
 
 impl PtsCloud
 {
-    pub fn	New() -> Self
+    // Construct PtsCloud
+    pub fn  New() -> Self
     {
         Self {
             _Points: Buff::New(),
-            _HeaderCount: None,
+            _HeaderCount: u32::MAX,
         }
     }
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	WithCapacity( capacity: u32) -> Self
+    // Construct with capacity
+    pub fn  WithCapacity( capacity: u32) -> Self
     {
         Self {
             _Points: Buff::FromDispenser( capacity, |_| PtsPoint::default()),
-            _HeaderCount: Some( capacity),
+            _HeaderCount: capacity,
         }
     }
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	Push( &mut self, point: PtsPoint)
+    // Append an item to the container
+    pub fn  Push( &mut self, point: PtsPoint)
     {
-        let  	mut stash = Stash::WithCapacity( self._Points.Size() + 1);
+        let     mut stash = Stash::WithCapacity( self._Points.Size() + 1);
         self._Points.Arr().Traverse( |pt| {
             stash.Push( *pt);
         });
@@ -126,54 +140,55 @@ impl PtsCloud
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	Count( &self) -> u32
+    pub fn  Count( &self) -> u32
     {
         self._Points.Size()
     }
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	IsEmpty( &self) -> bool
+    pub fn  IsEmpty( &self) -> bool
     {
         self._Points.IsEmpty()
     }
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	Points( &self) -> &Buff< PtsPoint>
+    pub fn  Points( &self) -> &Buff< PtsPoint>
     {
         &self._Points
     }
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	BoundingBox( &self) -> ( [f32; 3], [f32; 3])
+    pub fn  BoundingBox( &self) -> ( [f32; 3], [f32; 3])
     {
         if self._Points.IsEmpty() {
             return ( [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
         }
-        let  	arr = self._Points.Arr();
-        let  	mut bbox = BBox3f::Empty();
+        let     arr = self._Points.Arr();
+        let     mut bbox = BBox3f::Empty();
         arr.Traverse( |pt| {
             bbox.Extend( pt._Pos);
         });
         ( bbox.Min(), bbox.Max())
     }
-    pub fn	BBox( &self) -> BBox3f
+    pub fn  BBox( &self) -> BBox3f
     {
-        let  	( bboxMin, bboxMax) = self.BoundingBox();
+        let     ( bboxMin, bboxMax) = self.BoundingBox();
         BBox3f::New( Pt3f::from( bboxMin), Pt3f::from( bboxMax))
     }
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
-    pub fn	ToDto( &self) -> PtsPointsDto
+    // Convert to transfer record
+    pub fn  ToDto( &self) -> PtsPointsDto
     {
-        let  	( bboxMin, bboxMax) = self.BoundingBox();
-        let  	totalPoints = self._Points.Size();
-        let  	arr = self._Points.Arr();
-        let  	pointsBuff = Buff::FromDispenser( totalPoints, |i| {
-            let  	pt = arr[i];
+        let     ( bboxMin, bboxMax) = self.BoundingBox();
+        let     totalPoints = self._Points.Size();
+        let     arr = self._Points.Arr();
+        let     pointsBuff = Buff::FromDispenser( totalPoints, |i| {
+            let     pt = arr[i];
             [pt._Pos._X, pt._Pos._Y, pt._Pos._Z]
         });
         PtsPointsDto {
@@ -200,46 +215,49 @@ pub type PtsShard = PtsGrammar;
 
 impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
 {
-    fn	Match( &self, parser: &mut Parser, ctx: &mut PtsParseCtx< 'a>) -> bool
+    // Match the grammar against the current input position
+    fn  Match( &self, parser: &mut Parser, ctx: &mut PtsParseCtx< 'a>) -> bool
     {
-        let  	cloud = &mut *ctx._Cloud;
-        let  	estimatedCap = cloud._HeaderCount.unwrap_or_else( || {
-            let  	streamSz = parser.InStream().Size();
+        let     cloud = &mut *ctx._Cloud;
+        let     estimatedCap = if cloud._HeaderCount != u32::MAX {
+            cloud._HeaderCount
+        } else {
+            let     streamSz = parser.InStream().Size();
             ( streamSz / 32).max( 128)
-        });
-        let  	mut pointsStash = Stash::< PtsPoint>::WithCapacity( estimatedCap);
-        let  	mut m = parser.CurrMark();
-        let  	commentGrammar = ShardTree!( ( "#" | "//" ) < *( Charset::EndLine().Negative()) < "\n");
-        let  	numGrammar = ShardTree!( Real);
-        let  	hspcGrammar = ShardTree!( +[ " \t," ] );
-        let  	nlGrammar = ShardTree!( ( ?'\r' < '\n' ) | '\r' );
+        };
+        let     mut pointsStash = Stash::< PtsPoint>::WithCapacity( estimatedCap);
+        let     mut m = parser.CurrMark();
+        let     commentGrammar = ShardTree!( ( "#" | "//" ) < *( Charset::EndLine().Negative()) < "\n");
+        let     numGrammar = ShardTree!( Real);
+        let     hspcGrammar = ShardTree!( +[ " \t," ] );
+        let     nlGrammar = ShardTree!( ( ?'\r' < '\n' ) | '\r' );
         // Helper: skip whitespace, comments, and empty lines
-        let  	mut isFirstLine = true;
-        let  	skippable = ShardTree!( *( commentGrammar | [" \r\n\t,"]));
+        let     mut isFirstLine = true;
+        let     skippable = ShardTree!( *( commentGrammar | [" \r\n\t,"]));
         while m < parser.InStream().Size() {
-            if let  	Some( nextM) = parser.Parse( &skippable, m) {
+            if let      Some( nextM) = parser.Parse( &skippable, m) {
                 m = nextM;
             }
             if m >= parser.InStream().Size() {
                 break;
             }
             // Parse tokens on this line
-            let  	mut lineNums: [f32; 8] = [0.0; 8];
-            let  	mut numCount = 0u32;
+            let     mut lineNums: [f32; 8] = [0.0; 8];
+            let     mut numCount = 0u32;
             while m < parser.InStream().Size() {
-                let  	currByte = parser.GetAt( m);
-                if let  	Some( nextM) = parser.Parse( &commentGrammar, m) {
+                let     currByte = parser.GetAt( m);
+                if let      Some( nextM) = parser.Parse( &commentGrammar, m) {
                     m = nextM;
                     break;
                 }
                 if currByte == b'\r' || currByte == b'\n' {
                     break;
                 }
-                let  	tokenMark = m;
-                if let  	Some( nextM) = parser.Parse( &numGrammar, tokenMark) {
-                    let  	bytes = parser.InStream().BytesAt( tokenMark, nextM - tokenMark);
-                    let  	numStr = <&str>::from( bytes);
-                    if let  	Ok( val) = numStr.parse::< f32>()
+                let     tokenMark = m;
+                if let      Some( nextM) = parser.Parse( &numGrammar, tokenMark) {
+                    let     bytes = parser.InStream().BytesAt( tokenMark, nextM - tokenMark);
+                    let     numStr = <&str>::from( bytes);
+                    if let      Ok( val) = numStr.parse::< f32>()
                         && numCount < lineNums.len() as u32 {
                             lineNums[numCount as usize] = val;
                             numCount += 1;
@@ -247,24 +265,24 @@ impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
                     m = nextM;
                 } else {
                     // Unknown non-number token on line, skip byte
-                    if let  	Some( nextM) = parser.Incr( m) {
+                    if let      Some( nextM) = parser.Incr( m) {
                         m = nextM;
                     } else {
                         break;
                     }
                 }
                 // Skip horizontal spaces after token
-                if let  	Some( nextM) = parser.Parse( &hspcGrammar, m) {
+                if let      Some( nextM) = parser.Parse( &hspcGrammar, m) {
                     m = nextM;
                 }
             }
             if isFirstLine && numCount == 1 {
                 // Header line with total points count
-                cloud._HeaderCount = Some( lineNums[0] as u32);
+                cloud._HeaderCount = lineNums[0] as u32;
                 isFirstLine = false;
             } else if numCount >= 3 {
                 isFirstLine = false;
-                let  	pt = if numCount == 3 {
+                let     pt = if numCount == 3 {
                     PtsPoint::New( lineNums[0], lineNums[1], lineNums[2])
                 } else if numCount == 4 {
                     PtsPoint {
@@ -296,7 +314,7 @@ impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
                 pointsStash.Push( pt);
             }
             // Advance past newline
-            if let  	Some( nextM) = parser.Parse( &nlGrammar, m) {
+            if let      Some( nextM) = parser.Parse( &nlGrammar, m) {
                 m = nextM;
             }
         }
@@ -308,26 +326,26 @@ impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
 
 //---------------------------------------------------------------------------------------------------------------------------------
 /// Parses a .pts point cloud file from a string slice.
-pub fn	ParsePts( input: &str) -> Result< PtsCloud, String>
+pub fn  ParsePts( input: &str) -> Result< PtsCloud, String>
 {
-    let  	mut stream = FixedStream::from( input);
+    let     mut stream = FixedStream::from( input);
     ParsePtsStream( &mut stream)
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 /// Parses a .pts point cloud file from a raw byte slice.
-pub fn	ParsePtsBytes( bytes: Arr< '_, u8>) -> Result<PtsCloud, String> {
-    let  	raw: &[u8] = bytes.into();
-    let  	s = std::str::from_utf8( raw).map_err( |e| e.to_string())?;
+pub fn  ParsePtsBytes( bytes: Arr< '_, u8>) -> Result<PtsCloud, String> {
+    let     raw: &[u8] = bytes.into();
+    let     s = std::str::from_utf8( raw).map_err( |e| e.to_string())?;
     ParsePts( s)
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
 /// Parses a .pts point cloud file from an input stream.
-pub fn	ParsePtsStream( stream: &mut dyn IStream) -> Result< PtsCloud, String>
+pub fn  ParsePtsStream( stream: &mut dyn IStream) -> Result< PtsCloud, String>
 {
-    let  	mut cloud = PtsCloud::New();
-    let  	mut ctx = PtsParseCtx { _Cloud: &mut cloud };
+    let     mut cloud = PtsCloud::New();
+    let     mut ctx = PtsParseCtx { _Cloud: &mut cloud };
     PtsGrammar
         .ParseStream( stream, &mut ctx)
         .map( |_| cloud)
@@ -337,7 +355,7 @@ pub fn	ParsePtsStream( stream: &mut dyn IStream) -> Result< PtsCloud, String>
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Debug for PtsCloud {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         f.debug_struct( "PtsCloud")
             .field( "count", &( self.Count() as usize))
             .field( "header_count", &self._HeaderCount)
@@ -348,7 +366,7 @@ impl fmt::Debug for PtsCloud {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Display for PtsCloud {
-    fn	fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
+    fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "PtsCloud({} points)", self.Count())
     }
 }

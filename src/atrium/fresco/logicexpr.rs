@@ -3,6 +3,8 @@ use crate::flux::{ FieldExp, FieldImp, IFluxExportSource, IFluxImportSink, IFlux
 use crate::fresco::BaseExpr;
 use core::any::Any;
 
+// Logical expression nodes with indexed operands and Boolean operation descriptors.
+
 //-------------------------------------------------------------------------------------------------
 
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -40,6 +42,7 @@ impl LogicOp
         }
     }
 
+    // Construct from string
     pub fn  FromStr( s: &str) -> Option< Self>
     {
         match s
@@ -56,6 +59,8 @@ impl LogicOp
             _ => None,
         }
     }
+
+    // Set from string
     fn SetFromStr( &mut self, s: &str) -> bool
     {
         if let Some( op) = Self::FromStr( s)
@@ -71,6 +76,7 @@ impl LogicOp
 
 impl IFluxExportSource for LogicOp
 {
+    // Expose fields to the Flux export sink
     fn  FetchFieldExp< 'a>( &self, field: &mut FieldExp< 'a>)
     {
         *field = FieldExp::Str( self.AsStr());
@@ -81,6 +87,7 @@ impl IFluxExportSource for LogicOp
 
 impl IFluxImportSource for LogicOp
 {
+    // Expose writable fields to the Flux importer
     fn  FetchFieldImp< 'a>( &'a mut self, field: &mut FieldImp< 'a>)
     {
         *field = FieldImp::FluxSink( self);
@@ -91,6 +98,7 @@ impl IFluxImportSource for LogicOp
 
 impl IFluxImportSink for LogicOp
 {
+    // Import the supplied Flux field descriptor
     fn  FromFieldImp( &mut self, field: FieldImp) -> bool
     {
         match field
@@ -104,6 +112,7 @@ impl IFluxImportSink for LogicOp
 
 //-------------------------------------------------------------------------------------------------
 
+/// Expression node holding a Boolean operation and operand repository IDs.
 #[derive( Clone)]
 pub struct LogicExpr
 {
@@ -116,6 +125,7 @@ pub struct LogicExpr
 
 impl LogicExpr
 {
+    // Construct LogicExpr
     pub fn  New( op: LogicOp, left: impl Into< u32>, right: impl Into< u32>) -> Self
     {
         Self {
@@ -125,6 +135,7 @@ impl LogicExpr
         }
     }
 
+    // Construct a unary logical expression
     pub fn  Unary( op: LogicOp, operand: impl Into< u32>) -> Self
     {
         Self {
@@ -151,6 +162,7 @@ impl LogicExpr
 
 impl BaseExpr for LogicExpr
 {
+    // Clone the value behind its boxed interface
     fn  CloneBox( &self) -> Box< dyn BaseExpr>
     { Box::new( self.clone()) }
 

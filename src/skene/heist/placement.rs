@@ -1,5 +1,7 @@
 // placement.rs -------------------------------------------------------------------------------------------------
 
+// Worker-locality policies controlling where chores may execute or be stolen.
+
 /// Placement policy governing chore execution and worker affinity.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ChorePlacement
@@ -14,6 +16,7 @@ pub enum ChorePlacement
 
 impl Default for ChorePlacement
 {
+    // Construct the default ChorePlacement
     #[inline]
     fn default() -> Self { Self::Any }
 }
@@ -82,3 +85,5 @@ impl ChorePlacement
         }
     }
 }
+
+//-------------------------------------------------------------------------------------------------

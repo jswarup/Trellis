@@ -4,6 +4,8 @@
 use crate::fresco::{ExprReadError, ExprRepos, ExprView, PolyExpr, TensorExpr, TensorShape};
 use crate::silo::{Arr, Buff, Stash, USeg};
 
+// Bounded symbolic differentiation with explicit repository and memoization context.
+
 //--------------------------------------------------------------------------------------------------
 
 /// Resource limits for bounded symbolic differentiation.
@@ -17,6 +19,7 @@ pub struct DiffLimits
 
 impl Default for DiffLimits
 {
+    // Construct the default DiffLimits
     fn default() -> Self
     {
         Self {
@@ -29,6 +32,8 @@ impl Default for DiffLimits
 
 //--------------------------------------------------------------------------------------------------
 
+/// Tracks the differentiation variable, resource limits, visited count, and memoized expression
+/// IDs.
 struct DiffCtx<'a>
 {
     _VarId:   u32,
@@ -39,6 +44,7 @@ struct DiffCtx<'a>
 
 impl<'a> DiffCtx<'a>
 {
+    // Construct DiffCtx
     fn New(varId: u32, initialExprCount: u32, limits: &'a DiffLimits) -> Self
     {
         Self {
@@ -49,6 +55,7 @@ impl<'a> DiffCtx<'a>
         }
     }
 
+    // Create the real constant expression
     #[inline]
     fn Real(&self, repos: &mut ExprRepos, value: f64) -> u32
     {
@@ -59,6 +66,7 @@ impl<'a> DiffCtx<'a>
         return repos.RealCreate(value);
     }
 
+    // Differentiate the additive operands
     #[inline]
     fn Sum(&self, repos: &mut ExprRepos, adds: Arr<'_, u32>, subs: Arr<'_, u32>) -> Result<u32, String>
     {
@@ -69,6 +77,7 @@ impl<'a> DiffCtx<'a>
         return Ok(repos.SumCreate(adds, subs));
     }
 
+    // Add the operands
     #[inline]
     fn Add(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
     {
@@ -79,6 +88,7 @@ impl<'a> DiffCtx<'a>
         return Ok(repos.AddCreate(first, second));
     }
 
+    // Create the difference expression
     #[inline]
     fn Diff(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
     {
@@ -89,6 +99,7 @@ impl<'a> DiffCtx<'a>
         return Ok(repos.DiffCreate(first, second));
     }
 
+    // Create the product/quotient expression
     #[inline]
     fn Prod(&self, repos: &mut ExprRepos, numers: Arr<'_, u32>, denoms: Arr<'_, u32>) -> Result<u32, String>
     {
@@ -99,6 +110,7 @@ impl<'a> DiffCtx<'a>
         return Ok(repos.ProdCreate(numers, denoms));
     }
 
+    // Create the binary product expression
     #[inline]
     fn Mult(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
     {
@@ -109,6 +121,7 @@ impl<'a> DiffCtx<'a>
         return Ok(repos.MultCreate(first, second));
     }
 
+    // Divide the operands
     #[inline]
     fn Div(&self, repos: &mut ExprRepos, first: u32, second: u32) -> Result<u32, String>
     {
@@ -119,6 +132,7 @@ impl<'a> DiffCtx<'a>
         return Ok(repos.DivCreate(first, second));
     }
 
+    // Create the power expression
     #[inline]
     fn Power(&self, repos: &mut ExprRepos, base: u32, exp: u32) -> Result<u32, String>
     {
@@ -129,6 +143,7 @@ impl<'a> DiffCtx<'a>
         return Ok(repos.PowerCreate(base, exp));
     }
 
+    // Create the named function expression
     #[inline]
     fn Func(&self, repos: &mut ExprRepos, name: String, arg: u32) -> Result<u32, String>
     {
@@ -207,6 +222,7 @@ pub fn DifferentiateManyWithLimits(
 }
 
 //--------------------------------------------------------------------------------------------------
+// Differentiate inner
 fn DifferentiateInner(
     repos: &mut ExprRepos,
     exprId: u32,
@@ -286,6 +302,7 @@ fn DifferentiateInner(
 }
 
 //--------------------------------------------------------------------------------------------------
+// Diff sum
 fn DiffSum(
     repos: &mut ExprRepos,
     poly: &PolyExpr,
@@ -329,6 +346,7 @@ fn DiffSum(
 }
 
 //--------------------------------------------------------------------------------------------------
+// Diff prod
 fn DiffProd(
     repos: &mut ExprRepos,
     poly: &PolyExpr,
@@ -411,6 +429,7 @@ fn DiffProd(
 }
 
 //--------------------------------------------------------------------------------------------------
+// Diff pure product
 fn DiffPureProduct(
     repos: &mut ExprRepos,
     poly: &PolyExpr,
@@ -470,6 +489,7 @@ fn DiffPureProduct(
 }
 
 //--------------------------------------------------------------------------------------------------
+// Diff power
 fn DiffPow(
     repos: &mut ExprRepos,
     base: u32,
@@ -539,6 +559,7 @@ fn DiffPow(
 }
 
 //--------------------------------------------------------------------------------------------------
+// Diff func
 fn DiffFunc(
     repos: &mut ExprRepos,
     name: &str,
