@@ -14,6 +14,10 @@
   ```
 - Surround a separator with one blank line when it appears within a file. Do not add a separator merely to frame an empty block.
 
+- After the opening `use` block, add a short comment describing the file's contents and responsibility. In a file without imports, place it after the filename banner and any crate/module attributes or module documentation.
+- Describe each record, non-record struct, and trait immediately above its declaration and attributes. Use `///` for new type descriptions. Explain what a record carries, what an operational struct owns or borrows, and what behavior a trait requires.
+- Give non-access functions and methods descriptive comment headings explaining their operation. An existing descriptive comment or Rustdoc summary can serve as the heading. Simple getters and setters do not need individual headings. Keep headings with their function's attributes and use blank lines between definitions.
+
 - End each file with a separator line
   ```rust
   //-------------------------------------------------------------------------------------------------

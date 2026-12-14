@@ -5,12 +5,16 @@ use std::time::Instant;
 use trellis::rube::{KernelKind, KernelOp, Layout, ModuleId, PortDesc, SimEngine, SimEngineMode};
 use trellis::silo::USeg;
 
+// Executable circuit-simulation performance measurements with allocation accounting.
+
+/// Global allocator wrapper counting allocations during a performance example.
 struct CountingAllocator;
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static ALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
 
 unsafe impl GlobalAlloc for CountingAllocator
 {
+    // Allocate memory and update allocation counters
     unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8
     {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
@@ -18,6 +22,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.alloc(layout) }
     }
 
+    // Allocate zeroed
     unsafe fn alloc_zeroed(&self, layout: AllocLayout) -> *mut u8
     {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
@@ -25,6 +30,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.alloc_zeroed(layout) }
     }
 
+    // Resize an allocation while recording its cost
     unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, size: usize) -> *mut u8
     {
         ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
@@ -32,6 +38,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.realloc(ptr, layout, size) }
     }
 
+    // Release the allocation and update allocation accounting
     unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout)
     {
         unsafe { System.dealloc(ptr, layout) }
@@ -41,6 +48,7 @@ unsafe impl GlobalAlloc for CountingAllocator
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
+// Run the program entry point
 fn main()
 {
     let mut args = std::env::args().skip(1);

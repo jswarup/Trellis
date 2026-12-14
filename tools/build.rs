@@ -1,5 +1,8 @@
 use spirv_builder::{ ModuleResult, SpirvBuilder };
 
+// Build-time SPIR-V compilation, artifact export, and optional Windows Python DLL staging.
+
+// Run the program entry point
 fn main() -> Result< (), Box< dyn std::error::Error>>
 {
     println!( "cargo:rerun-if-changed=src/skene/drove");
@@ -21,6 +24,7 @@ fn main() -> Result< (), Box< dyn std::error::Error>>
     Ok( ())
 }
 
+// Copy python dlls
 fn copy_python_dlls()
 {
     if std::env::var_os( "CARGO_FEATURE_PYTHON").is_none() {

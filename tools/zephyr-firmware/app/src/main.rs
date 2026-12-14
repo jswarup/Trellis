@@ -5,6 +5,8 @@
 use core::arch::asm;
 use core::panic::PanicInfo;
 
+// Guest firmware UART and Crew MMIO access with cooperative transmit/receive tasks.
+
 //-------------------------------------------------------------------------------------------------
 // Memory-mapped Peripheral Addresses
 
@@ -32,6 +34,7 @@ const STATUS_PEER_UP: u32 = 4;
 pub struct Uart;
 
 impl Uart {
+    // Wait for UART readiness and transmit one character
     pub fn putc(c: u8) {
         unsafe {
             // Wait until transmit holding register is empty
@@ -40,6 +43,7 @@ impl Uart {
         }
     }
 
+    // Transmit a string through the guest UART
     pub fn puts(s: &str) {
         for b in s.bytes() {
             if b == b'\n' {
@@ -49,6 +53,7 @@ impl Uart {
         }
     }
 
+    // Print u32
     pub fn print_u32(mut val: u32) {
         if val == 0 {
             Self::putc(b'0');

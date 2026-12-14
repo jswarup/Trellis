@@ -14,14 +14,18 @@ use trellis::silo::{Arr, Buff, USeg};
 use trellis::swarm::cuda_engine::CudaOxideEngine;
 use trellis::swarm::wgpu_engine::WgpuComputeEngine;
 
+// Executable decoder performance measurements with allocation accounting.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Global allocator wrapper counting allocations during a performance example.
 struct CountingAllocator;
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static ALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
 static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 
+// Update peak
 fn UpdatePeak(live: u64)
 {
     let mut prev = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
@@ -37,6 +41,7 @@ fn UpdatePeak(live: u64)
 
 unsafe impl GlobalAlloc for CountingAllocator
 {
+    // Allocate memory and update allocation counters
     unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8
     {
         let sz = layout.size() as u64;
@@ -47,6 +52,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.alloc(layout) }
     }
 
+    // Allocate zeroed
     unsafe fn alloc_zeroed(&self, layout: AllocLayout) -> *mut u8
     {
         let sz = layout.size() as u64;
@@ -57,6 +63,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.alloc_zeroed(layout) }
     }
 
+    // Resize an allocation while recording its cost
     unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, size: usize) -> *mut u8
     {
         let oldSz = layout.size() as u64;
@@ -75,6 +82,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.realloc(ptr, layout, size) }
     }
 
+    // Release the allocation and update allocation accounting
     unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout)
     {
         LIVE_BYTES.fetch_sub(layout.size() as u64, Ordering::Relaxed);
@@ -87,6 +95,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 //-------------------------------------------------------------------------------------------------
 
+// Reset counters
 fn ResetCounters()
 {
     ALLOCATIONS.store(0, Ordering::Relaxed);
@@ -94,6 +103,7 @@ fn ResetCounters()
     PEAK_LIVE_BYTES.store(LIVE_BYTES.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
+// Statistics ms
 fn StatsMs(samples: &[Duration]) -> (f64, f64, f64)
 {
     let mut ms: Vec<f64> = samples.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
@@ -104,6 +114,7 @@ fn StatsMs(samples: &[Duration]) -> (f64, f64, f64)
     return (med, min, max);
 }
 
+// Bench training
 fn BenchTraining(name: &str, config: DecoderConfig, steps: u32, runs: usize)
 {
     let corpus = ByteCorpus::DefaultFixture(config.context_len).unwrap();
@@ -229,6 +240,7 @@ fn BenchTraining(name: &str, config: DecoderConfig, steps: u32, runs: usize)
     }
 }
 
+// Bench inference
 fn BenchInference(config: DecoderConfig, promptLen: u32, genTokens: u32, runs: usize)
 {
     let model = PreparedDecoderModel::Prepare(config).unwrap();
@@ -406,6 +418,7 @@ fn BenchInference(config: DecoderConfig, promptLen: u32, genTokens: u32, runs: u
     }
 }
 
+// Run the program entry point
 fn main()
 {
     let runs = 5usize;

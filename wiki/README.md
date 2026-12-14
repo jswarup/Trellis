@@ -72,4 +72,6 @@ That experiment gives three modules a purpose. **Fenst** holds the sketch model,
 
 A name such as `trellis::silo` is how Rust code refers to a group of related code called a module. The **Path** near the top of each module page takes you to its source, and the [Project Reference](project-reference.md) indexes every source file, class-like struct/enum, trait, and primary method across all 21 modules. Look up unfamiliar terms as you encounter them in the [Glossary](glossary.md).
 
+When you open the source, start with its file summary, then the type descriptions and operation headings. [Read a source file](project-reference.md#read-a-source-file) walks through a result record, a writable partition, and the traits that describe array access.
+
 If you’re contributing, start with the [Workbench and simulation evolution roadmap](plans/remaining-implementation-roadmap.md). It follows a simulated result from the workbench into the framework and tracks the active integration stages, while the [Metron implementation plan](plans/metron-implementation-plan.md) and [Metron enhancement plan](plans/metron-integrated-enhancement-plan.md) record the completed SAT/SMT phases. [Flux file format](formats/flux-file-format.md) · [Engineering and documentation guidance](../agents/AGENTS.md#writing-documentation)

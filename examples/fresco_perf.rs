@@ -20,14 +20,18 @@ use trellis::shard::{JsonGrammar, JsonParseCtx, Parser};
 use trellis::heist::scheduler::JobPriority;
 use trellis::silo::{Arr, Buff, Stash, USeg};
 
+// Executable allocation/timing measurements for symbolic expression operations.
+
 //-------------------------------------------------------------------------------------------------
 
+/// Global allocator wrapper counting allocations during a performance example.
 struct CountingAllocator;
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static ALLOCATED_BYTES: AtomicU64 = AtomicU64::new(0);
 static LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 
+// Update peak
 fn UpdatePeak(live: u64)
 {
     let mut prev = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
@@ -48,6 +52,7 @@ fn UpdatePeak(live: u64)
 
 unsafe impl GlobalAlloc for CountingAllocator
 {
+    // Allocate memory and update allocation counters
     unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8
     {
         let sz = layout.size() as u64;
@@ -58,6 +63,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.alloc(layout) }
     }
 
+    // Allocate zeroed
     unsafe fn alloc_zeroed(&self, layout: AllocLayout) -> *mut u8
     {
         let sz = layout.size() as u64;
@@ -68,6 +74,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.alloc_zeroed(layout) }
     }
 
+    // Resize an allocation while recording its cost
     unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, size: usize) -> *mut u8
     {
         let oldSz = layout.size() as u64;
@@ -87,6 +94,7 @@ unsafe impl GlobalAlloc for CountingAllocator
         unsafe { System.realloc(ptr, layout, size) }
     }
 
+    // Release the allocation and update allocation accounting
     unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout)
     {
         LIVE_BYTES.fetch_sub(layout.size() as u64, Ordering::Relaxed);
@@ -99,6 +107,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 //-------------------------------------------------------------------------------------------------
 
+// Reset counters
 fn ResetCounters()
 {
     ALLOCATIONS.store(0, Ordering::Relaxed);
@@ -106,6 +115,7 @@ fn ResetCounters()
     PEAK_LIVE_BYTES.store(LIVE_BYTES.load(Ordering::Relaxed), Ordering::Relaxed);
 }
 
+// Snapshot allocations
 fn SnapshotAllocations() -> (u64, u64)
 {
     (
@@ -114,11 +124,13 @@ fn SnapshotAllocations() -> (u64, u64)
     )
 }
 
+// Snapshot peak live bytes
 fn SnapshotPeakLiveBytes() -> u64
 {
     PEAK_LIVE_BYTES.load(Ordering::Relaxed)
 }
 
+/// Measurement record summarizing expression benchmark timing and allocation counts.
 struct PerfSummary<T>
 {
     _Last:     T,
@@ -131,6 +143,7 @@ struct PerfSummary<T>
     _Runs:     u32,
 }
 
+// Measure repeated
 fn MeasureRepeated<T, F>(runs: u32, mut f: F) -> PerfSummary<T>
 where
     F: FnMut() -> T,
@@ -176,6 +189,7 @@ where
 
 //-------------------------------------------------------------------------------------------------
 
+// Measure workbench job
 fn MeasureWorkbenchJob<Input, Prepared>(
     heist: &HeistUiRuntime, label: &str,
     mut prepareUi: impl FnMut() -> Input,
@@ -239,6 +253,7 @@ where
 
 //-------------------------------------------------------------------------------------------------
 
+// Run the program entry point
 fn main()
 {
     println!("=== Fresco Workload Baselines & Resource Profiling ===\n");

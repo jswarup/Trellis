@@ -7,8 +7,11 @@ use    trellis::swarm::cpu::ComputeDevice;
 use    trellis::swarm::traits::{ BufferUsage, KernelSource, WorkgroupDim };
 use    trellis::zephyr::shm::{ ShmPacket, ShmRingBuffer };
 
+// Executable allocation/timing comparisons for Trellis data-access abstractions.
+
 //-------------------------------------------------------------------------------------------------
 
+// Measure elapsed execution and allocation cost
 fn    Measure( label: &str, mut action: impl FnMut())
 {
     USeg::FromLen( 10_000).Traverse( |_| action());
@@ -22,6 +25,7 @@ fn    Measure( label: &str, mut action: impl FnMut())
     println!( "{}: median {:.2} ns/op", label, samples[4] as f64 / 200_000.0);
 }
 
+// Run the program entry point
 fn    main()
 {
     println!( "KernelSource: {} bytes", std::mem::size_of::< KernelSource>());

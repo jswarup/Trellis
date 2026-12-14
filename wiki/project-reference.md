@@ -4,6 +4,16 @@ In Rust, the class-like components in this repository are **structs**. A `struct
 
 This reference catalogs the source files, traits, class-like structs/enums, and primary public methods across all 21 Trellis modules (`pedestel`, `skene`, `atrium`, and `parvis`). For the detailed synchronous co-simulation edge contract, see the [unified simulation code reference](unified-simulation-reference.md); for narrative walkthroughs, see [architecture.md](architecture.md) and each module guide under [`wiki/modules/`](README.md#choose-a-subject-to-explore).
 
+## Read a source file
+
+Suppose you want to understand the result of generating a few letters with Labyrinth. Open [`generation.rs`](../src/atrium/labyrinth/generation.rs). The comment after its imports explains that the file implements CPU inference and retains the accepted token prefix and attention caches. The `use` statements above that comment bring names from other modules into scope.
+
+Next, find `GenerationReport`. Its description calls it an **outcome record**: a struct carrying information such as the number of generated tokens, the stopping reason, and elapsed time. A record is still a Rust struct; Trellis uses the word to distinguish a passive data carrier from a component that manages an operation. Records may expose their data fields publicly. Operational structs keep fields private and expose access through methods. [Record and struct rules](../agents/AGENTS.md#data-and-apis)
+
+For an ownership example, open [`CpuOutputPartition`](../src/skene/flock/kernel.rs). Its description explains that it holds one disjoint writable region. The heading above `SplitAt` identifies the handoff into two non-overlapping regions, while `ExecuteScoped` explains that all workers join before returning. The small `GlobalBase` and `Count` accessors simply report stored state, so they do not need separate operation headings. [Worked partition example](modules/flock.md)
+
+A **trait** describes behavior shared by several types. For example, [`IArr` and `IArrMut`](../src/pedestel/silo/traits.rs) describe shared array access and exclusive mutable access. Read a trait's description to learn its role, then inspect its method signatures to see what callers can borrow or change. File summaries, type descriptions, and operation headings follow the [source formatting guide](../agents/FORMATTING.md#file-layout).
+
 ## Root Crate
 
 | File | Responsibility | Key Exports & Entry Points |

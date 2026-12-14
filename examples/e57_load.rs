@@ -9,8 +9,11 @@ use std::time::Instant;
 use trellis::fleck::{ BBox3f, E57Reader };
 use trellis::silo::{ IArr, Stash };
 
+// Executable E57 scan loading with point counts, metadata, and elapsed-time reporting.
+
 //-------------------------------------------------------------------------------------------------
 
+// Load the requested resource
 fn  Load( path: &Path) -> Result<u32, String>
 {
     let     start  = Instant::now();
@@ -27,6 +30,7 @@ fn  Load( path: &Path) -> Result<u32, String>
     Ok( count)
 }
 
+// Run the program entry point
 fn  main() -> Result<(), String>
 {
     let     input = std::env::args_os().nth( 1).map( PathBuf::from);
