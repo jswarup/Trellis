@@ -288,7 +288,7 @@ pub fn view_tab_bar<'a, Message: 'static + Clone>(tabs: Arr<'a, TabItem>,
                 background: if is_active { Some(Background::Color(palette.accent)) } else { None },
                 ..Default::default()
             });
-        let tab_btn = button(column![accent_bar, container(tab_inner).padding([4, 10])])
+        let tab_btn = button(column![accent_bar, container(tab_inner).padding([6, 12])])
             .padding(0)
             .style(move |_, status| FasciaStyle::tab_button(palette, is_active, status))
             .on_press(map_action(TabBarAction::SelectTab(index as usize)));

@@ -753,7 +753,7 @@ jeeves_test!(Fascia, Example, Example, |ctx| {
     jeeves_assert_eq!(ctx, theme.is_dark(), true);
     jeeves_assert_eq!(ctx, status.line, 42);
     jeeves_assert_eq!(ctx, status.column, 10);
-    jeeves_assert_eq!(ctx, palette.corner_radius, 5.0);
+    jeeves_assert_eq!(ctx, palette.corner_radius, 6.0);
     // If invoked specifically via -e (example mode), launch the interactive GUI app
     let has_e_flag = std::env::args().any(|a| a == "-e");
     let is_headless = std::env::var("TRELLIS_HEADLESS").as_deref() == Ok("1");

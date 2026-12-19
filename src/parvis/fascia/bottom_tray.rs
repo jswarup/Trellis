@@ -61,46 +61,66 @@ pub fn view_bottom_tray<'a, Message: 'static + Clone>(
         output_label = format!("Output ({}E, {}W)", error_count, warning_count);
     }
 
+    let output_underline = container(Space::new().width(Length::Fixed(42.0)).height(Length::Fixed(2.0)))
+        .style(move |_| container::Style {
+            background: output_is_active.then_some(iced::Background::Color(palette.accent)),
+            ..Default::default()
+        });
     let output_btn = button(
-        row![
-            ViewIcon(IconId::OutputLog, 12.0, if output_is_active { palette.accent } else { palette.text_muted }),
-            Space::new().width(5),
-            text(output_label)
-                .size(11)
-                .style(move |_| text::Style {
-                    color: Some(if output_is_active {
-                        palette.accent
-                    } else if error_count > 0 {
-                        palette.status_error()
-                    } else {
-                        palette.text_secondary
+        column![
+            row![
+                ViewIcon(IconId::OutputLog, 12.0, if output_is_active { palette.accent } else { palette.text_muted }),
+                Space::new().width(5),
+                text(output_label)
+                    .size(11)
+                    .style(move |_| text::Style {
+                        color: Some(if output_is_active {
+                            palette.text_primary
+                        } else if error_count > 0 {
+                            palette.status_error()
+                        } else {
+                            palette.text_secondary
+                        }),
                     }),
-                }),
+            ]
+            .align_y(Alignment::Center)
+            .padding([3, 8]),
+            output_underline,
         ]
-        .align_y(Alignment::Center),
+        .align_x(Alignment::Center),
     )
-    .padding([3, 8])
-    .style(move |_, status| FasciaStyle::tree_row_button(palette, output_is_active, status))
+    .padding(0)
+    .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
     .on_press(on_action(BottomTrayAction::SelectTab(BottomTab::Output)));
 
+    let console_underline = container(Space::new().width(Length::Fixed(86.0)).height(Length::Fixed(2.0)))
+        .style(move |_| container::Style {
+            background: console_is_active.then_some(iced::Background::Color(palette.accent)),
+            ..Default::default()
+        });
     let console_btn = button(
-        row![
-            ViewIcon(IconId::Terminal, 12.0, if console_is_active { palette.accent } else { palette.text_muted }),
-            Space::new().width(5),
-            text("Python Console")
-                .size(11)
-                .style(move |_| text::Style {
-                    color: Some(if console_is_active {
-                        palette.accent
-                    } else {
-                        palette.text_secondary
+        column![
+            row![
+                ViewIcon(IconId::Terminal, 12.0, if console_is_active { palette.accent } else { palette.text_muted }),
+                Space::new().width(5),
+                text("Python Console")
+                    .size(11)
+                    .style(move |_| text::Style {
+                        color: Some(if console_is_active {
+                            palette.text_primary
+                        } else {
+                            palette.text_secondary
+                        }),
                     }),
-                }),
+            ]
+            .align_y(Alignment::Center)
+            .padding([3, 8]),
+            console_underline,
         ]
-        .align_y(Alignment::Center),
+        .align_x(Alignment::Center),
     )
-    .padding([3, 8])
-    .style(move |_, status| FasciaStyle::tree_row_button(palette, console_is_active, status))
+    .padding(0)
+    .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
     .on_press(on_action(BottomTrayAction::SelectTab(BottomTab::PythonConsole)));
 
     let clear_btn = button(

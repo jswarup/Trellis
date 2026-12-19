@@ -48,15 +48,16 @@ impl ActivityTab
 fn  tab_button< 'a, Message: 'static + Clone>(
     tab: ActivityTab, is_active: bool, action: Message, palette: ThemePalette,
 ) -> button::Button< 'a, Message> {
-    let icon_color = if is_active { palette.text_primary } else { palette.text_muted };
+    let icon_color = if is_active { palette.accent } else { palette.text_muted };
     let indicator_color = if is_active {
         Some(Background::Color(palette.accent))
     } else {
         None
     };
-    let indicator = container(Space::new().width(Length::Fixed(2.0)).height(Length::Fixed(24.0)))
+    let indicator = container(Space::new().width(Length::Fixed(3.0)).height(Length::Fixed(22.0)))
         .style(move |_| container::Style {
             background: indicator_color,
+            border:     iced::Border { radius: 2.0.into(), ..Default::default() },
             ..Default::default()
         });
     button(
@@ -64,14 +65,14 @@ fn  tab_button< 'a, Message: 'static + Clone>(
             indicator,
             container(ViewIcon(tab.icon_id(), 18.0, icon_color))
                 .width(Length::Fill)
-                .height(Length::Fixed(46.0))
+                .height(Length::Fixed(42.0))
                 .align_x(Alignment::Center)
                 .align_y(Alignment::Center),
         ]
         .align_y(Alignment::Center),
     )
-    .width(Length::Fixed(48.0))
-    .height(Length::Fixed(46.0))
+    .width(Length::Fixed(44.0))
+    .height(Length::Fixed(42.0))
     .padding(0)
     .style(move |_, status| FasciaStyle::activity_bar_button(palette, is_active, status))
     .on_press(action)
@@ -109,11 +110,11 @@ pub fn  view_activity_bar< 'a, Message: 'static + Clone>(
         palette,
     )];
     let     bar = column![top_tabs, Space::new().height( Length::Fill), bottom_tabs]
-        .width( Length::Fixed( 48.0))
+        .width( Length::Fixed( 44.0))
         .height( Length::Fill)
         .align_x( Alignment::Center);
     container( bar)
-        .width( Length::Fixed( 48.0))
+        .width( Length::Fixed( 44.0))
         .height( Length::Fill)
         .style( move |_| FasciaStyle::activity_bar_container( palette))
         .into()

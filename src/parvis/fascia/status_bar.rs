@@ -4,7 +4,7 @@
 use crate::fascia::icons::{IconId, ViewIcon};
 use crate::fascia::theme::{FasciaStyle, FasciaTheme, ThemePalette};
 use iced::widget::{Space, container, row, text};
-use iced::{Alignment, Color, Element, Length};
+use iced::{Alignment, Element, Length};
 
 // Workbench status snapshots and status-bar presentation.
 
@@ -47,33 +47,33 @@ pub fn  view_status_bar< 'a, Message: 'static>(
         "Desktop"
     };
     let left = row![
-        ViewIcon(IconId::Branch, 12.0, Color::WHITE),
-        text(&info.branch).size(11),
+        ViewIcon(IconId::Branch, 12.0, palette.accent),
+        text(&info.branch).size(11).style(move |_| text::Style { color: Some(palette.text_primary) }),
         Space::new().width(Length::Fixed(10.0)),
-        text(&info.message).size(11),
+        text(&info.message).size(11).style(move |_| text::Style { color: Some(palette.text_secondary) }),
     ]
     .spacing(5)
     .align_y(Alignment::Center);
     let right = row![
-        text(format!("Ln {}, Col {}", info.line, info.column)).size(11),
+        text(format!("Ln {}, Col {}", info.line, info.column)).size(11).style(move |_| text::Style { color: Some(palette.text_secondary) }),
         Space::new().width(Length::Fixed(12.0)),
-        text(info.indentation).size(11),
+        text(info.indentation).size(11).style(move |_| text::Style { color: Some(palette.text_muted) }),
         Space::new().width(Length::Fixed(12.0)),
-        text(info.encoding).size(11),
+        text(info.encoding).size(11).style(move |_| text::Style { color: Some(palette.text_muted) }),
         Space::new().width(Length::Fixed(12.0)),
-        text(&info.language).size(11),
+        text(&info.language).size(11).style(move |_| text::Style { color: Some(palette.text_secondary) }),
         Space::new().width(Length::Fixed(12.0)),
-        ViewIcon(IconId::Monitor, 12.0, Color::WHITE),
-        text(os_badge).size(11),
+        ViewIcon(IconId::Monitor, 12.0, palette.text_muted),
+        text(os_badge).size(11).style(move |_| text::Style { color: Some(palette.text_muted) }),
         Space::new().width(Length::Fixed(8.0)),
-        ViewIcon(IconId::Palette, 12.0, Color::WHITE),
-        text(theme.display_name()).size(11),
+        ViewIcon(IconId::Palette, 12.0, palette.text_muted),
+        text(theme.display_name()).size(11).style(move |_| text::Style { color: Some(palette.text_secondary) }),
     ]
     .spacing(4)
     .align_y(Alignment::Center);
     let     bar = row![left, Space::new().width( Length::Fill), right]
         .align_y( Alignment::Center)
-        .padding( [2, 10]);
+        .padding( [3, 12]);
     container( bar)
         .width( Length::Fill)
         .style( move |_| FasciaStyle::status_bar_container( palette))

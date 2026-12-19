@@ -59,7 +59,7 @@ fn toolbar_icon_btn<'a, Message: 'static + Clone>(
         ]
         .align_y(Alignment::Center),
     )
-    .padding([3, 8])
+    .padding([4, 9])
     .style(move |_, status| FasciaStyle::toolbar_button(palette, status));
     if let Some(msg) = action {
         btn = btn.on_press(msg);
@@ -72,7 +72,7 @@ fn separator<'a, Message: 'static>(palette: ThemePalette) -> Element<'a, Message
 {
     container(Space::new().width(1))
         .width(Length::Fixed(1.0))
-        .height(Length::Fixed(18.0))
+        .height(Length::Fixed(16.0))
         .style(move |_| container::Style {
             background: Some(iced::Background::Color(palette.border_subtle)),
             ..Default::default()
@@ -117,7 +117,7 @@ pub fn view_toolbar<'a, Message: 'static + Clone>(palette: ThemePalette,
         ),
     ]
     .spacing(4)
-    .padding([3, 8])
+    .padding([4, 9])
     .align_y(Alignment::Center);
     return container(bar)
         .width(Length::Fill)
@@ -227,7 +227,7 @@ pub fn view_contextual_toolbar<'a, Message: 'static + Clone>(
             ]
             .align_y(Alignment::Center),
         )
-        .padding([3, 8])
+        .padding([4, 9])
         .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
         .on_press(on_command(CommandId::RUN_STOP));
         bar = bar.push(stop_btn);
@@ -240,7 +240,7 @@ pub fn view_contextual_toolbar<'a, Message: 'static + Clone>(
     }
 
     return container(bar)
-        .padding([3, 8])
+        .padding([4, 9])
         .width(Length::Fill)
         .style(move |_| FasciaStyle::toolbar_container(palette))
         .into();
