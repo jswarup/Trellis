@@ -12,7 +12,9 @@ use crate::swarm::traits::{ BufferUsage, KernelSource, SwarmError, WorkgroupDim 
 
 // Backend-associated buffer/kernel contracts for allocation, dispatch, and synchronization.
 
-/// Compute operations that a Swarm backend must provide.
+/// Backend contract for allocating buffers, compiling kernels, and dispatching work.
+/// Associated resource types preserve the backend's ownership model.
+/// Synchronize waits for submitted work to complete.
 pub trait IComputeBackend
 {
     type Buffer;
@@ -23,6 +25,8 @@ pub trait IComputeBackend
     {
         StandardOpEntryPoint( op, self.Backend())
     }
+
+    // Resolve the standard operation's kernel source for this backend
     fn Source(&self, op: StandardOp) -> Result<KernelSource, SwarmError>
     {
         StandardOpKernelSource( op, self.Backend())

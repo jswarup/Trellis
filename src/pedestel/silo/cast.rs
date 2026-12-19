@@ -152,7 +152,10 @@ impl<T> IAllocRawExt for T {
 
 /// Raw contiguous-memory conversion into shared Arr views with caller-managed validity.
 pub trait IArrExt {
+    // Borrow the representation as a contiguous byte view
     fn CastArr(&self) -> Arr<'_, u8>;
+
+    // Borrow the representation as a view of POD elements of the requested type
     fn CastArrFrom<U: Pod>(&self) -> Arr<'_, U>;
 }
 

@@ -100,6 +100,7 @@ impl Transparency
                _Resolve: resolve, }
     }
 
+    // Allocate accumulation and revealage textures for transparent rendering
     pub fn Targets( &self, device: &wgpu::Device, size: [u32; 2]) -> TransparencyTargets
     {
         let texture = |format| {

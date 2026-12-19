@@ -22,11 +22,13 @@ use crate::fenst::xplr::{
 use crate::karst::fabric::KarstFabric;
 use crate::silo::{Buff, Stash, USeg};
 
-// Explorer and circuit adapters for Karst systems, fabric dies, and memory channels.
+// Circuit hierarchy adapters exposing Karst systems, dies, hosts, and memory channels
+// through port, wire, and child descriptors for the workbench.
 
 //-------------------------------------------------------------------------------------------------
 // System-Level Ports and Wires (Hosts <-> Karst Fabric Module <-> DDR5 Memory Channels)
 
+// Build the external port descriptors for the system view
 pub fn SystemPorts() -> Vec<PortDescriptor>
 {
     vec![PortDescriptor::New("SysClk", PortDirection::In).WithSide(PortSide::West),
@@ -73,6 +75,7 @@ pub fn SystemWires(root_name: &str, module_name: &str) -> Vec<WireDescriptor>
 //-------------------------------------------------------------------------------------------------
 // Fabric Module Ports and Wires (Multi-Die Interconnect)
 
+// Build the port descriptors for the fabric view
 pub fn FabricPorts() -> Vec<PortDescriptor>
 {
     KarstModulePorts()
@@ -156,6 +159,7 @@ pub fn KarstModuleWires(root_name: &str, die1_name: &str, die2_name: &str) -> Ve
 //-------------------------------------------------------------------------------------------------
 // Intra-Die Ports, Wires, and Submodules
 
+// Build the host-facing ports for an individual die
 pub fn DiePorts() -> Vec<PortDescriptor>
 {
     let mut ports = Vec::new();
@@ -220,6 +224,7 @@ pub fn DieSubmodules(die_id: u32) -> Vec<Box<dyn CircuitXplr + 'static>>
 //-------------------------------------------------------------------------------------------------
 // Top-Level KarstFabric Circuit Explorer (Multi-Die Fabric View)
 
+/// Borrowed circuit explorer exposing a live Karst fabric and its two dies.
 pub struct KarstFabricXplr<'a>
 {
     _fabric: &'a KarstFabric,
@@ -250,6 +255,7 @@ impl CircuitXplr for KarstFabricXplr<'_>
 
     fn Wires(&self) -> Vec<WireDescriptor> { FabricWires() }
 
+    // Build borrowed circuit explorers for the two fabric dies
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         vec![Box::new(KarstDieXplr::New(self._fabric, 0)),
@@ -260,6 +266,7 @@ impl CircuitXplr for KarstFabricXplr<'_>
 //-------------------------------------------------------------------------------------------------
 // Karst Die (KarstHind Memory Fabric Die) Circuit Explorer (Borrowed Reference)
 
+/// Circuit explorer borrowing the fabric and identifying one die by its index and path.
 pub struct KarstDieXplr<'a>
 {
     _fabric: &'a KarstFabric,
@@ -299,6 +306,7 @@ impl CircuitXplr for KarstDieXplr<'_>
 
     fn Wires(&self) -> Vec<WireDescriptor> { DieWires(self._die_id, self.Name()) }
 
+    // Build the circuit submodules for the selected die
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         DieSubmodules(self._die_id).into_iter()
@@ -310,6 +318,7 @@ impl CircuitXplr for KarstDieXplr<'_>
 //-------------------------------------------------------------------------------------------------
 // Karst Leaf Component (Host, NoC, VPU)
 
+/// Leaf circuit explorer owning the name, path, component kind, and port descriptors.
 pub struct KarstComponentXplr
 {
     _name:  String,
@@ -429,6 +438,7 @@ impl CircuitXplr for KarstComponentXplr
 //-------------------------------------------------------------------------------------------------
 // DDR5 Memory Channel Circuit Explorer (Contains near-memory VPU)
 
+/// Memory-channel circuit explorer carrying the channel ID and its hierarchy path.
 #[derive(Clone)]
 pub struct KarstMemChanCircuit
 {
@@ -464,6 +474,7 @@ impl Xplr for KarstMemChanCircuit
 
 impl BranchXplr for KarstMemChanCircuit
 {
+    // Build the child explorer for the memory channel's VPU
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut stash = Stash::New();
@@ -488,6 +499,7 @@ impl CircuitXplr for KarstMemChanCircuit
              PortDescriptor::New("Vpu_In", PortDirection::In).WithSide(PortSide::East),]
     }
 
+    // Build the stream connections between the memory channel and its VPU
     fn Wires(&self) -> Vec<WireDescriptor>
     {
         let vpu_name = format!("VPU {}", self._id);
@@ -499,6 +511,7 @@ impl CircuitXplr for KarstMemChanCircuit
         ]
     }
 
+    // Build the memory channel's circuit submodule explorer
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         let vpu_path = format!("{}/VPU {}", self._path, self._id);
@@ -512,6 +525,7 @@ impl CircuitXplr for KarstMemChanCircuit
 // The central multi-die fabric module interconnecting Hosts to DDR5 Memory Channels.
 // Contains 2 KarstHind dies connected by 64-bit inter-die links.
 
+/// Owned circuit descriptor exposing the fabric's ports, wires, and die hierarchy.
 #[derive(Clone)]
 pub struct KarstFabricCircuit
 {
@@ -549,6 +563,7 @@ impl Xplr for KarstFabricCircuit
 
 impl BranchXplr for KarstFabricCircuit
 {
+    // Build the two die explorers beneath the fabric branch
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut stash = Stash::New();
@@ -570,8 +585,10 @@ impl CircuitXplr for KarstFabricCircuit
 
     fn Ports(&self) -> Vec<PortDescriptor> { KarstModulePorts() }
 
+    // Build the wires connecting the two dies within the fabric
     fn Wires(&self) -> Vec<WireDescriptor> { KarstModuleWires(&self._name, "Die1Circuit", "Die2Circuit") }
 
+    // Build owned circuit descriptors for both fabric dies
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         let die1_path = format!("{}/Die1Circuit", self._path);
@@ -584,6 +601,7 @@ impl CircuitXplr for KarstFabricCircuit
 //-------------------------------------------------------------------------------------------------
 // Karst Die (KarstHind Memory Fabric Die) Circuit Explorer
 
+/// Owned circuit descriptor for a die, carrying its index, name, and hierarchy path.
 #[derive(Clone)]
 pub struct KarstDieCircuit
 {
@@ -632,6 +650,7 @@ impl Xplr for KarstDieCircuit
 
 impl BranchXplr for KarstDieCircuit
 {
+    // Build the die's component explorers under their hierarchy paths
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut stash = Stash::New();
@@ -649,7 +668,11 @@ impl CircuitXplr for KarstDieCircuit
 {
     fn ComponentType(&self) -> &str { "KarstHind Die" }
     fn Ports(&self) -> Vec<PortDescriptor> { DiePorts() }
+
+    // Build the wire descriptors for the selected die
     fn Wires(&self) -> Vec<WireDescriptor> { DieWires(self._die_id, &self._name) }
+
+    // Build circuit submodules for the selected die
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         DieSubmodules(self._die_id).into_iter()
@@ -667,6 +690,7 @@ impl CircuitXplr for KarstDieCircuit
 // 3. DDR5 Memory Channels 0..7 (`MemChan 0..7`)
 // The Karst Fabric Module connects Hosts to DDR5 Memory Channels.
 
+/// Stateless root circuit explorer describing the Karst system topology.
 #[derive(Clone, Default)]
 pub struct KarstSystemCircuit;
 
@@ -687,6 +711,7 @@ impl Xplr for KarstSystemCircuit
 
 impl BranchXplr for KarstSystemCircuit
 {
+    // Build the system explorer children for hosts, fabric, and memory channels
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut stash = Stash::New();
@@ -721,8 +746,10 @@ impl CircuitXplr for KarstSystemCircuit
 
     fn Ports(&self) -> Vec<PortDescriptor> { SystemPorts() }
 
+    // Build the system-level wire descriptors
     fn Wires(&self) -> Vec<WireDescriptor> { SystemWires(self.Name(), "KarstModule") }
 
+    // Build circuit descriptors for the system's hosts, fabric, and memory channels
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         let mut subs: Vec<Box<dyn CircuitXplr + '_>> = Vec::new();

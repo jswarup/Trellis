@@ -46,6 +46,7 @@ impl SnapCandidate
 //-------------------------------------------------------------------------------------------------
 // Geometric Queries & Distance Solvers
 
+/// Stateless geometric queries over borrowed sketch primitives, including distance and snapping.
 pub struct SketchQuery;
 
 impl SketchQuery

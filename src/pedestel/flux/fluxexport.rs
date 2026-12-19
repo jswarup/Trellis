@@ -47,6 +47,7 @@ impl< T: IFluxExportSource + ?Sized> IFluxExportSource for &T {
 
 impl< 'a> fmt::Display for dyn IFluxExportSource + 'a
 {
+    // Serialize the field source as compact JSON for display
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         let     mut output = String::new();
         {
@@ -61,6 +62,7 @@ impl< 'a> fmt::Display for dyn IFluxExportSource + 'a
 
 impl< 'a> fmt::Debug for dyn IFluxExportSource + 'a
 {
+    // Serialize the field source as multiline JSON for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         let     mut output = String::new();
         {

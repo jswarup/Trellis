@@ -31,6 +31,7 @@ const STATUS_PEER_UP: u32 = 4;
 //-------------------------------------------------------------------------------------------------
 // Low-level UART Driver
 
+/// Stateless driver for the guest's memory-mapped UART transmitter.
 pub struct Uart;
 
 impl Uart {
@@ -76,6 +77,7 @@ impl Uart {
 //-------------------------------------------------------------------------------------------------
 // Entry Point Assembly Stub
 
+// Initialize the guest CPU stack and BSS before entering Rust firmware
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.init")]
 pub unsafe extern "C" fn _start() -> ! {
@@ -106,6 +108,7 @@ pub unsafe extern "C" fn _start() -> ! {
 //-------------------------------------------------------------------------------------------------
 // Guest Main Application
 
+// Send a guest message over Crew MMIO and poll for the peer response
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_main() {
     Uart::puts("\n=======================================================\n");
@@ -168,6 +171,7 @@ pub extern "C" fn rust_main() {
 //-------------------------------------------------------------------------------------------------
 // Panic Handler
 
+// Report firmware panic through the UART and halt
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     Uart::puts("\n[Zephyr/AE350 Guest] PANIC occurred!\n");

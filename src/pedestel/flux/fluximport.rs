@@ -105,6 +105,7 @@ pub enum FluxError {
     Overflow,
 }
 impl fmt::Display for FluxError {
+    // Format field import syntax, type, and stream errors
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         match self {
             FluxError::InvalidSyntax => write!( f, "Invalid syntax"),

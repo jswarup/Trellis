@@ -181,6 +181,7 @@ impl ConstraintSolver
         }
     }
 
+    // Allocate independent position and fixed-point buffers for solving
     fn  Scratch( &self) -> ( Buff< SketchPoint>, Buff< bool>)
     {
         return (
@@ -621,6 +622,7 @@ impl< 'a> ConstraintSolveSlot< 'a>
 
     fn  IsCancelled( &self) -> bool { return self._Cancel.is_some_and( CancellationToken::IsCancelled); }
 
+    // Check that every candidate point has finite coordinates before committing
     fn  CandidateIsFinite( &self) -> bool
     {
         return self._Candidate.Arr().USeg().Span( |i| {

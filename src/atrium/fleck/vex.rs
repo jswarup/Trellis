@@ -175,6 +175,8 @@ pub trait IVectorSpace:
 
     // Construct the zero value
     fn  Zero() -> Self;
+
+    // Check whether every vector or matrix element is zero
     fn  IsZero( &self) -> bool;
 
     // Multiply each component by the scale factor
@@ -216,6 +218,8 @@ pub trait IInnerProductSpace: IVectorSpace {
 
     // Remove the component along the supplied direction
     fn  Reject( &self, from: &Self) -> Option< Self>;
+
+    // Reflect the vector across the plane defined by a unit normal
     fn  Reflect( &self, normal: &Self) -> Self;
 }
 
@@ -469,6 +473,8 @@ impl< T: IScalar, const N: usize> IVectorSpace for Vex< T, N> {
     {
         Self { _Data: [T::ZERO; N] }
     }
+
+    // Check whether every vector or matrix element is zero
     fn  IsZero( &self) -> bool
     {
         let     mut idx = 0;
@@ -586,6 +592,8 @@ impl< T: IScalar, const N: usize> IInnerProductSpace for Vex< T, N> {
         let     proj = self.Project( from)?;
         return Some( self - proj);
     }
+
+    // Subtract twice the vector's component along the supplied unit normal
     fn  Reflect( &self, normal: &Self) -> Self
     {
         let     scale = T::FromF32( 2.0) * self.Dot( normal);
@@ -1168,6 +1176,7 @@ impl< T: Default + Copy, const N: usize> Default for Vex< T, N> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< T: fmt::Display, const N: usize> fmt::Display for Vex< T, N> {
+    // Format the elements in a bracketed list
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         write!( f, "[")?;
@@ -1271,6 +1280,8 @@ impl< T: IScalar> IVectorSpace for Buff< T> {
     {
         Buff::New()
     }
+
+    // Check whether every vector or matrix element is zero
     fn  IsZero( &self) -> bool
     {
         let     mut idx = 0u32;
@@ -1396,6 +1407,8 @@ impl< T: IScalar> IInnerProductSpace for Buff< T> {
         let     proj = self.Project( from)?;
         return Some( self - &proj);
     }
+
+    // Subtract twice the vector's component along the supplied unit normal
     fn  Reflect( &self, normal: &Self) -> Self
     {
         let     scale = T::FromF32( 2.0) * self.Dot( normal);

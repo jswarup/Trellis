@@ -57,6 +57,7 @@ impl VcdSignal
         return self._Changes.Arr();
     }
 
+    // Binary-search the sorted change list for the first index after the supplied time
     fn  FirstAfter( &self, time: u64) -> u32
     {
         return match self._Changes.Arr().USeg().BinarySearch( |index| self._Changes[index].0.cmp( &time)) {
@@ -79,6 +80,7 @@ impl VcdSignal
         return self._Changes.Arr().Get( self.FirstAfter( time)).map( |change| change.0);
     }
 
+    // Find the timestamp of the preceding signal change
     pub fn  PreviousChange( &self, time: u64) -> Option<u64>
     {
         let index   = match self._Changes.Arr().USeg().BinarySearch( |index| self._Changes[index].0.cmp( &time)) {
@@ -336,6 +338,8 @@ impl crate::fenst::waveform::WaveformSignal for VcdSignal
     fn Changes(&self) -> Arr<'_, (u64, String)> { self.Changes() }
     fn ChangesBetween(&self, start: u64, end: u64) -> Arr<'_, (u64, String)> { self.ChangesBetween(start, end) }
     fn ValueAt(&self, time: u64) -> &str { self.ValueAt(time) }
+
+    // Find the timestamp of the preceding signal change
     fn PreviousChange(&self, time: u64) -> Option<u64> { self.PreviousChange(time) }
 
     // Next change

@@ -302,6 +302,7 @@ impl CrewHub
         self.NodeCount()
     }
 
+    // Search the synchronized node registry for the supplied identifier
     pub fn  HasNode( &self, id: u32) -> bool
     {
         let     nodes = self._Nodes.Lock();

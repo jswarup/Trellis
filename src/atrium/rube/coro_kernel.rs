@@ -219,6 +219,8 @@ impl CoroWarp
             _OutTriggers: outTriggers,
         }
     }
+
+    // Calculate the bounded lane range assigned to a worker
     #[inline]
     pub fn  WorkerLanes( &self, worker: u32, total_workers: u32) -> ( u32, u32)
     {

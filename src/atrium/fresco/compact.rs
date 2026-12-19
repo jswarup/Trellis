@@ -489,6 +489,7 @@ impl CompactExprStore
         return Ok(());
     }
 
+    // Capture compact store lengths for rollback
     pub fn Checkpoint(&self) -> CompactCheckpoint
     {
         return CompactCheckpoint {
@@ -609,6 +610,7 @@ impl CompactExprStore
         }).map_or( u32::MAX, |i| self._SymbolIndex[i]);
     }
 
+    // Resolve a variable name through the compact store's symbol index
     pub fn FindVar( &self, name: &str) -> u32
     {
         return ExprRepos::ResolveVarName( name, |key| self.FindVarExact( key));
@@ -626,6 +628,7 @@ impl CompactExprStore
         return &self._VarAttribs[index];
     }
 
+    // Validate a child range and borrow its polynomial operands
     fn SlicePoly(&self, id: u32, first: u32, count: u32, coSize: u32) -> Result<PolyView<'_>, ExprReadError>
     {
         let Some(end) = first.checked_add(count) else {
@@ -691,6 +694,7 @@ impl CompactExprStore
         };
     }
 
+    // Sum the byte sizes of compact nodes, child IDs, and function names
     pub fn MemoryFootprintBytes(&self) -> u64
     {
         let nodesBytes = u64::from(self._Nodes.Size()) * (core::mem::size_of::<CompactNode>() as u64);
@@ -699,6 +703,7 @@ impl CompactExprStore
         return nodesBytes + childBytes + nameBytes;
     }
 
+    // Calculate the average memory footprint per stored node
     pub fn BytesPerNode(&self) -> f64
     {
         if self._Nodes.Size() == 0

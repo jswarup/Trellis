@@ -146,6 +146,7 @@ impl MathCoordinates
 
 impl core::fmt::Display for MathCoordinates
 {
+    // Format the active tensor indices as bracketed coordinates
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
     {
         if self._Rank == 1 {
@@ -1278,6 +1279,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         }
     }
 
+    // Determine whether a sum operand needs parentheses for unambiguous display
     fn NeedsParensInSum(&self, exprId: u32) -> bool
     {
         let repos = self._Document.Repos();
@@ -1285,6 +1287,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
                  Ok(ExprView::Sum(_) | ExprView::Logic { .. } | ExprView::Cond { .. }))
     }
 
+    // Determine grouping for unary and binary logical operands
     fn NeedsParensInLogic(&self, exprId: u32, unary: bool) -> bool
     {
         let repos = self._Document.Repos();
@@ -1298,6 +1301,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         }
     }
 
+    // Determine whether a product operand requires parentheses
     fn NeedsParensInProduct(&self, exprId: u32) -> bool
     {
         let repos = self._Document.Repos();
@@ -1314,6 +1318,7 @@ impl<'a, M: IMathFontMetrics> MathLayoutBuilder<'a, M>
         }
     }
 
+    // Determine whether a power base needs parentheses
     fn NeedsParensInBase(&self, exprId: u32) -> bool
     {
         let repos = self._Document.Repos();

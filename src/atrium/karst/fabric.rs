@@ -18,7 +18,7 @@ use crate::swarm::cpu::ComputeDevice;
 pub const K_CYCLE_TRACE_CAPACITY: u32 = 1024;
 
 //-------------------------------------------------------------------------------------------------
-// Aggregate fabric metrics across all host ports, memory channels, and VPUs.
+/// Aggregate diagnostic record of fabric traffic, bytes transferred, VPU dispatches, and cycle count.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstStats
 {
@@ -31,7 +31,7 @@ pub struct KarstStats
 }
 
 //-------------------------------------------------------------------------------------------------
-// Simulation engine representation for inspection and diagnostics.
+/// Inspection record carrying the fabric simulation's current cycle count.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct KarstEngineInfo
 {
@@ -60,7 +60,8 @@ pub struct VpuDispatchDesc
 }
 
 //-------------------------------------------------------------------------------------------------
-// Bounded serial reference record for validating future parallel cycle policies.
+/// Reference record of one cycle's ingress and egress link signals and host transfer counts.
+/// Used to compare serial and parallel fabric cycle policies.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstCycleTrace
 {
@@ -76,7 +77,7 @@ pub struct KarstCycleTrace
 }
 
 //-------------------------------------------------------------------------------------------------
-// Per-link handshake counters retained across the fabric lifetime.
+/// Per-link counters of accepted and stalled transfers across the lifetime of the fabric.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstLinkStats
 {
@@ -87,7 +88,7 @@ pub struct KarstLinkStats
 }
 
 //-------------------------------------------------------------------------------------------------
-// Maximum observed queue occupancy per die and NoC queue class.
+/// Diagnostic record of maximum queue occupancy per die and NoC queue class.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstQueueStats
 {
@@ -110,8 +111,8 @@ fn SignalMask(signals: &[bool; K_KL_PORTS_PER_HIND]) -> u16
 }
 
 //-------------------------------------------------------------------------------------------------
-// KarstFabric — top-level system framework orchestrating the balanced Karst(8, 8) topology.
-// Wires 8 KarstFore host nodes with 2 KarstHind Memory Fabric dies over KarstLinks.
+/// Owns the compute device, eight KarstFore hosts, two KarstHind fabric dies, and cycle state.
+/// Connects hosts and dies through KarstLinks and advances the balanced fabric topology.
 pub struct KarstFabric
 {
     _compute_device:         ComputeDevice,
@@ -220,6 +221,8 @@ impl KarstFabric
     pub fn compute_device_mut(&mut self) -> &mut ComputeDevice { &mut self._compute_device }
     #[inline]
     pub fn engine(&self) -> KarstEngineInfo { KarstEngineInfo { _CycleCount: self._cycle_count, } }
+
+    // Borrow the live fabric through its circuit explorer adapter
     #[inline]
     pub fn AsCircuit(&self) -> crate::karst::circuit_xplr::KarstFabricXplr<'_>
     {
@@ -483,6 +486,8 @@ impl KarstFabric
     {
         self.pop_host_response(host_id, out)
     }
+
+    // Aggregate host transfers, memory bytes, and VPU dispatches across the fabric
     pub fn stats(&self) -> KarstStats
     {
         let mut total = KarstStats { _TotalTxCount:       0,

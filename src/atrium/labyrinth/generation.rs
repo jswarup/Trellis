@@ -277,6 +277,7 @@ impl DecoderInference
         });
     }
 
+    // Traverse vocabulary scores and select the highest-scoring token
     fn  GreedyToken( &self) -> u32
     {
         let     scores = self.Scores();

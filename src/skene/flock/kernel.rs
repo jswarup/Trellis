@@ -4,11 +4,11 @@ use crate::silo::{Arr, IArrMut, MutArr};
 use crate::symph::{ Collatz, HashToFloat, StandardOp, WangHash };
 use std::sync::Arc;
 
-// Disjoint mutable CPU output partitions and standard operation kernel closures.
+// CPU kernels over borrowed inputs and writable output partitions joined by a scoped executor.
 
 //-------------------------------------------------------------------------------------------------
-// Owned, disjoint output region for a standard CPU operation. It is deliberately
-// non-cloneable: ownership can only move or be split into non-overlapping regions.
+/// Owns exclusive access to one contiguous output region and its global index base.
+/// Ownership can move to a worker or split into non-overlapping regions.
 pub struct CpuOutputPartition< 'a, T>
 {
     _GlobalBase: u32,
@@ -16,7 +16,7 @@ pub struct CpuOutputPartition< 'a, T>
 }
 impl< 'a, T> CpuOutputPartition< 'a, T>
 {
-    // Construct CpuOutputPartition
+    // Take ownership of a writable view and associate it with its global starting index
     pub fn  New( global_base: u32, output: MutArr< 'a, T>) -> Self
     {
         Self {
@@ -35,7 +35,7 @@ impl< 'a, T> CpuOutputPartition< 'a, T>
         self._Output.Len()
     }
 
-    // Split ownership into non-overlapping regions
+    // Consume the partition, splitting its writable region and preserving both global bases
     pub fn  SplitAt( self, count: u32) -> ( Self, Self)
     {
         let     ( left, right) = self._Output.SplitAt( count);
@@ -62,7 +62,7 @@ impl< 'a, T> CpuOutputPartition< 'a, T>
         });
     }
 
-    // Visit each assigned element
+    // Visit each writable element and supply its global index to the callback
     pub fn  ForEach( &mut self, mut action: impl FnMut( u32, &mut T))
     {
         let     base = self._GlobalBase;

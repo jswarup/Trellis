@@ -10,7 +10,8 @@ use crate::silo::USeg;
 // Structural 4x4 Dadda multiplier construction from reduction and carry-adder stages.
 
 //------------------------------------------------------------------------------------------------------------------
-// Structural 4x4 Dadda Multiplier (Reduction Tree + Carry Propagate Adder).
+/// Circuit handle for a structural four-bit by four-bit Dadda multiplier with eight product bits.
+/// The circuit uses a reduction tree followed by a carry-propagate adder.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct DaddaMult4x4
 {

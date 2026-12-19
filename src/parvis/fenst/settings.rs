@@ -171,6 +171,7 @@ impl Xplr for SettingsBranch
 
 impl BranchXplr for SettingsBranch
 {
+    // Invoke the branch's child provider to build its explorer nodes
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         Ok((self._Children)())

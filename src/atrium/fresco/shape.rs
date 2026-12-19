@@ -41,6 +41,7 @@ pub enum ShapeError
 
 impl fmt::Display for ShapeError
 {
+    // Format invalid rank, dimension, or index diagnostics
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self
@@ -257,6 +258,7 @@ impl TensorShape
         return self._Rank == 2;
     }
 
+    // Multiply the active dimensions to obtain the element count
     pub fn  TotalElements( &self) -> u32
     {
         if self._Rank == 0
@@ -274,6 +276,7 @@ impl TensorShape
         return total;
     }
 
+    // Compute row-major strides for the active dimensions
     pub fn  Strides( &self) -> [u32; K_MAX_TENSOR_RANK]
     {
         let     mut strides = [0u32; K_MAX_TENSOR_RANK];
@@ -293,6 +296,7 @@ impl TensorShape
         return strides;
     }
 
+    // Validate the multidimensional indices and flatten them in row-major order
     pub fn  LinearIndex( &self, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
     {
         let     rank = self._Rank as usize;
@@ -334,6 +338,7 @@ impl TensorShape
         self.LinearIndex( Arr::from( indices))
     }
 
+    // Validate a flat index and recover the multidimensional coordinates
     pub fn  MultiIndex( &self, linearIndex: u32) -> Result< [u32; K_MAX_TENSOR_RANK], ShapeError>
     {
         let     total = self.TotalElements();
@@ -362,6 +367,7 @@ impl TensorShape
         return Ok( coords);
     }
 
+    // Remove the leading dimension, rejecting scalar shapes
     pub fn  SubShape( &self) -> Result< Self, ShapeError>
     {
         if self._Rank == 0
@@ -383,6 +389,7 @@ impl TensorShape
         return Ok( shape);
     }
 
+    // Remove the requested number of leading dimensions
     pub fn  SliceShape( &self, numLeadingIndices: usize) -> Result< Self, ShapeError>
     {
         let     rank = self._Rank as usize;
@@ -414,6 +421,7 @@ impl TensorShape
         return Ok( shape);
     }
 
+    // Compute the row-major offset of a validated leading index prefix
     pub fn  LeadingOffset( &self, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
     {
         let     rank = self._Rank as usize;
@@ -457,6 +465,7 @@ impl TensorShape
         self.LeadingOffset( Arr::from( indices))
     }
 
+    // Compute the size of the shape remaining after a leading slice
     pub fn  SubShapeElementCount( &self, numLeadingIndices: usize) -> Result< u32, ShapeError>
     {
         let     subShape = self.SliceShape( numLeadingIndices)?;
@@ -576,6 +585,7 @@ impl Default for TensorShape
 
 impl fmt::Debug for TensorShape
 {
+    // Format the active tensor dimensions, including scalar shape
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         if self._Rank == 0

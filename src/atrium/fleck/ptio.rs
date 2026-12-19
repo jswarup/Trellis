@@ -161,6 +161,7 @@ impl PtsCloud
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
+    // Traverse point coordinates to calculate per-axis extrema
     pub fn  BoundingBox( &self) -> ( [f32; 3], [f32; 3])
     {
         if self._Points.IsEmpty() {
@@ -173,6 +174,8 @@ impl PtsCloud
         });
         ( bbox.Min(), bbox.Max())
     }
+
+    // Convert the calculated point-cloud bounds into a three-dimensional box
     pub fn  BBox( &self) -> BBox3f
     {
         let     ( bboxMin, bboxMax) = self.BoundingBox();
@@ -355,6 +358,7 @@ pub fn  ParsePtsStream( stream: &mut dyn IStream) -> Result< PtsCloud, String>
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Debug for PtsCloud {
+    // Format declared and actual point counts for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         f.debug_struct( "PtsCloud")
             .field( "count", &( self.Count() as usize))
@@ -366,6 +370,7 @@ impl fmt::Debug for PtsCloud {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Display for PtsCloud {
+    // Format the point-cloud size
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "PtsCloud({} points)", self.Count())
     }

@@ -4,8 +4,8 @@ use std::sync::atomic::{ AtomicBool, Ordering };
 // Spin locks, scoped lock guards, worker contracts, and erased worker handles.
 
 //-------------------------------------------------------------------------------------------------
-// Spinlock — lightweight CAS-based spinlock with CPU pause.
-// Modeled directly from Trellis stalks/atm.h.
+/// Lightweight mutual exclusion lock using an atomic compare-and-exchange and spin waiting.
+/// Modeled directly from Trellis stalks/atm.h.
 pub struct Spinlock
 {
     _locked: AtomicBool,
@@ -62,7 +62,7 @@ impl< 'a> Drop for SpinlockGuard<'a>
 }
 
 //-------------------------------------------------------------------------------------------------
-// SpinMutex — data-protecting mutual exclusion lock backed by Spinlock.
+/// Owns protected data and uses a Spinlock to grant exclusive access through a scoped guard.
 pub struct SpinMutex< T>
 {
     _lock: Spinlock,
@@ -113,7 +113,8 @@ impl< 'a, T> std::ops::DerefMut for SpinMutexGuard<'a, T>
 }
 
 //-------------------------------------------------------------------------------------------------
-// IWorker — zero-virtual worker context capable of receiving and scheduling jobs.
+/// Worker execution contract for accepting jobs, enqueueing job IDs, applying placement policies,
+/// and publishing dependency successors.
 pub trait IWorker {
     // Post job
     fn  PostJob( &mut self, job: WorkPtr);

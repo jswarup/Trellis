@@ -19,9 +19,9 @@ use std::sync::Arc;
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
-// ComputeDevice executing SIMT compute kernels over host CPU worker threads (or returning
-// UnsupportedBackend for unconfigured hardware backends).
-// Modeled directly from Trellis swarm/cpu.h.
+/// CPU compute device carrying its backend selection and worker count.
+/// Executes SIMT kernels over host worker threads and reports unsupported hardware backend requests.
+/// Modeled directly from Trellis swarm/cpu.h.
 pub struct ComputeDevice {
     _Backend: BackendKind,
     _WorkerCount: u32,

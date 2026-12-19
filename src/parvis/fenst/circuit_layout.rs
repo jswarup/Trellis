@@ -16,7 +16,8 @@ pub use crate::fenst::xplr::PortSide;
 use crate::fenst::xplr::{CircuitXplr, PortDescriptor, PortDirection, WireDescriptor};
 use crate::silo::USeg;
 
-// Indexed circuit placement, pin positioning, Manhattan routing, and schematic emission.
+// Convert circuit explorer descriptions into indexed layouts, place module and pin rectangles,
+// route orthogonal wires, and emit schematic geometry for rendering and hit testing.
 
 //-------------------------------------------------------------------------------------------------
 // Layout Constants & Geometry Metrics
@@ -99,6 +100,7 @@ impl Cask2dPinNode
 
     pub fn NetName(&self) -> &str { &self._NetName }
 
+    // Hit-test the routed wire segments with a screen-space tolerance
     pub fn ContainsPoint(&self, px: f32, py: f32) -> bool
     {
         self._Bounds.Contains(px, py)
@@ -153,6 +155,7 @@ impl Cask2dWire
 
     pub fn Segments(&self) -> &[(Point, Point)] { &self._Segments }
 
+    // Hit-test the routed wire segments with a screen-space tolerance
     pub fn ContainsPoint(&self, px: f32, py: f32, tolerance: f32) -> bool
     {
         let mut hit = false;
@@ -192,6 +195,7 @@ impl Cask2dWire
 //-------------------------------------------------------------------------------------------------
 // Circuit Indexed Model
 
+/// Intermediate circuit-layout record carrying a module's identity, ports, and placement data.
 struct ModuleRecord
 {
     name:            String,
@@ -226,6 +230,7 @@ struct DriverSinkGroup
 //-------------------------------------------------------------------------------------------------
 // 1. Module Indexing & Model Extraction
 
+// Collect circuit modules and wires into intermediate layout records
 fn ExtractModuleModel(
     root: &dyn CircuitXplr,
     isHierarchical: bool,
@@ -279,6 +284,7 @@ fn FindModuleIndex(modules: &[ModuleRecord], name: &str) -> u32
 //-------------------------------------------------------------------------------------------------
 // 2. DAG Ranker (Cycle-Aware Topological Column Ranking)
 
+// Traverse the connectivity graph and collect forward edges for ranking
 fn DfsRank(
     u: u32,
     adj: &[Vec<u32>],
@@ -413,6 +419,7 @@ fn RankModules(modules: &mut [ModuleRecord], wires: &[WireDescriptor]) -> (u32, 
 //-------------------------------------------------------------------------------------------------
 // 2b. Port Orientation & Column Connectivity Sorting
 
+// Choose the explicit or inferred side of a module port
 fn DeterminePortSide(
     modIdx: usize,
     port: &PortDescriptor,
@@ -763,6 +770,7 @@ fn PortPeerRowOrder(
 //-------------------------------------------------------------------------------------------------
 // 3. Module & Perimeter Port Placement
 
+// Assign module rectangles and pin positions by ranked columns
 fn PlaceModulesAndPorts(
     root: &dyn CircuitXplr,
     modules: &mut [ModuleRecord],
@@ -1048,6 +1056,7 @@ fn FindPlacedPort(
 //-------------------------------------------------------------------------------------------------
 // 4. Manhattan Wire Router & Multi-Sink Grouping
 
+// Select the pin orientation relative to the circuit frame
 fn PinFacingDirection(port: &PlacedPortRecord, totalWidth: f32) -> PortSide
 {
     let isBoundary = port.point.x <= FRAME_PAD_X || port.point.x >= totalWidth - FRAME_PAD_X;

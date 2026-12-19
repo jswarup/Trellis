@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 //-------------------------------------------------------------------------------------------------
 
+// Recognize reserved Verilog identifiers before emitting names
 fn  IsReservedKeyword( name: &str) -> bool
 {
     matches!(

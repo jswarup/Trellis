@@ -111,6 +111,7 @@ where
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Display for UniNode< C, ActionOp< W>> {
+    // Format the action grammar label
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Action")
     }
@@ -119,6 +120,7 @@ impl< C, W> fmt::Display for UniNode< C, ActionOp< W>> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Debug for UniNode< C, ActionOp< W>> {
+    // Reuse the action grammar's display format for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         fmt::Display::fmt( self, f)
     }
@@ -127,6 +129,7 @@ impl< C, W> fmt::Debug for UniNode< C, ActionOp< W>> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Display for UniNode< C, ActionCtxOp< W>> {
+    // Format the context-aware action grammar label
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "ActionCtx")
     }
@@ -135,6 +138,7 @@ impl< C, W> fmt::Display for UniNode< C, ActionCtxOp< W>> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C, W> fmt::Debug for UniNode< C, ActionCtxOp< W>> {
+    // Reuse the context-aware action grammar's display format for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         fmt::Display::fmt( self, f)
     }

@@ -7,7 +7,8 @@ use std::{ convert::Infallible, time::{ Duration, Instant } };
 use crate::heist::CancellationToken;
 use super::controller::{ CommandController, ControllerDrive, ControllerEdge, ControllerStop, K_NO_TAG };
 
-// Cycle-model/work-slot contracts, ordered handoffs, and bounded synchronous runners.
+// Synchronous cycle runners drive model edges and staged work, preserving ordered
+// handoffs until results can be published or discarded.
 
 //-------------------------------------------------------------------------------------------------
 

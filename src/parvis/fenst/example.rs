@@ -166,6 +166,7 @@ impl Xplr for ExampleBranch
 
 impl BranchXplr for ExampleBranch
 {
+    // Clone the stored example branches and leaves into explorer nodes
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut out = Stash::WithCapacity(self._Children.Size());
@@ -362,6 +363,7 @@ impl ExampleItemXplr
         }
     }
 
+    // Build the example description with its latest cached run status
     pub fn Description(&self) -> String
     {
         let status = if let Some(res) = self._Cached.get() {
@@ -434,6 +436,7 @@ impl LeafXplr for ExampleItemXplr
 
 impl BranchXplr for ExampleItemXplr
 {
+    // Run the example and expose the result branch's children
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let res = self._Example.Run()?;
@@ -558,6 +561,7 @@ impl crate::fenst::xplr::CircuitXplr for SubmoduleXplr
             .unwrap_or("")
     }
 
+    // Copy the wrapped circuit's ports and apply the configured side overrides
     fn Ports(&self) -> Vec<crate::fenst::xplr::PortDescriptor>
     {
         let Some(c) = self._Node.Circuit() else {
@@ -586,6 +590,7 @@ impl crate::fenst::xplr::CircuitXplr for SubmoduleXplr
         self._Node.Circuit().map(|c| c.Wires()).unwrap_or_default()
     }
 
+    // Obtain submodules from the example result's wrapped circuit explorer
     fn Submodules(&self) -> Vec<Box<dyn crate::fenst::xplr::CircuitXplr + '_>>
     {
         self._Node
@@ -597,6 +602,7 @@ impl crate::fenst::xplr::CircuitXplr for SubmoduleXplr
 
 impl BranchXplr for SubmoduleXplr
 {
+    // Build child result explorers with their parent resource path
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         if let Some(branch) = self._Node.Branch() {
@@ -691,6 +697,7 @@ impl Xplr for ExampleSuiteXplr
 
 impl BranchXplr for ExampleSuiteXplr
 {
+    // Build one explorer node for each example in the suite
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut stash = Stash::New();
@@ -786,6 +793,7 @@ impl Xplr for ExamplesRootXplr
 
 impl BranchXplr for ExamplesRootXplr
 {
+    // Build suite explorers for the examples root
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let suites = Self::Suites();

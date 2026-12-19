@@ -137,6 +137,7 @@ impl Xplr for SketchXplr
 
 impl BranchXplr for SketchXplr
 {
+    // Build the layers, groups, and other sketch document branches
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut children = Stash::New();
@@ -215,6 +216,7 @@ impl Xplr for SketchLayersBranch
 
 impl BranchXplr for SketchLayersBranch
 {
+    // Build the layer leaf explorers from the stored layer records
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut children = Stash::New();
@@ -376,6 +378,7 @@ impl Xplr for SketchGroupsBranch
 
 impl BranchXplr for SketchGroupsBranch
 {
+    // Build the group leaf explorers from the stored group records
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut children = Stash::New();
@@ -542,6 +545,7 @@ impl Xplr for SketchEntitiesBranch
 
 impl BranchXplr for SketchEntitiesBranch
 {
+    // Build the explorer leaves from the stored sketch detail records
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut children = Stash::New();

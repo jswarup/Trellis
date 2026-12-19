@@ -11,7 +11,8 @@ use crate::silo::{Arr, Buff, Stash};
 use crate::stalks::BinOp;
 use core::any::Any;
 
-// Owned expression/variable storage, interning, transactional rollback, and Flux import.
+// Own expression nodes and variable attributes, reuse equivalent nodes through interning,
+// and stage repository changes for rollback and Flux import.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -302,6 +303,7 @@ impl ExprRepos
         }
     }
 
+    // Capture repository and symbol-index sizes for later rollback
     pub fn  Checkpoint( &self) -> ExprCheckpoint
     {
         ExprCheckpoint {
@@ -423,6 +425,7 @@ impl ExprRepos
         return Buff::FromArr( self._SymbolIndex.Arr());
     }
 
+    // Search the sorted symbol index for the exact variable name
     pub fn FindVarExact( &self, name: &str) -> u32
     {
         let (slot, found) = Self::FindSymbolSlot( &self._VarAttribs, &self._SymbolIndex, name);
@@ -433,6 +436,7 @@ impl ExprRepos
         u32::MAX
     }
 
+    // Resolve a variable name using the repository's name lookup rules
     pub fn  FindVar( &self, name: &str) -> u32
     {
         return Self::ResolveVarName( name, |key| self.FindVarExact( key));
@@ -571,6 +575,7 @@ impl ExprRepos
         offset
     }
 
+    // Locate the first scalar descendant of an aggregate variable
     fn  LeafSubVarStart( &self, aggrVarId: u32) -> u32
     {
         let     attr = self.VarAttrAt( aggrVarId);
@@ -743,6 +748,7 @@ impl ExprRepos
         Ok( parentVarId)
     }
 
+    // Resolve an indexed aggregate variable to its corresponding subvariable ID
     pub fn  SubVar( &self, parentVarId: u32, indices: Arr< '_, u32>) -> Result< u32, ShapeError>
     {
         if !self.IsValidVarId( parentVarId)
@@ -789,6 +795,7 @@ impl ExprRepos
         self.SubVar( childSubVar, indices.LSnip( 1))
     }
 
+    // Resolve a flat index within an aggregate to its corresponding subvariable ID
     pub fn  SubVarLinear( &self, parentVarId: u32, flatIndex: u32) -> Result< u32, ShapeError>
     {
         if !self.IsValidVarId( parentVarId)
@@ -1044,6 +1051,7 @@ impl ExprRepos
         self._InternIndex[slot] = entry;
     }
 
+    // Search the matching hash range for an equivalent interned expression
     fn LookupInternWithHash(&self, hash: u64, target: &ExprView<'_>) -> (u32, u32)
     {
         let start = self.FindInternRangeStart(hash);

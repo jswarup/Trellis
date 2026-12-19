@@ -566,12 +566,14 @@ impl<'a> IGrammar<JsonParseCtx<'a>> for JsonGrammar
 //---------------------------------------------------------------------------------------------------------------------------------
 impl fmt::Display for JsonGrammar
 {
+    // Format the JSON grammar label
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Json")
     }
 }
 impl fmt::Debug for JsonGrammar
 {
+    // Format the JSON grammar label for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Json")
     }

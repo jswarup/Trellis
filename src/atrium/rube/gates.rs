@@ -91,7 +91,7 @@ define_gate2!( NorGate, Nor);
 define_gate2!( XnorGate, Xnor);
 
 //------------------------------------------------------------------------------------------------------------------
-// 1-Input Inverter / NOT Gate
+/// Circuit handle carrying the module ID and input and output port IDs of a one-input inverter.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct NotGate
 {

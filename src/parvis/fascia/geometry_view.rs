@@ -71,6 +71,7 @@ pub enum PointColor {
     Height,
 }
 impl std::fmt::Display for PointColor {
+    // Format the label for the selected point coloring mode
     fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result
     {
         f.write_str( match self {
@@ -173,6 +174,8 @@ impl GeometryViewerState
     {
         self._Error.as_deref()
     }
+
+    // Build the current scene view box from the loaded asset and viewport
     pub fn CurrentViewBox( &self) -> Option<crate::fenst::cask_scene::ViewBox>
     {
         let asset = self._Asset.as_ref()?;
@@ -615,6 +618,8 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
             _Error:         self._View._GpuError.clone(),
         }
     }
+
+    // Select a geometry navigation cursor according to drag state and viewport bounds
     fn  mouse_interaction(
         &self, state: &Interaction, bounds: Rectangle, cursor: mouse::Cursor,
     ) -> mouse::Interaction

@@ -142,6 +142,7 @@ impl<'a> FrescoProperties<'a>
 
 impl FrescoTermProperties<'_>
 {
+    // Build a concise inspector summary for the current term value
     pub fn Summary(&self) -> String
     {
         return match &self.Value {
@@ -185,6 +186,7 @@ pub enum StaleEvalError
 
 impl core::fmt::Display for StaleEvalError
 {
+    // Format evaluation response validation failures
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
     {
         match self

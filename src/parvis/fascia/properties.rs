@@ -122,6 +122,7 @@ impl PropertiesState
         }
     }
 
+    // Build the selection breadcrumb from the inspected resource
     pub fn Breadcrumb(&self) -> String
     {
         match &self._Target {
@@ -322,6 +323,7 @@ impl PropertiesState
         };
     }
 
+    // Build a Python inspection snippet for the selected Fresco example expression
     pub(super) fn FrescoPythonSnippet(&self) -> Option<String>
     {
         let InspectedTarget::FrescoExpr { path, resource_selection, .. } = &self._Target else {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 // Owned guest VM facade with runtime selection, Crew driver integration, and stepping.
 
 //-------------------------------------------------------------------------------------------------
-// ZephyrVm — simulates a guest Zephyr RTOS VM running the crew driver and cooperative tasks.
+/// Owns a Zephyr guest configuration and its runtime, which runs the Crew driver and guest tasks.
 pub struct ZephyrVm
 {
     _config: ZephyrVmConfig,

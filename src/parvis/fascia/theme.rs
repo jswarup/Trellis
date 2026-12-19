@@ -73,6 +73,8 @@ impl FasciaTheme
             Self::WindowsLight | Self::LinuxLight => false,
         }
     }
+
+    // Build the color palette for the selected workbench theme
     pub fn palette(&self) -> ThemePalette
     {
         match self {
@@ -266,6 +268,7 @@ impl ThemePalette
         self.text_primary.r > 0.5
     }
 
+    // Derive a raised surface color from the sidebar background
     pub fn surface_raised(&self) -> Color
     {
         if self.is_dark() {
@@ -283,6 +286,7 @@ impl ThemePalette
         }
     }
 
+    // Derive an overlay surface color from the content background
     pub fn surface_overlay(&self) -> Color
     {
         if self.is_dark() {
@@ -296,6 +300,7 @@ impl ThemePalette
         }
     }
 
+    // Choose the translucent modal backdrop for the theme
     pub fn backdrop(&self) -> Color
     {
         if self.is_dark() {
@@ -305,6 +310,7 @@ impl ThemePalette
         }
     }
 
+    // Derive the translucent accent color for subtle highlighting
     pub fn accent_soft(&self) -> Color
     {
         Color { a: if self.is_dark() { 0.20 } else { 0.12 }, ..self.accent }
@@ -335,6 +341,7 @@ impl ThemePalette
         if self.is_dark() { Color::from_rgb8(244, 114, 114) } else { Color::from_rgb8(198, 40, 40) }
     }
 
+    // Construct the compact surface shadow for the active theme
     pub fn shadow_sm(&self) -> Shadow
     {
         Shadow {
@@ -344,6 +351,7 @@ impl ThemePalette
         }
     }
 
+    // Construct the larger overlay shadow for the active theme
     pub fn shadow_lg(&self) -> Shadow
     {
         Shadow {

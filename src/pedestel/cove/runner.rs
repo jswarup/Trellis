@@ -5,7 +5,7 @@ use crate::silo::Arr;
 // Command-line test selection, execution, and pass/fail reporting.
 
 //-------------------------------------------------------------------------------------------------
-// RunOptions — execution parameters for Cove test runner.
+/// Configuration record for test filtering, assertion handling, verbosity, and console output.
 #[derive( Debug, Clone)]
 pub struct RunOptions
 {

@@ -10,7 +10,8 @@ use std::sync::Arc;
 // Guest Crew MMIO access and staged receive/DMA work for co-simulation.
 
 //-------------------------------------------------------------------------------------------------
-// Zephyr MMIO Driver for Crew Co-Simulation Peripheral (0x50000000)
+/// Guest driver holding its Crew hub handle, node ID, and memory-mapped peripheral base address.
+/// Issues Crew transactions against the co-simulation peripheral at 0x50000000 by default.
 pub struct ZephyrCrewDriver
 {
     _hub:       Arc< CrewHub>,
@@ -42,6 +43,7 @@ impl ZephyrCrewDriver
         }
     }
 
+    // Send a co-simulation bus read and return the reply value
     #[inline]
     pub fn  reg_read( &self, offset: u32) -> u32
     {
@@ -55,6 +57,7 @@ impl ZephyrCrewDriver
         resp.value() as u32
     }
 
+    // Send a co-simulation bus write to the peripheral address
     #[inline]
     pub fn  reg_write( &self, offset: u32, val: u32)
     {

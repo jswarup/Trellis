@@ -126,6 +126,7 @@ pub struct HeistProgressReporter
 
 impl HeistProgressReporter
 {
+    // Send a bounded progress update and stage label to the UI event channel
     pub fn ReportProgress(&self, progress: f32, stage: impl Into<String>)
     {
         let _ = self._Tx.unbounded_send(HeistUiEvent::Progress {

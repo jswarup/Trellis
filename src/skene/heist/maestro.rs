@@ -11,8 +11,8 @@ use std::sync::{Arc, Weak};
 // Per-worker scheduling context, local job caches, stealing, and execution handoff.
 
 //-------------------------------------------------------------------------------------------------
-// Maestro — per-thread worker context managing job caching, scheduling queues, and work execution.
-// Modeled directly from Trellis heist/maestro.h.
+/// Owns one worker's job cache, scheduling queues, and counters for job execution and work stealing.
+/// Modeled directly from Trellis heist/maestro.h.
 pub struct Maestro
 {
     _Index:            u32,
@@ -346,7 +346,7 @@ impl IWorker for Maestro
 }
 
 //-------------------------------------------------------------------------------------------------
-// MaestroContext — borrowed execution context passed into WorkPtr::DoWork during loop execution.
+/// Execution context borrowing a worker and its shared AtelierState for WorkPtr::DoWork.
 pub struct MaestroContext<'a>
 {
     _Maestro: &'a Maestro,

@@ -151,6 +151,7 @@ pub enum LeastSquaresPrepError
 
 impl fmt::Display for LeastSquaresPrepError
 {
+    // Format least-squares problem and solver diagnostics
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self

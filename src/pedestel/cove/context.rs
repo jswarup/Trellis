@@ -13,7 +13,7 @@ pub enum TestKind {
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
-// TestContext — per-run state passed into every test function.
+/// Per-run state passed to tests, carrying assertion settings and accumulated assertion results.
 pub struct TestContext {
     pub kind: TestKind,
     pub verbosity: i32,
@@ -49,7 +49,8 @@ impl TestContext {
 }
 
 //-------------------------------------------------------------------------------------------------
-// TestCase — statically registered test descriptor collected via inventory.
+/// Static registration record carrying a test's suite, name, kind, and execution callback.
+/// Cove collects the descriptors through inventory.
 pub struct TestCase {
     pub suite: &'static str,
     pub name: &'static str,

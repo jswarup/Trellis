@@ -75,6 +75,7 @@ pub enum FrescoDocError
 
 impl fmt::Display for FrescoDocError
 {
+    // Format invalid document and root-definition diagnostics
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self {
@@ -887,6 +888,7 @@ impl FrescoEvalSnapshot
         };
     }
 
+    // Estimate storage occupied by the compact or fallback expression snapshot
     pub fn MemoryFootprintBytes(&self) -> u64
     {
         return match &self._Store

@@ -364,6 +364,7 @@ fn  ParseFieldSpec( node: Node) -> Result< FieldSpec, String>
     return Ok( FieldSpec { _Role: role, _Encoding: encoding });
 }
 
+// Check the field descriptors against the supported NavVis fast decoding layout
 fn  IsNavVisFastLayout( fields: Arr< '_, FieldSpec>) -> bool
 {
     if fields.Size() != 10

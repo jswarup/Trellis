@@ -203,6 +203,7 @@ impl DocumentStore
 
     pub fn Len(&self) -> u32 { return self._Entries.Size(); }
 
+    // Binary-search the document registry by tab ID
     fn Find(&self, id: TabId) -> Result<u32, u32>
     {
         return USeg::FromLen(self._Entries.Size()).BinarySearch(|index| {
@@ -289,6 +290,7 @@ impl DocumentStore
         };
     }
 
+    // Count entries whose document is a text editor
     pub fn EditorCount(&self) -> u32
     {
         let mut count = 0;

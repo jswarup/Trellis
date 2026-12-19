@@ -157,6 +157,7 @@ impl<'a> DiffCtx<'a>
 
 //--------------------------------------------------------------------------------------------------
 
+// Recognize a literal zero expression during differentiation
 #[inline]
 fn IsZeroExpr(repos: &ExprRepos, id: u32) -> bool
 {

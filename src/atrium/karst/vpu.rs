@@ -8,8 +8,9 @@ use std::sync::atomic::{ AtomicU32, Ordering };
 // Near-memory compute execution over channel buffers through Swarm kernels.
 
 //-------------------------------------------------------------------------------------------------
-// Vpu — Vector / Near-Memory Processing Unit for compute on DDR5 channels via Swarm kernels.
-// Renamed from Epu per architecture specification.
+/// Models a near-memory processing unit with a Swarm kernel and a dispatch counter.
+/// Runs compute against its assigned DDR5 memory channel.
+/// Renamed from Epu per architecture specification.
 pub struct Vpu
 {
     _vpu_idx: u32,

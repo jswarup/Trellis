@@ -106,6 +106,7 @@ pub enum EvalError
 
 impl fmt::Display for EvalError
 {
+    // Format numerical evaluation errors
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self

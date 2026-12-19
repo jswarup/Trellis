@@ -230,6 +230,7 @@ impl PyFrescoContext
         });
     }
 
+    // Create zero-valued tensor expressions in the shared Fresco repository
     pub fn tensor_zeros(&self, shape: Vec<u32>) -> PyResult<PyTensor>
     {
         let tShape = ShapeFromSeq(shape)?;
@@ -242,6 +243,7 @@ impl PyFrescoContext
         });
     }
 
+    // Validate the shape and insert the supplied scalar values into the repository
     pub fn tensor_from_list(&self, shape: Vec<u32>, values: Vec<f64>) -> PyResult<PyTensor>
     {
         let tShape = ShapeFromSeq(shape)?;
@@ -383,6 +385,7 @@ impl PyFrescoContext
         });
     }
 
+    // Build a Python context representation with repository counts
     fn __repr__(&self) -> String
     {
         let repos = self._Repos.lock().unwrap();
@@ -394,6 +397,7 @@ impl PyFrescoContext
         );
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -463,6 +467,7 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()));
     }
 
+    // Extract a leading-axis tensor slice and preserve the Python context
     pub fn subtensor(&self, i: u32) -> PyResult<Self>
     {
         let sub = self
@@ -476,6 +481,7 @@ impl PyTensor
         });
     }
 
+    // Extract the requested matrix row and translate errors for Python
     pub fn row(&self, r: u32) -> PyResult<Self>
     {
         let res = self
@@ -489,6 +495,7 @@ impl PyTensor
         });
     }
 
+    // Extract the requested matrix column and translate errors for Python
     pub fn col(&self, c: u32) -> PyResult<Self>
     {
         let res = self
@@ -554,6 +561,7 @@ impl PyTensor
             .map_err(|e| PyValueError::new_err(e.to_string()));
     }
 
+    // Validate matching contexts and build the outer product in the repository
     pub fn outer(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
@@ -594,6 +602,7 @@ impl PyTensor
         });
     }
 
+    // Build an elementwise tensor subtraction in the common repository
     pub fn __sub__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
@@ -607,6 +616,7 @@ impl PyTensor
         });
     }
 
+    // Build an elementwise tensor product in the common repository
     pub fn __mul__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
@@ -634,6 +644,7 @@ impl PyTensor
         });
     }
 
+    // Dispatch matrix multiplication by operand rank in the common repository
     pub fn __matmul__(&self, other: &Self) -> PyResult<Self>
     {
         self.CheckSameContext(other)?;
@@ -703,6 +714,7 @@ impl PyTensor
         return Ok(shaped.unbind());
     }
 
+    // Build the Python tensor representation from its shape and elements
     fn __repr__(&self) -> String
     {
         let shape = self._Inner.Shape();
@@ -720,6 +732,7 @@ impl PyTensor
         );
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -826,6 +839,7 @@ impl PyLeastSquaresDiagnostics
         return Ok(arr.unbind());
     }
 
+    // Build a concise representation of the least-squares result
     fn __repr__(&self) -> String
     {
         return format!(
@@ -834,6 +848,7 @@ impl PyLeastSquaresDiagnostics
         );
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -930,6 +945,7 @@ impl PyLeastSquaresSolver
         return PyLeastSquaresDiagnostics::FromResult(res);
     }
 
+    // Build a solver representation with its context and problem size
     fn __repr__(&self) -> String
     {
         return format!(
@@ -940,6 +956,7 @@ impl PyLeastSquaresSolver
         );
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();

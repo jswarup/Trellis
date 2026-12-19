@@ -59,6 +59,7 @@ impl Xplr for FsLeaf {
     }
 }
 impl LeafXplr for FsLeaf {
+    // Read the current file size from filesystem metadata
     fn  Size( &self) -> u64
     {
         fs::metadata( &self._Path)
@@ -127,6 +128,7 @@ impl Xplr for FsBranch {
     }
 }
 impl BranchXplr for FsBranch {
+    // Read the directory and build explorer nodes for its folders and files
     fn  Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
     {
         let     entries = fs::read_dir( &self._Path).map_err( |error| error.to_string())?;
@@ -152,6 +154,8 @@ impl BranchXplr for FsBranch {
         }
         Ok( dirs.IntoBuff())
     }
+
+    // Enumerate the directory and count the available child nodes
     fn  ChildCount( &self) -> Result< u32, String>
     {
         let     children = self.Children()?;
@@ -192,10 +196,13 @@ impl Xplr for FsDriveBranch {
     }
 }
 impl BranchXplr for FsDriveBranch {
+    // Enumerate the drive's root directory through a filesystem branch
     fn  Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
     {
         FsBranch::New( self._Path.clone()).Children()
     }
+
+    // Count entries in the drive root directory
     fn  ChildCount( &self) -> Result< u32, String>
     {
         FsBranch::New( self._Path.clone()).ChildCount()
@@ -265,6 +272,7 @@ impl Xplr for FsRootsBranch {
     }
 }
 impl BranchXplr for FsRootsBranch {
+    // Detect available drives and build their explorer nodes
     fn  Children( &self) -> Result< Buff< Box< dyn Xplr>>, String>
     {
         let     drives = Self::DetectDrives();
@@ -280,6 +288,8 @@ impl BranchXplr for FsRootsBranch {
         }
         Ok( stash.IntoBuff())
     }
+
+    // Detect and count the available filesystem drives
     fn  ChildCount( &self) -> Result< u32, String>
     {
         Ok( Self::DetectDrives().len() as u32)

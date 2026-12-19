@@ -8,8 +8,8 @@ use crate::rube::port::{ ModuleId, PortDesc, PortId };
 // Stateful latch circuits built from gate connections and feedback.
 
 //------------------------------------------------------------------------------------------------------------------
-// Asynchronous RS Latch (Cross-coupled NAND gates).
-// Modeled directly from Trellis `latches.h`.
+/// Circuit handle owning the two cross-coupled NAND gate handles and ports of an asynchronous RS latch.
+/// Modeled directly from Trellis latches.h.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct RSLatch
 {
@@ -118,7 +118,7 @@ impl RSLatch
 }
 
 //------------------------------------------------------------------------------------------------------------------
-// Clocked RS Latch.
+/// Circuit handle carrying the input gates, nested RS latch, and ports of a clocked RS latch.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct CRSLatch
 {
@@ -270,7 +270,7 @@ impl CRSLatch
 }
 
 //------------------------------------------------------------------------------------------------------------------
-// Transparent D-Latch.
+/// Circuit handle carrying an inverter, clocked RS latch, and ports of a transparent D latch.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct DLatch
 {

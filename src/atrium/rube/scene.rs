@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicBool;
 //-------------------------------------------------------------------------------------------------
 // 3D Module Hierarchy (Original module volume view)
 
+/// Adapter borrowing a Rube circuit layout for hierarchical Cask scene construction.
 struct ModuleHierarchy<'a>
 {
     _Layout: &'a Layout,
@@ -22,6 +23,7 @@ impl ICaskHierarchy for ModuleHierarchy<'_>
 {
     type Node = ModuleId;
 
+    // Build the module label with its kernel kind and port counts
     fn Label(&self, id: ModuleId) -> String
     {
         let module = self._Layout.Module(id);

@@ -487,6 +487,7 @@ impl IComputeBackend for WgpuComputeEngine
         }
     }
 
+    // Select the compiled SPIR-V kernel or fall back to the standard WGSL source
     fn  Source( &self, op: StandardOp) -> Result< KernelSource, SwarmError>
     {
         if let Some( spirv) = crate::drove::ComputeSpirV( op) {

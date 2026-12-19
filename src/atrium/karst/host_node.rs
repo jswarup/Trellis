@@ -9,7 +9,7 @@ use crate::silo::fifo::Fifo;
 // Host request/response queues, outstanding transactions, and traffic counters.
 
 //-------------------------------------------------------------------------------------------------
-// Host request transaction.
+/// Host request record containing a byte address, data word, and read/write direction.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostTransaction
 {
@@ -19,7 +19,8 @@ pub struct HostTransaction
 }
 
 //-------------------------------------------------------------------------------------------------
-// Host read response or failed read/write completion. Use Data() to check faults.
+/// Host read result or failed read/write completion record carrying the address, response data, and optional memory fault.
+/// Use Data() to inspect the success data or fault.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostResponse
 {
@@ -57,7 +58,7 @@ impl HostResponse
 }
 
 //-------------------------------------------------------------------------------------------------
-// Host performance metrics.
+/// Snapshot record of host traffic and posted read/write request counters.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostStats
 {
@@ -68,8 +69,8 @@ pub struct HostStats
 }
 
 //-------------------------------------------------------------------------------------------------
-// KarstHostNode — KarstFore front-port IO chiplet model.
-// Exposes primary and cross-home KarstLink links (Link0 and Link1).
+/// Owns the active, transmit, and receive request queues for one KarstFore IO chiplet.
+/// Exposes primary and cross-home KarstLink interfaces (Link0 and Link1).
 pub struct KarstHostNode
 {
     _host_id: u32,

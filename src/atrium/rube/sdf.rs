@@ -101,6 +101,7 @@ impl SdfIoPath
     #[inline] pub const fn  RiseDelay( &self) -> &DelayTriple { &self._RiseDelay }
     #[inline] pub const fn  FallDelay( &self) -> &DelayTriple { &self._FallDelay }
 
+    // Average the rise and fall delays for the selected timing corner
     #[inline]
     pub fn  AverageDelay( &self, corner: DelayCorner) -> f64
     {

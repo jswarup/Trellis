@@ -53,6 +53,7 @@ impl ViewCamera {
         self._Target -= self.ScreenOffset( dx, dy, height) * self._Distance;
     }
 
+    // Convert a screen displacement to a camera-oriented world offset
     fn  ScreenOffset( &self, dx: f32, dy: f32, height: f32) -> Vec3
     {
         let     scale = 2.0 * ( Self::FOV * 0.5).tan() / height.max( 1.0);
@@ -178,6 +179,7 @@ impl ViewCamera {
         return (height_norm / vp_h) * scale_to_source;
     }
 
+    // Build a view box using the default expansion thresholds
     pub fn ViewBox(
         &self,
         viewport_pixels: [f32; 2],
@@ -191,6 +193,7 @@ impl ViewCamera {
         );
     }
 
+    // Build a scene view box with explicit pixel and GPU memory thresholds
     pub fn ViewBoxWithThreshold(
         &self,
         viewport_pixels: [f32; 2],

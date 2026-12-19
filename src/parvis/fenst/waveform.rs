@@ -18,8 +18,14 @@ pub trait WaveformSignal: Send + Sync
     fn Type(&self) -> &str;
     fn IsSingleBit(&self) -> bool { self.Bits() <= 1 }
     fn Changes(&self) -> Arr<'_, (u64, String)>;
+
+    // Borrow the signal changes within the requested time interval
     fn ChangesBetween(&self, start: u64, end: u64) -> Arr<'_, (u64, String)>;
+
+    // Resolve the signal value at the requested simulation time
     fn ValueAt(&self, time: u64) -> &str;
+
+    // Resolve the preceding change timestamp, if one exists
     fn PreviousChange(&self, time: u64) -> Option<u64>;
 
     // Next change
@@ -44,6 +50,8 @@ pub trait WaveformModel: Send + Sync
 
     // Next transition
     fn NextTransition(&self, _time: u64) -> Option<u64> { None }
+
+    // Return the previous transition timestamp when the signal supports it
     fn PreviousTransition(&self, _time: u64) -> Option<u64> { None }
 }
 
@@ -205,6 +213,7 @@ pub enum CursorMarker
 
 impl CursorMarker
 {
+    // Select the other waveform cursor marker
     pub fn Other(&self) -> Self
     {
         match self

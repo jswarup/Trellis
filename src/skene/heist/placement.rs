@@ -23,6 +23,7 @@ impl Default for ChorePlacement
 
 impl ChorePlacement
 {
+    // Check whether the placement permits work stealing
     #[inline]
     pub const fn CanSteal(&self) -> bool { !matches!(self, Self::Require(_)) }
 
@@ -35,6 +36,7 @@ impl ChorePlacement
         }
     }
 
+    // Resolve a preferred or required worker, using the fallback for unrestricted work
     #[inline]
     pub const fn TargetWorkerOr(&self, defaultWorker: u32) -> u32
     {
@@ -44,6 +46,7 @@ impl ChorePlacement
         }
     }
 
+    // Check whether the placement permits execution on the given worker
     #[inline]
     pub const fn CanExecuteOn(&self, worker_idx: u32) -> bool
     {

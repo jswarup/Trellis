@@ -84,6 +84,7 @@ impl CircuitXplr for RubeModuleXplr<'_>
         ModuleKernelType(self._layout, self._id)
     }
 
+    // Build the module's input and output port descriptors from the layout
     fn Ports(&self) -> Vec<PortDescriptor>
     {
         let module = self._layout.Module(self._id);
@@ -106,6 +107,7 @@ impl CircuitXplr for RubeModuleXplr<'_>
         ports
     }
 
+    // Collect circuit wire descriptors from the child modules and their connections
     fn Wires(&self) -> Vec<WireDescriptor>
     {
         let children = self._layout.Children(self._id);
@@ -161,6 +163,7 @@ impl CircuitXplr for RubeModuleXplr<'_>
         wires
     }
 
+    // Build borrowed circuit explorers for the layout's child modules
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         let children = self._layout.Children(self._id);
@@ -221,6 +224,7 @@ impl Xplr for RubeCircuit
 
 impl BranchXplr for RubeCircuit
 {
+    // Build explorer children for the owned module hierarchy
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let children = self._layout.Children(self._id);
@@ -249,6 +253,8 @@ impl CircuitXplr for RubeCircuit
     fn ComponentType(&self) -> &str { ModuleKernelType(&self._layout, self._id) }
     fn Ports(&self) -> Vec<PortDescriptor> { self.AsBorrow().Ports() }
     fn Wires(&self) -> Vec<WireDescriptor> { self.AsBorrow().Wires() }
+
+    // Build circuit submodule explorers for the owned layout
     fn Submodules(&self) -> Vec<Box<dyn CircuitXplr + '_>>
     {
         let children = self._layout.Children(self._id);

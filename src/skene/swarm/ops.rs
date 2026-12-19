@@ -113,6 +113,8 @@ impl OperationReviewRecord
     {
         self.bindings.Arr()
     }
+
+    // Count bindings that read input data, including read-write bindings
     pub fn InputCount(&self) -> usize
     {
         let mut count = 0;
@@ -123,6 +125,8 @@ impl OperationReviewRecord
         });
         count
     }
+
+    // Count bindings that write output data, including read-write bindings
     pub fn OutputCount(&self) -> usize
     {
         let mut count = 0;

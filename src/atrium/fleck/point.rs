@@ -344,6 +344,8 @@ impl BBox3f
             1.0
         }
     }
+
+    // Construct the eight corners from the box's minimum and maximum coordinates
     pub fn  Corners( &self) -> [Pt3f; 8]
     {
         [

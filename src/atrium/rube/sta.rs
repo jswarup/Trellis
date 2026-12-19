@@ -131,6 +131,7 @@ impl StaReport
     #[inline] pub fn    Paths( &self) -> &Buff< StaTimingPath> { &self._Paths }
     #[inline] pub const fn  IsMet( &self) -> bool { self._Wns >= 0.0 }
 
+    // Count timing paths that fail their required timing
     pub fn  ViolationsCount( &self) -> u32
     {
         let     mut count = 0u32;
@@ -143,6 +144,7 @@ impl StaReport
         count
     }
 
+    // Select the timing path with the worst slack
     pub fn  CriticalPath( &self) -> Option< &StaTimingPath>
     {
         if self._Paths.Size() == 0
@@ -163,6 +165,7 @@ impl StaReport
         paths.Get( worstIdx as u32)
     }
 
+    // Format timing status, clock period, slack, and violation counts
     pub fn  Summary( &self) -> String
     {
         let     status = if self.IsMet() { "MET" } else { "VIOLATED" };

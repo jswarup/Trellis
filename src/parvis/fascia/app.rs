@@ -46,7 +46,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-// Owned desktop application state, event dispatch, documents, and background-job completion.
+// Own the desktop workbench state, route user actions to document and view handlers,
+// and apply completed background-job results to the corresponding tabs.
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
@@ -266,6 +267,7 @@ impl AppState
         });
     }
 
+    // Collect the active tab, explorer, job, and document state for command availability
     pub fn CommandContext(&self) -> CommandContext
     {
         let active_tab = self.tab_manager.active_tab();
@@ -552,6 +554,7 @@ impl AppState
         }
     }
 
+    // Resolve the active example run only when its schematic is displayed
     fn  ActiveSchematicRun( &self) -> Option<u64>
     {
         let     tab = self.tab_manager.active_tab()?;
@@ -570,6 +573,7 @@ impl AppState
         }
     }
 
+    // Build and filter the quick-open entries available in the current context
     fn  WorkbenchPaletteEntries( &self, ctx: &CommandContext) -> Vec<QuickOpenEntry>
     {
         if self.popups.mode == PopupMode::None
@@ -925,6 +929,7 @@ impl AppState
         return Task::none();
     }
 
+    // Validate the active job's source and expected kind before selecting its plot destination
     fn MathPlotDestination(&self, jobId: JobId, kind: MathJobKind) -> Option<MathJobSource>
     {
         let job = self.output.GetJob(jobId)?;
@@ -2786,6 +2791,8 @@ impl AppState
         }
         Task::none()
     }
+
+    // Compose the workbench's menus, activity bar, document panes, inspectors, and status controls
     pub fn view(&self) -> Element<'_, AppMessage>
     {
         let palette = self.palette();
@@ -3694,6 +3701,7 @@ fn view_settings<'a>(current_theme: FasciaTheme, palette: ThemePalette, show_sid
 
 impl AppState
 {
+    // Subscribe to window, keyboard, and background workbench events
     pub fn subscription(&self) -> iced::Subscription<AppMessage>
     {
         let events = iced::event::listen_with(|event, status, _| {

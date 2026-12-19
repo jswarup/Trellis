@@ -39,6 +39,7 @@ impl<'a> ICaskHierarchy for &'a Cask
 {
     type Node = &'a Cask;
 
+    // Build an owned label for the scene node from the borrowed Cask
     fn  Label( &self, node: Self::Node) -> String
     {
         if let  CaskKind::Label( text) = node.Kind()
@@ -315,6 +316,8 @@ impl CaskVolume
     pub fn Size( &self) -> [f32; 3] { self._Size }
     pub fn IsLeaf( &self) -> bool { self._Children.IsEmpty() }
     pub fn Children( &self) -> USeg { self._Children }
+
+    // Test whether the visible node is large enough to expand its hierarchy
     pub fn DeservesUnfurling( &self, viewbox: &ViewBox) -> bool
     {
         return viewbox.ShouldUnfurl( self._Origin, self._Size);

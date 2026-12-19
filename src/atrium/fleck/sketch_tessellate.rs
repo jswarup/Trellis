@@ -9,6 +9,7 @@ use crate::silo::{Buff, Stash};
 //-------------------------------------------------------------------------------------------------
 // Adaptive Curve Tessellation Engine
 
+/// Stateless tessellation routines that borrow analytic curves and return owned point buffers.
 pub struct SketchTessellate;
 
 impl SketchTessellate

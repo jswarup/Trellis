@@ -14,6 +14,8 @@ For an ownership example, open [`CpuOutputPartition`](../src/skene/flock/kernel.
 
 A **trait** describes behavior shared by several types. For example, [`IArr` and `IArrMut`](../src/pedestel/silo/traits.rs) describe shared array access and exclusive mutable access. Read a trait's description to learn its role, then inspect its method signatures to see what callers can borrow or change. File summaries, type descriptions, and operation headings follow the [source formatting guide](../agents/FORMATTING.md#file-layout).
 
+To see how an edit is handed from one component to another, open [`sketch_edit.rs`](../src/atrium/fleck/sketch_edit.rs). When you move a circle, the patch builder can keep the old and new entity values together. Its `Build` method consumes the builder and transfers those changes into a `SketchPatch`. The history manager applies the patch and keeps the information needed to undo it. The resulting `SketchChangeSet` record carries the affected entity IDs, dirty bounds, and document revision so a view can refresh the affected area. The type descriptions and operation headings help you follow these stages.
+
 ## Root Crate
 
 | File | Responsibility | Key Exports & Entry Points |

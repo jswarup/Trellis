@@ -614,6 +614,7 @@ impl Charset
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Display for Charset {
+    // Format the byte set using familiar class labels or explicit characters
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         if self.Compare( Charset::Word()) == 0 {
             return write!( f, "[[Word]]");
@@ -628,6 +629,7 @@ impl fmt::Display for Charset {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Debug for Charset {
+    // Wrap the byte-set display representation for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Charset( { })", self)
     }
@@ -636,6 +638,7 @@ impl fmt::Debug for Charset {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl cmp::PartialOrd for Charset {
+    // Delegate partial ordering to the total byte-set ordering
     fn  partial_cmp( &self, other: &Self) -> Option< cmp::Ordering>
     {
         Some( self.cmp( other))

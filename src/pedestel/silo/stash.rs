@@ -10,10 +10,10 @@ use std::sync::atomic::{ AtomicU32, Ordering };
 // Growable owning storage and transfer of initialized elements into a fixed-size Buff.
 
 //-------------------------------------------------------------------------------------------------
-// Stash — dynamic array container for building up elements backed by an owning Buff.
-// Exactly 24 bytes (_Buff is 16 bytes, _Sz is 4 bytes + 4 alignment), zero-virtual.
-// Modeled directly from Trellis silo/stash.h and Kosh silo/stash.rs.
-// Designed for local instantiation to build and fill elements, extracting into a Buff.
+/// Owns growable contiguous storage and tracks how much of its capacity is initialized.
+/// When construction is complete, extraction transfers the initialized elements into a Buff.
+/// The raw buffer and size counter occupy 24 bytes on 64-bit targets.
+/// Modeled directly from Trellis silo/stash.h and Kosh silo/stash.rs.
 pub struct Stash< T>
 {
     _Buff: RawBuff< T>,

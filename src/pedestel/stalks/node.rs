@@ -278,6 +278,7 @@ where
     L: std::fmt::Display,
     R: std::fmt::Display,
 {
+    // Format a binary node using the operator and both operands
     fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result {
         match self._Op {
             BinOp::Sum => write!( f, "({} + {})", self._Left, self._Right),
@@ -299,6 +300,7 @@ where
     L: std::fmt::Display,
     R: std::fmt::Display,
 {
+    // Reuse the binary-node display format for debugging
     fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result {
         std::fmt::Display::fmt( self, f)
     }

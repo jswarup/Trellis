@@ -5,8 +5,9 @@ use crate::silo::useg::USeg;
 // Shared array access and exclusive mutable traversal contracts for Silo containers.
 
 //-------------------------------------------------------------------------------------------------
-// IArr — zero-virtual trait for indexed contiguous array and buffer access.
-// Renamed from IContiguous, modeled directly from Trellis silo/arr.h and traits.h.
+/// Shared contiguous-array contract exposing a borrowed view and its element count.
+/// Implementations provide the view and count for the default traversal operations.
+/// Renamed from IContiguous, modeled directly from Trellis silo/arr.h and traits.h.
 pub trait IArr< T> {
     fn  Arr( &self) -> Arr< '_, T>;
     fn  Len( &self) -> u32;
@@ -52,7 +53,8 @@ pub trait IArr< T> {
 }
 
 //-------------------------------------------------------------------------------------------------
-// IArrMut — mutable indexed array and buffer interface.
+/// Extends shared array access with an exclusive borrow of the underlying elements.
+/// Mutable traversal uses that borrow to visit the same contiguous storage in place.
 pub trait IArrMut< T>: IArr< T> {
     fn  MutArr( &mut self) -> MutArr< '_, T>;
 

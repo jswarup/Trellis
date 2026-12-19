@@ -11,6 +11,7 @@ use crate::silo::IArr;
 //-------------------------------------------------------------------------------------------------
 // Native `.tsketch` Serialization and Parsing
 
+/// Stateless codec for reading and writing sketch text and exporting SVG geometry.
 pub struct SketchIo;
 
 impl SketchIo

@@ -10,8 +10,9 @@ use std::ptr;
 // Fixed-size owning storage, raw allocation, and cleanup of partially initialized elements.
 
 //-------------------------------------------------------------------------------------------------
-// RawBuff — private heap-allocated uninitialized buffer holding spare capacity.
-// Exactly 16 bytes (_Ptr and _Cap), zero-virtual, does NOT drop element contents.
+/// Owns raw heap storage with a fixed capacity for potentially uninitialized elements.
+/// The caller tracks initialized elements and is responsible for dropping them.
+/// The pointer and capacity occupy 16 bytes on 64-bit targets.
 pub(crate) struct RawBuff< T>
 {
     pub(crate) _Ptr: *mut T,
@@ -126,11 +127,10 @@ impl< T> Drop for RawBuff< T> {
 }
 
 //-------------------------------------------------------------------------------------------------
-// Buff — owning, heap-allocated, fixed-capacity contiguous buffer.
-// Exactly 16 bytes (_Ptr and _Cap), zero-virtual, trivially moveable.
-// Modeled directly from Trellis silo/buff.h and Kosh silo/buff.rs.
-// Buff represents a fixed-capacity allocation with no Push/growth overhead.
-// Dynamic filling and building should prefer Stash which extracts into a Buff.
+/// Owns a fixed-size contiguous allocation of initialized elements and drops them on release.
+/// Lends shared and exclusive views into that allocation. A growable Stash can transfer
+/// its completed elements into a Buff. The pointer and capacity occupy 16 bytes on 64-bit targets.
+/// Modeled directly from Trellis silo/buff.h and Kosh silo/buff.rs.
 pub struct Buff< T>
 {
     _Ptr: *mut T,
@@ -153,6 +153,7 @@ impl< T: Clone> Clone for Buff< T> {
 //-------------------------------------------------------------------------------------------------
 
 impl< T: std::fmt::Debug> std::fmt::Debug for Buff< T> {
+    // Format the owned buffer's initialized elements as a debug list
     fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result {
         let     slice = if self._Cap == 0 {
             &[]
@@ -166,6 +167,7 @@ impl< T: std::fmt::Debug> std::fmt::Debug for Buff< T> {
 //-------------------------------------------------------------------------------------------------
 
 impl< T: PartialEq> PartialEq for Buff< T> {
+    // Compare buffer lengths and initialized elements for equality
     fn  eq( &self, other: &Self) -> bool
     {
         if self._Cap != other._Cap {
@@ -369,6 +371,8 @@ impl< T> Buff< T>
     pub fn  MutArr( &mut self) -> MutArr< '_, T> {
         unsafe { MutArr::New( self._Ptr, self._Cap) }
     }
+
+    // Borrow the buffer's initialized elements as bytes
     #[inline]
     pub fn  CastArr( &self) -> Arr< '_, u8>
     where
@@ -376,6 +380,8 @@ impl< T> Buff< T>
     {
         self.Arr().CastArr()
     }
+
+    // Reinterpret the initialized elements through a borrowed POD view
     #[inline]
     pub fn  CastArrFrom< U: bytemuck::Pod>( &self) -> Arr< '_, U>
     where

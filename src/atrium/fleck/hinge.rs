@@ -64,6 +64,7 @@ impl HingeLink
 
     pub fn  Pose( &self) -> HingePose { return self._Pose; }
 
+    // Calculate the linkage endpoint from the current angle and link length
     pub fn  Tip( &self) -> SketchPoint
     {
         let     (sin, cos) = self._Pose.angle.sin_cos();

@@ -317,6 +317,7 @@ impl SketchToolController
         self._SelectedEntityId = id;
     }
 
+    // Find the layer and check whether it is both visible and unlocked
     pub fn IsLayerEditable(doc: &SketchDocument, id: u32) -> bool
     {
         let mut editable = false;
@@ -671,6 +672,7 @@ impl SketchToolController
         }
     }
 
+    // Apply the Shift angle constraint relative to the current line anchor
     fn ConstrainLinePoint(&self, pos: SketchPoint, modifiers: KeyModifiers) -> SketchPoint
     {
         if self._ToolKind == SketchToolKind::Line

@@ -75,6 +75,7 @@ impl AtelierInfo
     }
 }
 impl fmt::Display for JobInfo {
+    // Format the job ID and dependency counts
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!(
             f,
@@ -84,6 +85,7 @@ impl fmt::Display for JobInfo {
     }
 }
 impl fmt::Display for AtelierInfo {
+    // Format the scheduler snapshot and its queued job IDs
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Atel[ Hooked:")?;
         let     arr = self._HookedStash.Arr();

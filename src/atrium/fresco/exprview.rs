@@ -79,6 +79,7 @@ pub enum ExprReadError
 
 impl fmt::Display for ExprReadError
 {
+    // Format the reason an expression node could not be inspected
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         return match self {

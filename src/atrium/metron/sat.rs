@@ -87,6 +87,7 @@ pub enum SatPrepError
 
 impl fmt::Display for SatPrepError
 {
+    // Format Boolean problem preparation errors
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         return match self

@@ -18,6 +18,7 @@ pub struct ExampleCompletion(Arc<Mutex<Option<XplrExampleResult>>>);
 
 impl std::fmt::Debug for ExampleCompletion
 {
+    // Format the example completion event label for debugging
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
     {
         return formatter.write_str("ExampleCompletion");
@@ -228,6 +229,7 @@ impl ExampleBrowser
         self._Nodes[index]._Expanded = true;
     }
 
+    // Build the examples list grouped by suite with its run status
     pub fn View(&self, palette: ThemePalette) -> Element<'_, ExampleAction>
     {
         let mut items = column![text("EXAMPLES").size(11), text(self.Status()).size(11)].spacing(4);

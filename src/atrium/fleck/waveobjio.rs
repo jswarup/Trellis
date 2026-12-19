@@ -27,6 +27,7 @@ pub struct FaceVertex
 
 impl Default for FaceVertex
 {
+    // Construct a default face vertex with vertex index zero
     fn default() -> Self { return Self::New( 0); }
 }
 
@@ -202,6 +203,7 @@ impl WaveObjModel
 
     //-----------------------------------------------------------------------------------------------------------------------------
 
+    // Traverse mesh vertices to compute coordinate minima and maxima
     pub fn  BoundingBox( &self) -> ( [f32; 3], [f32; 3])
     {
         if self._Vertices.IsEmpty() {
@@ -214,6 +216,8 @@ impl WaveObjModel
         });
         ( bbox.Min(), bbox.Max())
     }
+
+    // Convert the computed vertex bounds into a three-dimensional box
     pub fn  BBox( &self) -> BBox3f
     {
         let     ( bboxMin, bboxMax) = self.BoundingBox();
@@ -617,6 +621,7 @@ pub fn  ParseWaveObjStream( stream: &mut dyn IStream) -> Result< WaveObjModel, S
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Debug for WaveObjModel {
+    // Format a mesh summary with element counts for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         f.debug_struct( "WaveObjModel")
@@ -633,6 +638,7 @@ impl fmt::Debug for WaveObjModel {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl fmt::Display for WaveObjModel {
+    // Format the mesh's vertex, face, and normal counts
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         write!( f, "WaveObjModel(v: {}, f: {}, n: {})", self.VertexCount(), self.FaceCount(), self.NormalCount())

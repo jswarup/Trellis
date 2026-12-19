@@ -46,6 +46,7 @@ pub enum PublishError
 
 impl fmt::Display for PublishError
 {
+    // Format staged expression parsing and publication errors
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self
@@ -562,11 +563,13 @@ impl ExprGrammar
         }
     }
 
+    // Test whether a byte can begin an expression identifier
     fn  IsIdentStart( b: u8) -> bool
     {
         b.is_ascii_alphabetic() || b == b'_'
     }
 
+    // Test whether a byte can continue an expression identifier
     fn  IsIdentChar( b: u8) -> bool
     {
         b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'@' || b == b'#' || b == b'$'
@@ -1236,6 +1239,7 @@ impl< 'a> IGrammar< ExprParseCtx< 'a>> for ExprGrammar
 
 impl fmt::Display for ExprGrammar
 {
+    // Format the expression grammar label for display
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         write!( f, "ExprGrammar")
@@ -1246,6 +1250,7 @@ impl fmt::Display for ExprGrammar
 
 impl fmt::Debug for ExprGrammar
 {
+    // Format the expression grammar label for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         write!( f, "ExprGrammar")

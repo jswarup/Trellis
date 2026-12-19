@@ -738,7 +738,7 @@ jeeves_test!(Fenst, CaskSceneReadsAllDepths, |ctx| {
     use crate::fenst::cask_scene::CaskScene;
     use crate::silo::{IArr, USeg};
     use std::sync::atomic::AtomicBool;
-    // Unique, test-owned directory. Drop removes only this fixture, including on panic.
+    /// Owns a unique test directory and removes it when the fixture drops, including during unwinding.
     struct Fixture(std::path::PathBuf);
     impl Drop for Fixture
     {
@@ -2366,7 +2366,7 @@ jeeves_test!(Fenst, FrescoLayoutInkCoordinatesAndTextBudgets, |ctx| {
     use crate::fresco::{ExprRepos, TensorShape};
     use crate::silo::{Arr, Buff, IArr, Stash, USeg};
 
-    // Independent font fixture: ink extends left, right, above and below its advance box.
+    /// Font-metrics test fixture whose ink extends left, right, above, and below the advance box.
     struct OverhangMetrics;
     impl IMathFontMetrics for OverhangMetrics {
         // Measure atom
@@ -2411,7 +2411,7 @@ jeeves_test!(Fenst, FrescoLayoutInkCoordinatesAndTextBudgets, |ctx| {
         }
     });
 
-    // A rejected name must never reach the shaper, including UTF-8 byte limits.
+    /// Font-metrics test fixture that panics if a rejected name reaches text shaping.
     struct NoShaping;
     impl IMathFontMetrics for NoShaping {
         // Measure atom
@@ -2928,6 +2928,7 @@ jeeves_test!(Fenst, MathLayoutFractionalExponentBoundsAndTextBudgets, |ctx| {
 //-------------------------------------------------------------------------------------------------
 // XplrExample protocol demonstration types and tests
 
+/// Test provider leaf owning a name, URI, text content, and file extension.
 #[derive(Clone)]
 struct DemoProtocolLeaf
 {

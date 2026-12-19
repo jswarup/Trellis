@@ -52,7 +52,8 @@ pub fn  Fletcher32( data: Arr< '_, u8>) -> u32
 }
 
 //-------------------------------------------------------------------------------------------------
-// Inter-VM Control Block (IVCB) - 256 bytes packed at offset 0 of BAR2
+/// Shared-memory control record holding the inter-VM magic, version, readiness flags, and ring offsets.
+/// Occupies the packed 256-byte control block at offset zero of BAR2.
 #[derive( Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ShmIvcb
 {
@@ -200,7 +201,8 @@ impl ShmIvcb
 }
 
 //-------------------------------------------------------------------------------------------------
-// Shared Memory Packet - 280 bytes packed inside ring buffer
+/// Shared-memory packet record carrying sequence, payload length, checksum, and inline payload.
+/// Occupies 280 bytes inside the ring buffer.
 #[derive( Copy, Clone, Debug, PartialEq, Eq)]
 pub struct ShmPacket
 {
@@ -256,12 +258,16 @@ impl ShmPacket
         let     computed = Fletcher32( Arr::from( &self._Payload[..len as usize]));
         computed == self._Checksum
     }
+
+    // Borrow only the initialized portion of the packet payload
     #[inline]
     pub fn  PayloadBytes( &self) -> Arr< '_, u8>
     {
         let     len = self._PayloadLen.min( SHM_PAYLOAD_CAPACITY as u32);
         Arr::from( &self._Payload[..len as usize])
     }
+
+    // Decode the bounded payload as UTF-8, returning an empty string on invalid input
     #[inline]
     pub fn  PayloadStr( &self) -> &str
     {
@@ -313,7 +319,8 @@ impl ShmPacket
 }
 
 //-------------------------------------------------------------------------------------------------
-// ShmRingBuffer - Emulates BAR2 PCIe Shared Memory Region for Dual VM
+/// Owns a shared-memory control block and the byte storage for a bounded dual-VM packet ring.
+/// Emulates the BAR2 PCIe shared-memory region.
 pub struct ShmRingBuffer
 {
     _Ivcb: ShmIvcb,

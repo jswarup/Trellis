@@ -128,6 +128,7 @@ impl FixedPointMacTile
     #[inline] pub const fn ReluQ16( &self) -> PortId { return self._ReluQ16; }
     #[inline] pub const fn ValidOut( &self) -> PortId { return self._ValidOut; }
 
+    // Drive bias-load inputs while disabling multiply-accumulate for the cycle
     pub fn  DriveBias( &self, engine: &mut SimEngine, biasQ16: i32)
     {
         engine.SetBool( self._LoadBias, true);
@@ -135,6 +136,7 @@ impl FixedPointMacTile
         engine.SetU32( self._BiasQ16, biasQ16 as u32);
     }
 
+    // Drive fixed-point activation and weight inputs with an optional bias load
     pub fn  DriveMac( &self, engine: &mut SimEngine, actQ16: i32, weightQ16: i32, alsoLoadBias: Option< i32>)
     {
         engine.SetBool( self._LoadBias, alsoLoadBias.is_some());

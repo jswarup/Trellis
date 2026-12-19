@@ -4,8 +4,9 @@ use std::cmp::Ordering;
 // Closed u32 index segments, bounded traversal, search, sorting, and partition operations.
 
 //-------------------------------------------------------------------------------------------------
-// USeg — integer segment range representation modeled directly from Trellis / Kosh useg.rs.
-// Internally represents the closed range [_First, _Last].
+/// Value describing an inclusive range of u32 indexes, with traversal and partition operations.
+/// An inverted pair of endpoints represents an empty range.
+/// Modeled directly from Trellis / Kosh useg.rs.
 #[derive( Debug, Clone, Copy, PartialEq, Eq)]
 pub struct USeg
 {
@@ -106,6 +107,8 @@ impl USeg
             self._Last + 1
         }
     }
+
+    // Compute the midpoint of the inclusive range without adding both endpoints
     #[inline]
     pub const fn    Mid( &self) -> u32
     {
@@ -134,6 +137,8 @@ impl USeg
     {
         self.Len()
     }
+
+    // Test whether the value lies inside the non-empty inclusive segment
     #[inline]
     pub const fn    Contains( &self, val: u32) -> bool
     {
@@ -144,6 +149,8 @@ impl USeg
     {
         self.Contains( val)
     }
+
+    // Test whether two non-empty inclusive segments intersect
     #[inline]
     pub const fn    Overlaps( &self, other: &Self) -> bool
     {
@@ -181,6 +188,8 @@ impl USeg
             Self::WithLen( self._First + count, sz - count)
         }
     }
+
+    // Return a segment trimmed on the right, or an empty segment if exhausted
     #[inline]
     pub const fn    RSnip( &self, count: u32) -> Self
     {

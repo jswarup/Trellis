@@ -4,8 +4,8 @@ use crate::silo::Arr;
 // Vector math, camera uniforms, and projection calculations shared with renderers.
 
 //-------------------------------------------------------------------------------------------------
-// Vector primitives and camera uniform blocks for shader/vertex math.
-// Modeled directly from Trellis symph/vertshade.h.
+/// Two-component floating-point vector record shared by host and shader math.
+/// Modeled directly from Trellis symph/vertshade.h.
 #[derive( Debug, Clone, Copy, PartialEq, Default)]
 pub struct Vec2
 {
@@ -33,7 +33,8 @@ pub struct Vec4
 }
 
 //-------------------------------------------------------------------------------------------------
-// CameraUniforms — parameters serialized explicitly for the camera compute kernel.
+/// Value carrying camera orientation, zoom, viewport, and projection parameters.
+/// Serializes those parameters into the camera compute kernel's uniform order.
 #[derive( Debug, Clone, Copy)]
 pub struct CameraUniforms
 {

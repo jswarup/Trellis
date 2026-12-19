@@ -455,6 +455,8 @@ impl ViewportRenderer
                                                                       },
                                                                       usage })
     }
+
+    // Allocate viewport render targets and bind them to the composition pass
     fn Targets( &self, device: &wgpu::Device, size: [u32; 2], region: &wgpu::Buffer)
                -> ( wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)
     {

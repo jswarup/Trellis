@@ -9,12 +9,11 @@ const LOCK_BIT: u32 = 0x8000_0000;
 const SIZE_MASK: u32 = 0x7FFF_FFFF;
 
 //-------------------------------------------------------------------------------------------------
-// Stk — non-owning atomic stack view over an Arr buffer and a shared atomic size counter.
-// Exactly 24 bytes (_Size pointer and MutArr view), zero-virtual, cache-friendly.
-// Modeled directly from Trellis silo/stk.h and Kosh silo/stk.rs.
-// Uses MSB of _Size as a spinlock bit (LOCK_BIT = 0x8000_0000) during push/pop publication,
-// guaranteeing that consumers never observe an unwritten slot, producers never race on a slot,
-// and failed pushes leave caller's value ownership intact.
+/// Atomic stack view borrowing a writable array and shared size counter.
+/// The size counter's most significant bit acts as a spinlock during push and pop publication,
+/// so consumers observe initialized slots, producers have exclusive slot access, and failed pushes retain the value.
+/// The size reference and MutArr occupy 24 bytes on 64-bit targets.
+/// Modeled directly from Trellis silo/stk.h and Kosh silo/stk.rs.
 pub struct Stk< 'a, T> {
     _Size: Option< &'a AtomicU32>,
     _Arr: MutArr< 'a, T>,

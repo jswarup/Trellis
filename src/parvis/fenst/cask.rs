@@ -91,6 +91,8 @@ impl Rect
     }
     pub fn Right(&self) -> f32 { self.x + self.width }
     pub fn Bottom(&self) -> f32 { self.y + self.height }
+
+    // Test whether the point lies inside the rectangle including its edges
     pub fn Contains(&self, px: f32, py: f32) -> bool
     {
         px >= self.x && px <= self.Right() && py >= self.y && py <= self.Bottom()
@@ -98,6 +100,8 @@ impl Rect
 
     // Compute the center coordinates
     pub fn Center(&self) -> Point { Point::New(self.x + self.width * 0.5, self.y + self.height * 0.5) }
+
+    // Compute the bounding rectangle covering both non-empty rectangles
     pub fn Union(&self, other: &Rect) -> Rect
     {
         if self.width <= 0.0 && self.height <= 0.0 {
@@ -602,6 +606,7 @@ pub fn TraverseDepthRoots<'a, F>(roots: &[&'a Cask], mut lambda: F)
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+// Measure descendants before updating each node's intrinsic bounds
 fn MeasurePassMut(node: &mut Cask)
 {
     match &node._Kind {
@@ -651,6 +656,7 @@ fn MeasurePassMut(node: &mut Cask)
     }
 }
 
+// Place descendants within the parent bounds and padding
 fn PositionPassMut(node: &mut Cask)
 {
     let parent_b = node._Bounds;
@@ -690,6 +696,7 @@ fn PositionPassMut(node: &mut Cask)
     node._Cursor = cur;
 }
 
+// Append the render commands for the node's geometry and style
 fn EmitCommands(node: &Cask, bounds: Rect, commands: &mut Vec<CaskRenderCommand>)
 {
     if let Some(color) = node._Style.background_color {
@@ -743,6 +750,8 @@ pub fn LayoutAndRenderCask(root: &Cask, origin_x: f32, origin_y: f32) -> Vec<Cas
 {
     let mut slots: Vec<(usize, Rect)> = Vec::with_capacity(64);
     fn key(node: &Cask) -> usize { return (node as *const Cask) as usize; }
+
+    // Look up the measured rectangle associated with a node address
     fn get_rect(slots: &[(usize, Rect)], node: &Cask) -> Rect
     {
         let k = key(node);
@@ -753,6 +762,8 @@ pub fn LayoutAndRenderCask(root: &Cask, origin_x: f32, origin_y: f32) -> Vec<Cas
         });
         return found;
     }
+
+    // Replace or append the measured rectangle associated with a node address
     fn set_rect(slots: &mut Vec<(usize, Rect)>, node: &Cask, rect: Rect)
     {
         let k = key(node);
@@ -763,6 +774,8 @@ pub fn LayoutAndRenderCask(root: &Cask, origin_x: f32, origin_y: f32) -> Vec<Cas
         });
         if !updated { slots.push((k, rect)); }
     }
+
+    // Measure the borrowed node and store its bounds in the layout slots
     fn measure(node: &Cask, slots: &mut Vec<(usize, Rect)>) -> Rect
     {
         let mut b = node._Bounds;
@@ -809,6 +822,8 @@ pub fn LayoutAndRenderCask(root: &Cask, origin_x: f32, origin_y: f32) -> Vec<Cas
         set_rect(slots, node, b);
         return b;
     }
+
+    // Position the borrowed node's descendants and append their render commands
     fn position(node: &Cask, parent_b: Rect, slots: &mut Vec<(usize, Rect)>, commands: &mut Vec<CaskRenderCommand>)
     {
         EmitCommands(node, parent_b, commands);

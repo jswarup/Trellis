@@ -72,6 +72,7 @@ impl CommandId
 
 impl core::fmt::Display for CommandId
 {
+    // Format the command identifier for display
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
     {
         return write!(f, "{}", self.0);
@@ -117,6 +118,7 @@ impl Shortcut
         return Self { ctrl: true, shift: false, alt: true, key, display };
     }
 
+    // Compare the key and modifier states against the shortcut
     pub fn Matches(&self, key: &str, modifiers: iced::keyboard::Modifiers) -> bool
     {
         return self.ctrl == modifiers.control()
@@ -216,11 +218,13 @@ impl CommandDef
         return self.shortcut.map(|s| s.display);
     }
 
+    // Evaluate the command availability predicate for the current context
     pub fn IsAvailable(&self, ctx: &CommandContext) -> bool
     {
         return (self.is_available)(ctx);
     }
 
+    // Check the registered shortcut against the keyboard event
     pub fn MatchesShortcut(&self, key: &str, modifiers: iced::keyboard::Modifiers) -> bool
     {
         if let Some(ref sc) = self.shortcut
@@ -312,6 +316,7 @@ impl CommandRegistry
         return COMMANDS.iter().find(|cmd| cmd.id == id);
     }
 
+    // Evaluate the command availability predicate for the current context
     pub fn IsAvailable(id: CommandId, ctx: &CommandContext) -> bool
     {
         return Self::Get(id).map(|cmd| cmd.IsAvailable(ctx)).unwrap_or(false);

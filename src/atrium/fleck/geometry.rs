@@ -198,6 +198,7 @@ pub struct GeometryAsset
 
 impl std::fmt::Debug for GeometryAsset
 {
+    // Format mesh vertex and face information for debugging
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
     {
         f.debug_struct("GeometryAsset")
@@ -252,6 +253,7 @@ impl GeometryAsset
             .map_or(self.VertexCount(), |samples| samples._Vertices.Size())
     }
 
+    // Resolve the draw count for the requested sample depth
     pub fn PointDrawCount(&self, depth: u32) -> u32
     {
         self._Samples.as_ref().map_or_else(

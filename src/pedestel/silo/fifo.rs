@@ -4,9 +4,9 @@ use std::mem::MaybeUninit;
 // Fixed-capacity FIFO storage with reusable slots and explicit enqueue/dequeue operations.
 
 //-------------------------------------------------------------------------------------------------
-// Fifo — static, fixed-size circular buffer queue.
-// Designed for cycle-accurate simulation and low-latency queuing.
-// Zero dynamic allocations, matching Trellis silo::Fifo.
+/// Owns a fixed-size circular queue with inline element storage and head, tail, and size counters.
+/// Designed for cycle-accurate simulation and low-latency queuing without dynamic allocation.
+/// Matches Trellis silo::Fifo.
 pub struct Fifo< T, const N: usize>
 {
     _Data: [MaybeUninit< T>; N],

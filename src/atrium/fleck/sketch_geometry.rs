@@ -8,6 +8,7 @@ use crate::fleck::sketch::{Circle, CircularArc, Ellipse, LineSegment, SketchPoin
 //-------------------------------------------------------------------------------------------------
 // Analytic Curve Evaluator & Metric Utilities
 
+/// Stateless analytic geometry operations over borrowed sketch curves and points.
 pub struct SketchGeometry;
 
 impl SketchGeometry

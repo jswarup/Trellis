@@ -917,6 +917,7 @@ impl CudaOxideEngine
         return ( self._ComputeMajor, self._ComputeMinor);
     }
 
+    // Query the CUDA driver version through the loaded driver API
     pub fn  DriverVersion( &self) -> Result< i32, SwarmError>
     {
         let     api = Driver()?;
@@ -967,6 +968,7 @@ impl CudaOxideEngine
         return CheckCuda( api, res, "cuMemcpyHtoD_v2");
     }
 
+    // Validate buffer ownership and copy the requested bytes from device to host
     pub fn  ReadbackBuffer( &self, source: &CudaBuffer, byteCount: usize) -> Result< Buff< u8>, SwarmError>
     {
         self.ValidateBufferContext( source)?;
@@ -995,6 +997,7 @@ impl CudaOxideEngine
         return Ok( out);
     }
 
+    // Read back device bytes and decode them as unsigned 32-bit values
     pub fn  ReadbackU32( &self, source: &CudaBuffer, count: usize) -> Result< Buff< u32>, SwarmError>
     {
         let     byteSize = count
@@ -1008,6 +1011,7 @@ impl CudaOxideEngine
         }));
     }
 
+    // Read back device bytes and decode them as 32-bit floats
     pub fn  ReadbackF32( &self, source: &CudaBuffer, count: usize) -> Result< Buff< f32>, SwarmError>
     {
         let     byteSize = count
@@ -1256,6 +1260,7 @@ impl IComputeBackend for CudaOxideEngine
         return crate::swarm::ops::StandardOpEntryPoint( op, BackendKind::CudaOxide);
     }
 
+    // Select the PTX source for the standard CUDA operation
     fn  Source( &self, op: StandardOp) -> Result< KernelSource, SwarmError>
     {
         return Ok( KernelSource::Ptx( StandardOpPtx( op)));

@@ -136,11 +136,13 @@ impl SketchBounds
                          (self._Min._Y + self._Max._Y) * 0.5)
     }
 
+    // Test whether the point lies inside the inclusive sketch bounds
     pub fn ContainsPoint(&self, p: SketchPoint) -> bool
     {
         p._X >= self._Min._X && p._X <= self._Max._X && p._Y >= self._Min._Y && p._Y <= self._Max._Y
     }
 
+    // Test whether the other bounding box lies entirely within this one
     pub fn ContainsBounds(&self, other: SketchBounds) -> bool
     {
         other._Min._X >= self._Min._X
@@ -149,6 +151,7 @@ impl SketchBounds
         && other._Max._Y <= self._Max._Y
     }
 
+    // Test whether two inclusive bounding boxes overlap
     pub fn IntersectsBounds(&self, other: SketchBounds) -> bool
     {
         self._Min._X <= other._Max._X
@@ -177,6 +180,7 @@ impl SketchBounds
         }
     }
 
+    // Validate coordinate order and finiteness of the bounds
     pub fn IsValid(&self) -> bool
     {
         self._Min._X <= self._Max._X
@@ -185,6 +189,7 @@ impl SketchBounds
         && self._Max.IsFinite()
     }
 
+    // Return a new bounding box expanded by the supplied margin
     pub fn Expanded(&self, margin: f64) -> Self
     {
         Self { _Min: SketchPoint::New(self._Min._X - margin, self._Min._Y - margin),
@@ -287,6 +292,7 @@ impl SketchPlane
         SketchPoint::New(u, v)
     }
 
+    // Intersect a world-space ray with the sketch plane and map the result to sketch coordinates
     pub fn RayIntersection(&self, ray_origin: [f64; 3], ray_dir: [f64; 3]) -> Option<SketchPoint>
     {
         let denom = ray_dir[0] * self._Normal[0]
@@ -310,6 +316,7 @@ impl SketchPlane
         Some(self.ProjectFrom3d(hit))
     }
 
+    // Recognize the standard workplane orientation and origin
     pub fn PresetName(&self) -> &'static str
     {
         if (self._Normal[2] - 1.0).abs() < 1e-5 && self._Origin[2].abs() < 1e-5 {
@@ -352,11 +359,13 @@ impl LineSegment
 
     pub fn Midpoint(&self) -> SketchPoint { self._Start.Midpoint(self._End) }
 
+    // Compute the bounding box of the line's endpoints
     pub fn Bounds(&self) -> SketchBounds { SketchBounds::FromPoints(self._Start, self._End) }
 
     // Evaluate the current expression or geometry
     pub fn Evaluate(&self, t: f64) -> SketchPoint { self._Start.Lerp(self._End, t) }
 
+    // Normalize the line's endpoint displacement, handling degenerate length
     pub fn Direction(&self) -> (f64, f64)
     {
         let len = self.Length();
@@ -391,6 +400,7 @@ impl Circle
     // Compute the enclosed area
     pub fn Area(&self) -> f64 { std::f64::consts::PI * self._Radius * self._Radius }
 
+    // Compute the bounding box from the circle center and radius
     pub fn Bounds(&self) -> SketchBounds
     {
         SketchBounds::New(SketchPoint::New(self._Center._X - self._Radius,
@@ -432,6 +442,7 @@ impl CircularArc
     // End angle
     pub fn EndAngle(&self) -> f64 { self._StartAngle + self._SweepAngle }
 
+    // Calculate arc length from radius and absolute sweep angle
     pub fn ArcLength(&self) -> f64 { self._Radius * self._SweepAngle.abs() }
 
     // Start point
@@ -450,6 +461,7 @@ impl CircularArc
                          self._Center._Y + self._Radius * angle.sin())
     }
 
+    // Compute arc bounds from its endpoints and included extrema
     pub fn Bounds(&self) -> SketchBounds
     {
         let p_start = self.StartPoint();
@@ -515,6 +527,7 @@ impl Ellipse
                          self._Center._Y + lx * sin_r + ly * cos_r)
     }
 
+    // Check whether the elliptical sweep completes at least one full revolution
     pub fn IsClosed(&self) -> bool { return self._SweepAngle.abs() >= std::f64::consts::TAU; }
 
     // Construct with arc
@@ -525,6 +538,7 @@ impl Ellipse
         return self;
     }
 
+    // Compute the analytic bounds of the rotated ellipse
     pub fn Bounds(&self) -> SketchBounds
     {
         // Analytic bounding box of rotated ellipse
@@ -625,6 +639,7 @@ impl SketchPrimitive
         }
     }
 
+    // Compute bounds for the primitive, using the point arena for polylines
     pub fn Bounds(&self, point_arena: Arr<'_, SketchPoint>) -> SketchBounds
     {
         match self {
@@ -823,6 +838,7 @@ impl SketchGroup
 //-------------------------------------------------------------------------------------------------
 // Monotonic ID Map Entry for Binary Search
 
+/// Index record mapping a stable sketch entity ID to its current storage slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SketchIdSlot
 {
@@ -852,6 +868,7 @@ pub struct SketchDocument
 
 impl std::fmt::Debug for SketchDocument
 {
+    // Format the sketch document's entity count, revision, and units for debugging
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
     {
         f.debug_struct("SketchDocument")
@@ -1092,6 +1109,7 @@ impl SketchDocument
 
     pub fn PointArena(&self) -> Arr<'_, SketchPoint> { self._PointArena.Arr() }
 
+    // Collect the referenced points from the document's point arena
     pub fn PolylinePoints(&self, offset: u32, count: u32) -> Buff<SketchPoint>
     {
         let mut stash = Stash::New();
@@ -1214,6 +1232,7 @@ impl SketchDocument
         }
     }
 
+    // Find a sketch entity by its stable ID
     pub fn FindEntity(&self, id: u32) -> Option<&SketchEntity>
     {
         let idx = self.FindSlot(id);

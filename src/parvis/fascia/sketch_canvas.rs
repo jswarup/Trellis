@@ -1056,6 +1056,7 @@ impl<'a, Message: 'static + Clone, F: Fn(SketchCanvasAction) -> Message + Copy +
         None
     }
 
+    // Select the cursor for panning and the active sketch tool
     fn mouse_interaction(&self, state: &Self::State, bounds: Rectangle, cursor: mouse::Cursor)
                          -> mouse::Interaction
     {

@@ -8,8 +8,8 @@ use crate::swarm::traits::{ BackendKind, ComputeBuffer, SwarmError, WorkgroupDim
 // High-level compute dispatch through the configured Swarm backend.
 
 //-------------------------------------------------------------------------------------------------
-// SwarmEngine: unified high-level compute engine.
-// Modeled directly from Trellis swarm/engine.h.
+/// High-level compute engine owning a ComputeDevice for buffer and kernel execution.
+/// Modeled directly from Trellis swarm/engine.h.
 pub struct SwarmEngine
 {
     _Device: ComputeDevice,

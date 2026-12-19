@@ -19,6 +19,7 @@ pub enum Term
 
 impl fmt::Display for Term
 {
+    // Format the term according to its leaf value
     fn  fmt( &self, formatter: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self

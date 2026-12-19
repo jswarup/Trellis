@@ -220,6 +220,7 @@ impl< 'a> WgpuAffineSession< 'a>
         return Ok( self.Report( AffineStopReason::Completed));
     }
 
+    // Build the affine step report from the run's stopping reason and counters
     fn  Report( &self, stopReason: AffineStopReason) -> AffineStepReport
     {
         let     completed = u64::from( stopReason == AffineStopReason::Completed);
@@ -317,6 +318,7 @@ impl< 'a> CudaAffineSession< 'a>
         return Ok( self.Report( AffineStopReason::Completed));
     }
 
+    // Build the affine step report from the run's stopping reason and counters
     fn  Report( &self, stopReason: AffineStopReason) -> AffineStepReport
     {
         let     completed = u64::from( stopReason == AffineStopReason::Completed);

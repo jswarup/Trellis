@@ -78,6 +78,8 @@ impl XplrRegistry
         self._Providers.Push( provider);
         true
     }
+
+    // Search the registered providers for a matching URI scheme
     fn  HasProvider( &self, scheme: &str) -> bool
     {
         let     mut found = false;
@@ -88,6 +90,8 @@ impl XplrRegistry
         });
         found
     }
+
+    // Collect the URI schemes supported by the registry
     pub fn  Schemes( &self) -> Buff< String>
     {
         let     mut schemes = Stash::New();

@@ -9,8 +9,8 @@ use crate::silo::{ Arr, Buff, Stash, USeg };
 // Structural half-adder, full-adder, and multi-bit adder circuit construction.
 
 //------------------------------------------------------------------------------------------------------------------
-// 1-Bit Half Adder (XOR sum + AND carry).
-// Modeled directly from Trellis `adder.h`.
+/// Circuit handle carrying the XOR sum gate, AND carry gate, and associated one-bit ports.
+/// Modeled directly from Trellis adder.h.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct HalfAdder
 {
@@ -119,7 +119,7 @@ impl HalfAdder
 }
 
 //------------------------------------------------------------------------------------------------------------------
-// 1-Bit Full Adder (2 HalfAdders + OR gate).
+/// Circuit handle carrying two half-adders, the OR carry gate, and one-bit input and output ports.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct FullAdder
 {
@@ -263,7 +263,7 @@ impl FullAdder
 }
 
 //------------------------------------------------------------------------------------------------------------------
-// N-Bit Ripple Carry Adder.
+/// Circuit handle owning the full-adder handles and port ID buffers of an N-bit ripple-carry adder.
 pub struct Adder< const N: usize>
 {
     _Id: ModuleId,
@@ -421,6 +421,8 @@ impl< const N: usize> Adder< N>
     {
         engine.Set( self._CIn, if val { 1 } else { 0 }, isX, isI);
     }
+
+    // Read the simulated sum output bits into one unsigned value
     pub fn  GetSum( &self, engine: &SimEngine) -> u64
     {
         let     mut sum = 0u64;

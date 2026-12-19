@@ -5,13 +5,13 @@ use crate::karst::address::MemoryFault;
 // Packed request/response flits and bounded bidirectional valid/ready transport.
 
 //-------------------------------------------------------------------------------------------------
-// KarstFlit — packed 64-bit transaction word carried over KarstLinks.
-// Bit [63]:    Request: IsWrite. Response: IsFault (1 = fault, 0 = read data).
-// Bits [62:56]: Source node ID (7 bits: 0..127)
-// Bits [55:32]: Target byte address (24 bits: up to 16 MB addressable space)
-// Bits [31:0]: Data word, or MemoryFault code when a response has bit 63 set.
-// Successful writes have no response. Direction determines the bit-63 meaning;
-// response flits must never be interpreted as requests.
+/// Record carrying the address, data, source node ID, and request write flag for a KarstLink flit.
+/// Its wire representation occupies 64 bits.
+/// - Bit 63 is the request write flag or the response fault flag.
+/// - Bits 62..56 carry the seven-bit source node ID (0..127).
+/// - Bits 55..32 carry the 24-bit target byte address (up to 16 MB).
+/// - Bits 31..0 carry data or a MemoryFault code in a fault response.
+/// A successful write completes at the destination. Request and response decoders interpret the high bit according to direction.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstFlit
 {
@@ -112,7 +112,7 @@ impl KarstFlit
 }
 
 //-------------------------------------------------------------------------------------------------
-// KarstLink — bidirectional streaming link state with valid / data / ready handshaking.
+/// Streaming link state carrying a 64-bit data word and the valid/ready handshake flags.
 #[derive( Copy, Clone, Debug, PartialEq, Eq)]
 pub struct KarstLinkChannel
 {

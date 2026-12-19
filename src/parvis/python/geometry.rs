@@ -103,6 +103,7 @@ impl PyGeometryAsset
         return list;
     }
 
+    // Build a Python representation identifying point-cloud or mesh geometry
     fn __repr__(&self) -> String
     {
         if self.inner.IsPointCloud()
@@ -122,6 +123,7 @@ impl PyGeometryAsset
         }
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -220,11 +222,13 @@ impl PyGeometryService
         }
     }
 
+    // Build the Python geometry-service representation
     fn __repr__(&self) -> String
     {
         return "<GeometryService>".to_string();
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();

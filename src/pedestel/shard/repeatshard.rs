@@ -50,6 +50,7 @@ where
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C> fmt::Display for UniNode< C, USeg> {
+    // Format the repetition grammar's operation
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "Repeat( {:?})", self._Op)
     }
@@ -58,6 +59,7 @@ impl< C> fmt::Display for UniNode< C, USeg> {
 //---------------------------------------------------------------------------------------------------------------------------------
 
 impl< C> fmt::Debug for UniNode< C, USeg> {
+    // Reuse the repetition grammar display format for debugging
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         fmt::Display::fmt( self, f)
     }

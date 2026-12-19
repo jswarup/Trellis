@@ -7,7 +7,7 @@ use std::sync::atomic::{ AtomicU32, AtomicU64, Ordering };
 // Simulated memory-channel storage, transaction latency, and access statistics.
 
 //-------------------------------------------------------------------------------------------------
-// Channel performance and traffic metrics.
+/// Traffic snapshot record containing serviced read and write counts and transferred byte totals.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemChanStats
 {
@@ -18,7 +18,7 @@ pub struct MemChanStats
 }
 
 //-------------------------------------------------------------------------------------------------
-// MemChan — simulates a DDR5-8800 physical memory channel backed by a Swarm ComputeBuffer.
+/// Simulates a DDR5-8800 physical memory channel by owning its Swarm ComputeBuffer and service counters.
 pub struct MemChan
 {
     _chan_idx: u32,

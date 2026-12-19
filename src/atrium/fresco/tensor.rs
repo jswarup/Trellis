@@ -63,6 +63,7 @@ impl From< ShapeError> for TensorError
 
 impl fmt::Display for TensorError
 {
+    // Format tensor shape, dimension, and indexing errors
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         match self
@@ -274,6 +275,7 @@ impl TensorExpr
         self.Elem( Arr::from( indices))
     }
 
+    // Extract a leading-axis slice into a tensor of reduced rank
     pub fn  SubTensor( &self, i: u32) -> Result< Self, TensorError>
     {
         let     rank = self._Shape.Rank();
@@ -306,6 +308,7 @@ impl TensorExpr
         });
     }
 
+    // Check matrix rank and extract the selected row
     pub fn  Row( &self, r: u32) -> Result< Self, TensorError>
     {
         if self.Rank() != 2
@@ -315,6 +318,7 @@ impl TensorExpr
         return self.SubTensor( r);
     }
 
+    // Check matrix rank and collect the selected column
     pub fn  Col( &self, c: u32) -> Result< Self, TensorError>
     {
         if self.Rank() != 2

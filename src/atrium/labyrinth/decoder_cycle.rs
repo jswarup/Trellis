@@ -80,6 +80,7 @@ impl< 'a> DecoderTokenSlot< 'a>
         return Ok( true);
     }
 
+    // Check that inference is idle, primed, within capacity, and has yet to reach EOS
     fn  CanAppend( &self) -> bool
     {
         let     session = &self._Session;

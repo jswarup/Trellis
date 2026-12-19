@@ -6,8 +6,8 @@ use crate::silo::fifo::Fifo;
 // Fixed-stage transport retiming with cycle-visible delay and backpressure.
 
 //-------------------------------------------------------------------------------------------------
-// KarstPipe — retiming pipeline module implementing mpipe pipeline_axi_channel FIFO semantics.
-// Statically staged to model deterministic cycle-accurate delay and backpressure over long routes.
+/// Retiming pipeline owning the bounded flit queue and handshake state.
+/// Implements mpipe pipeline_axi_channel FIFO semantics with deterministic cycle delay and backpressure.
 pub struct KarstPipe
 {
     _fifo: Fifo< u64, K_LINK_DEPTH>,

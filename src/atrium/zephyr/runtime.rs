@@ -52,7 +52,8 @@ pub struct ZephyrDiagnostics
 }
 
 //-------------------------------------------------------------------------------------------------
-// Runtime Trait
+/// Guest runtime contract for starting, executing bounded steps, resetting, and stopping execution.
+/// Implementations expose runtime state and diagnostics through shared access.
 pub trait IZephyrRuntime: Any + Send + Sync {
     // Start the guest runtime
     fn  start( &mut self) -> Result< (), ZephyrError>;
@@ -80,7 +81,7 @@ pub trait IZephyrRuntime: Any + Send + Sync {
 pub use IZephyrRuntime as ZephyrRuntime;
 
 //-------------------------------------------------------------------------------------------------
-// LibRuntime - Direct simulation execution engine
+/// Owns the Crew driver, guest execution state, and heartbeat count for direct library simulation.
 pub struct LibRuntime
 {
     _driver: ZephyrCrewDriver,
@@ -165,7 +166,8 @@ impl IZephyrRuntime for LibRuntime {
 
 //-------------------------------------------------------------------------------------------------
 //-------------------------------------------------------------------------------------------------
-// RenodeRuntime — execution engine running compiled ELF inside Renode
+/// Owns the Renode process and communication state used to execute the guest ELF.
+/// Shares the Crew hub for guest-host transactions.
 pub struct RenodeRuntime
 {
     _config: crate::zephyr::config::ZephyrVmConfig,

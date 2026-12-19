@@ -434,6 +434,7 @@ impl SketchExtrude
         triangles.IntoBuff()
     }
 
+    // Test whether a polygon corner is a valid ear for triangulation
     fn IsEar(i: u32, prev: u32, next: u32, pts: Arr<'_, SketchPoint>, next_list: Arr<'_, u32>,
              count: u32)
              -> bool

@@ -12,11 +12,13 @@ macro_rules! ImplNumberShard {
         #[allow( non_upper_case_globals)]
         pub const $cnst: $shard = $shard;
         impl fmt::Display for $shard {
+            // Format the grammar's numeric matcher label
             fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
                 write!( f, "{ }", $label)
             }
         }
         impl fmt::Debug for $shard {
+            // Format the numeric matcher label for debugging
             fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
                 write!( f, "{ }", $label)
             }

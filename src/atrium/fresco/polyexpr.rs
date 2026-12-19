@@ -164,6 +164,7 @@ impl Monomial
         &self._Powers
     }
 
+    // Sum the exponents of the monomial's variable powers
     pub fn  TotalDegree( &self) -> i32
     {
         let     mut deg = 0i32;
@@ -171,6 +172,7 @@ impl Monomial
         deg
     }
 
+    // Compare the ordered variable and exponent pairs for like terms
     pub fn  HasSamePowers( &self, other: &Monomial) -> bool
     {
         if self._Powers.Size() != other._Powers.Size()
@@ -299,6 +301,7 @@ impl CanonicalPolynomial
         self._Terms.Size()
     }
 
+    // Find the maximum total degree among the polynomial's terms
     pub fn  Degree( &self) -> i32
     {
         let     mut maxDeg = 0i32;

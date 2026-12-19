@@ -5,12 +5,12 @@ use crate::fleck::sketch::{SketchBounds, SketchDocument, SketchEntity, SketchGro
 use crate::fleck::sketch_dimension::SketchDimension;
 use crate::silo::{Arr, Buff, IArr, Stash};
 
-// Reversible sketch patches, atomic application, and bounded undo/redo history.
+// Staged sketch edits, atomic patch application, change notifications, and bounded undo/redo history.
 
 //-------------------------------------------------------------------------------------------------
 // Atomic Mutation Patch (Non-Record)
 
-/// Represents an immutable, atomic reversible modification to a sketch document.
+/// Owns an immutable set of before-and-after sketch changes for atomic application or reversal.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchPatch
 {
@@ -231,6 +231,7 @@ impl SketchPatch
 //-------------------------------------------------------------------------------------------------
 // Builder for Assembling a Patch
 
+/// Owns staged entity, point, dimension, and metadata edits until they are assembled into a patch.
 #[derive(Default)]
 pub struct SketchPatchBuilder
 {
@@ -324,7 +325,7 @@ impl SketchPatchBuilder
         self._Replaced.Push((old, new));
     }
 
-    // Build the completed value
+    // Consume the builder and transfer all staged changes into an owned patch
     pub fn Build(mut self) -> SketchPatch
     {
         SketchPatch {
@@ -370,6 +371,7 @@ impl SketchChangeSet
 //-------------------------------------------------------------------------------------------------
 // Bounded Undo / Redo History Engine (Non-Record)
 
+/// Record capturing the document revision and history state associated with a save.
 #[derive(Clone, Copy)]
 pub(crate) struct SketchSavePoint
 {

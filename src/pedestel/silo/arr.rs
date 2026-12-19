@@ -10,9 +10,10 @@ use std::ptr;
 // Borrowed contiguous views with shared or exclusive access and explicit split boundaries.
 
 //-------------------------------------------------------------------------------------------------
-// Arr — non-owning, borrowed contiguous array view.
-// Exactly 16 bytes (_Ptr and _Size), zero-virtual, trivially copyable.
-// Modeled directly from Trellis silo/arr.h.
+/// Copyable, read-only view of contiguous elements borrowed for lifetime `'a`.
+/// The owner keeps the storage alive while the view provides indexed access.
+/// The pointer and element count occupy 16 bytes on 64-bit targets.
+/// Modeled directly from Trellis silo/arr.h.
 pub struct Arr< 'a, T> {
     _Ptr: *const T,
     _Size: u32,
@@ -210,6 +211,8 @@ impl< 'a, T> Arr<'a, T>
     {
         self.Slice( 0, self._Size.saturating_sub( count))
     }
+
+    // Borrow a contiguous subrange clamped to the available elements
     #[inline]
     pub fn  Slice( &self, start: u32, count: u32) -> Self
     {
@@ -251,8 +254,10 @@ impl< 'a, T> IArr<T> for Arr<'a, T>
 }
 
 //-------------------------------------------------------------------------------------------------
-// MutArr — mutable borrowed contiguous array view.
-// Exactly 16 bytes (_Ptr and _Size), zero-virtual.
+/// Exclusive writable view of contiguous elements borrowed for lifetime `'a`.
+/// Mutating elements changes the owner's storage. Splitting the view transfers
+/// writable access into disjoint subranges.
+/// The pointer and element count occupy 16 bytes on 64-bit targets.
 pub struct MutArr< 'a, T> {
     _Ptr: *mut T,
     _Size: u32,
@@ -613,10 +618,13 @@ impl< 'a> From<Arr<'a, u8>> for &'a str {
 // Typed byte views require Pod representations, compatible alignment, and complete elements.
 impl< 'a, T: Pod> Arr<'a, T>
 {
+    // Borrow the existing contiguous representation as bytes
     #[inline]
     pub fn  CastArr( &self) -> Arr< 'a, u8> {
         self.CastArrFrom()
     }
+
+    // Reinterpret a borrowed contiguous view as aligned POD values of another type
     #[inline]
     pub fn  CastArrFrom< U: Pod>( &self) -> Arr< 'a, U> {
         let     size = CastSize::< T, U>( self._Size);
@@ -650,10 +658,13 @@ impl< T: Pod> MutArr< '_, T> {
 //-------------------------------------------------------------------------------------------------
 
 impl< T: Pod> IArrExt for Arr< '_, T> {
+    // Borrow the array representation as bytes through the cast trait
     #[inline]
     fn  CastArr( &self) -> Arr< '_, u8> {
         self.CastArr()
     }
+
+    // Reinterpret a borrowed contiguous view as aligned POD values of another type
     #[inline]
     fn  CastArrFrom< U: Pod>( &self) -> Arr< '_, U> {
         self.CastArrFrom()

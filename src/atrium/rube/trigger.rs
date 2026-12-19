@@ -213,6 +213,8 @@ impl< T: Copy + Default + PartialEq + 'static> TriggerWad<T> {
         }
         false
     }
+
+    // Detect a change in trigger value or validity flags between past and current slots
     #[inline]
     pub fn  IsEdge( &self, idx: TriggerId) -> bool
     {
@@ -358,6 +360,8 @@ impl TriggerWad< u64>
         }
         self._Flags[idx] = f;
     }
+
+    // Detect a valid low-to-high transition between past and current values
     #[inline]
     pub fn  IsPosedge( &self, idx: TriggerId) -> bool
     {
@@ -367,6 +371,8 @@ impl TriggerWad< u64>
         }
         ( ( self._PastVals[idx] & 1) == 0) && ( ( self._CurrentVals[idx] & 1) != 0)
     }
+
+    // Detect a valid high-to-low transition between past and current values
     #[inline]
     pub fn  IsNegedge( &self, idx: TriggerId) -> bool
     {

@@ -76,6 +76,7 @@ impl CancellationToken
         self._Epoch.fetch_add( 1, Ordering::AcqRel) + 1
     }
 
+    // Check cancellation or a newer execution epoch
     #[inline]
     pub fn  ShouldPreempt( &self, expectedEpoch: u64) -> bool
     {
@@ -121,6 +122,7 @@ impl PreemptionEpoch
         self._Value.fetch_add( 1, Ordering::AcqRel) + 1
     }
 
+    // Check whether the job belongs to an older epoch
     #[inline]
     pub fn  ShouldYield( &self, jobEpoch: u64) -> bool
     {

@@ -402,7 +402,7 @@ where
         }));
     }
 }
-// Import requires an exclusive view; Arr remains read-only.
+/// Array import cursor exclusively borrowing the destination and tracking the next element index.
 struct ArrayImport<'a, C>
 {
     _Target: &'a mut C,

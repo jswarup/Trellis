@@ -59,6 +59,7 @@ impl LabyrinthError
 
 impl fmt::Display for LabyrinthError
 {
+    // Format the workload error kind and message
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         return write!( f, "{:?}: {}", self._Kind, self._Message);

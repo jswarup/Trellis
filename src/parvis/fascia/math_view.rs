@@ -194,6 +194,7 @@ impl FrescoViewerState
         self._CachedVarNames = names;
     }
 
+    // Search the current binding inputs by variable name
     pub fn BindingInputText(&self, name: &str) -> &str
     {
         let count = self._BindingInputs.Size();
@@ -207,6 +208,7 @@ impl FrescoViewerState
         return "";
     }
 
+    // Search binding validation errors by variable name
     pub fn BindingErrorFor(&self, name: &str) -> Option<&str>
     {
         let count = self._BindingErrors.Size();

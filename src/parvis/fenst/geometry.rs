@@ -95,6 +95,7 @@ pub fn LoadGeometryFromPath(
 //-------------------------------------------------------------------------------------------------
 // Fleck Geometry Provider Registration
 
+/// Stateless geometry provider dispatching OBJ, PTS, and E57 loads to Fleck.
 pub struct FleckGeometryProvider;
 
 impl GeometryProvider for FleckGeometryProvider

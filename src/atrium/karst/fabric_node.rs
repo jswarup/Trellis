@@ -13,9 +13,7 @@ use crate::swarm::cpu::ComputeDevice;
 // One fabric die combining its crossbar, retiming pipes, memory channels, and VPUs.
 
 //-------------------------------------------------------------------------------------------------
-// KarstFabricNode — KarstHind Memory Fabric die composite model.
-// Integrates the MemFabric crossbar, 4 DDR5 memory controllers with mpipe retiming,
-// 4 physical DDR5 memory channels (MemChan), and 4 Near-Memory VPUs (Vpu).
+/// Owns the KarstHind die's NoC, four retiming pipelines, four DDR5 memory channels, and four near-memory VPUs.
 pub struct KarstFabricNode
 {
     _die_id: u32,

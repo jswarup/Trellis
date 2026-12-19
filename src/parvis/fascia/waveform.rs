@@ -93,6 +93,7 @@ impl DaddaRecording
         return Ok((trace.vcd, Arc::new(recording)));
     }
 
+    // Construct an independent waveform viewer from the recording's shared model
     pub(super) fn View(&self) -> WaveformState { return WaveformState::New(self._Model.clone()); }
 
     pub(super) fn Samples(&self) -> &[DaddaSample] { return self._Samples.Arr().into(); }
@@ -102,6 +103,7 @@ impl DaddaRecording
 
 impl std::fmt::Debug for DaddaRecording
 {
+    // Format the Dadda recording's sample count for debugging
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
     {
         return formatter.debug_struct("DaddaRecording").field("samples", &self._Samples).finish();
@@ -190,6 +192,7 @@ impl WaveformState
         return self._Bindings.Arr();
     }
 
+    // Resolve the signal color, preferring the bound circuit net's color
     pub(super) fn   Color( &self, index: u32) -> Color
     {
         let     mut color = self._Model.Signal( index).map_or( Color::WHITE, |s| SignalColor( s.FullName()));
@@ -216,6 +219,7 @@ impl WaveformState
     pub fn ViewStart(&self) -> u64 { self._ViewStart }
     pub fn ViewEnd(&self) -> u64 { self._ViewEnd }
 
+    // Calculate frequency from the nonzero interval between cursor markers
     pub fn Frequency(&self) -> Option<f64>
     {
         let delta = self.DeltaTime();
@@ -349,6 +353,7 @@ struct WaveformLane<'a>
 
 impl WaveformLane<'_>
 {
+    // Map simulation time into the visible waveform's horizontal pixel range
     fn time_to_x(&self, time: u64, width: f32) -> f32
     {
         let span = self._ViewEnd.saturating_sub(self._ViewStart).max(1) as f32;
@@ -527,6 +532,7 @@ impl canvas::Program<WaveformAction> for WaveformLane<'_>
         return None;
     }
 
+    // Show the crosshair when the pointer is inside the waveform
     fn  mouse_interaction( &self, _: &bool, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction
     {
         return if cursor.is_over( bounds) { mouse::Interaction::Crosshair } else { mouse::Interaction::default() };

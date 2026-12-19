@@ -79,6 +79,7 @@ impl BranchXplr for FrescoExampleXplr
 {
     fn ChildCount(&self) -> Result<u32, String> { Ok(self._Artifacts.len() as u32) }
 
+    // Clone the stored artifact leaves into owned explorer nodes
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>
     {
         let mut out = Stash::<Box<dyn Xplr>>::WithCapacity(self._Artifacts.len() as u32);

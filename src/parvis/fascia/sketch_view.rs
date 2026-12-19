@@ -291,29 +291,34 @@ impl SketchViewerState
         }
     }
 
+    // Invert the canvas zoom and pan to recover model coordinates
     pub fn ScreenToModel(&self, pt: Point) -> SketchPoint
     {
         SketchPoint::New((pt.x as f64 - self.pan[0] as f64) / self.zoom as f64,
                          (pt.y as f64 - self.pan[1] as f64) / self.zoom as f64)
     }
 
+    // Apply canvas zoom and pan to obtain a screen point
     pub fn ModelToScreen(&self, p: SketchPoint) -> Point
     {
         Point::new((p._X * self.zoom as f64 + self.pan[0] as f64) as f32,
                    (p._Y * self.zoom as f64 + self.pan[1] as f64) as f32)
     }
 
+    // Project the current sketch into an owned 3D wireframe asset
     pub fn Generate3dWireframe(&self) -> Result<crate::fleck::GeometryAsset, String>
     {
         let options = crate::fleck::Sketch3dProjectionOptions::default();
         crate::fleck::Sketch3dProjection::ProjectDocument(&self.doc, options)
     }
 
+    // Extrude the current sketch by the supplied depth
     pub fn Generate3dExtrude(&self, depth: f64) -> Result<crate::fleck::GeometryAsset, String>
     {
         crate::fleck::SketchExtrude::ExtrudeDocument(&self.doc, depth)
     }
 
+    // Revolve the sketch around the selected axis using the requested sweep
     pub fn Generate3dRevolve(&self, axis: crate::fleck::RevolveAxis, angle_deg: f64)
                              -> Result<crate::fleck::GeometryAsset, String>
     {
@@ -1074,6 +1079,7 @@ impl SketchViewerState
     // Save reporting
     fn SaveReporting(&mut self, path: PathBuf) { self.pending_save = Some(path); }
 
+    // Capture an owned sketch snapshot for background document operations
     pub fn Snapshot(&self) -> crate::fascia::sketch_job::SketchDocumentSnapshot
     {
         crate::fascia::sketch_job::SketchDocumentSnapshot::New(&self.doc,

@@ -34,7 +34,7 @@ pub struct PythonConsoleEngine
     _Cancelled:      Arc<AtomicBool>,
 }
 
-// Clear the cancellation target on every exit while the GIL is still held.
+/// Scope guard borrowing the active Python thread ID and clearing the cancellation target on drop while the GIL is held.
 struct ActiveThreadReset<'a>
 {
     _Id: &'a AtomicU64,

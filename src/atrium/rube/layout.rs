@@ -83,6 +83,8 @@ impl Layout
     {
         return self._Netlist.DriverOfPort( sink);
     }
+
+    // Borrow the selected module through a circuit explorer adapter
     #[inline]
     pub fn  AsCircuit( &self, id: ModuleId) -> crate::rube::circuit_xplr::RubeModuleXplr<'_>
     {
@@ -674,6 +676,8 @@ impl Layout
         }
         fastWarps.ExtractBuff()
     }
+
+    // Collect trigger IDs corresponding to a contiguous port range
     pub fn  PortTriggersOf( &self, ports: USeg, portToTrigger: &Buff< TriggerId>) -> Buff< TriggerId>
     {
         let     mut trigs = Stash::WithCapacity( ports.Size());

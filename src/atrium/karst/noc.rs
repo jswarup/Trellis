@@ -7,7 +7,7 @@ use crate::silo::{fifo::Fifo, USeg};
 // Bounded crossbar queues, address decoding, and local/inter-die request routing.
 
 //-------------------------------------------------------------------------------------------------
-// Instantaneous bounded NoC queue depths for fabric-level instrumentation.
+/// Snapshot record of current ingress, egress, memory-request, and memory-response queue occupancy.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstNocQueueDepths
 {
@@ -18,9 +18,9 @@ pub struct KarstNocQueueDepths
 }
 
 //-------------------------------------------------------------------------------------------------
-// KarstNoc — KarstHind MemFabric crossbar switch.
-// Switches 10 KarstLink ports (KL0..KL9) and 4 local DDR5 Memory Controllers (MC0..MC3).
-// Implements address decoding, 1 kB striped memory interleaving, and inter-die KarstLink routing.
+/// Owns the queues and handshake state for the KarstHind MemFabric crossbar.
+/// Routes ten KarstLink ports (KL0..KL9) and four local memory controllers (MC0..MC3)
+/// using address decoding, 1 kB striped memory interleaving, and inter-die routing.
 pub struct KarstNoc
 {
     _die_id: u32,

@@ -49,6 +49,7 @@ pub enum CompileError
 
 impl fmt::Display for CompileError
 {
+    // Format compilation errors for the expression tape
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self
@@ -105,6 +106,7 @@ impl From<EvalError> for AdError
 
 impl fmt::Display for AdError
 {
+    // Format evaluation or stale-primal errors for compiled execution
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self

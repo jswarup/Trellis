@@ -102,6 +102,7 @@ impl VcdWriter {
         writeln!(out, "#{cycle}").unwrap();
     }
 
+    // Append VCD value changes for the triggers that changed this cycle
     pub(crate) fn DumpEdges(&self, engine: &SimEngine, out: &mut String) {
         USeg::FromLen(engine.Triggers().Size()).Traverse(|i| {
             if engine.Triggers().IsEdge(i) {

@@ -36,6 +36,7 @@ pub struct ConstraintDiagnostic
 
 impl fmt::Display for ConstraintDiagnostic
 {
+    // Format the constraint diagnostic with its expression ID when available
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         return if self._ExprId != u32::MAX
@@ -65,6 +66,7 @@ pub struct FrescoConstraintSolution
 
 impl FrescoConstraintSolution
 {
+    // Look up the Boolean assignment of a Fresco variable in a satisfying model
     pub fn  BoolValue( &self, frescoVarId: u32) -> Option< bool>
     {
         let     SmtResult::Sat( model) = &self._Result else {
@@ -80,6 +82,7 @@ impl FrescoConstraintSolution
         return found;
     }
 
+    // Look up the integer assignment of a Fresco variable in a satisfying model
     pub fn  IntValue( &self, frescoVarId: u32) -> Option< i128>
     {
         let     SmtResult::Sat( model) = &self._Result else {

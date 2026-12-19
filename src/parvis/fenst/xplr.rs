@@ -138,6 +138,7 @@ pub trait LeafXplr: Xplr
 /// Explorer contract for enumerating a resource's child nodes.
 pub trait BranchXplr: Xplr
 {
+    // Load the branch's children as owned explorer nodes
     fn Children(&self) -> Result<Buff<Box<dyn Xplr>>, String>;
     fn ChildCount(&self) -> Result<u32, String>;
 }

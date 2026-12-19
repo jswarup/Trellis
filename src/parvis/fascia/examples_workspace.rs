@@ -346,6 +346,7 @@ impl ExampleRunRecord
         return self.nodes.first()?.xplr.AsAny()?.downcast_ref();
     }
 
+    // Check that a completed circuit example has a schematic and no pending recording
     pub(super) fn CanRecordDadda(&self) -> bool
     {
         return IsRubeExampleUri(&self.uri) && matches!(self.status, ExampleRunStatus::Passed)
@@ -409,6 +410,7 @@ impl ExampleRunRecord
         self.ProbeSelection();
     }
 
+    // Resolve a schematic module port to its corresponding recorded waveform signal
     fn RecordedSignal(&self, module: &str, port: &str) -> Option<(&dyn WaveformSignal, u64)>
     {
         let     path = &self.schematic.as_ref()?.Viewer().uri;
@@ -748,6 +750,7 @@ impl ExamplesWorkspaceState
         return true;
     }
 
+    // Look up the most recent run of the selected catalog example
     pub fn LatestRunFor(&self, catalog_idx: usize) -> Option<&ExampleRunRecord>
     {
         let item = self._Catalog.get(catalog_idx)?;
@@ -1696,6 +1699,7 @@ impl iced::widget::canvas::Program<f32> for SplitHandle
         }
     }
 
+    // Show a vertical resize cursor while dragging or hovering over the splitter
     fn mouse_interaction(&self, dragY: &Self::State, bounds: iced::Rectangle, cursor: iced::mouse::Cursor)
         -> iced::mouse::Interaction
     {

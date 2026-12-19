@@ -20,7 +20,8 @@ use crate::swarm::{
     IComputeBackend, WgpuComputeEngine, WgpuReadback,
 };
 
-// Device-resident decoder training/inference and transactional cycle work slots.
+// GPU decoder sessions own resident parameters and scratch buffers, and staged work slots
+// coordinate submission, completion, publication, and discard.
 
 //-------------------------------------------------------------------------------------------------
 
@@ -206,6 +207,7 @@ impl DispatchSpec
         };
     }
 
+    // Pack dispatch metadata into the fixed-width GPU uniform representation
     fn  MetaBytes( &self) -> [u8; 64]
     {
         let     mut out = [0u8; 64];
@@ -319,6 +321,7 @@ fn  CheckStatusResult(
 //-------------------------------------------------------------------------------------------------
 // Shared forward / backward / SGD dispatch plan builder
 
+// Append the ordered forward compute passes for one decoder layer
 fn  PushForwardLayerPasses(
     out: &mut Stash< DispatchSpec>,
     model: &PreparedDecoderModel,
@@ -1072,6 +1075,7 @@ fn  BuildInferTokenPlan(
 //-------------------------------------------------------------------------------------------------
 // CUDA Training Session
 
+/// Borrows the CUDA engine and owns the stream, model, device parameters, and training scratch buffers.
 pub struct CudaDecoderTrainingSession< 'a>
 {
     // Stream drops first so pending GPU work finishes before freeing device buffers/program.
@@ -1708,6 +1712,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
 //-------------------------------------------------------------------------------------------------
 // CUDA IStagedWork Batch Slot
 
+/// Exclusively borrows a CUDA training session and owns the staged token and target batches.
 pub struct CudaDecoderBatchSlot< 'a, 'b>
 {
     _Session:         &'b mut CudaDecoderTrainingSession< 'a>,
@@ -2316,6 +2321,7 @@ impl Drop for WgpuDecoderPreparedBatchSlot< '_, '_>
 //-------------------------------------------------------------------------------------------------
 // CUDA KV-Cache Inference Session & Token Slot
 
+/// Borrows the CUDA engine and owns the model, inference stream, resident parameters, and attention caches.
 pub struct CudaDecoderInferenceSession< 'a>
 {
     _Stream:               CudaStream< 'a>,
@@ -2845,6 +2851,7 @@ impl Drop for CudaDecoderTokenSlot< '_, '_>
 //-------------------------------------------------------------------------------------------------
 // WGPU Pipeline Cache & Training Session
 
+/// Owns the compiled WGPU compute pipelines used by decoder training and inference passes.
 struct WgpuDecoderPipelines
 {
     fill_zero:            wgpu::ComputePipeline,
@@ -3545,6 +3552,7 @@ impl< 'a> WgpuDecoderTrainingSession< 'a>
 //-------------------------------------------------------------------------------------------------
 // WGPU IStagedWork Batch Slot
 
+/// Exclusively borrows a WGPU training session and owns the staged token and target batches.
 pub struct WgpuDecoderBatchSlot< 'a, 'b>
 {
     _Session:         &'b mut WgpuDecoderTrainingSession< 'a>,
@@ -3755,6 +3763,7 @@ impl Drop for WgpuDecoderBatchSlot< '_, '_>
 //-------------------------------------------------------------------------------------------------
 // WGPU KV-Cache Inference Session & Token Slot
 
+/// Borrows the WGPU engine and owns the model, compute pipelines, device parameters, and attention caches.
 pub struct WgpuDecoderInferenceSession< 'a>
 {
     _Engine:               &'a WgpuComputeEngine,

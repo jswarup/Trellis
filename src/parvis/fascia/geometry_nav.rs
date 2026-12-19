@@ -202,6 +202,7 @@ impl canvas::Program<GeometryAction> for Compass
         None
     }
 
+    // Show the navigation cursor for the current drag and hover state
     fn  mouse_interaction( &self, state: &Self::State, bounds: Rectangle, cursor: mouse::Cursor) -> mouse::Interaction
     {
         if state._Drag.is_some()

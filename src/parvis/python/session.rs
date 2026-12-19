@@ -36,11 +36,13 @@ pub struct PyDoc
 #[pymethods]
 impl PyDoc
 {
+    // Build the document representation from its ID, URI, and kind
     fn __repr__(&self) -> String
     {
         return format!("<Document id={} uri='{}' kind='{}'>", self.id, self.uri, self.kind);
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -73,11 +75,13 @@ pub struct PyInspectionInfo
 #[pymethods]
 impl PyInspectionInfo
 {
+    // Build the inspection representation from its name and formula
     fn __repr__(&self) -> String
     {
         return format!("<InspectionInfo name='{}' formula='{}'>", self.name, self.formula);
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -117,11 +121,13 @@ impl PyJob
         return self.status == "Completed";
     }
 
+    // Build the job representation from its ID, status, and title
     fn __repr__(&self) -> String
     {
         return format!("<Job id={} status='{}' title='{}'>", self.id, self.status, self.title);
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -148,6 +154,7 @@ impl PySettings
         return Self { values: Arc::new(RwLock::new(Vec::new())) };
     }
 
+    // Search the sorted settings snapshot for the requested key
     pub fn get(&self, key: &str) -> Option<String>
     {
         let values = self.values.read().unwrap();
@@ -166,12 +173,14 @@ impl PySettings
         return Ok(());
     }
 
+    // Build a settings representation with the number of stored entries
     fn __repr__(&self) -> String
     {
         let count = self.values.read().unwrap().len();
         return format!("<Settings count={}>", count);
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();
@@ -299,6 +308,7 @@ impl PySession
     }
 }
 
+// Recognize the URI prefixes handled by Fresco resources
 fn IsFrescoUri(uri: &str) -> bool
 {
     return uri.starts_with("example://Fresco/") || uri.starts_with("fresco://");
@@ -417,11 +427,13 @@ impl PySession
         return env!( "CARGO_PKG_VERSION");
     }
 
+    // Build the Python session representation with the package version
     fn __repr__(&self) -> String
     {
         return format!( "<Trellis Session v{}>", env!( "CARGO_PKG_VERSION"));
     }
 
+    // Use the same concise Python representation for string conversion
     fn __str__(&self) -> String
     {
         return self.__repr__();

@@ -5,9 +5,9 @@ use crate::silo::useg::USeg;
 // Union-find storage with path compression and rank-based merging of disjoint groups.
 
 //-------------------------------------------------------------------------------------------------
-// DisjointSet — union-find with path compression and union-by-rank.
-// Modeled directly from Trellis silo/dset.h and Kosh silo/disjoint_set.rs.
-// Uses Stash for dynamic growth and zero-virtual contiguous storage.
+/// Owns contiguous parent and rank arrays for a growable union-find structure.
+/// Uses path compression and union-by-rank to track disjoint groups.
+/// Modeled directly from Trellis silo/dset.h and Kosh silo/disjoint_set.rs.
 pub struct DisjointSet
 {
     _Parent: Stash< u32>,
@@ -47,6 +47,8 @@ impl DisjointSet
     {
         self._Parent.Size()
     }
+
+    // Follow parent links to the set representative using shared access
     pub fn  FindConst( &self, elem: u32) -> u32
     {
         assert!( elem < self.Size(), "DisjointSet element out of bounds");

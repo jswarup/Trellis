@@ -29,13 +29,14 @@ impl BackendKind
     }
 }
 impl fmt::Display for BackendKind {
+    // Format the backend's display name
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "{}", self.Str())
     }
 }
 
 //-------------------------------------------------------------------------------------------------
-// Buffer usage flags for host and device memory management.
+/// Value carrying composable flags describing storage, uniform, access, and copy usage of compute buffers.
 #[derive( Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BufferUsage
 {
@@ -114,7 +115,7 @@ impl BitOrAssign for BufferUsage {
 }
 
 //-------------------------------------------------------------------------------------------------
-// 3D workgroup / threadblock dispatch dimensions.
+/// Value carrying the X, Y, and Z workgroup counts for a three-dimensional compute dispatch.
 #[derive( Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkgroupDim
 {
@@ -386,6 +387,7 @@ impl SwarmError
     }
 }
 impl fmt::Display for SwarmError {
+    // Format the compute error kind and diagnostic message
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result {
         write!( f, "{:?}: {}", self._Kind, self._Message)
     }
@@ -393,7 +395,7 @@ impl fmt::Display for SwarmError {
 impl std::error::Error for SwarmError {}
 
 //-------------------------------------------------------------------------------------------------
-// In-memory host/device compute buffer for SIMT execution.
+/// Owns synchronized contiguous bytes, a label, usage flags, and a backend identifier for host compute.
 pub struct ComputeBuffer
 {
     _Label: String,
@@ -610,7 +612,7 @@ pub type CpuBuffer = ComputeBuffer;
 pub type IComputeBuffer = ComputeBuffer;
 
 //-------------------------------------------------------------------------------------------------
-// Compiled compute kernel closure representation.
+/// Carries the backend and entry point along with an optional executable CPU closure and standard operation.
 #[derive( Clone)]
 pub struct ComputeKernel
 {

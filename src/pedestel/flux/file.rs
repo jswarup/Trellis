@@ -10,7 +10,8 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-// Bounded binary/text Flux codecs, metadata inspection, checksums, and file replacement.
+// Bounded binary and text Flux codecs, metadata inspection, and integrity checks.
+// Decode into owned staging values and save through temporary-file replacement.
 
 const MAGIC: &[u8; 8] = b"TRFLX\r\n\x1a";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -167,6 +168,7 @@ pub enum FluxFileError
 
 impl fmt::Display for FluxFileError
 {
+    // Format file and codec errors with their byte offsets when available
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result
     {
         match self {
@@ -634,6 +636,7 @@ impl FluxValue
         return self.FeedFieldImp(field);
     }
 
+    // Resolve the import destination and deliver the matching typed field value
     pub fn FeedFieldImp(&self, mut field: FieldImp<'_>) -> Result<(), FluxFileError>
     {
         field.Resolve();
@@ -1749,6 +1752,7 @@ impl<'a> ValueParser<'a>
         return Ok(());
     }
 
+    // Construct a syntax error using the current absolute byte offset
     fn Error(&self, text: &str) -> FluxFileError
     {
         return FluxFileError::Syntax { offset:  self.GlobalOffset(),

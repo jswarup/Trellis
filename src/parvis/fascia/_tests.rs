@@ -2938,7 +2938,7 @@ jeeves_test!( Fascia, WaveformViewerBusExpansionAndDualMeasurementCursors, |ctx|
     jeeves_assert_eq!( ctx, bin.Next(), WaveformRadix::Ascii);
     jeeves_assert_eq!( ctx, asc.Next(), WaveformRadix::Hex);
 
-    // 2. Mock Waveform Model for Dual Cursor Testing
+    /// Waveform test signal owning timestamped changes for dual-cursor inspection.
     struct MockSignal {
         _Changes: Buff<(u64, String)>,
     }

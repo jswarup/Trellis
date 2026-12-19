@@ -8,14 +8,15 @@ use crate::stalks::work::{SpinMutex, Spinlock, WorkPtr};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-// Worker-pool ownership, shared scheduling state, execution, and shutdown coordination.
+// Worker-pool ownership, synchronized job slots, scheduling, work stealing, and thread joining.
 
 pub const K_JOB_CAPACITY: usize = 65536;
 static LIFECYCLE_LOCK: Spinlock = Spinlock::New();
 static GLOBAL_ATELIER: RwLock<Option<Arc<Atelier>>> = RwLock::new(None);
 
 //-------------------------------------------------------------------------------------------------
-// AtelierState — internal state shared across worker threads and Maestros.
+/// Owns the shared job slots, worker records, dependency counters, and execution state.
+/// Workers coordinate through the atomic counters and synchronized queues.
 pub struct AtelierState
 {
     _SzThreads:              u32,
@@ -191,6 +192,8 @@ impl AtelierState
         self._JobSeq[job_id as u32].store(0, Ordering::Relaxed);
         *self._JobBuff[job_id as u32].Lock() = None;
     }
+
+    // Allocate a new enqueue sequence and store it in the job slot
     #[inline]
     pub fn StampJobSeq(&self, job_id: u16) -> u64
     {
@@ -210,6 +213,8 @@ impl AtelierState
     {
         self._JobPlacements[job_id as u32].store(placement.ToPackedU16(), Ordering::SeqCst);
     }
+
+    // Decode the job's atomic placement value into a placement policy
     #[inline]
     pub fn GetJobPlacement(&self, job_id: u16) -> crate::heist::placement::ChorePlacement
     {
@@ -252,12 +257,14 @@ impl AtelierState
         }
     }
 
-    // Set succ
+    // Record the successor job and increment its predecessor count
     pub fn SetSucc(&self, job_id: u16, succ_id: u16)
     {
         self._SuccIds[job_id as u32].store(succ_id, Ordering::SeqCst);
         self._SzPreds[succ_id as u32].fetch_add(1, Ordering::SeqCst);
     }
+
+    // Reset the slot's dependency and placement metadata before publishing the work
     pub fn InitJobSlot(&self, job_id: u16, job: WorkPtr)
     {
         self._SuccIds[job_id as u32].store(0, Ordering::SeqCst);
@@ -314,6 +321,8 @@ impl AtelierState
                               }
                           }))
     }
+
+    // Attempt to steal an available job from another worker
     pub fn GrabJob(&self, idx: u32, steal_seed: &mut u32) -> u16
     {
         let thief = &self._Maestros[idx];
@@ -401,7 +410,7 @@ impl AtelierState
     }
 }
 
-// Cancel peers before a panicking worker leaves its execution scope.
+/// Scope guard borrowing the scheduler state to cancel peers if a worker unwinds.
 struct ExecutionFailureGuard<'a>
 {
     _State: &'a AtelierState,
@@ -419,8 +428,9 @@ impl Drop for ExecutionFailureGuard<'_>
 }
 
 //-------------------------------------------------------------------------------------------------
-// Atelier — singleton work-stealing job pool, DAG dependency resolver, and multi-threaded orchestrator.
-// Modeled directly from Trellis heist/atelier.h.
+/// Owns shared scheduling state and a launch lock for the work-stealing job pool.
+/// Coordinates job dependencies, worker execution, and thread joining.
+/// Modeled directly from Trellis heist/atelier.h.
 pub struct Atelier
 {
     _State:      Arc<AtelierState>,
@@ -453,6 +463,8 @@ impl Atelier
     {
         self._State.TryAllocJob(maestro_idx)
     }
+
+    // Sum work-stealing attempts reported by all workers
     pub fn TotalStealAttempts(&self) -> u32
     {
         let mut total = 0;
@@ -462,6 +474,8 @@ impl Atelier
         }
         total
     }
+
+    // Sum successful steals reported by all workers
     pub fn TotalStealSuccesses(&self) -> u32
     {
         let mut total = 0;
@@ -489,6 +503,8 @@ impl Atelier
         crate::heist::scoped::ScopedExecutor::New(self._State.SzThreads())
             .ForEachMut(values, |worker, _start, partition| action(worker, partition));
     }
+
+    // Flush queued work, run the worker loops, and join the scoped threads
     pub fn DoLaunch(&self)
     {
         let _guard = self._LaunchLock.Lock();

@@ -27,6 +27,7 @@ impl From< SatPrepError> for SmtPrepError
 
 impl fmt::Display for SmtPrepError
 {
+    // Format solver preparation and invalid integer-variable diagnostics
     fn  fmt( &self, f: &mut fmt::Formatter< '_>) -> fmt::Result
     {
         return match self

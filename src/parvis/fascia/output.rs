@@ -24,6 +24,7 @@ pub(super) const WAVEFORM_JOB_LINK_PREFIX: &str = "waveform://job/";
 
 impl core::fmt::Display for JobId
 {
+    // Format the job identifier with its display prefix
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
     {
         return write!(f, "job-{}", self.0);
@@ -276,6 +277,7 @@ impl OutputStore
         return id;
     }
 
+    // Find the job and clone its shared cancellation flag
     pub fn JobCancellation(&self, id: JobId) -> Option<Arc<AtomicBool>>
     {
         for job in &self._Jobs {
@@ -286,6 +288,7 @@ impl OutputStore
         return None;
     }
 
+    // Count jobs that have yet to reach a terminal state
     pub fn ActiveJobCount(&self) -> u32
     {
         return self._Jobs.iter().filter(|j| !j.status.IsTerminal()).count() as u32;
@@ -365,6 +368,7 @@ impl OutputStore
         self.Log(DiagnosticSeverity::Warning, "Jobs", message);
     }
 
+    // Find the first active, uncancelled job that supports stopping
     pub fn StoppableJob(&self) -> Option<JobId>
     {
         return self._Jobs.iter().find(|job| {

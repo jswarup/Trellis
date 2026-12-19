@@ -632,6 +632,7 @@ impl Cask2dViewerState
         self.selected_net.as_deref()
     }
 
+    // Look up the recorded signal readout for the selected net
     pub fn  RecordedValue( &self, net: &str) -> Option<&str>
     {
         let     mut value = None;
@@ -657,6 +658,7 @@ impl Cask2dViewerState
             .or_else(|| self.hovered_pin.as_ref().map(Cask2dPinNode::NetName));
     }
 
+    // Split the current circuit URI into navigable hierarchy segments
     pub fn Breadcrumbs(&self) -> Vec<BreadcrumbSegment>
     {
         let mut crumbs = Vec::new();
@@ -1043,6 +1045,7 @@ impl RunSchematic
 //---------------------------------------------------------------------------------------------------------------------------------
 // Interactive Canvas Program
 
+/// Canvas interaction record tracking the active mouse drag and click origin.
 #[derive(Debug, Clone, Default)]
 pub struct Cask2dCanvasInteraction
 {
@@ -1531,6 +1534,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
 //---------------------------------------------------------------------------------------------------------------------------------
 // Full Interactive Tab View
 
+// Build the circuit schematic tab view with mapped workbench actions
 pub fn view_cask2d_tab<'a, Message: 'static + Clone>(
     _id: TabId,
     state: &'a Cask2dViewerState,

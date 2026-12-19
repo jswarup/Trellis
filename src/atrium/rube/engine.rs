@@ -182,6 +182,7 @@ impl SimEngine
         self._Mode = resolved;
     }
 
+    // Check that the engine's output trigger ranges have no duplicate writers
     pub(super) fn OutputsAreDisjoint(&self) -> bool
     {
         let mut seen = Buff::FromDispenser(self._Triggers.Size().div_ceil(64), |_| 0u64);
@@ -212,6 +213,8 @@ impl SimEngine
     {
         self._ClkPort
     }
+
+    // Resolve a port to its trigger index, using the invalid sentinel for out-of-range ports
     #[inline]
     pub fn  GetPortTrigger( &self, portId: PortId) -> TriggerId
     {
