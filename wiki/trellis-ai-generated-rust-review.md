@@ -4,15 +4,13 @@
 
 Imagine reviewing code that asks two workers to fill four output positions. You need to know which worker may write each position and when someone else can read all four. If one worker owns positions 0 and 1 and the other owns 2 and 3, their writes are disjoint. Waiting for both workers gives the caller a clear completion point.
 
-Keep those two questions in mind as you read the proposed review techniques below. You can see the existing partition and its handoff in the [Flock walkthrough](modules/flock.md).
+You can see the partition and its handoff in the [Flock walkthrough](modules/flock.md). For the reasoning behind these review questions, see the [Trellis engineering directives](../agents/AGENTS.md#aim-and-humanai-collaboration).
 
 ### Compare the declared range with a result you can predict
 
-Work out a vector addition with an output longer than the inputs. Suppose A has `[2, 5]`, B has `[10, 20]`, and the output starts as `[0, 0, 99]`. If the dispatch asks for three positions and the operation writes the prefix that all three buffers can support, the expected output is `[12, 25, 99]`. The value 99 gives the reviewer a simple way to see whether the third position stayed untouched.
+Try the calculation from `SwarmVectorAddExample` by hand. The first input holds `[1, 2, 3, 4]`, the second holds `[10, 20]`, and the output starts as `[-1, -1, -1, -1]`. Only two positions have a pair of numbers to add. The expected result is `[11, 22, -1, -1]`. The two trailing values make an accidental write easy to spot.
 
-To reason through a generated implementation, look for the two read permissions, the exclusive output write permission, the limit that reduces the active prefix to two, and the point where the result becomes available to the caller. Then check whether the implementation and its tests describe the same result. This is the kind of evidence the proposed review record would put next to the operation. [Swarm compute walkthrough](modules/swarm.md#follow-a-calculation-from-inputs-to-output)
-
-Trellis already has the beginnings of a restricted Rust vocabulary for reviewing AI-generated code. Silo gives storage and traversal recognizable names, and Flock makes disjoint writes explicit. The main gap is that a reviewer still has to follow several layers to see what an operation reads, writes, allocates, and hands off. Start with one checked contract in Swarm and use it to generate a memory map and a flow diagram.
+Swarm records the planned reads and writes in an `OperationReviewRecord` before execution. Compare that plan with the output the test reads after the workers finish. The [Swarm walkthrough](modules/swarm.md#inspect-a-vectoradd-run) shows where to find both in the workbench.
 
 ## Where Trellis already supports spatial reasoning
 
@@ -22,23 +20,23 @@ Trellis already has the beginnings of a restricted Rust vocabulary for reviewing
 
 **Topology and time.** Fenst already draws topology from connected components, and Karst has a bounded cycle trace for ingress and egress state. Those are two useful models for a future code review view. A static graph can show possible routes and access rights. A trace can show which route a specific run took. `src/parvis/fenst/circuit_layout.rs:272` · `src/atrium/karst/fabric.rs:57`.
 
-## Where the review model breaks down
+## What to check in the implementation
 
-**A named operation has an incomplete contract.** `StandardOpDescriptor` gives each operation a name, backend entry points, buffer count, and dispatch shape. For CPU `VectorAdd`, the reviewer still has to read the dispatch and buffer acquisition code to learn that the first two bindings are read-only `f32` inputs, the third is the destination, and all three buffer objects must be distinct. The active output range is capped by the dispatched invocation count and all three lengths. Those facts define the spatial model and belong next to the operation name. `src/skene/swarm/ops.rs:12` · `src/skene/swarm/cpu.rs:207` · `src/skene/swarm/traits.rs:500`.
+**Compare the planned range with the actual write.** For `VectorAdd`, `StandardOpDescriptor` declares two read-only inputs and one writable output. Each holds 32-bit floating-point numbers (`f32`). The three buffers must be distinct. `ValidateAndPlan` calculates how many positions the request and all three buffers can support. The CPU implementation calculates this limit again and passes only the first part of the output to `CpuOutputPartition`. Check both calculations when reviewing a change. [Operation descriptor](../src/skene/swarm/ops.rs) · [CPU dispatch](../src/skene/swarm/cpu.rs)
 
 **Storage shape and byte layout need different levels of precision.** Silo's pointer-backed types describe ownership and contiguity, while comments such as the exact size of `Arr` need a target-specific check before a reviewer can rely on them. Reserve fixed offsets and alignment assertions for boundaries that consume bytes directly. The viewport already uses an explicit representation and a `Pod` derive for its uniform record. Check the consumer's layout too when that record crosses a shader boundary. `src/pedestel/silo/arr.rs:10` · `src/skene/swarm/viewport.rs:27`. [Rust Reference on type layout](https://doc.rust-lang.org/reference/type-layout.html)
 
-**The subset is currently expressed largely as directives and APIs.** `agents/AGENTS.md` establishes a consistent vocabulary for AI-generated changes. The formatter addresses style, and Rust types enforce some ownership rules. Guarantees such as zero allocation across calls require a more specific boundary and enforcement. `Arr::New` has since been narrowed to `pub(in crate::pedestel::silo)` while raw construction requires `unsafe Arr::FromRaw`; remaining raw-pointer and `unsafe` boundaries across `silo`, `swarm`, and `labyrinth` still warrant explicit safety proofs and allowlist checks. `agents/AGENTS.md` · `tools/format.py:609` · `src/pedestel/silo/arr.rs:58`.
+**Follow the borrow back to the owner.** A shared `Arr` lets code read the input. A `MutArr` gives the holder exclusive access to the output. Where a view starts from a raw pointer, check what keeps the storage alive, how many elements are initialized, and who else can access them. [Silo views](../src/pedestel/silo/arr.rs) · [Data abstraction review](data-abstraction-review.md)
 
-## Pilot a checked contract for VectorAdd
+## Review a VectorAdd run
 
-The integrated roadmap starts this review with Swarm's existing validation record and a Cove example. The proposal below supplies the review questions and acceptance cases. [Swarm review work](plans/remaining-implementation-roadmap.md#expose-the-swarm-review-record)
+With the [Trellis Rust toolchain](README.md#run-one-small-check) installed, run the example from the repository root. The `-t` flag enables the test assertions.
 
-1. **Extend the existing operation descriptor.** Give each binding a name, element format, access mode, and alias rule. Record the active range and completion semantics for the CPU path first. Use the same contract to validate bindings and generate the review view. For later GPU support, compare shader bindings and element stride with the shared contract, and show transfer and synchronization where they occur.
+```powershell
+cargo run -- -t SwarmVectorAddExample
+```
 
-2. **Scope the Rust subset to the kernel body.** Allow typed views, explicit traversal, and a small set of reviewed calls. Keep allocation, lock acquisition, raw construction, and backend submission in the surrounding code, where their costs and invariants can be shown. For a zero-allocation kernel, check the permitted call chain with a conservative allowlist and use an allocation counter as a regression test. Keep formatting rules distinct from checks that guarantee a memory or execution property.
-
-3. **Generate a memory and flow view from the contract.** For each buffer show the element type and stride, read or write access, and the range touched. Show dispatch, partitioning, and worker join as stages. Underneath, link to the Rust entry point and make target-specific assembly or shader output available when instruction-level review matters.
+Expect one passing test. The example requests 64 positions in one workgroup, a batch of calculations. The shorter input limits that batch to two active positions. Each number takes four bytes, so the plan reports `0..8` for each buffer. That means bytes 0 through 7.
 
 ```mermaid
 flowchart LR
@@ -48,4 +46,4 @@ flowchart LR
     O --> J[Join workers on scoped path]
 ```
 
-Use the existing Swarm tests for ordinary execution, distinct bindings, and scoped partitioning as a baseline. Add contract checks for malformed buffers, a shorter input, and an output tail that must remain untouched. Then compare reviewed AI-generated variants against the same contract. The pilot succeeds if a reviewer can identify the buffers, write ranges, allocation boundary, and completion point from the generated view, and a violating variant fails validation or the corresponding regression test. `src/skene/swarm/_tests.rs:641` · `src/skene/swarm/_tests.rs:720` · `src/skene/swarm/_tests.rs:769`.
+The test first supplies the same buffer for both inputs. It checks that the operation rejects the request and all four output values still equal `-1`. It then supplies distinct buffers and checks for `[11.0, 22.0, -1.0, -1.0]` after the workers join. [Swarm tests](../src/skene/swarm/_tests.rs) · [Compute review roadmap](plans/remaining-implementation-roadmap.md#expose-the-swarm-review-record)

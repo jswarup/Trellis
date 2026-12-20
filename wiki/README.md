@@ -56,6 +56,7 @@ That experiment gives three modules a purpose. **Fenst** holds the sketch model,
 | If you’re wondering… | Start here |
 | --- | --- |
 | Where do values live, and who can change them? | [Silo and borrowed views](modules/silo.md), then [Flock and shared work](modules/flock.md) |
+| How do I review AI-generated Rust in Trellis? | [Follow a calculation through the Rust code](trellis-ai-generated-rust-review.md) or read the [Rattle and Rust comparison](rattle-rust-review.md) |
 | How does a line of text turn into a shape? | [Shard and parsing](modules/shard.md), then [Fleck and geometry](modules/fleck.md) |
 | Where does work go after I click a button? | [Fascia and the desktop](modules/fascia.md), [Heist and jobs](modules/heist.md), then [Stalks and synchronization](modules/stalks.md) |
 | What does the computer run to produce an answer or draw a frame? | [Swarm and compute](modules/swarm.md), [Symph and camera math](modules/symph.md), and [Drove and shaders](modules/drove.md) |
