@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "profile": "release",
+  "examples": {
+    "data_abstraction_perf": {
+      "target": "examples/data_abstraction_perf.rs",
+      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+    },
+    "fresco_perf": {
+      "target": "examples/fresco_perf.rs",
+      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+    },
+    "labyrinth_perf": {
+      "target": "examples/labyrinth_perf.rs",
+      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+    },
+    "rube_perf": {
+      "target": "examples/rube_perf.rs",
+      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+    }
+  }
+}

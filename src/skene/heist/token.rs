@@ -58,6 +58,7 @@ impl CancellationToken
     }
 
     /// Borrow the cancellation signal for operations that poll an atomic flag.
+    #[cfg(feature = "desktop")]
     pub(crate) fn CancelFlag( &self) -> &AtomicBool
     {
         return &self._Cancelled;

@@ -13,6 +13,7 @@ pub mod fresco_properties;
 pub mod fresco_resource;
 pub mod fsxplr;
 pub mod geometry;
+pub mod host;
 pub mod math_layout;
 pub mod provider;
 pub mod rube_resource;

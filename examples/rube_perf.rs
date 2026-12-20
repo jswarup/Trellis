@@ -2,8 +2,8 @@
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
-use trellis::rube::{KernelKind, KernelOp, Layout, ModuleId, PortDesc, SimEngine, SimEngineMode};
-use trellis::silo::USeg;
+use trellislib::rube::{KernelKind, KernelOp, Layout, ModuleId, PortDesc, SimEngine, SimEngineMode};
+use trellislib::silo::USeg;
 
 // Executable circuit-simulation performance measurements with allocation accounting.
 

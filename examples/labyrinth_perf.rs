@@ -5,14 +5,14 @@
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
-use trellis::labyrinth::{
+use trellislib::labyrinth::{
     ByteCorpus, CudaDecoderInferenceSession, CudaDecoderTrainingSession, DecoderConfig,
     GenerationRequest, K_BOS_TOKEN, K_BYTE_VOCAB_SIZE, K_DEFAULT_LAYER_NORM_EPS,
     PreparedDecoderModel, WgpuDecoderInferenceSession, WgpuDecoderTrainingSession,
 };
-use trellis::silo::{Arr, Buff, USeg};
-use trellis::swarm::cuda_engine::CudaOxideEngine;
-use trellis::swarm::wgpu_engine::WgpuComputeEngine;
+use trellislib::silo::{Arr, Buff, USeg};
+use trellislib::swarm::cuda_engine::CudaOxideEngine;
+use trellislib::swarm::wgpu_engine::WgpuComputeEngine;
 
 // Executable decoder performance measurements with allocation accounting.
 

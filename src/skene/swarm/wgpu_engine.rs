@@ -7,8 +7,34 @@ use crate::silo::stash::Stash;
 use crate::swarm::backend::IComputeBackend;
 use crate::swarm::ops::{ StandardOp, StandardOpDescriptor, StandardOpWgsl };
 use crate::swarm::traits::{ BackendKind, BufferUsage, KernelSource, KernelSourceKind, SwarmError, WorkgroupDim };
-use iced::futures::executor::block_on;
 use wgpu::util::DeviceExt;
+
+fn block_on< F: std::future::Future>( future: F) -> F::Output
+{
+    use std::pin::pin;
+    use std::sync::Arc;
+    use std::task::{ Context, Poll, Wake, Waker };
+    use std::thread;
+
+    struct ThreadWaker( thread::Thread);
+    impl Wake for ThreadWaker
+    {
+        fn wake( self: Arc< Self>) { self.0.unpark(); }
+        fn wake_by_ref( self: &Arc< Self>) { self.0.unpark(); }
+    }
+
+    let     waker = Waker::from( Arc::new( ThreadWaker( thread::current())));
+    let     mut cx = Context::from_waker( &waker);
+    let     mut pinned = pin!( future);
+    loop
+    {
+        match pinned.as_mut().poll( &mut cx)
+        {
+            Poll::Ready( val) => return val,
+            Poll::Pending => thread::park(),
+        }
+    }
+}
 
 // WGPU compute allocation, pipeline preparation, dispatch, and readback ownership.
 

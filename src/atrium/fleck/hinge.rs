@@ -139,6 +139,28 @@ impl IStagedWork for HingeLink
     fn  Discard( &mut self) { self._Command = HingeCommand::Empty; }
 }
 
+impl HingeLink
+{
+    /// Apply a unilateral contact impulse when `penetration_depth > 0.0`.
+    pub fn  ApplyContactImpulse( &self, pose: HingePose, penetration_depth: f64, restitution: f64) -> HingePose
+    {
+        if penetration_depth <= 0.0 || !penetration_depth.is_finite()
+        {
+            return pose;
+        }
+        let     e = restitution.clamp( 0.0, 1.0);
+        let     angular_velocity = if pose.angular_velocity < 0.0 {
+            -pose.angular_velocity * e
+        } else {
+            pose.angular_velocity
+        };
+        return HingePose {
+            angle: pose.angle + penetration_depth,
+            angular_velocity,
+        };
+    }
+}
+
 //-------------------------------------------------------------------------------------------------
 
 /// Passive physical parameters for one link inside a coupled planar assembly.

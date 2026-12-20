@@ -6,8 +6,8 @@
 use std::path::{ Path, PathBuf };
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-use trellis::fleck::{ BBox3f, E57Reader };
-use trellis::silo::{ IArr, Stash };
+use trellislib::fleck::{ BBox3f, E57Reader };
+use trellislib::silo::{ IArr, Stash };
 
 // Executable E57 scan loading with point counts, metadata, and elapsed-time reporting.
 

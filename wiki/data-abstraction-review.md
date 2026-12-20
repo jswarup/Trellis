@@ -93,7 +93,7 @@ channel and bidirectional-link equality, readiness, and idle transfer state.
 | Shard | Parser marks and grammar traits provide useful boundaries. The JSON importer already owns its import stack and rejects transient string borrows; a shared parser/export owner would weaken these lifetime distinctions. |
 | Fleck | `GeometryAsset` already owns normalized geometry and source bounds together. Keep external format records separate from validated rendering records. |
 | Fenst | Explorer providers and layout/scene records already separate content from presentation. Additional provider traits need a second behavior contract, not merely repeated constructors. |
-| Fascia | `AppState` maintains tab metadata and several per-kind resource maps separately. A future `TabDocument` payload enum can colocate lifecycle state, but must preserve cancellation, reload identity, and close-all behavior. This requires a coordinated UI API change rather than a local container replacement. |
+| Fascia | `AppState` previously maintained tab metadata and per-kind resource maps separately; `TabDocument` and `IWorkbenchDocument` in `src/parvis/fascia/document.rs` now colocate tab payloads, dirty checks, and cancellation. `AppState` itself remains large and is scheduled for controller decomposition. |
 | Swarm | Implemented source payload colocation; rejected generalized buffer locking after measurement. Keep `IComputeBackend` associated resource types; backend-specific ownership should not be forced into CPU buffers. |
 | Flock | `CpuOutputPartition` already seals disjoint output ownership. Preserve it as the execution boundary rather than exposing raw output pointers. |
 | Symph | Shared element operations and `StandardOp` already express CPU/shader computation contracts. Shader-compatible data layout constrains additional wrappers. |
@@ -157,5 +157,4 @@ All commands below completed successfully on the final implementation:
   `cargo build --offline -p trellis --bin trellis`.
 - `git diff --check`; debugger visualizer XML parsing.
 
-Cargo still reports the existing `trellis.pdb` output-name collision between the
-library and binary. Their Cargo target names were not changed by this work.
+*(Note: the library target has since been renamed to `trellislib` in `Cargo.toml` to eliminate the Windows `trellis.pdb` collision between library and binary.)*

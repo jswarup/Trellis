@@ -1,21 +1,29 @@
 // gpu.rs -----------------------------------------------------------------------------------------
 use crate::heist::token::CancellationToken;
 use crate::labyrinth::affine::{ AffineStepReport, AffineStopReason, PreparedAffineModel };
-use crate::labyrinth::error::{ LabyrinthError, LabyrinthErrorKind };
+use crate::labyrinth::error::LabyrinthError;
+#[cfg( feature = "gpu-wgpu")]
+use crate::labyrinth::error::LabyrinthErrorKind;
 use crate::labyrinth::tensor::ValidateFiniteF32;
 use crate::silo::{ Arr, MutArr };
+#[cfg( feature = "gpu-wgpu")]
 use crate::swarm::backend::IComputeBackend;
 use crate::swarm::cuda_engine::{ CudaOxideEngine, CudaPreparedAffine };
+#[cfg( feature = "gpu-wgpu")]
 use crate::swarm::traits::{ KernelSource, WorkgroupDim };
+#[cfg( feature = "gpu-wgpu")]
 use crate::swarm::wgpu_engine::{ WgpuComputeEngine, WgpuPreparedDispatch };
+#[cfg( feature = "gpu-wgpu")]
 use bytemuck::{ Pod, Zeroable };
 
 // Prepared WGPU/CUDA affine sessions with reusable buffers and explicit completion.
 
 //-------------------------------------------------------------------------------------------------
 
+#[cfg( feature = "gpu-wgpu")]
 pub const K_AFFINE_WORKGROUP_WIDTH: u32 = 64;
 
+#[cfg( feature = "gpu-wgpu")]
 pub const K_AFFINE_RELU_WGSL: &str = r#"
 struct AffineParams {
     batch_size: u32,
@@ -69,6 +77,7 @@ fn affine_relu_cs(@builtin(global_invocation_id) gid: vec3<u32>) {
 //-------------------------------------------------------------------------------------------------
 
 /// GPU-compatible parameter block describing an affine dispatch.
+#[cfg( feature = "gpu-wgpu")]
 #[repr( C)]
 #[derive( Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 struct AffineGpuParams
@@ -82,6 +91,7 @@ struct AffineGpuParams
 //-------------------------------------------------------------------------------------------------
 
 /// Owns one writable GPU workspace and its prepared dispatch on the borrowed Swarm engine.
+#[cfg( feature = "gpu-wgpu")]
 pub struct WgpuAffineSession< 'a>
 {
     _Model:                PreparedAffineModel,
@@ -92,6 +102,7 @@ pub struct WgpuAffineSession< 'a>
     _InFlight:             bool,
 }
 
+#[cfg( feature = "gpu-wgpu")]
 impl< 'a> WgpuAffineSession< 'a>
 {
     // Prepare resources for the next rendering pass

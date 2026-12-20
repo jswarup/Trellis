@@ -3,8 +3,8 @@ use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::rube_resource::{DaddaRunError, DaddaSample, DaddaTrace, RubeTrace};
 use crate::fenst::waveform::{CursorMarker, ParseWaveform, WaveformModel, WaveformRadix, WaveformSignal};
 use crate::silo::{ Buff, IArr, Stash };
-use crate::fascia::signal_color::SignalColor;
-use iced::widget::{Space, button, canvas, column, container, row, scrollable, slider, text};
+use crate::fascia::signal_color::SignalColorFor;
+use iced::widget::{Space, button, canvas, column, container, row, scrollable, slider, text, text_input};
 use iced::{Alignment, Color, Element, Length, Point, Rectangle, mouse};
 use std::sync::Arc;
 
@@ -50,6 +50,8 @@ pub enum WaveformAction
     SetRadix(WaveformRadix),
     ClearProbes,
     RemoveProbe( u32),
+    SetFilter(String),
+    TogglePin(u32),
 }
 
 /// Associates a displayed waveform row with its source signal.
@@ -126,6 +128,8 @@ pub struct WaveformState
     _SelectedSignal: u32,
     _Error:          Option<String>,
     _Bindings:       Stash<TraceBinding>,
+    _FilterQuery:    String,
+    _PinnedSignals:  Stash<u32>,
 }
 
 impl WaveformState
@@ -146,6 +150,8 @@ impl WaveformState
             _SelectedSignal: u32::MAX,
             _Error:          None,
             _Bindings:       Stash::New(),
+            _FilterQuery:    String::new(),
+            _PinnedSignals:  Stash::New(),
         }
     }
 
@@ -163,7 +169,53 @@ impl WaveformState
             _SelectedSignal: u32::MAX,
             _Error:          Some(error),
             _Bindings:       Stash::New(),
+            _FilterQuery:    String::new(),
+            _PinnedSignals:  Stash::New(),
         }
+    }
+
+    pub fn FilterQuery(&self) -> &str { return &self._FilterQuery; }
+
+    pub fn IsPinned(&self, index: u32) -> bool
+    {
+        let mut found = false;
+        self._PinnedSignals.Arr().Span(|&id| {
+            if id == index {
+                found = true;
+                return false;
+            }
+            return true;
+        });
+        return found;
+    }
+
+    // Resolve visible signal indices with pinned signals first and optional substring filter
+    pub fn VisibleSignalIndices(&self) -> Vec<u32>
+    {
+        let total = if self._Bindings.IsEmpty() {
+            self._Model.SignalCount().min(K_VISIBLE_SIGNALS)
+        } else {
+            self._Bindings.Size()
+        };
+        let needle = self._FilterQuery.trim().to_lowercase();
+        let mut pinned = Vec::new();
+        let mut unpinned = Vec::new();
+        let mut i = 0;
+        while i < total {
+            let index = if self._Bindings.IsEmpty() { i } else { self._Bindings[i].Signal };
+            let matches = needle.is_empty()
+                || self._Model.Signal(index).is_some_and(|s| s.FullName().to_lowercase().contains(&needle));
+            if matches {
+                if self.IsPinned(index) {
+                    pinned.push(index);
+                } else {
+                    unpinned.push(index);
+                }
+            }
+            i += 1;
+        }
+        pinned.extend(unpinned);
+        return pinned;
     }
 
     pub fn Model(&self) -> &dyn WaveformModel { self._Model.as_ref() }
@@ -193,13 +245,21 @@ impl WaveformState
     }
 
     // Resolve the signal color, preferring the bound circuit net's color
-    pub(super) fn   Color( &self, index: u32) -> Color
+    pub(super) fn ColorFor(&self, index: u32, is_dark: bool) -> Color
     {
-        let     mut color = self._Model.Signal( index).map_or( Color::WHITE, |s| SignalColor( s.FullName()));
-        self._Bindings.Arr().Traverse( |b| {
-            if b.Signal == index { color = SignalColor( &b.Net); }
+        let mut color = self._Model.Signal(index).map_or(
+            if is_dark { Color::WHITE } else { Color::BLACK },
+            |s| SignalColorFor(s.FullName(), is_dark),
+        );
+        self._Bindings.Arr().Traverse(|b| {
+            if b.Signal == index { color = SignalColorFor(&b.Net, is_dark); }
         });
         return color;
+    }
+
+    pub(super) fn   Color( &self, index: u32) -> Color
+    {
+        return self.ColorFor(index, true);
     }
 
     pub fn CursorTime(&self) -> u64
@@ -281,6 +341,25 @@ impl WaveformState
             }
             WaveformAction::SetRadix(radix) => {
                 self._Radix = radix;
+            }
+            WaveformAction::SetFilter(query) => {
+                self._FilterQuery = query;
+            }
+            WaveformAction::TogglePin(index) => {
+                if index >= self._Model.SignalCount() {
+                    return;
+                }
+                if self.IsPinned(index) {
+                    let mut kept = Stash::New();
+                    self._PinnedSignals.Arr().Traverse(|&id| {
+                        if id != index {
+                            kept.Push(id);
+                        }
+                    });
+                    self._PinnedSignals = kept;
+                } else {
+                    self._PinnedSignals.Push(index);
+                }
             }
         }
     }
@@ -653,17 +732,25 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
     ]
     .padding([6, 12]);
 
+    let filterInput = text_input("Filter signals...", state.FilterQuery())
+        .on_input(move |q| map_action(WaveformAction::SetFilter(q)))
+        .size(11)
+        .padding([3, 6])
+        .width(Length::Fixed(135.0));
+
     let mut rows = column![].spacing(1);
-    let visible = if state._Bindings.IsEmpty() { model.SignalCount().min(K_VISIBLE_SIGNALS) } else { state._Bindings.Size() };
-    let mut rowIndex = 0;
-    while rowIndex < visible {
-        let     index = if state._Bindings.IsEmpty() { rowIndex } else { state._Bindings[rowIndex].Signal };
-        let     color = state.Color( index);
+    for index in state.VisibleSignalIndices() {
+        let color = state.ColorFor(index, palette.is_dark());
         let signal = model.Signal(index).expect("Visible signal index is valid");
         let selected = state.SelectedSignal() == index;
+        let pinned = state.IsPinned(index);
+        let pinBtn = button(text(if pinned { "★" } else { "☆" }).size(11).color(color))
+            .padding([3, 5])
+            .style(move |_, status| FasciaStyle::tree_row_button(palette, pinned, status))
+            .on_press(map_action(WaveformAction::TogglePin(index)));
         let name = format!("{} [{}]", signal.FullName(), signal.Bits());
-        let signalButton = button(text(name).size(12).color( color))
-            .width(Length::Fixed(250.0))
+        let signalButton = button(text(name).size(12).color(color))
+            .width(Length::Fixed(226.0))
             .padding([5, 8])
             .style(move |_, status| FasciaStyle::tree_row_button(palette, selected, status))
             .on_press(map_action(WaveformAction::SelectSignal(index)));
@@ -676,22 +763,24 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
         };
 
         let waveform: Element<'a, WaveformAction> = canvas(WaveformLane {
-            _Signal:    signal,
-            _ViewStart: state.ViewStart(),
-            _ViewEnd:   state.ViewEnd(),
-            _CursorA:   state.CursorA(),
-            _CursorB:   state.CursorB(),
-            _Radix:     state.Radix(),
-            _Palette:   palette,
-            _Color:     color,
+            _Signal:       signal,
+            _ViewStart:    state.ViewStart(),
+            _ViewEnd:      state.ViewEnd(),
+            _CursorA:      state.CursorA(),
+            _CursorB:      state.CursorB(),
+            _Radix:        state.Radix(),
+            _Palette:      palette,
+            _Color:        color,
             _ActiveMarker: state.ActiveMarker(),
         })
         .width(Length::Fill)
         .height(Length::Fixed(K_WAVEFORM_ROW_HEIGHT))
         .into();
 
-        rows = rows.push(row![signalButton, text(dispVal).size(12).color( color).width(Length::Fixed(80.0)), waveform.map( map_action)].align_y(Alignment::Center));
-        rowIndex += 1;
+        rows = rows.push(
+            row![pinBtn, signalButton, text(dispVal).size(12).color(color).width(Length::Fixed(80.0)), waveform.map(map_action)]
+                .align_y(Alignment::Center),
+        );
     }
     let body = scrollable(rows.padding([2, 8])).height(Length::Fill);
     let     scrub = slider( 0.0..=1.0, (state.CursorTime().saturating_sub( model.TimeMin())) as f64
@@ -699,7 +788,7 @@ pub fn view_waveform<'a, Message: 'static + Clone>(
         let     time = model.TimeMin().saturating_add( (fraction * model.TimeMax().saturating_sub( model.TimeMin()) as f64).round() as u64);
         map_action( if state.ActiveMarker() == CursorMarker::MarkerA { WaveformAction::SetCursorA( time) } else { WaveformAction::SetCursorB( time) })
     }).step( 0.0001);
-    container(column![scrollable( header).direction( scrollable::Direction::Horizontal( Default::default())), ruler,
+    container(column![scrollable( row![header, filterInput].spacing(6).align_y(Alignment::Center)).direction( scrollable::Direction::Horizontal( Default::default())), ruler,
         container( scrub).padding( [0, 12]), body].height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -719,7 +808,7 @@ pub(super) fn   ViewProbeDock<'a, Message: Clone + 'static>(
     let     mut tiles: Vec<Element<'a, Message>> = Vec::new();
     state.Bindings().Traverse( |binding| {
         let     Some( signal) = state.Model().Signal( binding.Signal) else { return; };
-        let     color = state.Color( binding.Signal);
+        let     color = state.ColorFor( binding.Signal, palette.is_dark());
         let     selected = state.SelectedSignal() == binding.Signal;
         let     value = state.Radix().Format( signal.ValueAt( state.CursorTime()), signal.Bits());
         let     tile = button( column![

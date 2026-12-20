@@ -13,11 +13,11 @@ exclude = ["tools/zephyr-firmware/app"]
 
 [dependencies]
 inventory = "0.3.24"
-iced = { version = "0.14.0", features = ["canvas", "advanced"] }
-iced_aw = { version = "0.14.1", default-features = false, features = ["menu"] }
+iced = { version = "0.14.0", features = ["canvas", "advanced"], optional = true }
+iced_aw = { version = "0.14.1", default-features = false, features = ["menu"], optional = true }
 corosensei = "0.1.4"
 glam = "0.25"
-cosmic-text = "0.15"
+cosmic-text = { version = "0.15", optional = true }
 bytemuck = { version = "1.25", features = ["derive"] }
 crc32c = "0.6.9"
 roxmltree = "0.20"
@@ -25,19 +25,23 @@ wgpu = { version = "27.0", default-features = false, features = [
     "std",
     "spirv",
     "wgsl",
-] }
+], optional = true }
 pyo3 = { version = "0.23", optional = true, features = ["auto-initialize"] }
 
 [build-dependencies]
-spirv-builder = { git = "https://github.com/Rust-GPU/rust-gpu.git", rev = "63d5a41422010cd3f732b587b9dcd1d1a2b42de7", version = "0.10.0-alpha.1" }
+spirv-builder = { git = "https://github.com/Rust-GPU/rust-gpu.git", rev = "63d5a41422010cd3f732b587b9dcd1d1a2b42de7", version = "0.10.0-alpha.1", optional = true }
 
 [features]
-default = ["tests"]
+default = ["tests", "desktop", "gpu-wgpu", "spirv-drove"]
 tests = []
+desktop = ["dep:iced", "dep:iced_aw", "dep:cosmic-text", "gpu-wgpu"]
+gpu-wgpu = ["dep:wgpu"]
+spirv-drove = ["dep:spirv-builder"]
 python = ["dep:pyo3"]
 extension-module = ["python", "pyo3/extension-module"]
 
 [lib]
+name = "trellislib"
 crate-type = ["rlib"]
 doctest = false
 

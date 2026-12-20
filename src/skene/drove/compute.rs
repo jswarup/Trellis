@@ -20,13 +20,21 @@ pub fn  ComputeEntryPoint( op: StandardOp) -> &'static str
 // Compute spir v
 pub fn  ComputeSpirV( op: StandardOp) -> Option< Arr<'static, u8>>
 {
-    const DOUBLE_SPIRV: &[u8] = include_bytes!( env!( "DROVE_SPV_PATH"));
-    match op {
-        StandardOp::Double => Some( DOUBLE_SPIRV.into()),
-        StandardOp::VectorAdd
-        | StandardOp::Collatz
-        | StandardOp::PointCloud
-        | StandardOp::CameraTransform => None,
+    #[cfg( feature = "spirv-drove")]
+    {
+        const DOUBLE_SPIRV: &[u8] = include_bytes!( env!( "DROVE_SPV_PATH"));
+        match op {
+            StandardOp::Double => return Some( DOUBLE_SPIRV.into()),
+            StandardOp::VectorAdd
+            | StandardOp::Collatz
+            | StandardOp::PointCloud
+            | StandardOp::CameraTransform => return None,
+        }
+    }
+    #[cfg( not( feature = "spirv-drove"))]
+    {
+        let _ = op;
+        return None;
     }
 }
 

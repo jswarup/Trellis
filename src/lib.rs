@@ -32,6 +32,7 @@ pub use atrium::metron;
 pub use atrium::rube;
 pub use atrium::zephyr;
 
+#[cfg( feature = "desktop")]
 pub use parvis::fascia;
 pub use parvis::fenst;
 #[cfg( feature = "python")]

@@ -2545,6 +2545,7 @@ jeeves_test!(Fresco, LeastSquaresOptimization, XplrExample, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 // Build plotting document
+#[cfg(feature = "desktop")]
 fn BuildPlottingDocument() -> Result<crate::fenst::FrescoDocument, String>
 {
     use crate::fenst::{FrescoDocument, FrescoRoot};
@@ -2560,6 +2561,7 @@ fn BuildPlottingDocument() -> Result<crate::fenst::FrescoDocument, String>
     ]).map_err( |error| error.to_string());
 }
 
+#[cfg(feature = "desktop")]
 jeeves_test!(Fresco, FunctionPlotting2dAnd3d, XplrExample, |ctx| {
     use crate::fascia::plot2d::SampleFrescoPlot2d;
     use crate::fascia::plot3d::SampleFrescoSurface3d;

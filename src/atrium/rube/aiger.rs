@@ -387,32 +387,25 @@ fn ParseLatches<'a, I>(lines: &mut I, count: u32) -> Result<Stash<AigLatch>, Str
     let mut latches = Stash::New();
     let mut err = None;
     USeg::FromLen(count).Span(|_| {
-                            let lineOpt = lines.next();
-                            if lineOpt.is_none() {
+                            let Some(line) = lines.next() else {
                                 err = Some("Missing latch specification".to_string());
                                 return false;
-                            }
-                            let line = lineOpt.unwrap();
+                            };
                             let parts: Vec<&str> = line.split_whitespace().collect();
                             if parts.len() < 2 {
                                 err = Some("Malformed latch line".to_string());
                                 return false;
                             }
-                            let litRes = parts[0].parse::<u32>();
-                            let nextRes = parts[1].parse::<u32>();
-                            if litRes.is_err() || nextRes.is_err() {
+                            let (Ok(lit), Ok(next)) = (parts[0].parse::<u32>(), parts[1].parse::<u32>()) else {
                                 err = Some("Malformed latch numbers".to_string());
                                 return false;
-                            }
+                            };
                             let reset = if parts.len() > 2 {
                                 parts[2].parse::<u32>().unwrap_or(0)
                             } else {
                                 0
                             };
-                            latches.Push(AigLatch::New(litRes.unwrap(),
-                                                       nextRes.unwrap(),
-                                                       reset,
-                                                       String::new()));
+                            latches.Push(AigLatch::New(lit, next, reset, String::new()));
                             true
                         });
     if let Some(e) = err {
@@ -430,27 +423,24 @@ fn ParseAnds<'a, I>(lines: &mut I, count: u32) -> Result<Stash<AigGate>, String>
     let mut ands = Stash::New();
     let mut err = None;
     USeg::FromLen(count).Span(|_| {
-                            let lineOpt = lines.next();
-                            if lineOpt.is_none() {
+                            let Some(line) = lines.next() else {
                                 err = Some("Missing AND gate specification".to_string());
                                 return false;
-                            }
-                            let line = lineOpt.unwrap();
+                            };
                             let parts: Vec<&str> = line.split_whitespace().collect();
                             if parts.len() < 3 {
                                 err = Some("Malformed AND gate line".to_string());
                                 return false;
                             }
-                            let lhsRes = parts[0].parse::<u32>();
-                            let rhs0Res = parts[1].parse::<u32>();
-                            let rhs1Res = parts[2].parse::<u32>();
-                            if lhsRes.is_err() || rhs0Res.is_err() || rhs1Res.is_err() {
+                            let (Ok(lhs), Ok(rhs0), Ok(rhs1)) = (
+                                parts[0].parse::<u32>(),
+                                parts[1].parse::<u32>(),
+                                parts[2].parse::<u32>(),
+                            ) else {
                                 err = Some("Malformed AND gate literals".to_string());
                                 return false;
-                            }
-                            ands.Push(AigGate::New(lhsRes.unwrap(),
-                                                   rhs0Res.unwrap(),
-                                                   rhs1Res.unwrap()));
+                            };
+                            ands.Push(AigGate::New(lhs, rhs0, rhs1));
                             true
                         });
     if let Some(e) = err {
@@ -730,12 +720,13 @@ impl Aig
         let mut err = None;
         USeg::FromLen(numLatches).Span(|idx| {
                                      let lit = 2 * (numInputs + idx + 1);
-                                     let lineRes = ParseLineUntilNewline(bytes, &mut pos);
-                                     if lineRes.is_err() {
-                                         err = Some(lineRes.err().unwrap());
-                                         return false;
-                                     }
-                                     let line = lineRes.unwrap();
+                                     let line = match ParseLineUntilNewline(bytes, &mut pos) {
+                                         Ok(line) => line,
+                                         Err(e) => {
+                                             err = Some(e);
+                                             return false;
+                                         }
+                                     };
                                      let lParts: Vec<&str> = line.split_whitespace().collect();
                                      if lParts.is_empty() {
                                          err = Some("Missing next literal in latch".to_string());
@@ -762,12 +753,13 @@ impl Aig
 
         let mut outputs = Stash::New();
         USeg::FromLen(numOutputs).Span(|_| {
-                                     let lineRes = ParseLineUntilNewline(bytes, &mut pos);
-                                     if lineRes.is_err() {
-                                         err = Some(lineRes.err().unwrap());
-                                         return false;
-                                     }
-                                     let line = lineRes.unwrap();
+                                     let line = match ParseLineUntilNewline(bytes, &mut pos) {
+                                         Ok(line) => line,
+                                         Err(e) => {
+                                             err = Some(e);
+                                             return false;
+                                         }
+                                     };
                                      match line.trim().parse::<u32>() {
                                          Ok(lit) => {
                                              outputs.Push(lit);

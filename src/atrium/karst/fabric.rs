@@ -836,6 +836,7 @@ impl KarstFabric
             let chore =
                 crate::heist::corochore::CoroChore::FromClosure("AdvanceFabricCoro",
                                                                 move |yielder, _worker| {
+                                                                    // SAFETY: each chore indexes a distinct `KarstFabric` element within the caller-scoped slice.
                                                                     let f = unsafe {
                                                                         &mut *(fabric_ptr
                                                                                as *mut KarstFabric)

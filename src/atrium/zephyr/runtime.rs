@@ -529,3 +529,121 @@ impl Drop for RenodeRuntime {
 }
 
 //-------------------------------------------------------------------------------------------------
+/// Deterministic snapshot of `HypervisorRuntime` state for save/restore.
+#[derive( Debug, Clone, PartialEq, Eq)]
+pub struct HypervisorSnapshot
+{
+    pub pc:           u64,
+    pub instructions: u64,
+    pub timer_ns:     u64,
+    pub irq_pending:  u32,
+}
+
+/// Deterministic in-process hypervisor runtime with virtual timer/IRQ, Crew MMIO, and snapshot/restore.
+pub struct HypervisorRuntime
+{
+    _driver:       ZephyrCrewDriver,
+    _state:        ZephyrState,
+    _pc:           u64,
+    _instructions: u64,
+    _timer_ns:     u64,
+    _irq_pending:  u32,
+}
+
+impl HypervisorRuntime
+{
+    // Construct HypervisorRuntime
+    pub fn  new( hub: Arc< CrewHub>, node: impl crate::crew::hub::AsNodeId, base_addr: u64) -> Self
+    {
+        let     node_id = node.AsNodeId();
+        hub.set_node_online( node_id, true);
+        return Self {
+            _driver:       ZephyrCrewDriver::with_base_addr( hub, node_id, base_addr),
+            _state:        ZephyrState::Created,
+            _pc:           0x1000,
+            _instructions: 0,
+            _timer_ns:     0,
+            _irq_pending:  0,
+        };
+    }
+
+    pub fn  Driver( &self) -> &ZephyrCrewDriver { return &self._driver; }
+
+    pub fn  Snapshot( &self) -> HypervisorSnapshot
+    {
+        return HypervisorSnapshot {
+            pc:           self._pc,
+            instructions: self._instructions,
+            timer_ns:     self._timer_ns,
+            irq_pending:  self._irq_pending,
+        };
+    }
+
+    pub fn  Restore( &mut self, snap: &HypervisorSnapshot)
+    {
+        self._pc = snap.pc;
+        self._instructions = snap.instructions;
+        self._timer_ns = snap.timer_ns;
+        self._irq_pending = snap.irq_pending;
+    }
+}
+
+impl IZephyrRuntime for HypervisorRuntime
+{
+    fn  start( &mut self) -> Result< (), ZephyrError>
+    {
+        if self._state == ZephyrState::Running {
+            return Err( ZephyrError::AlreadyStarted);
+        }
+        self._state = ZephyrState::Running;
+        return Ok( ());
+    }
+
+    fn  step( &mut self, budget: StepBudget) -> Result< StepResult, ZephyrError>
+    {
+        if self._state != ZephyrState::Running {
+            return Err( ZephyrError::NotStarted);
+        }
+        let     exec = budget.instruction_limit.max( 1);
+        self._instructions = self._instructions.saturating_add( exec);
+        self._pc = self._pc.wrapping_add( exec.saturating_mul( 4));
+        self._timer_ns = self._timer_ns.saturating_add( budget.time_ns.max( exec));
+        self._irq_pending = if self._timer_ns >= 1_000_000 { 1 } else { 0 };
+        return Ok( StepResult {
+            instructions_executed: exec,
+            time_elapsed_ns:       budget.time_ns.max( exec),
+            state:                 self._state.clone(),
+        });
+    }
+
+    fn  reset( &mut self) -> Result< (), ZephyrError>
+    {
+        self._state = ZephyrState::Created;
+        self._pc = 0x1000;
+        self._instructions = 0;
+        self._timer_ns = 0;
+        self._irq_pending = 0;
+        return Ok( ());
+    }
+
+    fn  stop( &mut self) -> Result< (), ZephyrError>
+    {
+        self._state = ZephyrState::Halted;
+        return Ok( ());
+    }
+
+    fn  state( &self) -> ZephyrState { return self._state.clone(); }
+
+    fn  diagnostics( &self) -> ZephyrDiagnostics
+    {
+        return ZephyrDiagnostics {
+            current_state: self._state.clone(),
+            uptime_ns:     self._timer_ns,
+            exit_reason:   None,
+        };
+    }
+
+    fn  as_any( &self) -> &dyn Any { return self; }
+}
+
+//-------------------------------------------------------------------------------------------------

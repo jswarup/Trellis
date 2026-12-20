@@ -401,6 +401,7 @@ pub fn AdvanceFlagsSwar(mut flags: MutArr<'_, u8>)
 
     USeg::FromLen(chunks).Traverse(|chunk| {
         let offset = (chunk * 8) as usize;
+        // SAFETY: `chunk * 8 + 8 <= chunks * 8 <= len`, and unaligned read/write handles arbitrary byte alignment.
         unsafe {
             let u64_ptr = ptr.add(offset).cast::<[u8; 8]>();
             let bytes = u64_ptr.read_unaligned();

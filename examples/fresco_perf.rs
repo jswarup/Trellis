@@ -5,20 +5,20 @@ use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use trellis::fascia::output::JobId;
-use trellis::fascia::{HeistUiRuntime, SampleFrescoPlot2d, SampleFrescoSurface3d};
-use trellis::fascia::math_view::{FrescoAction, FrescoViewerState};
-use trellis::fenst::fresco_document::{FrescoDocument, FrescoRoot};
-use trellis::fenst::fresco_resource::OpenFrescoExample;
-use trellis::flux::{FieldImp, FixedStream, IFluxExportSource};
-use trellis::fresco::{
+use trellislib::fascia::output::JobId;
+use trellislib::fascia::{HeistUiRuntime, SampleFrescoPlot2d, SampleFrescoSurface3d};
+use trellislib::fascia::math_view::{FrescoAction, FrescoViewerState};
+use trellislib::fenst::fresco_document::{FrescoDocument, FrescoRoot};
+use trellislib::fenst::fresco_resource::OpenFrescoExample;
+use trellislib::flux::{FieldImp, FixedStream, IFluxExportSource};
+use trellislib::fresco::{
     CanonicalPolynomial, Differentiate, EvalLimits, EvalWorkspace, ExprGrammar, ExprParseCtx,
     ExprRepos, LeastSquaresLimits, LeastSquaresOptions, LeastSquaresProblem, LeastSquaresSpec,
     TensorExpr, TensorShape,
 };
-use trellis::shard::{JsonGrammar, JsonParseCtx, Parser};
-use trellis::heist::scheduler::JobPriority;
-use trellis::silo::{Arr, Buff, Stash, USeg};
+use trellislib::shard::{JsonGrammar, JsonParseCtx, Parser};
+use trellislib::heist::scheduler::JobPriority;
+use trellislib::silo::{Arr, Buff, Stash, USeg};
 
 // Executable allocation/timing measurements for symbolic expression operations.
 
@@ -930,7 +930,7 @@ fn main()
         let xSquared = repo.MultCreate(x, x);
         let one = repo.RealCreate(1.0);
         let root = repo.AddCreate(xSquared, one);
-        let small = FrescoDocument::New(repo, trellis::Buff![FrescoRoot::Scalar("small", root)])
+        let small = FrescoDocument::New(repo, trellislib::Buff![FrescoRoot::Scalar("small", root)])
             .expect("small evaluation document");
         let mut smallViewer = FrescoViewerState::New(small);
         smallViewer.Update(FrescoAction::SetVarBinding("x".to_string(), 3.0));
@@ -943,7 +943,7 @@ fn main()
                 assert_eq!(outcome._Result, Ok(10.0));
             });
 
-        let plotUri = trellis::fenst::fresco_resource::FRESCO_PLOTTING_URI;
+        let plotUri = trellislib::fenst::fresco_resource::FRESCO_PLOTTING_URI;
         let plotting = OpenFrescoExample(plotUri).expect("plotting fixture");
         let sampleCurves = |doc| {
             let result = SampleFrescoPlot2d(&doc, -5.0, 5.0, 240).expect("sample 2D curves");

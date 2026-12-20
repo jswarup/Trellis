@@ -297,6 +297,7 @@ impl KernelKind
                 let rawDyn: *const (dyn Fn() -> crate::rube::coro_kernel::CoroInstance
                      + Send
                      + Sync) = Arc::as_ptr(factory);
+                // SAFETY: fat pointer layout `(data_ptr, vtable_ptr)` is extracted solely to compare vtable identity.
                 let vtablePtr = unsafe {
                     std::mem::transmute::<*const (dyn Fn() -> crate::rube::coro_kernel::CoroInstance
                                              + Send

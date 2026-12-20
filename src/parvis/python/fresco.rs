@@ -1,6 +1,12 @@
 // fresco.rs ---------------------------------------------------------------------------------------
 //! Python bindings for Fresco symbolic expressions, tensors, NumPy array exchange,
 //! and weighted nonlinear least-squares solving.
+//!
+//! Ownership & Safety Guarantees:
+//! - `FrescoContext` owns `Arc<Mutex<ExprRepos>>` tagged with a unique monotonic `context_id`.
+//! - Cross-context expressions or tensors are rejected with `PyValueError` before evaluation.
+//! - NumPy array exchange copies contiguous host buffers across the FFI boundary; no raw Rust
+//!   pointers or interior-mutable `ExprRepos` slices are aliased by Python buffers.
 
 use crate::fresco::{
     DerivativeBackend, Differentiate, EvalLimits, ExprRepos, LeastSquaresLimits,

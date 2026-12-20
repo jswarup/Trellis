@@ -5585,3 +5585,119 @@ jeeves_test!(Fascia, ExplorerFilterPlot2dZoomPanAndCaskPortInspection, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+jeeves_test!(Fascia, ThemeAwareSignalColorContrast, |ctx| {
+    use crate::fascia::signal_color::{SignalColor, SignalColorFor};
+
+    for net in ["clk", "sum[0]", "carry_out", "affine_controller.state_busy"] {
+        let dark = SignalColorFor(net, true);
+        let light = SignalColorFor(net, false);
+        jeeves_assert_eq!(ctx, dark, SignalColor(net));
+        let lumDark = 0.2126 * dark.r + 0.7152 * dark.g + 0.0722 * dark.b;
+        let lumLight = 0.2126 * light.r + 0.7152 * light.g + 0.0722 * light.b;
+        jeeves_assert!(ctx, lumLight < lumDark, "Light-theme signal color must be deeper than dark-theme");
+        jeeves_assert!(ctx, lumLight <= 0.65, "Light-theme signal color must maintain contrast on white");
+    }
+});
+
+jeeves_test!(Fascia, WorkbenchSettingsFluxRoundTrip, |ctx| {
+    use crate::fascia::settings::WorkbenchSettings;
+
+    let dir = std::env::temp_dir().join(format!("trellis_settings_{}", std::process::id()));
+    let path = dir.join("workbench_settings.tflx");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut app = AppState::new();
+    let settings = WorkbenchSettings {
+        theme:               FasciaTheme::LinuxDark,
+        show_sidebar:        false,
+        show_bottom_tray:    true,
+        show_properties:     false,
+        sidebar_width:       340.0,
+        properties_width:    380.0,
+        bottom_tray_height:  280.0,
+        circuit_split_ratio: 0.65,
+    };
+    app.ApplySettings(&settings);
+    let captured = app.CaptureSettings();
+    jeeves_assert_eq!(ctx, captured, settings);
+    captured.SaveTo(&path).unwrap();
+
+    let loaded = WorkbenchSettings::LoadFrom(&path).unwrap();
+    jeeves_assert_eq!(ctx, loaded, settings);
+
+    let mut restored = AppState::new();
+    restored.ApplySettings(&loaded);
+    jeeves_assert_eq!(ctx, restored.theme, FasciaTheme::LinuxDark);
+    jeeves_assert_eq!(ctx, restored.show_sidebar, false);
+    jeeves_assert_eq!(ctx, restored.show_bottom_tray, true);
+    jeeves_assert_eq!(ctx, restored.show_properties, false);
+    jeeves_assert!(ctx, (restored.examples_ws.CircuitSplit() - 0.65).abs() < 1e-6);
+
+    let _ = std::fs::remove_dir_all(&dir);
+});
+
+jeeves_test!(Fascia, WaveformFilterAndPinToTop, |ctx| {
+    use crate::fascia::waveform::{WaveformAction, WaveformState};
+    use crate::fenst::waveform::ParseWaveform;
+
+    let vcd = "$timescale 1ns $end\n$scope module top $end\n$var wire 1 ! clk $end\n$var wire 4 \" bus_a $end\n$var wire 4 # sum_out $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\nb0000 \"\nb0000 #\n#1\n1!\nb0011 \"\nb0011 #\n";
+    let model: std::sync::Arc<dyn crate::fenst::waveform::WaveformModel> =
+        ParseWaveform("vcd", vcd).unwrap().into();
+    let mut state = WaveformState::New(model);
+    jeeves_assert_eq!(ctx, state.VisibleSignalIndices(), vec![0, 1, 2]);
+
+    state.Update(WaveformAction::TogglePin(2));
+    jeeves_assert!(ctx, state.IsPinned(2));
+    jeeves_assert_eq!(ctx, state.VisibleSignalIndices(), vec![2, 0, 1]);
+
+    state.Update(WaveformAction::SetFilter("sum".to_string()));
+    jeeves_assert_eq!(ctx, state.VisibleSignalIndices(), vec![2]);
+
+    state.Update(WaveformAction::SetFilter(String::new()));
+    state.Update(WaveformAction::TogglePin(2));
+    jeeves_assert!(ctx, !state.IsPinned(2));
+    jeeves_assert_eq!(ctx, state.VisibleSignalIndices(), vec![0, 1, 2]);
+});
+
+jeeves_test!(Fascia, ResponsiveLayoutRenderMatrix, |ctx| {
+    use iced::advanced::renderer::{Headless, Renderer};
+    use iced::advanced::{layout, widget::Tree};
+
+    let mut app = AppState::new();
+    let mut renderer = iced::futures::executor::block_on(
+        iced::Renderer::new(iced::Font::DEFAULT, iced::Pixels(14.0), Some("tiny-skia")),
+    )
+    .unwrap();
+
+    for theme in [FasciaTheme::WindowsLight, FasciaTheme::WindowsDark] {
+        app.theme = theme;
+        let palette = theme.palette();
+        for (w, h) in [(1280.0_f32, 800.0_f32), (900.0_f32, 600.0_f32)] {
+            let size = iced::Size::new(w, h);
+            let mut view = app.view();
+            let mut tree = Tree::new(view.as_widget());
+            let node = view.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(iced::Size::ZERO, size),
+            );
+            let bounds = node.bounds();
+            jeeves_assert!(ctx, bounds.width > 0.0 && bounds.width <= w + 1.0);
+            jeeves_assert!(ctx, bounds.height > 0.0 && bounds.height <= h + 1.0);
+            let viewport = iced::Rectangle::with_size(size);
+            renderer.reset(viewport);
+            view.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &app.theme(),
+                &iced::advanced::renderer::Style { text_color: palette.text_primary },
+                iced::advanced::Layout::new(&node),
+                iced::mouse::Cursor::Unavailable,
+                &viewport,
+            );
+        }
+    }
+});
+
+//-------------------------------------------------------------------------------------------------

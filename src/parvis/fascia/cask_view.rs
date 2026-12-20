@@ -2,7 +2,7 @@
 //! 2D visual canvas renderer for Cask UI hierarchies using Iced canvas.
 
 use crate::fascia::icons::{IconId, ViewIcon};
-use crate::fascia::signal_color::SignalColor;
+use crate::fascia::signal_color::{SignalColor, SignalColorFor};
 use crate::fascia::tabs::TabId;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::cask::{Cask, CaskRenderCommand, Color as CaskColor, LayoutAndRenderCask, Point as CaskPoint};
@@ -1156,7 +1156,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
     {
         // Draw a dark/light casing behind each route so unrelated crossings remain distinct.
         crate::silo::Arr::from( layout.Wires()).Traverse( |wire| {
-            let     color = SignalColor( wire.NetName());
+            let     color = SignalColorFor( wire.NetName(), self.palette.is_dark());
             let     path = Path::new( |builder| {
                 let     mut prev: Option<CaskPoint> = None;
                 crate::silo::Arr::from( wire.Segments()).USeg().Traverse( |i| {
@@ -1193,7 +1193,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
             let is_sel = self.state.SelectedNet() == Some(net);
             let stroke_width = if is_sel { 3.5 } else { 2.0 };
             let alpha = if is_sel { 1.0 } else { 0.65 };
-            let identity = SignalColor( net);
+            let identity = SignalColorFor( net, self.palette.is_dark());
             let net_color = Color::from_rgba(identity.r, identity.g, identity.b, alpha);
             let net_stroke = Stroke::default().with_color(net_color).with_width(stroke_width);
             for wire in layout.Wires() {
@@ -1234,7 +1234,7 @@ impl<'a, Message: 'static + Clone, F: Fn(Cask2dAction) -> Message + Copy + 'stat
                     let     selected = self.state.SelectedNet() == Some( readout.Net.as_str());
                     frame.fill_rectangle( p, Size::new( width, 22.0), self.palette.content_bg);
                     frame.stroke( &Path::rectangle( p, Size::new( width, 22.0)),
-                        Stroke::default().with_color( SignalColor( &readout.Net)).with_width( if selected { 2.4 } else { 1.5 }));
+                        Stroke::default().with_color( SignalColorFor( &readout.Net, self.palette.is_dark())).with_width( if selected { 2.4 } else { 1.5 }));
                     frame.fill_text( Text { content: readout.Value.clone(), position: Point::new( p.x + 5.0, p.y + 3.0),
                         color: self.palette.text_primary, size: 12.0.into(), ..Default::default() });
                     drawn = true;

@@ -204,7 +204,7 @@ impl PyGeometryService
                 return crate::fleck::E57Reader::Open( &path_buf)?
                     .IntoGeometry( 4 * 1024 * 1024, &cancelled);
             }).map_err(|e| PyValueError::new_err( format!( "E57 load error: {}", e)))?;
-            return Ok( PyGeometryAsset { _Inner: asset });
+            return Ok( PyGeometryAsset { inner: asset });
         }
 
         let content = py.allow_threads(move || {

@@ -37,15 +37,21 @@ pub use decoder::{
     OptimizerKind, ParamRegionInfo, PreparedBatch, PreparedDecoderModel,
 };
 pub use error::{ LabyrinthError, LabyrinthErrorKind };
+#[cfg( feature = "gpu-wgpu")]
 pub use gpu::{
-    CudaAffineSession, K_AFFINE_RELU_PTX, K_AFFINE_RELU_WGSL, K_AFFINE_WORKGROUP_WIDTH,
-    WgpuAffineSession,
+    K_AFFINE_RELU_WGSL, K_AFFINE_WORKGROUP_WIDTH, WgpuAffineSession,
+};
+pub use gpu::{
+    CudaAffineSession, K_AFFINE_RELU_PTX,
+};
+#[cfg( feature = "gpu-wgpu")]
+pub use gpu_decoder::{
+    K_DECODER_WGSL_SOURCE, WgpuDecoderBatchSlot, WgpuDecoderInferenceSession,
+    WgpuDecoderPreparedBatchSlot, WgpuDecoderTokenSlot, WgpuDecoderTrainingSession,
 };
 pub use gpu_decoder::{
     CudaDecoderBatchSlot, CudaDecoderInferenceSession, CudaDecoderPreparedBatchSlot,
     CudaDecoderTokenSlot, CudaDecoderTrainingSession, GpuStepTelemetry, K_DECODER_CUDA_SOURCE,
-    K_DECODER_WGSL_SOURCE, WgpuDecoderBatchSlot, WgpuDecoderInferenceSession,
-    WgpuDecoderPreparedBatchSlot, WgpuDecoderTokenSlot, WgpuDecoderTrainingSession,
 };
 pub use tensor::{ CheckedF32Bytes, K_F32_BYTE_WIDTH, TensorDesc, ValidateFiniteF32 };
 

@@ -596,6 +596,7 @@ pub struct ExamplesWorkspaceState
     pub latest_by_uri:  HashMap<String, u64>,
     pub run_order:      Vec<u64>,
     _NextRunId:         u64,
+    _DefaultSplitRatio: f32,
 }
 
 impl Default for ExamplesWorkspaceState
@@ -626,7 +627,15 @@ impl ExamplesWorkspaceState
             latest_by_uri: HashMap::new(),
             run_order:     Vec::new(),
             _NextRunId:    1,
+            _DefaultSplitRatio: 0.55,
         };
+    }
+
+    pub fn CircuitSplit(&self) -> f32 { return self._DefaultSplitRatio; }
+
+    pub fn SetCircuitSplit(&mut self, ratio: f32)
+    {
+        self._DefaultSplitRatio = ratio.clamp(0.20, 0.80);
     }
 
     pub fn Catalog(&self) -> &[CatalogItem] { return &self._Catalog; }
@@ -667,7 +676,7 @@ impl ExamplesWorkspaceState
             _PendingRecording: None,
             _Recording: None,
             _RecordingError: None,
-            _SplitRatio: 0.55,
+            _SplitRatio: self._DefaultSplitRatio,
             _SimRounds: 0,
         };
         self.runs.insert(run_id, record);

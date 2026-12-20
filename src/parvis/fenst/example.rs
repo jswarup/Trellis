@@ -203,6 +203,15 @@ impl ExampleOperationReview
     pub fn  Review(&self) -> &crate::swarm::OperationReviewRecord { return &self._Review; }
 
     pub fn  Summary(&self) -> &str { return &self._Summary._Content; }
+
+    pub fn  MemoryMapSummary(&self) -> String
+    {
+        return format!(
+            "{}\n```mermaid\n{}```",
+            self._Review.RenderMemoryMapTable(),
+            self._Review.RenderMemoryMapMermaid()
+        );
+    }
 }
 
 impl Xplr for ExampleOperationReview

@@ -42,6 +42,7 @@ pub mod plot3d;
 pub mod popups;
 pub mod properties;
 pub mod python_console;
+pub mod settings;
 pub mod shell;
 pub mod sketch_canvas;
 pub mod sketch_inspector;

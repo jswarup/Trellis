@@ -284,6 +284,7 @@ pub trait CircuitXplr: Xplr
 
 /// Inspect a circuit beneath an already opened root using relative module names.
 /// The callback borrows the matched module only for this inspection.
+#[cfg(feature = "desktop")]
 pub(crate) fn  WithCircuitAtPath<T>( root: &dyn CircuitXplr, path: &str,
                                    inspect: impl FnOnce( &dyn CircuitXplr) -> T) -> Option<T>
 {

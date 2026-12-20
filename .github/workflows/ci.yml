@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Check, Clippy & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting hygiene
+        run: git diff --check
+      - name: Cargo check (all targets)
+        run: cargo check --all-targets
+      - name: Cargo clippy (all targets)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Cargo test (lib)
+        run: cargo test --lib

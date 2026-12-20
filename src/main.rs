@@ -1,7 +1,7 @@
 // main.rs ---------------------------------------------------------------------------------------------------------
 #![allow(non_snake_case)]
 use std::env;
-use trellis::cove::runner::{RunOptions, run_all};
+use trellislib::cove::runner::{RunOptions, run_all};
 
 // Command-line entry point selecting the desktop workbench, Python diagnostics, or Cove tests.
 
@@ -39,10 +39,18 @@ fn main()
     while i < args.len() {
         let arg = &args[i];
         if arg == "--ui" || arg == "-ui" || arg == "ui" || arg == "gui" {
-            if let Err(e) = trellis::fascia::run_app() {
-                eprintln!("Error launching Trellis UI: {:?}", e);
+            #[cfg( feature = "desktop")]
+            {
+                if let Err(e) = trellislib::fascia::run_app() {
+                    eprintln!("Error launching Trellis UI: {:?}", e);
+                }
+                return;
             }
-            return;
+            #[cfg( not( feature = "desktop"))]
+            {
+                eprintln!("Trellis was compiled without the 'desktop' feature enabled.");
+                std::process::exit(1);
+            }
         } else if arg == "-test" || arg == "--test" || arg == "-t" {
             is_test_mode = true;
             has_test_flag = true;
@@ -84,7 +92,7 @@ fn main()
             #[cfg(feature = "python")]
             {
                 println!("Probing embedded Python runtime...");
-                match trellis::python::probe_runtime() {
+                match trellislib::python::probe_runtime() {
                     Ok(ver) => {
                         println!("SUCCESS: Python initialized and imported 'trellis' (version: {})", ver);
                         return;

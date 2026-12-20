@@ -11,6 +11,7 @@ use crate::karst::address::MemoryFault;
 /// - Bits 62..56 carry the seven-bit source node ID (0..127).
 /// - Bits 55..32 carry the 24-bit target byte address (up to 16 MB).
 /// - Bits 31..0 carry data or a MemoryFault code in a fault response.
+///
 /// A successful write completes at the destination. Request and response decoders interpret the high bit according to direction.
 #[derive( Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct KarstFlit

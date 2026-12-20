@@ -21,10 +21,13 @@ use crate::labyrinth::decoder::{
     DecoderConfig, DecoderStopReason, GenerationRequest, GenerationStopReason, PreparedDecoderModel,
 };
 use crate::labyrinth::error::LabyrinthErrorKind;
-use crate::labyrinth::gpu::{ CudaAffineSession, K_AFFINE_RELU_WGSL, WgpuAffineSession };
+use crate::labyrinth::gpu::CudaAffineSession;
+#[cfg(feature = "gpu-wgpu")]
+use crate::labyrinth::gpu::{ K_AFFINE_RELU_WGSL, WgpuAffineSession };
 use crate::labyrinth::tensor::TensorDesc;
 use crate::silo::{ Arr, Buff, IArr, USeg };
 use crate::swarm::cuda_engine::CudaOxideEngine;
+#[cfg(feature = "gpu-wgpu")]
 use crate::swarm::wgpu_engine::WgpuComputeEngine;
 use crate::{ jeeves_assert, jeeves_assert_eq, jeeves_println, jeeves_test };
 use std::time::Duration;
@@ -617,6 +620,7 @@ jeeves_test!( Labyrinth, CancelBeforePublicationAndRetry, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, AffineWgslValidationAndGpuParity, |ctx| {
     let     module = wgpu::naga::front::wgsl::parse_str( K_AFFINE_RELU_WGSL)
         .unwrap_or_else( |err| panic!( "{}", err.emit_to_string( K_AFFINE_RELU_WGSL)));
@@ -2169,6 +2173,7 @@ fn  MaxAbsDiffArr( a: Arr< '_, f32>, b: Arr< '_, f32>) -> f32
     return maxDiff;
 }
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, GpuDecoderKernelParityCudaAndWgpu, |ctx| {
     use crate::labyrinth::{ CudaDecoderTrainingSession, WgpuDecoderTrainingSession };
 
@@ -2272,6 +2277,7 @@ jeeves_test!( Labyrinth, GpuDecoderKernelParityCudaAndWgpu, |ctx| {
     }
 });
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, GpuDecoderKvCacheParityCudaAndWgpu, |ctx| {
     use crate::labyrinth::{
         CudaDecoderInferenceSession, WgpuDecoderInferenceSession,
@@ -2341,11 +2347,13 @@ jeeves_test!( Labyrinth, GpuDecoderKvCacheParityCudaAndWgpu, |ctx| {
 });
 
 /// Work-slot fixture that reports failure after command admission.
+#[cfg(feature = "gpu-wgpu")]
 struct FailAfterAdmission
 {
     _Clocked: bool,
 }
 
+#[cfg(feature = "gpu-wgpu")]
 impl crate::rube::ICycleModel for FailAfterAdmission
 {
     type Error = &'static str;
@@ -2360,6 +2368,7 @@ impl crate::rube::ICycleModel for FailAfterAdmission
 }
 
 // Fault pending decoder work
+#[cfg(feature = "gpu-wgpu")]
 fn  FaultPendingDecoderWork< W: crate::rube::IStagedWork>( slot: W) -> bool
 {
     use crate::rube::{ CycleError, CycleEvent, CycleInput, CycleRunner };
@@ -2375,6 +2384,7 @@ fn  FaultPendingDecoderWork< W: crate::rube::IStagedWork>( slot: W) -> bool
         && runner.PublishedCount() == 0 && runner.Work().CanSubmit();
 }
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
     use crate::labyrinth::{
         CudaDecoderBatchSlot, CudaDecoderInferenceSession, CudaDecoderTokenSlot,
@@ -2507,6 +2517,7 @@ jeeves_test!( Labyrinth, GpuDecoderCycleRunnerAndCancellation, |ctx| {
     }
 });
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, GpuDecoderThroughputAndTelemetry, |ctx| {
     use crate::labyrinth::{ CudaDecoderTrainingSession, WgpuDecoderTrainingSession };
 
@@ -2621,6 +2632,7 @@ jeeves_test!( Labyrinth, GpuDecoderThroughputAndTelemetry, |ctx| {
     jeeves_println!( ctx, "{}", summary);
 });
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, PipelineHeistGpuTrainingOverlap, |ctx| {
     use crate::labyrinth::{
         CorpusBatchPrepSlot, CudaDecoderPreparedBatchSlot, CudaDecoderTrainingSession,
@@ -2782,6 +2794,7 @@ jeeves_test!( Labyrinth, PipelineHeistGpuTrainingOverlap, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, KarstMultiLayerDecoderCoSimulation, |ctx| {
     use crate::karst::KarstFabric;
     use crate::labyrinth::{
@@ -3074,6 +3087,7 @@ jeeves_test!( Labyrinth, DecoderAdamCheckpointReplay, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Labyrinth, GpuDecoderArgmax4ByteParity, |ctx| {
     use crate::labyrinth::{ CudaDecoderInferenceSession, WgpuDecoderInferenceSession };
 

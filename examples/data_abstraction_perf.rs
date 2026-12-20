@@ -2,10 +2,10 @@
 #![allow( non_snake_case)]
 
 use    std::{ hint::black_box, time::Instant };
-use    trellis::silo::{ MutArr, USeg };
-use    trellis::swarm::cpu::ComputeDevice;
-use    trellis::swarm::traits::{ BufferUsage, KernelSource, WorkgroupDim };
-use    trellis::zephyr::shm::{ ShmPacket, ShmRingBuffer };
+use    trellislib::silo::{ MutArr, USeg };
+use    trellislib::swarm::cpu::ComputeDevice;
+use    trellislib::swarm::traits::{ BufferUsage, KernelSource, WorkgroupDim };
+use    trellislib::zephyr::shm::{ ShmPacket, ShmRingBuffer };
 
 // Executable allocation/timing comparisons for Trellis data-access abstractions.
 

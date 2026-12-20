@@ -51,6 +51,7 @@ jeeves_test!(Swarm,
                  jeeves_assert!(ctx, output.Verify(7));
              });
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!(Swarm, StandardWgslSourcesValidate, |ctx| {
     use crate::silo::USeg;
     let operations = [StandardOp::Double,
@@ -71,6 +72,7 @@ jeeves_test!(Swarm, StandardWgslSourcesValidate, |ctx| {
                     });
 });
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!(Swarm, CollatzWgslGpuParity, |ctx| {
     if std::env::var("TRELLIS_GPU_TEST").as_deref() != Ok("1") {
         jeeves_println!(ctx,
@@ -361,6 +363,7 @@ jeeves_test!(Swarm,
 
 //-------------------------------------------------------------------------------------------------
 // Opt-in hardware test: TRELLIS_GPU_TEST=1 cargo run -- -t ViewportGpu
+#[cfg(feature = "desktop")]
 jeeves_test!(Swarm, ViewportGpu, |ctx| {
     if std::env::var("TRELLIS_GPU_TEST").as_deref() != Ok("1") {
         jeeves_println!(ctx,
@@ -853,6 +856,7 @@ jeeves_test!(Swarm, SwarmExplicitBackendContract, |ctx| {
     jeeves_assert_eq!(ctx, result[3], 8.0);
 });
 
+#[cfg(feature = "spirv-drove")]
 jeeves_test!(Drove, DroveDoubleArtifact, |ctx| {
     let   source = StandardOpKernelSource( StandardOp::Double, BackendKind::RustGpu)
         .expect( "Drove Double SPIR-V source missing");
@@ -926,6 +930,7 @@ jeeves_test!(Swarm, SwarmVectorAddExample, XplrExample, |ctx| {
     );
     return Ok(Box::new(ExampleOperationReview::New(summary, review)));
 });
+#[cfg(feature = "desktop")]
 jeeves_test!(Swarm, ViewportGpuTransparency, |ctx| {
     if std::env::var("TRELLIS_GPU_TEST").as_deref() != Ok("1") {
         jeeves_println!(ctx,
@@ -1303,6 +1308,7 @@ jeeves_test!(Swarm,
 
 //-------------------------------------------------------------------------------------------------
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Swarm, WgpuComputeEngineCollatzParity, |ctx| {
     use crate::silo::USeg;
     use crate::swarm::wgpu_engine::WgpuComputeEngine;
@@ -1396,6 +1402,7 @@ jeeves_test!( Swarm, StandardOpDescriptorValidationAndReviewRecord, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+#[cfg(feature = "gpu-wgpu")]
 jeeves_test!( Swarm, WgpuComputeBackendInterfaceAndParity, |ctx| {
     use crate::silo::USeg;
     use crate::swarm::backend::IComputeBackend;

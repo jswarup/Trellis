@@ -173,7 +173,10 @@ impl FieldEncoding
             Self::Float64 =>
             {
                 let     off = ( idx as usize) * 8;
-                f64::from_le_bytes( stream[off..off + 8].try_into().unwrap())
+                f64::from_le_bytes( [
+                    stream[off], stream[off + 1], stream[off + 2], stream[off + 3],
+                    stream[off + 4], stream[off + 5], stream[off + 6], stream[off + 7],
+                ])
             }
             Self::Integer { _Min, _Bits } =>
             {
@@ -567,7 +570,10 @@ pub struct E57Reader
 // Decode the requested word
 fn  Word( bytes: &[u8], offset: usize) -> u64
 {
-    return u64::from_le_bytes( bytes[offset..offset + 8].try_into().unwrap());
+    return u64::from_le_bytes( [
+        bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3],
+        bytes[offset + 4], bytes[offset + 5], bytes[offset + 6], bytes[offset + 7],
+    ]);
 }
 
 impl E57Reader
@@ -645,6 +651,12 @@ impl E57Reader
         return self._TotalCount.min( u64::from( u32::MAX)) as u32;
     }
 
+    /// Compute a uniform stride >= 1 so streamed E57 clouds stay within `max_points`.
+    pub fn  RecommendedLodStride( &self, max_points: u64) -> u64
+    {
+        return self._TotalCount.div_ceil( max_points.max( 1)).max( 1);
+    }
+
     /// Streams all points of a single scan in file order, in world coordinates.
     pub fn  VisitScan(
         &mut self,
@@ -697,8 +709,8 @@ impl E57Reader
             }
             let     sequence = batch._Sequence;
             queue.Accept( false, sequence, batch).map_err( |e| format!( "E57 handoff failed {e:?}"))?;
-            let     mut next = queue.TakeRecycled().unwrap();
-            let     active = queue.Active().unwrap();
+            let     mut next = queue.TakeRecycled().ok_or_else( || "E57 handoff buffer missing".to_string())?;
+            let     active = queue.Active().ok_or_else( || "E57 active batch missing".to_string())?;
             next._Sequence = sequence + 1;
             std::thread::scope( |scope| -> Result< (), String> {
                 let     read = scope.spawn( || next.Read( &mut self._Pages, &mut remaining, scan, cancelled));

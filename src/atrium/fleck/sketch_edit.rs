@@ -372,6 +372,7 @@ impl SketchChangeSet
 // Bounded Undo / Redo History Engine (Non-Record)
 
 /// Record capturing the document revision and history state associated with a save.
+#[cfg(feature = "desktop")]
 #[derive(Clone, Copy)]
 pub(crate) struct SketchSavePoint
 {
@@ -379,6 +380,7 @@ pub(crate) struct SketchSavePoint
     _State:    Option<u64>,
 }
 
+#[cfg(feature = "desktop")]
 impl SketchSavePoint
 {
     pub(crate) fn Revision(&self) -> u64 { return self._Revision; }
@@ -433,6 +435,7 @@ impl SketchHistory
     }
 
     // Capture save point
+    #[cfg(feature = "desktop")]
     pub(crate) fn CaptureSavePoint(&self, revision: u64) -> SketchSavePoint
     {
         return SketchSavePoint {
@@ -442,6 +445,7 @@ impl SketchHistory
     }
 
     // Mark save point
+    #[cfg(feature = "desktop")]
     pub(crate) fn MarkSavePoint(&mut self, point: SketchSavePoint, currentRevision: u64)
     {
         if point._Revision == currentRevision {

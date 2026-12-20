@@ -3,7 +3,7 @@
 use crate::crew::hub::CrewHub;
 use crate::zephyr::config::{ ZephyrFlavor, ZephyrVmConfig };
 use crate::zephyr::driver::ZephyrCrewDriver;
-use crate::zephyr::runtime::{ IZephyrRuntime, LibRuntime, StepBudget };
+use crate::zephyr::runtime::{ HypervisorRuntime, IZephyrRuntime, LibRuntime, StepBudget };
 use std::sync::Arc;
 
 // Owned guest VM facade with runtime selection, Crew driver integration, and stepping.
@@ -20,6 +20,16 @@ impl ZephyrVm
     // Construct ZephyrVm
     pub fn  new( config: ZephyrVmConfig, hub: Arc< CrewHub>, node: impl crate::crew::hub::AsNodeId) -> Self
     {
+        return Self::TryNew( config, hub, node).unwrap_or_else( |err| panic!( "{err}"));
+    }
+
+    // Construct ZephyrVm with explicit flavor validation
+    pub fn  TryNew(
+        config: ZephyrVmConfig,
+        hub: Arc< CrewHub>,
+        node: impl crate::crew::hub::AsNodeId,
+    ) -> Result< Self, String>
+    {
         let     runtime: Box< dyn IZephyrRuntime> = match config.flavor {
             ZephyrFlavor::Lib => {
                 Box::new( LibRuntime::new( hub, node, config.machine.crew_base_addr))
@@ -29,12 +39,18 @@ impl ZephyrVm
                 hub,
                 node,
             )),
-            _ => unimplemented!( "Flavor {:?} not yet implemented", config.flavor),
+            ZephyrFlavor::Hypervisor => {
+                Box::new( HypervisorRuntime::new(
+                    hub,
+                    node,
+                    config.machine.crew_base_addr,
+                ))
+            }
         };
-        Self {
+        return Ok( Self {
             _config: config,
             _runtime: runtime,
-        }
+        });
     }
     #[inline]
     pub fn  node_id( &self) -> u32

@@ -66,6 +66,7 @@ impl CrewNodeHandle
     #[inline]
     fn  Node( &self) -> &CrewNode
     {
+        // SAFETY: `CrewNodeHandle` is bounded by the lifetime of the `CrewHub` that owns `_node`.
         unsafe { &*self._node }
     }
 

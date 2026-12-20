@@ -1,10 +1,15 @@
 // rube_resource.rs -------------------------------------------------------------------------------
 //! Typed schematic and recorded simulation for the built-in Dadda example.
 
+#[cfg(feature = "desktop")]
 use crate::karst::KarstFabric;
-use crate::rube::{Adder, DaddaMult4x4, FullAdder, Layout, ModuleId, PortDesc, SimEngine, VcdWriter};
+#[cfg(feature = "desktop")]
+use crate::rube::{Adder, FullAdder};
+use crate::rube::{DaddaMult4x4, Layout, ModuleId, PortDesc, SimEngine, VcdWriter};
 use crate::rube::circuit_xplr::RubeCircuit;
-use crate::silo::{Arr, Buff, IArr, Stash, USeg};
+#[cfg(feature = "desktop")]
+use crate::silo::IArr;
+use crate::silo::{Arr, Buff, Stash, USeg};
 
 // Typed Dadda example schematics and recorded signal timelines.
 
@@ -18,6 +23,7 @@ pub const LABYRINTH_AFFINE_EXAMPLE_URI: &str = "example://Labyrinth/AffineRubeRe
 pub const DADDA_STIMULUS: [(u8, u8); 4] = [(0, 0), (3, 5), (7, 9), (15, 15)];
 pub(crate) const DADDA_SETTLE_CYCLES: u32 = 20;
 
+#[cfg(feature = "desktop")]
 pub(crate) fn IsRubeExampleUri(uri: &str) -> bool
 {
     return matches!(uri, DADDA_EXAMPLE_URI | FULL_ADDER_EXAMPLE_URI | ADDER8_EXAMPLE_URI | KARST_SYSTEM_EXAMPLE_URI);
@@ -48,12 +54,18 @@ pub fn OpenLabyrinthAffineSchematic() -> RubeCircuit
             PortDesc::U32("result_tag"),
             PortDesc::Bool("result_ok"),
             PortDesc::Bool("result_transfer"),
+            PortDesc::Bool("state_idle"),
+            PortDesc::Bool("state_busy"),
+            PortDesc::Bool("state_result"),
         ],
         crate::rube::module::KernelKind::None,
     );
     let acceptGate = crate::rube::AndGate::WithParent(&mut layout, "affine_controller.AcceptGate", id);
     let doneGate = crate::rube::AndGate::WithParent(&mut layout, "affine_controller.DoneGate", id);
     let xferGate = crate::rube::AndGate::WithParent(&mut layout, "affine_controller.TransferGate", id);
+    let idleInv = crate::rube::NotGate::WithParent(&mut layout, "affine_controller.IdleNotBusy", id);
+    let busyGate = crate::rube::AndGate::WithParent(&mut layout, "affine_controller.BusyStage", id);
+    let doneInv = crate::rube::NotGate::WithParent(&mut layout, "affine_controller.NotDone", id);
     layout.Connect(layout.InPort(id, 0), acceptGate.In1());
     layout.Connect(layout.InPort(id, 2), acceptGate.In2());
     layout.Connect(acceptGate.Out(), layout.OutPort(id, 0));
@@ -63,6 +75,13 @@ pub fn OpenLabyrinthAffineSchematic() -> RubeCircuit
     layout.Connect(doneGate.Out(), xferGate.In1());
     layout.Connect(layout.InPort(id, 6), xferGate.In2());
     layout.Connect(xferGate.Out(), layout.OutPort(id, 5));
+    layout.Connect(layout.InPort(id, 3), doneInv.In());
+    layout.Connect(acceptGate.Out(), busyGate.In1());
+    layout.Connect(doneInv.Out(), busyGate.In2());
+    layout.Connect(busyGate.Out(), layout.OutPort(id, 7));
+    layout.Connect(busyGate.Out(), idleInv.In());
+    layout.Connect(idleInv.Out(), layout.OutPort(id, 6));
+    layout.Connect(doneGate.Out(), layout.OutPort(id, 8));
     layout.SealModule(id);
     layout.Freeze();
     return layout.IntoCircuitWithPath(id, LABYRINTH_AFFINE_EXAMPLE_URI);
@@ -89,10 +108,12 @@ pub(crate) struct DaddaSample
 pub(crate) struct DaddaTrace
 {
     pub vcd:     String,
+    #[allow(dead_code)]
     pub samples: Buff<DaddaSample>,
 }
 
 /// Recorded circuit result containing VCD text, input vectors, and Dadda samples.
+#[cfg(feature = "desktop")]
 pub(crate) struct RubeTrace
 {
     pub vcd:     String,
@@ -182,6 +203,7 @@ pub(crate) fn RecordDadda(stimulus: Arr<'_, (u8, u8)>, settleCycles: u32, mut ca
 }
 
 // Settle and dump
+#[cfg(feature = "desktop")]
 fn SettleAndDump(
     engine: &mut SimEngine,
     writer: &VcdWriter,
@@ -214,6 +236,7 @@ fn SettleAndDump(
 }
 
 // Record rube example
+#[cfg(feature = "desktop")]
 pub(crate) fn RecordRubeExample(uri: &str, rounds: u32, mut cancelled: impl FnMut() -> bool)
     -> Result<RubeTrace, DaddaRunError>
 {

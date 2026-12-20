@@ -32,6 +32,7 @@ impl ISwarmBufferRef for ComputeBuffer
     }
 }
 
+#[cfg( feature = "gpu-wgpu")]
 impl ISwarmBufferRef for wgpu::Buffer
 {
     fn BufferId(&self) -> usize
@@ -136,6 +137,45 @@ impl OperationReviewRecord
             }
         });
         count
+    }
+
+    // Format a structured memory-map table of all touched bindings
+    pub fn RenderMemoryMapTable(&self) -> String
+    {
+        let mut out = format!(
+            "Op: {} | Backend: {:?} | Invocations: {} | Active: {} | Completion: {:?}\n",
+            self.label, self.backend, self.invocations, self.active_items, self.completion
+        );
+        out.push_str("Binding | Access | Element | ByteOffset | ByteLen | Elements\n");
+        self.bindings.Traverse(|b| {
+            out.push_str(&format!(
+                "{} | {:?} | {:?} | {} | {} | {}\n",
+                b.name, b.access, b.element, b.byte_offset, b.byte_len, b.element_count
+            ));
+        });
+        return out;
+    }
+
+    // Render a Mermaid flowchart illustrating read/write dataflow for this operation
+    pub fn RenderMemoryMapMermaid(&self) -> String
+    {
+        let mut out = String::from("flowchart LR\n");
+        out.push_str(&format!("    OP[\"{} ({} active)\"]\n", self.label, self.active_items));
+        let mut idx = 0usize;
+        self.bindings.Traverse(|b| {
+            let node = format!("B{idx}");
+            out.push_str(&format!(
+                "    {node}[\"{} [{:?}, {} elems]\"]\n",
+                b.name, b.element, b.element_count
+            ));
+            match b.access {
+                StandardOpAccess::Read => out.push_str(&format!("    {node} -->|Read| OP\n")),
+                StandardOpAccess::Write => out.push_str(&format!("    OP -->|Write| {node}\n")),
+                StandardOpAccess::ReadWrite => out.push_str(&format!("    {node} <-->|ReadWrite| OP\n")),
+            }
+            idx += 1;
+        });
+        return out;
     }
 }
 
