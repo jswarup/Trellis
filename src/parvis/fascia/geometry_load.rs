@@ -2,7 +2,9 @@
 
 //! Bounded background import queue. Heist executes each job off the application thread.
 use crate::fenst::geometry::{ GeometryAsset, LoadGeometryFromPath };
+use crate::fascia::output::WorkTiming;
 use crate::heist::Atelier;
+use std::time::Instant;
 use iced::futures::channel::oneshot;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +23,8 @@ struct LoadJob
     _ViewBox:   Option<crate::fenst::cask_scene::ViewBox>,
     _Palette:   Option<crate::fascia::theme::ThemePalette>,
     _Cancelled: Arc<AtomicBool>,
-    _Reply:     oneshot::Sender<LoadResult>,
+    _Queued:    Instant,
+    _Reply:     oneshot::Sender< ( LoadResult, WorkTiming)>,
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
@@ -34,19 +37,15 @@ fn Queue() -> &'static Result<mpsc::SyncSender<LoadJob>, String> {
         std::thread::Builder::new()
             .name("geometry-import".into())
             .spawn(move || {
-                while let Ok(job) = receiver.recv() {
-                    if job._Cancelled.load(Ordering::Acquire) {
-                        continue;
-                    }
-                    let atelier = Atelier::New(1);
-                    atelier.MainMaestro().Post(move |_| {
-                        // An input failure must not unwind through the scheduler and strand its jobs.
-                        let result =
-                            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Read(&job)))
-                                .unwrap_or_else(|_| {
-                                    Err("The geometry parser rejected this file.".into())
-                                });
-                        let _ = job._Reply.send(result);
+                let     atelier = Atelier::New( 1);
+                while let Ok( job) = receiver.recv() {
+                    atelier.MainMaestro().Post( move |_| {
+                        // A parser failure belongs to this request. Keep the import worker available.
+                        let     reply = WorkTiming::Measure( job._Queued, || {
+                            std::panic::catch_unwind( std::panic::AssertUnwindSafe( || Read( &job)))
+                                .unwrap_or_else( |_| Err( "The geometry parser rejected this file.".into()))
+                        });
+                        let _ = job._Reply.send( reply);
                     });
                     atelier.DoLaunch();
                 }
@@ -135,24 +134,46 @@ pub async fn ReloadWithViewBoxAndPalette(
     palette: Option<crate::fascia::theme::ThemePalette>,
 ) -> LoadResult
 {
+    Import( path, cancelled, isCask, viewbox, palette).await.map( |( asset, _)| asset)
+}
+
+/// Measure the same file queue and parser used by the workbench.
+pub async fn  LoadGeometryMeasured( path: PathBuf, cancelled: Arc< AtomicBool>)
+    -> Result< ( Arc< GeometryAsset>, WorkTiming), String>
+{
+    Import( path, cancelled, false, None, None).await
+}
+
+// Submit one request and retain the worker's timing through the reply handoff
+async fn  Import( path: PathBuf, cancelled: Arc< AtomicBool>, isCask: bool,
+                 viewbox: Option< crate::fenst::cask_scene::ViewBox>,
+                 palette: Option< crate::fascia::theme::ThemePalette>)
+    -> Result< ( Arc< GeometryAsset>, WorkTiming), String>
+{
+    if cancelled.load( Ordering::Acquire) {
+        return Err( "Loading cancelled.".into());
+    }
     let (reply, receiver) = oneshot::channel();
     Queue()
         .as_ref()
         .map_err(Clone::clone)?
         .try_send(LoadJob {
+            _Queued: Instant::now(),
             _Path: path,
             _Cask: isCask,
             _ViewBox: viewbox,
             _Palette: palette,
-            _Cancelled: cancelled,
+            _Cancelled: cancelled.clone(),
             _Reply: reply,
         })
         .map_err(|_| {
             "The import queue is busy. Close this tab and try again shortly.".to_string()
         })?;
-    receiver
-        .await
-        .map_err(|_| "Loading cancelled or the import worker stopped.".to_string())?
+    let     ( result, timing) = receiver.await.map_err( |_| "The import worker stopped.".to_string())?;
+    if cancelled.load( Ordering::Acquire) {
+        return Err( "Loading cancelled.".into());
+    }
+    result.map( |asset| ( asset, timing))
 }
 
 //-------------------------------------------------------------------------------------------------

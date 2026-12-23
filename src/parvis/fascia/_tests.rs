@@ -953,8 +953,12 @@ jeeves_test!( Fascia, GeometryRefreshRejectsOldGeneration, |ctx| {
     let _ = app.update( AppMessage::GeometryPrepared( id, oldToken, Ok( asset.clone())));
     jeeves_assert!( ctx, app.Geometry( id).unwrap().Asset().is_none());
     let current = app.Geometry( id).unwrap().Cancellation();
-    let _ = app.update( AppMessage::GeometryPrepared( id, current, Ok( asset)));
+    let _ = app.update( AppMessage::GeometryPrepared( id, current.clone(), Ok( asset)));
+    let _ = app.update( AppMessage::GeometryPrepared( id, current, Err( "Duplicate reply".into())));
     jeeves_assert!( ctx, app.Geometry( id).unwrap().Asset().is_some());
+    jeeves_assert!( ctx, app.Geometry( id).unwrap().ReloadError().is_none());
+    jeeves_assert!( ctx, app.output.Entries().Any( |entry| entry.message.contains( "newer load requested")));
+    jeeves_assert!( ctx, app.output.Entries().Any( |entry| entry.message.contains( "load already finished")));
 });
 
 //-------------------------------------------------------------------------------------------------
@@ -2609,6 +2613,68 @@ jeeves_test!(Fascia, SketchModelSpaceTessellationCaching, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+// Hold the actual worker reply so tests can deliver it after a later edit or close.
+fn  TakePreview( app: &mut AppState, tab: TabId) -> ( crate::fascia::output::JobId, crate::fascia::HeistUiEvent)
+{
+    use crate::fascia::{ HeistUiEvent, SketchViewAction };
+
+    let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::View3dWireframe));
+    let     jobs = app.output.Jobs();
+    let     id = jobs[jobs.Size() - 1].id;
+    let     deadline = std::time::Instant::now() + std::time::Duration::from_secs( 5);
+    let mut reply = None;
+    loop {
+        assert!( std::time::Instant::now() < deadline, "Timed out waiting for preview");
+        match app.heist.PollTestEvent() {
+            Some( event @ HeistUiEvent::SketchCompleted { job_id, .. }) if job_id == id => reply = Some( event),
+            Some( HeistUiEvent::Finished { job_id }) if job_id == id => return ( id, reply.expect( "Missing preview")),
+            Some( event) => { let _ = app.update( AppMessage::HeistEvent( event)); }
+            None => std::thread::yield_now(),
+        }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+jeeves_test!( Fascia, SketchPreviewPublicationOrderAndClosure, |ctx| {
+    use crate::fascia::{ HeistUiEvent, output::JobStatus };
+
+    let mut app = AppState::new();
+    let _ = app.update( AppMessage::NewSketch);
+    let     tab = app.tab_manager.active_tab().unwrap().id;
+    let     index = app.tab_manager.active_index().unwrap();
+    let     ( first, late) = TakePreview( &mut app, tab);
+    let     ( second, ready) = TakePreview( &mut app, tab);
+    let mut mismatch = ready.clone();
+    if let HeistUiEvent::SketchCompleted { job_id, .. } = &mut mismatch {
+        *job_id = first;
+    }
+    let _ = app.update( AppMessage::HeistEvent( mismatch));
+    jeeves_assert_eq!( ctx, app.GeometryCount(), 0);
+    let _ = app.update( AppMessage::HeistEvent( ready.clone()));
+    let _ = app.update( AppMessage::HeistEvent( ready));
+    let _ = app.update( AppMessage::HeistEvent( late));
+    let _ = app.update( AppMessage::HeistEvent( HeistUiEvent::Finished { job_id: first }));
+    jeeves_assert_eq!( ctx, app.GeometryCount(), 1);
+    let     accepted = app.output.GetJob( second).unwrap();
+    jeeves_assert!( ctx, matches!( accepted.status, JobStatus::Completed { .. }));
+    jeeves_assert!( ctx, accepted.timing.is_some());
+    jeeves_assert!( ctx, app.output.GetJob( first).unwrap().cancel_reason.as_deref()
+        .is_some_and( |reason| reason.contains( "superseded")));
+
+    let     ( missing, discarded) = TakePreview( &mut app, tab);
+    let _ = app.update( AppMessage::HeistEvent( HeistUiEvent::Finished { job_id: missing }));
+    let _ = app.update( AppMessage::HeistEvent( discarded));
+    jeeves_assert!( ctx, matches!( app.output.GetJob( missing).unwrap().status, JobStatus::Failed { .. }));
+
+    let     ( closed, afterClose) = TakePreview( &mut app, tab);
+    let _ = app.update( AppMessage::CloseTab( index));
+    let _ = app.update( AppMessage::HeistEvent( afterClose));
+    jeeves_assert_eq!( ctx, app.output.GetJob( closed).unwrap().cancel_reason.as_deref(), Some( "Source sketch closed"));
+    jeeves_assert_eq!( ctx, app.GeometryCount(), 1);
+    jeeves_assert_eq!( ctx, app.output.ActiveJobCount(), 0);
+});
+
+//-------------------------------------------------------------------------------------------------
 jeeves_test!( Fascia, SketchPreviewRejectsEditsAndReportsFailure, |ctx| {
     use crate::fascia::app::{ AppMessage, AppState };
     use crate::fascia::output::JobStatus;
@@ -2626,6 +2692,8 @@ jeeves_test!( Fascia, SketchPreviewRejectsEditsAndReportsFailure, |ctx| {
     DrainHeistJob( &mut app, stale);
     jeeves_assert_eq!( ctx, app.tab_manager.tabs().Len(), count);
     jeeves_assert!( ctx, matches!( app.output.GetJob( stale).unwrap().status, JobStatus::Cancelled));
+    jeeves_assert!( ctx, app.output.GetJob( stale).unwrap().cancel_reason.as_deref()
+        .is_some_and( |reason| reason.contains( "Skipped preview for revision")));
 
     // The generic Finished event must preserve a failed kernel result.
     let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::Extrude3d( 5.0)));

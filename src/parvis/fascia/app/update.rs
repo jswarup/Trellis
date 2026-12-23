@@ -11,7 +11,7 @@ use crate::fascia::examples_workspace::{
 };
 use crate::fascia::explorer::is_text_file;
 use crate::fascia::geometry_view::{GeometryAction, GeometryViewerState};
-use crate::fascia::output::{JobId, MathJobKind, MathJobSource, WAVEFORM_JOB_LINK_PREFIX};
+use crate::fascia::output::{JobId, MathJobKind, MathJobSource, SketchOrigin, WAVEFORM_JOB_LINK_PREFIX};
 use crate::fascia::popups::{
     PALETTE_QUERY_ID, QuickOpenEntry,
 };
@@ -63,6 +63,8 @@ impl AppState
                     HeistUiEvent::Finished { job_id } => {
                         if self.HasSketchSave(job_id) {
                             return self.CompleteSketchSave(job_id, Err("Save worker finished without a result".into()));
+                        } else if self.output.GetJob( job_id).is_some_and( |job| job.sketch.is_some() && !job.status.IsTerminal()) {
+                            self.output.FailJob( job_id, "Sketch worker finished without a result");
                         } else if self.output.GetJob(job_id).is_some_and(|job| job.math.is_some() && !job.status.IsTerminal()) {
                             self.RetireMathJob(job_id);
                             self.output.FailJob(job_id, "Math worker finished without a result");
@@ -78,9 +80,12 @@ impl AppState
                         return self.CompleteSketchSave(job_id, result);
                     }
                     HeistUiEvent::SketchCompleted {
-                        job_id, tab_id, generation, snapshot_rev, cancellation, outcome,
+                        job_id, tab_id, generation, snapshot_rev, cancellation, timing, outcome,
                     } => {
-                        self.CompleteSketchJob( Some( job_id), tab_id, generation, &cancellation, snapshot_rev, outcome);
+                        let     source = SketchOrigin { tab: tab_id, generation, revision: snapshot_rev };
+                        if self.output.AcceptSketchResult( job_id, source, timing) {
+                            self.CompleteSketchJob( Some( job_id), source, &cancellation, outcome);
+                        }
                     }
                     HeistUiEvent::PythonCompleted { tab_id, result } => {
                         self.CompletePythonConsole(tab_id, result);
@@ -660,7 +665,8 @@ impl AppState
                 snapshot_rev,
                 outcome,
             } => {
-                self.CompleteSketchJob( None, tab_id, generation, &cancellation, snapshot_rev, outcome);
+                let     source = SketchOrigin { tab: tab_id, generation, revision: snapshot_rev };
+                self.CompleteSketchJob( None, source, &cancellation, outcome);
                 return Task::none();
             }
             AppMessage::RequestExit => { return self.BeginClosing(|_| true, true); }
@@ -884,21 +890,22 @@ impl AppState
                 }
             }
             AppMessage::GeometryPrepared(id, cancelled, result) => {
-                if !cancelled.load(std::sync::atomic::Ordering::Acquire)
-                   && let Some(view) = self._Documents.GeometryMut(id)
-                   && Arc::ptr_eq(&cancelled, &view.Cancellation())
-                {
-                    view.Complete(result);
-                    if self.tab_manager
-                           .active_tab()
-                           .is_some_and(|tab| tab.id == id)
-                    {
-                        self.status_info.message = view.Error()
-                                                       .or_else(|| view.ReloadError())
-                                                       .unwrap_or("Geometry ready")
-                                                       .to_string();
+                let     skipped = match self._Documents.GeometryMut( id) {
+                    None => "source tab closed",
+                    Some( view) if !Arc::ptr_eq( &cancelled, &view.Cancellation()) => "newer load requested",
+                    Some( _) if cancelled.load( std::sync::atomic::Ordering::Acquire) => "load cancelled",
+                    Some( view) if !view.IsLoading() => "load already finished",
+                    Some( view) => {
+                        view.Complete( result);
+                        if self.tab_manager.active_tab().is_some_and( |tab| tab.id == id) {
+                            self.status_info.message = view.Error().or_else( || view.ReloadError())
+                                .unwrap_or( "Geometry ready").to_string();
+                        }
+                        return Task::none();
                     }
-                }
+                };
+                self.output.Log( crate::fascia::DiagnosticSeverity::Info, "Geometry",
+                                 format!( "Skipped import for tab {}: {skipped}", id.0));
             }
             AppMessage::Cask2d(id, action) => {
                 match action {

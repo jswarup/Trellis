@@ -64,6 +64,7 @@ pub enum HeistUiEvent
         tab_id:       TabId,
         generation:   u64,
         snapshot_rev: u64,
+        timing:       crate::fascia::output::WorkTiming,
         cancellation: Arc<AtomicBool>,
         outcome:      SketchJobOutcome,
     },
@@ -313,7 +314,7 @@ impl HeistUiRuntime
 
     // Poll test event
     #[cfg(feature = "tests")]
-    pub(super) fn PollTestEvent(&self) -> Option<HeistUiEvent>
+    pub fn PollTestEvent(&self) -> Option<HeistUiEvent>
     {
         return self._RxHandle.0.lock().ok()?.as_mut()?.try_recv().ok();
     }

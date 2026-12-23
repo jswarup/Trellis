@@ -46,7 +46,8 @@ fn HeadlessHostProtocolAndDedup()
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         match host.Handle(HostRequest::PollJob { job_id, since_seq: 2 }) {
-            HostResponse::JobSnapshot { job_id: jid, state: HostJobState::Completed, events } => {
+            HostResponse::JobSnapshot { job_id: jid, state: HostJobState::Completed, events,
+                                        oldest_seq: Some( 1), missed_events: 0 } => {
                 assert_eq!(jid, job_id);
                 assert_eq!(events.len(), 2);
                 assert_eq!(events[0].0, 3);
@@ -61,8 +62,10 @@ fn HeadlessHostProtocolAndDedup()
 
     assert_eq!(
         host.Handle(HostRequest::CancelJob { job_id }),
-        HostResponse::Cancelled { job_id, acknowledged: true }
+        HostResponse::Cancelled { job_id, acknowledged: false }
     );
+    assert!( matches!( host.Handle( HostRequest::PollJob { job_id, since_seq: 4 }),
+                      HostResponse::JobSnapshot { state: HostJobState::Completed, events, .. } if events.is_empty()));
     assert!(matches!(
         host.Handle(HostRequest::PollJob { job_id: 9999, since_seq: 0 }),
         HostResponse::Rejected { .. }
@@ -87,6 +90,60 @@ fn HeadlessHostProtocolAndDedup()
     let reply = ReadFrame(&mut client).unwrap();
     assert_eq!(reply, b"10.0");
     srv.join().unwrap();
+}
+
+// A delayed client can distinguish a gap from a normal incremental response
+#[test]
+fn  HeadlessHostReplayAndRetry()
+{
+    let mut host = HeadlessHost::New();
+    let     request = |cycles| HostRequest::RunRubeCycle { request_id: 17, cycles };
+    assert!( matches!( host.Handle( request( 0)), HostResponse::Rejected { .. }));
+    assert!( matches!( host.Handle( request( 257)), HostResponse::Rejected { .. }));
+    let     HostResponse::JobAccepted { job_id, deduplicated: false } = host.Handle( request( 80)) else {
+        panic!( "Expected a new job after invalid requests");
+    };
+    assert!( matches!( host.Handle( request( 81)), HostResponse::Rejected { .. }));
+    assert_eq!( host.Handle( request( 80)), HostResponse::JobAccepted { job_id, deduplicated: true });
+
+    let     poll = |since_seq| HostRequest::PollJob { job_id, since_seq };
+    let     deadline = Instant::now() + Duration::from_secs( 5);
+    loop {
+        match host.Handle( poll( 4)) {
+            HostResponse::JobSnapshot { state: HostJobState::Running, .. } if Instant::now() < deadline => {
+                std::thread::sleep( Duration::from_millis( 2));
+            }
+            HostResponse::JobSnapshot { state: HostJobState::Completed, oldest_seq: Some( 17),
+                                        missed_events: 12, events, .. } => {
+                assert_eq!( events.len(), 64);
+                assert_eq!( events[0].0, 17);
+                assert_eq!( events[63].0, 80);
+                break;
+            }
+            other => panic!( "Expected a bounded replay with a gap, got {other:?}"),
+        }
+    }
+    assert!( matches!( host.Handle( poll( 16)), HostResponse::JobSnapshot { missed_events: 0, events, .. }
+                       if events.len() == 64));
+    assert!( matches!( host.Handle( poll( u64::MAX)), HostResponse::JobSnapshot { missed_events: 0, events, .. }
+                       if events.is_empty()));
+
+    // Cancellation races the last cycle. Whichever wins, future polls must be identical.
+    let     HostResponse::JobAccepted { job_id: second, .. } = host.Handle( HostRequest::RunRubeCycle {
+        request_id: 18, cycles: 256,
+    }) else { panic!( "Expected a second job"); };
+    let     cancel = HostRequest::CancelJob { job_id: second };
+    let     reply = host.Handle( cancel.clone());
+    let     read = HostRequest::PollJob { job_id: second, since_seq: 0 };
+    let     end = host.Handle( read.clone());
+    let     expected = match reply {
+        HostResponse::Cancelled { acknowledged: true, .. } => HostJobState::Cancelled,
+        HostResponse::Cancelled { acknowledged: false, .. } => HostJobState::Completed,
+        other => panic!( "Expected a cancellation response, got {other:?}"),
+    };
+    assert!( matches!( end, HostResponse::JobSnapshot { state, .. } if state == expected));
+    assert_eq!( host.Handle( cancel), reply);
+    assert_eq!( host.Handle( read), end);
 }
 
 #[test]

@@ -153,22 +153,25 @@ pub fn RunSketchJobOnHeist(
 {
     let title = kind.Title( &snapshot);
     let snapshot_rev = snapshot.revision;
+    let     queued = std::time::Instant::now();
     return runtime.Submit(
         job_id,
         crate::heist::scheduler::JobPriority::High,
         title,
         move |token, reporter| {
-            let     outcome = if cancelled.load( Ordering::Acquire) || token.IsCancelled() {
-                SketchJobOutcome::Cancelled
-            } else {
+            let     ( outcome, timing) = crate::fascia::output::WorkTiming::Measure( queued, || {
+                if cancelled.load( Ordering::Acquire) || token.IsCancelled() {
+                    return SketchJobOutcome::Cancelled;
+                }
                 reporter.ReportProgress( 0.2, "Running sketch kernel");
                 RunChecked( &snapshot, kind, &cancelled)
-            };
+            });
             reporter.Emit( crate::fascia::heist_bridge::HeistUiEvent::SketchCompleted {
                 job_id,
                 tab_id,
                 generation,
                 snapshot_rev,
+                timing,
                 cancellation: cancelled,
                 outcome,
             });

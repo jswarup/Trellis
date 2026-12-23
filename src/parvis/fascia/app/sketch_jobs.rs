@@ -3,7 +3,7 @@
 
 use super::AppState;
 use crate::fascia::geometry_view::{ GeometryViewerState, SketchPreview };
-use crate::fascia::output::JobId;
+use crate::fascia::output::{ JobId, SketchOrigin };
 use crate::fascia::sketch_job::{ RunSketchJobOnHeist, SketchJobKind, SketchJobOutcome };
 use crate::fascia::tabs::TabId;
 use std::sync::Arc;
@@ -17,47 +17,44 @@ impl AppState
     {
         let Some( viewer) = self._Documents.SketchMut( tabId) else { return; };
         let     ( generation, token, snapshot) = viewer.BeginJob();
-        let     jobId = self.output.StartJob( kind.Title( &snapshot), None);
+        let     source = SketchOrigin { tab: tabId, generation, revision: snapshot.revision };
+        let     jobId = self.output.StartSketchJob( kind.Title( &snapshot), source);
         RunSketchJobOnHeist( &self.heist, jobId, tabId, generation, snapshot, kind, token);
     }
 
     // Direct completions have no Heist record. Both paths check the same tab identity.
-    pub(super) fn  CompleteSketchJob( &mut self, jobId: Option< JobId>, tabId: TabId, generation: u64,
-                                      token: &Arc< AtomicBool>, revision: u64, outcome: SketchJobOutcome)
+    pub(super) fn  CompleteSketchJob( &mut self, jobId: Option< JobId>, source: SketchOrigin,
+                                      token: &Arc< AtomicBool>, outcome: SketchJobOutcome)
     {
-        if let Some( id) = jobId && self.output.GetJob( id).is_none_or( |job| job.status.IsTerminal()) {
-            return;
+        let     SketchOrigin { tab: tabId, generation, revision } = source;
+        let     skip = |app: &mut Self, reason: &str| {
+            if let Some( id) = jobId {
+                app.output.CancelJobBecause( id, reason);
+            }
+        };
+        let Some( viewer) = self._Documents.Sketch( tabId) else {
+            return skip( self, "Source sketch closed");
+        };
+        if viewer.job_generation != generation || !Arc::ptr_eq( token, &viewer.job_cancellation) {
+            return skip( self, "Source replaced or a newer request superseded this job");
+        }
+        if token.load( Ordering::Acquire) {
+            return skip( self, "Source cancelled the request");
         }
 
-        let     current = self._Documents.Sketch( tabId).filter( |viewer| {
-            viewer.job_generation == generation && Arc::ptr_eq( token, &viewer.job_cancellation)
-                && !token.load( Ordering::Acquire)
-        });
         // A saved snapshot remains valid after an edit. A preview must match the live revision.
         let     preview = matches!( outcome, SketchJobOutcome::Wireframe( _) | SketchJobOutcome::Extrude { .. }
                                              | SketchJobOutcome::Revolve { .. });
-        let Some( viewer) = current else {
-            if let Some( id) = jobId {
-                self.output.CancelJob( id);
-            }
-            return;
-        };
         if preview && viewer.doc.Revision() != revision {
             let     live = viewer.doc.Revision();
-            if let Some( id) = jobId {
-                self.output.CancelJob( id);
-            }
-            self.status_info.message = format!( "Skipped preview for revision {revision}. The sketch is now at revision {live}.");
+            let     reason = format!( "Skipped preview for revision {revision}. The sketch is now at revision {live}.");
+            skip( self, &reason);
+            self.status_info.message = reason;
             return;
         }
 
         let     result = match outcome {
-            SketchJobOutcome::Cancelled => {
-                if let Some( id) = jobId {
-                    self.output.CancelJob( id);
-                }
-                return;
-            }
+            SketchJobOutcome::Cancelled => return skip( self, "Worker cancelled before publication"),
             SketchJobOutcome::Failed( error) => Err( error),
             SketchJobOutcome::Save { path, metadata } => {
                 let     point = viewer.history.CaptureSavePoint( revision);

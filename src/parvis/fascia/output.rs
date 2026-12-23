@@ -10,11 +10,39 @@ use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{ Duration, Instant };
 
 // Owned job records, progress snapshots, and workbench output-log storage.
 
 //-------------------------------------------------------------------------------------------------
+
+/// Elapsed time waiting for a worker and time spent in the operation itself.
+#[derive( Debug, Clone, Copy)]
+pub struct WorkTiming
+{
+    pub queue:      Duration,
+    pub compute:    Duration,
+}
+
+impl WorkTiming
+{
+    // Record boundaries at the worker, independent of UI polling latency
+    pub(super) fn  Measure< T>( queued: Instant, work: impl FnOnce() -> T) -> ( T, Self)
+    {
+        let     started = Instant::now();
+        let     value = work();
+        ( value, Self { queue: started.duration_since( queued), compute: started.elapsed() })
+    }
+}
+
+/// Identifies the source snapshot expected by a pending sketch job.
+#[derive( Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SketchOrigin
+{
+    pub tab:        TabId,
+    pub generation: u64,
+    pub revision:   u64,
+}
 
 /// Stable identifier for a workbench job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -84,6 +112,9 @@ pub struct JobRecord
 {
     pub id:           JobId,
     pub(super) math:  Option<(MathJobSource, MathJobKind)>,
+    pub(super) sketch: Option< SketchOrigin>,
+    pub timing:        Option< WorkTiming>,
+    pub cancel_reason: Option< String>,
     pub(super) dadda: Option<DaddaJob>,
     pub title:        String,
     pub uri:          Option<String>,
@@ -233,6 +264,26 @@ impl OutputStore
         return self.StartJobRecord(title.into(), uri, None, None);
     }
 
+    // Bind the job ID to its snapshot before a worker can publish
+    pub(super) fn  StartSketchJob( &mut self, title: String, source: SketchOrigin) -> JobId
+    {
+        let     id = self.StartJob( title, None);
+        self._Jobs.last_mut().expect( "Just registered the sketch job").sketch = Some( source);
+        id
+    }
+
+    // Record a worker result only for its original pending request
+    pub(super) fn  AcceptSketchResult( &mut self, id: JobId, source: SketchOrigin, timing: WorkTiming) -> bool
+    {
+        let Some( job) = self.PendingJobMut( id) else { return false; };
+        if job.sketch != Some( source) {
+            self.Log( DiagnosticSeverity::Warning, "Jobs", format!( "Ignored mismatched sketch result for {id}"));
+            return false;
+        }
+        job.timing = Some( timing);
+        true
+    }
+
     // Start file save
     pub(super) fn StartFileSave(&mut self, title: String) -> JobId
     {
@@ -268,6 +319,9 @@ impl OutputStore
             title: title_str,
             uri,
             status: JobStatus::Pending,
+            sketch: None,
+            timing: None,
+            cancel_reason: None,
             cancellation: Arc::new(AtomicBool::new(false)),
             started_at: Instant::now(),
             ended_at: None,
@@ -357,15 +411,22 @@ impl OutputStore
         self.Log(DiagnosticSeverity::Error, "Jobs", message);
     }
 
-    // Cancel job
-    pub fn CancelJob(&mut self, id: JobId)
+    // Record explicit cancellation even if the UI never receives another worker event
+    pub fn  CancelJob( &mut self, id: JobId)
     {
-        let Some(job) = self.PendingJobMut(id).filter(|job| job.CanCancel()) else { return; };
-        let message = format!("Cancelled job {}: {}", id, job.title);
-        job.cancellation.store(true, Ordering::Release);
+        self.CancelJobBecause( id, "Cancellation requested");
+    }
+
+    // Preserve the first terminal outcome and its explanation
+    pub(super) fn  CancelJobBecause( &mut self, id: JobId, reason: &str)
+    {
+        let Some( job) = self.PendingJobMut( id).filter( |job| job.CanCancel()) else { return; };
+        let     message = format!( "Cancelled job {id}: {} · {reason}", job.title);
+        job.cancellation.store( true, Ordering::Release);
         job.status = JobStatus::Cancelled;
-        job.ended_at = Some(Instant::now());
-        self.Log(DiagnosticSeverity::Warning, "Jobs", message);
+        job.cancel_reason = Some( reason.into());
+        job.ended_at = Some( Instant::now());
+        self.Log( DiagnosticSeverity::Warning, "Jobs", message);
     }
 
     // Find the first active, uncancelled job that supports stopping

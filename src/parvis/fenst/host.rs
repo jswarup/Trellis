@@ -3,10 +3,9 @@
 //! inspection and Rube/Karst/Labyrinth job execution with bounded event replay and deduplication.
 
 use crate::fresco::{EvalWorkspace, ExprRepos};
-use crate::heist::CancellationToken;
 use crate::rube::{AndGate, Layout, ModuleId, SimEngine};
-use crate::silo::Arr;
-use std::collections::{HashMap, VecDeque};
+use crate::silo::{ Arr, ISortedPairs, Stash, USeg };
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +32,7 @@ pub enum HostJobState
     Running,
     Completed,
     Cancelled,
+    Failed,
 }
 
 /// Typed response emitted by the CPU-headless Trellis host.
@@ -42,30 +42,87 @@ pub enum HostResponse
     Pong { protocol_version: u16 },
     FrescoValue(f64),
     JobAccepted { job_id: u64, deduplicated: bool },
-    JobSnapshot { job_id: u64, state: HostJobState, events: Vec<(u64, String)> },
+    JobSnapshot
+    {
+        job_id:         u64,
+        state:          HostJobState,
+        oldest_seq:     Option< u64>,
+        missed_events:  u64,
+        events:         Vec<(u64, String)>,
+    },
     Cancelled { job_id: u64, acknowledged: bool },
     Rejected { reason: String },
 }
 
+//-------------------------------------------------------------------------------------------------
+
+const K_REPLAY_LIMIT: usize = 64;
+
+/// The worker and the host use the same lock to publish events and retire a job.
 struct HostJobShared
 {
-    state:  HostJobState,
-    events: VecDeque<(u64, String)>,
+    _State:     HostJobState,
+    _Events:    VecDeque< ( u64, String)>,
 }
 
-struct HostJobEntry
+impl HostJobShared
 {
-    shared: Arc<Mutex<HostJobShared>>,
-    cancel: CancellationToken,
+    // Commit a cycle and its completion together. Cancellation closes the stream.
+    fn  Publish( &mut self, seq: u64, event: String, last: bool) -> bool
+    {
+        if self._State != HostJobState::Running {
+            return false;
+        }
+        if self._Events.len() == K_REPLAY_LIMIT {
+            self._Events.pop_front();
+        }
+        self._Events.push_back( ( seq, event));
+        if last {
+            self._State = HostJobState::Completed;
+        }
+        !last
+    }
+
+    // A repeated cancellation acknowledges the existing state without changing it
+    fn  Cancel( &mut self) -> bool
+    {
+        if self._State == HostJobState::Running {
+            self._State = HostJobState::Cancelled;
+        }
+        self._State == HostJobState::Cancelled
+    }
+
+    // The cursor names the last event already consumed, starting at zero
+    fn  Snapshot( &self, jobId: u64, since: u64) -> HostResponse
+    {
+        let     oldest = self._Events.front().map( |entry| entry.0);
+        let     missed = oldest.map_or( 0, |seq| ( seq - 1).saturating_sub( since));
+        let     events = self._Events.iter().filter( |( seq, _)| *seq > since).cloned().collect();
+        HostResponse::JobSnapshot {
+            job_id:         jobId,
+            state:          self._State,
+            oldest_seq:     oldest,
+            missed_events:  missed,
+            events,
+        }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Input retained for exact retry matching and the associated job ID.
+struct CycleRequest
+{
+    cycles:     u32,
+    jobId:      u64,
 }
 
 /// In-process CPU-headless host coordinating Fresco evaluation and async Rube jobs.
 pub struct HeadlessHost
 {
     _NextJobId:    u64,
-    _MaxReplay:    usize,
-    _DedupByReqId: HashMap<u64, u64>,
-    _Jobs:         HashMap<u64, HostJobEntry>,
+    _DedupByReqId: Stash< ( u64, CycleRequest)>,
+    _Jobs:         Stash< ( u64, Arc< Mutex< HostJobShared>>)>,
 }
 
 impl Default for HeadlessHost
@@ -80,9 +137,8 @@ impl HeadlessHost
     {
         return Self {
             _NextJobId:    1,
-            _MaxReplay:    64,
-            _DedupByReqId: HashMap::new(),
-            _Jobs:         HashMap::new(),
+            _DedupByReqId: Stash::New(),
+            _Jobs:         Stash::New(),
         };
     }
 
@@ -108,81 +164,84 @@ impl HeadlessHost
                     Err(e) => HostResponse::Rejected { reason: e.to_string() },
                 };
             }
-            HostRequest::RunRubeCycle { request_id, cycles } => {
-                if let Some(&existing) = self._DedupByReqId.get(&request_id) {
-                    return HostResponse::JobAccepted { job_id: existing, deduplicated: true };
-                }
-                let job_id = self._NextJobId;
-                self._NextJobId += 1;
-                let cycles = cycles.clamp(1, 256);
-                let max_replay = self._MaxReplay;
-                let cancel = CancellationToken::New();
-                let shared = Arc::new(Mutex::new(HostJobShared {
-                    state:  HostJobState::Running,
-                    events: VecDeque::with_capacity(max_replay),
-                }));
-                let shared_bg = Arc::clone(&shared);
-                let cancel_bg = cancel.clone();
-                let _ = std::thread::Builder::new()
-                    .name(format!("trellis-host-job-{job_id}"))
-                    .spawn(move || {
-                        let mut layout = Layout::New();
-                        let top = layout.AddModule("host_top", ModuleId::None(), &[], &[], crate::rube::module::KernelKind::None);
-                        let gate = AndGate::WithParent(&mut layout, "host_top.and0", top);
-                        layout.SealModule(top);
-                        layout.Freeze();
-                        let mut engine = SimEngine::Create(&layout);
-                        for c in 0..cycles {
-                            if cancel_bg.IsCancelled() {
-                                if let Ok(mut guard) = shared_bg.lock() {
-                                    guard.state = HostJobState::Cancelled;
-                                }
-                                return;
-                            }
-                            engine.SetBool(gate.In1(), (c & 1) == 1);
-                            engine.SetBool(gate.In2(), (c & 2) == 2);
-                            engine.StepCycle();
-                            let out = engine.GetBool(gate.Out());
-                            if let Ok(mut guard) = shared_bg.lock() {
-                                if guard.events.len() >= max_replay {
-                                    guard.events.pop_front();
-                                }
-                                guard.events.push_back((u64::from(c) + 1, format!("cycle={} out={}", c + 1, out)));
-                            }
-                        }
-                        if let Ok(mut guard) = shared_bg.lock()
-                            && guard.state == HostJobState::Running
-                        {
-                            guard.state = HostJobState::Completed;
-                        }
-                    });
-
-                self._DedupByReqId.insert(request_id, job_id);
-                self._Jobs.insert(job_id, HostJobEntry { shared, cancel });
-                return HostResponse::JobAccepted { job_id, deduplicated: false };
-            }
+            HostRequest::RunRubeCycle { request_id, cycles } => self.StartCycles( request_id, cycles),
             HostRequest::PollJob { job_id, since_seq } => {
-                let Some(entry) = self._Jobs.get(&job_id) else {
-                    return HostResponse::Rejected { reason: format!("Stale or unknown job handle {job_id}") };
-                };
-                let Ok(guard) = entry.shared.lock() else {
-                    return HostResponse::Rejected { reason: "Host job state lock poisoned".into() };
-                };
-                let events = guard.events.iter().filter(|(seq, _)| *seq > since_seq).cloned().collect();
-                return HostResponse::JobSnapshot { job_id, state: guard.state, events };
+                self.WithJob( job_id, |job| job.Snapshot( job_id, since_seq))
             }
             HostRequest::CancelJob { job_id } => {
-                let Some(entry) = self._Jobs.get(&job_id) else {
-                    return HostResponse::Rejected { reason: format!("Stale or unknown job handle {job_id}") };
-                };
-                entry.cancel.Cancel();
-                if let Ok(mut guard) = entry.shared.lock() {
-                    guard.state = HostJobState::Cancelled;
-                }
-                return HostResponse::Cancelled { job_id, acknowledged: true };
+                self.WithJob( job_id, |job| HostResponse::Cancelled { job_id, acknowledged: job.Cancel() })
             }
         }
     }
+
+    // Polling and cancellation see one consistent state and event window
+    fn  WithJob( &self, id: u64, action: impl FnOnce( &mut HostJobShared) -> HostResponse) -> HostResponse
+    {
+        let Some( job) = self._Jobs.Value( &id) else {
+            return HostResponse::Rejected { reason: format!( "Stale or unknown job handle {id}") };
+        };
+        let mut guard = job.lock().unwrap_or_else( std::sync::PoisonError::into_inner);
+        action( &mut guard)
+    }
+
+    // Register a request only after a worker exists to deliver its result
+    fn  StartCycles( &mut self, requestId: u64, cycles: u32) -> HostResponse
+    {
+        if let Some( previous) = self._DedupByReqId.Value( &requestId) {
+            if previous.cycles != cycles {
+                return HostResponse::Rejected {
+                    reason: format!( "Request {requestId} already specifies {} cycles, received {cycles}", previous.cycles),
+                };
+            }
+            return HostResponse::JobAccepted { job_id: previous.jobId, deduplicated: true };
+        }
+        if !( 1..=256).contains( &cycles) {
+            return HostResponse::Rejected { reason: "Expected 1 to 256 cycles".into() };
+        }
+        let     jobId = self._NextJobId;
+        let     job = Arc::new( Mutex::new( HostJobShared {
+            _State:     HostJobState::Running,
+            _Events:    VecDeque::with_capacity( K_REPLAY_LIMIT),
+        }));
+        let     worker = job.clone();
+        let     launch = std::thread::Builder::new().name( format!( "trellis-host-job-{jobId}")).spawn( move || {
+            let     run = std::panic::catch_unwind( || RunCycles( &worker, cycles));
+            if run.is_err() {
+                let mut guard = worker.lock().unwrap_or_else( std::sync::PoisonError::into_inner);
+                if guard._State == HostJobState::Running {
+                    guard._State = HostJobState::Failed;
+                }
+            }
+        });
+        if let Err( error) = launch {
+            return HostResponse::Rejected { reason: format!( "Could not start cycle worker: {error}") };
+        }
+        self._NextJobId += 1;
+        self._DedupByReqId.InsertKey( requestId, CycleRequest { cycles, jobId });
+        self._Jobs.InsertKey( jobId, job);
+        HostResponse::JobAccepted { job_id: jobId, deduplicated: false }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+// Compute outside the shared lock. A cancelled job can discard at most one in-flight cycle.
+fn  RunCycles( job: &Mutex< HostJobShared>, cycles: u32)
+{
+    let mut layout = Layout::New();
+    let     top = layout.AddModule( "host_top", ModuleId::None(), &[], &[], crate::rube::module::KernelKind::None);
+    let     gate = AndGate::WithParent( &mut layout, "host_top.and0", top);
+    layout.SealModule( top);
+    layout.Freeze();
+    let mut engine = SimEngine::Create( &layout);
+    USeg::FromLen( cycles).Span( |c| {
+        engine.SetBool( gate.In1(), ( c & 1) == 1);
+        engine.SetBool( gate.In2(), ( c & 2) == 2);
+        engine.StepCycle();
+        let     seq = c + 1;
+        let     event = format!( "cycle={seq} out={}", engine.GetBool( gate.Out()));
+        job.lock().unwrap().Publish( u64::from( seq), event, seq == cycles)
+    });
 }
 
 // Frame a host message with version header: [u16 version_le][u32 len_le][payload]

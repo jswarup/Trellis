@@ -57,6 +57,7 @@ pub mod waveform;
 mod signal_color;
 pub use activity_bar::{ActivityTab, view_activity_bar};
 pub use app::{AppMessage, AppState, TabDocument, run_app};
+pub use geometry_load::LoadGeometryMeasured;
 pub use bottom_tray::{BottomTab, BottomTrayAction, view_bottom_tray};
 pub use cask_view::{
     Cask2dAction, Cask2dViewerState, CaskRenderer, view_cask, view_cask_root, view_cask2d,
