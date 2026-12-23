@@ -175,27 +175,23 @@ impl<'a, T: Send + Sync> From<SpawnQuellNode<'a, T>> for ChoreNode
     // Convert the source value into the destination representation
     fn from(val: SpawnQuellNode<'a, T>) -> Self
     {
-        // Restore typed arguments and invoke the spawn callback
-        fn spawn_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
+        // Restore a typed MutArr over one disjoint slice and invoke its erased callback.
+        fn invoke_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
         {
-            // SAFETY: `ptr`/`len` originate from `val._Data` whose borrow outlives the chore execution.
+            // SAFETY:
+            // - Owner & lifetime: the caller owns the backing buffer for `val._Data` and must
+            //   join the Atelier launch before dropping or mutating it outside this chore tree.
+            // - Initialization & aliasing: `ptr..ptr + len` refers to initialized `T` elements.
+            //   Spawn chunks are partitioned into disjoint `[start, start + sz)` ranges before
+            //   dispatch, and the single quell job runs only after all spawn jobs complete.
             let arr = unsafe { crate::silo::arr::MutArr::FromRaw(ptr as *mut T, len) };
-            // SAFETY: `fn_ptr` was erased from `fn(MutArr<'_, T>, &mut dyn IWorker)` with identical ABI.
+            // SAFETY: `fn_ptr` was erased from `fn(MutArr<'_, T>, &mut dyn IWorker)` with the
+            // exact same type `T` and ABI in this `From` implementation.
             let f: fn(crate::silo::arr::MutArr<'_, T>, &mut dyn IWorker) =
                 unsafe { std::mem::transmute(fn_ptr) };
             f(arr, worker);
         }
 
-        // Restore typed arguments and invoke the quell callback
-        fn quell_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
-        {
-            // SAFETY: `ptr`/`len` originate from `val._Data` whose borrow outlives the chore execution.
-            let arr = unsafe { crate::silo::arr::MutArr::FromRaw(ptr as *mut T, len) };
-            // SAFETY: `fn_ptr` was erased from `fn(MutArr<'_, T>, &mut dyn IWorker)` with identical ABI.
-            let f: fn(crate::silo::arr::MutArr<'_, T>, &mut dyn IWorker) =
-                unsafe { std::mem::transmute(fn_ptr) };
-            f(arr, worker);
-        }
         ChoreNode::SpawnQuell(ErasedSpawnQuell { _DataPtr:    val._Data.Data() as usize,
                                                  _DataLen:    val._Data.Size(),
                                                  _ElemSize:   std::mem::size_of::<T>() as u32,
@@ -205,8 +201,8 @@ impl<'a, T: Send + Sync> From<SpawnQuellNode<'a, T>> for ChoreNode
                                                                        ChoreTarget::Cpu),
                                                  _SpawnFnPtr: val._SpawnFn as usize,
                                                  _QuellFnPtr: val._QuellFn as usize,
-                                                 _SpawnThunk: spawn_thunk::<T>,
-                                                 _QuellThunk: quell_thunk::<T>, })
+                                                 _SpawnThunk: invoke_thunk::<T>,
+                                                 _QuellThunk: invoke_thunk::<T>, })
     }
 }
 #[macro_export]
@@ -428,7 +424,7 @@ pub fn PostChoreNode(node: ChoreNode, maestro: &Maestro, tails: &mut Stash<u16>)
                                                      quell_fn(data_ptr, data_len, quell_ptr, w);
                                                  }));
             tails.PushBack(quell_job);
-            let total_weight = data_len * sq._ItemWeight;
+            let total_weight = data_len.saturating_mul(sq._ItemWeight);
             if !sq._IsCpu || total_weight <= 20 {
                 // 20 is placeholder for FusionThres
                 let spawn_fn = sq._SpawnThunk;
@@ -440,7 +436,7 @@ pub fn PostChoreNode(node: ChoreNode, maestro: &Maestro, tails: &mut Stash<u16>)
                 return spawn_job;
             }
             let num_maestros = maestro.State().map(|s| s.SzThreads()).unwrap_or(1);
-            let mut c = num_maestros * 2;
+            let mut c = num_maestros.saturating_mul(2);
             let max_chunks = total_weight / 20; // placeholder for FusionThres
             if c > max_chunks {
                 c = max_chunks;
@@ -454,7 +450,12 @@ pub fn PostChoreNode(node: ChoreNode, maestro: &Maestro, tails: &mut Stash<u16>)
             while start < data_len {
                 let rem = data_len - start;
                 let sz = if rem < chunk_size { rem } else { chunk_size };
-                let chunk_ptr = data_ptr + (start * sq._ElemSize) as usize;
+                let offset_bytes = (start as usize)
+                    .checked_mul(sq._ElemSize as usize)
+                    .expect("SpawnQuell partition byte offset overflow");
+                let chunk_ptr = data_ptr
+                    .checked_add(offset_bytes)
+                    .expect("SpawnQuell partition pointer overflow");
                 let spawn_fn = sq._SpawnThunk;
                 let spawn_ptr = sq._SpawnFnPtr;
                 let spawn_job = maestro.ConstructJob(quell_job,

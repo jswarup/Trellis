@@ -531,6 +531,38 @@ jeeves_test!( Heist, SpawnQuellCpuBasic, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Heist, SpawnQuellDisjointPartitionsAndQuellOrder, |ctx| {
+    let mut buff = crate::silo::buff::Buff::FromDispenser( 1003, |_| 0u32);
+    let     spawn_quell = crate::CpuSpawnQuell!(
+        buff.MutArr(),
+        |mut chunk, _w| {
+            let     len = chunk.Size();
+            USeg::FromLen( len).Traverse( |i| {
+                // Record exact visit count and chunk-relative offset so overlap or skips fail.
+                let     val = chunk.Arr()[i];
+                *chunk.GetMut( i).unwrap() = val + 1;
+            });
+        },
+        |mut all, _w| {
+            // Quell runs after every spawn partition finishes.
+            let     len = all.Size();
+            USeg::FromLen( len).Traverse( |i| {
+                let     val = all.Arr()[i];
+                assert_eq!( val, 1, "element {i} visited {val} times before quell");
+                *all.GetMut( i).unwrap() = val + 10;
+            });
+        }
+    );
+    let     atelier = Atelier::Reset( 4);
+    atelier.MainMaestro().PostChoreTree( spawn_quell.into());
+    atelier.DoLaunch();
+    USeg::FromLen( buff.Len()).Traverse( |i| {
+        jeeves_assert_eq!( ctx, buff[i], 11);
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!( Heist, HeistTryAllocJobExhaustion, |ctx| {
     let     atelier = Atelier::Reset( 1);
     let     state = atelier.State();
