@@ -14,6 +14,10 @@ use core::any::Any;
 // Own expression nodes and variable attributes, reuse equivalent nodes through interning,
 // and stage repository changes for rollback and Flux import.
 
+
+mod flux_io;
+mod intern;
+use intern::{HashExprView, ExprViewsStructurallyEqual};
 //-------------------------------------------------------------------------------------------------
 
 /// Shared expression-node contract for cloning, type inspection, borrowed views, and Flux export.
@@ -67,146 +71,24 @@ impl Clone for ExprEntry
 
 //-------------------------------------------------------------------------------------------------
 
-impl IFluxExportSource for ExprEntry
-{
-    // Expose fields to the Flux export sink
-    fn  FetchFieldExp< 'a>( &'a self, field: &mut FieldExp< 'a>)
-    {
-        match self
-        {
-            Self::Empty => *field = FieldExp::Null,
-            Self::Expr( expression) => expression.FetchFieldExp( field),
-        }
-    }
-}
-
-//-------------------------------------------------------------------------------------------------
-
-/// Stages imported node fields before constructing a concrete expression entry.
-#[derive( Default)]
-struct ExprNodeBuilder
-{
-    _Type:     String,
-    _Value:    f64,
-    _VarIndex: u32,
-    _Poly:     PolyExpr,
-    _Op:       LogicOp,
-    _Left:     u32,
-    _Right:    u32,
-    _Cond:     u32,
-    _IfTrue:   u32,
-    _IfFalse:  u32,
-    _Name:     String,
-    _Arg:      u32,
-}
-
-// Construct an expression from the imported node fields
-fn construct_expr_from_builder(b: ExprNodeBuilder) -> Option<ExprEntry>
-{
-    match b._Type.as_str()
-    {
-        "RealExpr" => Some( ExprEntry::Expr( Box::new( RealExpr::New( b._Value)))),
-        "VarExpr" => Some( ExprEntry::Expr( Box::new( VarExpr::New( b._VarIndex)))),
-        "SumExpr" =>
-        {
-            let     coSize = b._Poly.CommonSize();
-            Some( ExprEntry::Expr( Box::new( SumExpr::New( b._Poly.IntoChildren(), coSize))))
-        }
-        "ProdExpr" =>
-        {
-            let     coSize = b._Poly.CommonSize();
-            Some( ExprEntry::Expr( Box::new( ProdExpr::New( b._Poly.IntoChildren(), coSize))))
-        }
-        "PowExpr" =>
-        {
-            let     coSize = b._Poly.CommonSize();
-            Some( ExprEntry::Expr( Box::new( PowExpr::New( b._Poly.IntoChildren(), coSize))))
-        }
-        "LogicExpr" =>
-        {
-            let isUnary = b._Right == u32::MAX;
-            if ( b._Op == LogicOp::Not) != isUnary
-            {
-                return None;
-            }
-            Some( ExprEntry::Expr( Box::new( LogicExpr::New( b._Op, b._Left, b._Right))))
-        }
-        "CondExpr" => Some( ExprEntry::Expr( Box::new( CondExpr::New( b._Cond, b._IfTrue, b._IfFalse)))),
-        "FuncExpr" => Some( ExprEntry::Expr( Box::new( FuncExpr::New( b._Name, b._Arg)))),
-        _ => None,
-    }
-}
-
-//-------------------------------------------------------------------------------------------------
-
-/// Borrows an expression entry and publishes a validated node after its fields are imported.
-struct ExprEntryImport<'a>
-{
-    _Target:  &'a mut ExprEntry,
-    _Builder: ExprNodeBuilder,
-}
-
-impl IObjectImport for ExprEntryImport<'_>
-{
-    // Resolve an import destination for the named field
-    fn Field(&mut self, key: &str) -> Result<FieldImp<'_>, FluxError>
-    {
-        let b = &mut self._Builder;
-        return Ok(match key {
-            "Type" => FieldImp::FluxSource(&mut b._Type),
-            "_Value" => FieldImp::FluxSource(&mut b._Value),
-            "_VarIndex" => FieldImp::FluxSource(&mut b._VarIndex),
-            "_Poly" => FieldImp::FluxSource(&mut b._Poly),
-            "_Op" => FieldImp::FluxSource(&mut b._Op),
-            "_Left" => FieldImp::FluxSource(&mut b._Left),
-            "_Right" => FieldImp::FluxSource(&mut b._Right),
-            "_Cond" => FieldImp::FluxSource(&mut b._Cond),
-            "_IfTrue" => FieldImp::FluxSource(&mut b._IfTrue),
-            "_IfFalse" => FieldImp::FluxSource(&mut b._IfFalse),
-            "_Name" => FieldImp::FluxSource(&mut b._Name),
-            "_Arg" => FieldImp::FluxSource(&mut b._Arg),
-            _ => return Err(FluxError::TypeMismatch),
-        });
-    }
-
-    // Commit the staged state
-    fn Commit(self: Box<Self>) -> Result<(), FluxError>
-    {
-        let Self { _Target: target,
-                   _Builder: builder, } = *self;
-        let entry = construct_expr_from_builder(builder).ok_or(FluxError::TypeMismatch)?;
-        *target = entry;
-        return Ok(());
-    }
-}
-
-impl IFluxImportSource for ExprEntry
-{
-    // Expose writable fields to the Flux importer
-    fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
-    {
-        *field = FieldImp::Obj(Box::new(ExprEntryImport { _Target:  self,
-                                                          _Builder: ExprNodeBuilder::default(), }));
-    }
-}
 
 //-------------------------------------------------------------------------------------------------
 /// Compact hash-to-expression-ID entry used to find an existing equivalent node.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
-struct InternEntry
+pub(super) struct InternEntry
 {
-    _Hash: u64,
-    _Id:   u32,
+    pub(super) _Hash: u64,
+    pub(super) _Id:   u32,
 }
 
 /// Snapshot of repository lengths used to roll back newly appended expression state.
 #[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExprCheckpoint
 {
-    _ExprCount:        u32,
-    _VarCount:         u32,
-    _SymbolIndexCount: u32,
-    _InternCount:      u32,
+    pub(super) _ExprCount:        u32,
+    pub(super) _VarCount:         u32,
+    pub(super) _SymbolIndexCount: u32,
+    pub(super) _InternCount:      u32,
 }
 
 impl ExprCheckpoint
@@ -233,9 +115,9 @@ impl ExprCheckpoint
 /// lookup state unless explicitly committed.
 pub struct ExprTransaction< 'a>
 {
-    _Repos:      &'a mut ExprRepos,
-    _Checkpoint: ExprCheckpoint,
-    _Committed:  bool,
+    pub(super) _Repos:      &'a mut ExprRepos,
+    pub(super) _Checkpoint: ExprCheckpoint,
+    pub(super) _Committed:  bool,
 }
 
 impl< 'a> ExprTransaction< 'a>
@@ -280,10 +162,10 @@ impl Drop for ExprTransaction< '_>
 #[derive( Clone)]
 pub struct ExprRepos
 {
-    _Exprs:       Stash< ExprEntry>,
-    _VarAttribs:  Stash< VarAttrib>,
-    _SymbolIndex: Stash< u32>,
-    _InternIndex: Stash< InternEntry>,
+    pub(super) _Exprs:       Stash< ExprEntry>,
+    pub(super) _VarAttribs:  Stash< VarAttrib>,
+    pub(super) _SymbolIndex: Stash< u32>,
+    pub(super) _InternIndex: Stash< InternEntry>,
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -1692,201 +1574,3 @@ impl Default for ExprRepos
 
 //-------------------------------------------------------------------------------------------------
 
-impl IFluxExportSource for ExprRepos
-{
-    // Expose fields to the Flux export sink
-    fn  FetchFieldExp< 'a>( &'a self, field: &mut FieldExp< 'a>)
-    {
-        let     mut step = 0u32;
-        let     repos = self;
-        *field = FieldExp::Obj( Box::new( move |key, item| {
-            if step == 0 {
-                *key = "_Exprs".to_string();
-                *item = FieldExp::FluxSource( &repos._Exprs);
-                step += 1;
-                return true;
-            }
-            if step == 1 {
-                *key = "_VarAttribs".to_string();
-                *item = FieldExp::FluxSource( &repos._VarAttribs);
-                step += 1;
-                return true;
-            }
-            false
-        }));
-    }
-}
-
-//-------------------------------------------------------------------------------------------------
-
-/// Stages imported repository contents before replacing the destination repository.
-struct ExprReposImport<'a>
-{
-    _Target: &'a mut ExprRepos,
-    _Stage:  ExprRepos,
-}
-
-impl IObjectImport for ExprReposImport<'_>
-{
-    // Resolve an import destination for the named field
-    fn Field(&mut self, key: &str) -> Result<FieldImp<'_>, FluxError>
-    {
-        return match key {
-            "_Exprs" => Ok(FieldImp::FluxSource(&mut self._Stage._Exprs)),
-            "_VarAttribs" => Ok(FieldImp::FluxSource(&mut self._Stage._VarAttribs)),
-            _ => Err(FluxError::TypeMismatch),
-        };
-    }
-
-    // Commit the staged state
-    fn Commit(self: Box<Self>) -> Result<(), FluxError>
-    {
-        let Self { _Target: target,
-                   _Stage: mut stage, } = *self;
-        stage.RebuildSymbolIndex();
-        *target = stage;
-        return Ok(());
-    }
-}
-
-impl IFluxImportSource for ExprRepos
-{
-    // Expose writable fields to the Flux importer
-    fn FetchFieldImp<'a>(&'a mut self, field: &mut FieldImp<'a>)
-    {
-        // Preserve partial-update semantics while keeping failed imports isolated.
-        let stage = ExprRepos { _Exprs:       self._Exprs.clone(),
-                                _VarAttribs:  self._VarAttribs.clone(),
-                                _SymbolIndex: Stash::New(),
-                                _InternIndex: Stash::New(), };
-        *field = FieldImp::Obj(Box::new(ExprReposImport { _Target: self,
-                                                          _Stage:  stage, }));
-    }
-}
-
-//-------------------------------------------------------------------------------------------------
-
-// Mix bytes into the FNV hash
-#[inline]
-fn FnvMixBytes(mut h: u64, bytes: &[u8]) -> u64
-{
-    let mut i = 0usize;
-    while i < bytes.len()
-    {
-        h ^= u64::from(bytes[i]);
-        h = h.wrapping_mul(0x100000001b3);
-        i += 1;
-    }
-    return h;
-}
-
-// Mix a u32 value into the FNV hash
-#[inline]
-fn FnvMixU32(h: u64, v: u32) -> u64
-{
-    return FnvMixBytes(h, &v.to_le_bytes());
-}
-
-// Hash poly view
-fn HashPolyView(mut h: u64, tag: u8, poly: &PolyView<'_>) -> u64
-{
-    h = FnvMixBytes(h, &[tag]);
-    h = FnvMixU32(h, poly.CommonSize());
-    h = FnvMixU32(h, poly.SizeChild());
-    let mut i = 0u32;
-    while i < poly.SizeChild()
-    {
-        h = FnvMixU32(h, poly.Child(i));
-        i += 1;
-    }
-    return h;
-}
-
-// Hash expression view
-fn HashExprView(view: &ExprView<'_>) -> u64
-{
-    let h = 0xcbf29ce484222325u64;
-    return match view
-    {
-        ExprView::Real(v) =>
-        {
-            let h = FnvMixBytes(h, &[0]);
-            FnvMixBytes(h, &v.to_bits().to_le_bytes())
-        }
-        ExprView::Var(varId) =>
-        {
-            let h = FnvMixBytes(h, &[1]);
-            FnvMixU32(h, *varId)
-        }
-        ExprView::Sum(poly) => HashPolyView(h, 2, poly),
-        ExprView::Prod(poly) => HashPolyView(h, 3, poly),
-        ExprView::Pow(poly) => HashPolyView(h, 4, poly),
-        ExprView::Func { name, arg } =>
-        {
-            let h = FnvMixBytes(h, &[5]);
-            let h = FnvMixU32(h, name.len() as u32);
-            let h = FnvMixBytes(h, name.as_bytes());
-            FnvMixU32(h, *arg)
-        }
-        ExprView::Logic { op, left, right } =>
-        {
-            let h = FnvMixBytes(h, &[6, *op as u8]);
-            let h = FnvMixU32(h, *left);
-            FnvMixU32(h, *right)
-        }
-        ExprView::Cond { condition, ifTrue, ifFalse } =>
-        {
-            let h = FnvMixBytes(h, &[7]);
-            let h = FnvMixU32(h, *condition);
-            let h = FnvMixU32(h, *ifTrue);
-            FnvMixU32(h, *ifFalse)
-        }
-    };
-}
-
-// Poly views equal
-fn PolyViewsEqual(a: &PolyView<'_>, b: &PolyView<'_>) -> bool
-{
-    if a.CommonSize() != b.CommonSize() || a.SizeChild() != b.SizeChild()
-    {
-        return false;
-    }
-    let mut i = 0u32;
-    while i < a.SizeChild()
-    {
-        if a.Child(i) != b.Child(i)
-        {
-            return false;
-        }
-        i += 1;
-    }
-    return true;
-}
-
-// Expression views structurally equal
-fn ExprViewsStructurallyEqual(a: &ExprView<'_>, b: &ExprView<'_>) -> bool
-{
-    return match (a, b)
-    {
-        (ExprView::Real(x), ExprView::Real(y)) => x.to_bits() == y.to_bits(),
-        (ExprView::Var(x), ExprView::Var(y)) => x == y,
-        (ExprView::Sum(x), ExprView::Sum(y))
-        | (ExprView::Prod(x), ExprView::Prod(y))
-        | (ExprView::Pow(x), ExprView::Pow(y)) => PolyViewsEqual(x, y),
-        (ExprView::Func { name: na, arg: aa }, ExprView::Func { name: nb, arg: ab }) =>
-        {
-            na == nb && aa == ab
-        }
-        (
-            ExprView::Logic { op: oa, left: la, right: ra },
-            ExprView::Logic { op: ob, left: lb, right: rb },
-        ) => oa == ob && la == lb && ra == rb,
-        (
-            ExprView::Cond { condition: ca, ifTrue: ta, ifFalse: fa },
-            ExprView::Cond { condition: cb, ifTrue: tb, ifFalse: fb },
-        ) => ca == cb && ta == tb && fa == fb,
-        _ => false,
-    };
-}
-
-//-------------------------------------------------------------------------------------------------

@@ -6,7 +6,7 @@ Trellis develops a human–AI coworking model for building Rust software people 
 
 ## Starting point and delivery order
 
-**Merged baseline updated on 2026-12-23 (`02bdd77` + Phase 6).** Build profiles (`cpu-core`, `gpu-wgpu`, `spirv-drove`, `desktop`, `python`, `tests`), top monolith splits (`gpu_decoder`, `fascia/app`, `labyrinth/decoder`, `flux/file`), theme-aware `SignalColorFor`, `WorkbenchSettings` Flux persistence, waveform filter/pin/shortcuts, `OperationReviewRecord::RenderMemoryMapMermaid`, `zero_alloc_gate`, `python_stub_parity`, `safety_comments_gate`, `HeadlessHost`, `HypervisorRuntime`, and `HingeLink::ApplyContactImpulse` are complete and verified.
+**Merged baseline updated on 2026-12-23 (`8d3fb45` + Phase 8).** Build profiles (`cpu-core`, `gpu-wgpu`, `spirv-drove`, `desktop`, `python`, `tests`, `examples`), monolith splits (`gpu_decoder`, `fascia/app`, `labyrinth/decoder`, `flux/file`, `examples_workspace`, `sketch_view`, `cask_view`, `exprrepos`, `sketch_tool`), `xeom` analytic CAD diagnosis, theme-aware `SignalColorFor`, `WorkbenchSettings` Flux persistence + Settings tab UI, waveform filter/pin/shortcuts, `OperationReviewRecord::RenderMemoryMapMermaid`, `zero_alloc_gate`, `python_stub_parity`, `safety_comments_gate`, `HeadlessHost`, `HypervisorRuntime`, and `HingeLink::ApplyContactImpulse` are complete and verified.
 
 ### Completed foundations
 

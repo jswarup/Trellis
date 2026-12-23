@@ -54,9 +54,12 @@ impl SketchCsg
 
         // 1. Process triangles from Mesh A
         tA.Traverse(|tri| {
-            let p0 = Self::VertexPos(vA.Get(tri[0]).unwrap());
-            let p1 = Self::VertexPos(vA.Get(tri[1]).unwrap());
-            let p2 = Self::VertexPos(vA.Get(tri[2]).unwrap());
+            let (Some(a0), Some(a1), Some(a2)) = (vA.Get(tri[0]), vA.Get(tri[1]), vA.Get(tri[2])) else {
+                return;
+            };
+            let p0 = Self::VertexPos(a0);
+            let p1 = Self::VertexPos(a1);
+            let p2 = Self::VertexPos(a2);
             let centroid = [
                 (p0[0] + p1[0] + p2[0]) / 3.0,
                 (p0[1] + p1[1] + p2[1]) / 3.0,
@@ -68,23 +71,25 @@ impl SketchCsg
                 CsgOp::Intersection => insideB,
             };
             if keepA {
-                let col = vA.Get(tri[0]).unwrap().Color();
-                Self::EmitTriangle([p0, p1, p2], col, &mut out_positions, &mut out_colors, &mut out_triangles, &mut out_edges);
+                Self::EmitTriangle([p0, p1, p2], a0.Color(), &mut out_positions, &mut out_colors, &mut out_triangles, &mut out_edges);
             }
         });
 
         // 2. Process triangles from Mesh B
         tB.Traverse(|tri| {
-            let p0 = Self::VertexPos(vB.Get(tri[0]).unwrap());
-            let p1 = Self::VertexPos(vB.Get(tri[1]).unwrap());
-            let p2 = Self::VertexPos(vB.Get(tri[2]).unwrap());
+            let (Some(b0), Some(b1), Some(b2)) = (vB.Get(tri[0]), vB.Get(tri[1]), vB.Get(tri[2])) else {
+                return;
+            };
+            let p0 = Self::VertexPos(b0);
+            let p1 = Self::VertexPos(b1);
+            let p2 = Self::VertexPos(b2);
             let centroid = [
                 (p0[0] + p1[0] + p2[0]) / 3.0,
                 (p0[1] + p1[1] + p2[1]) / 3.0,
                 (p0[2] + p1[2] + p2[2]) / 3.0,
             ];
             let insideA = Self::IsPointInsideMesh(centroid, vA, tA);
-            let col = vB.Get(tri[0]).unwrap().Color();
+            let col = b0.Color();
 
             match op {
                 CsgOp::Union => {
@@ -164,9 +169,12 @@ impl SketchCsg
         let mut hitCount = 0u32;
 
         triangles.Traverse(|tri| {
-            let v0 = Self::VertexPos(vertices.Get(tri[0]).unwrap());
-            let v1 = Self::VertexPos(vertices.Get(tri[1]).unwrap());
-            let v2 = Self::VertexPos(vertices.Get(tri[2]).unwrap());
+            let (Some(a0), Some(a1), Some(a2)) = (vertices.Get(tri[0]), vertices.Get(tri[1]), vertices.Get(tri[2])) else {
+                return;
+            };
+            let v0 = Self::VertexPos(a0);
+            let v1 = Self::VertexPos(a1);
+            let v2 = Self::VertexPos(a2);
 
             if Self::RayIntersectsTriangle(point, rayDir, v0, v1, v2) {
                 hitCount += 1;
