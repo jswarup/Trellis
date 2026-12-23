@@ -2652,6 +2652,7 @@ jeeves_test!( Fascia, SketchPreviewPublicationOrderAndClosure, |ctx| {
     jeeves_assert_eq!( ctx, app.GeometryCount(), 0);
     let _ = app.update( AppMessage::HeistEvent( ready.clone()));
     let _ = app.update( AppMessage::HeistEvent( ready));
+    jeeves_assert!( ctx, app.output.Entries().Any( |entry| entry.message.contains( "job already finished")));
     let _ = app.update( AppMessage::HeistEvent( late));
     let _ = app.update( AppMessage::HeistEvent( HeistUiEvent::Finished { job_id: first }));
     jeeves_assert_eq!( ctx, app.GeometryCount(), 1);
@@ -2665,6 +2666,12 @@ jeeves_test!( Fascia, SketchPreviewPublicationOrderAndClosure, |ctx| {
     let _ = app.update( AppMessage::HeistEvent( HeistUiEvent::Finished { job_id: missing }));
     let _ = app.update( AppMessage::HeistEvent( discarded));
     jeeves_assert!( ctx, matches!( app.output.GetJob( missing).unwrap().status, JobStatus::Failed { .. }));
+
+    let     ( stopped, afterStop) = TakePreview( &mut app, tab);
+    let _ = app.update( AppMessage::CancelJob( stopped));
+    let _ = app.update( AppMessage::HeistEvent( afterStop));
+    jeeves_assert_eq!( ctx, app.output.GetJob( stopped).unwrap().status, JobStatus::Cancelled);
+    jeeves_assert_eq!( ctx, app.output.GetJob( stopped).unwrap().cancel_reason.as_deref(), Some( "Cancellation requested"));
 
     let     ( closed, afterClose) = TakePreview( &mut app, tab);
     let _ = app.update( AppMessage::CloseTab( index));

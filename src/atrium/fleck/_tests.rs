@@ -592,6 +592,56 @@ jeeves_test!(Fleck, PtsToDtoConversion, |_ctx| {
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fleck, PtsBatchesPreserveRowsAndHeader, |ctx| {
+    use crate::fleck::ptio::ReadPts;
+    use std::io::BufReader;
+    use std::sync::atomic::AtomicBool;
+
+    let     cancel = AtomicBool::new( false);
+    let     body = "1.25e-2,-3,4,0.5,255,0,128 // point\r\n".repeat( 2_000);
+    let     text = format!( "# coordinates\n2001\r\n{body}9 8 7");
+    let     expected = ParsePts( &text).unwrap();
+    let     actual = ReadPts( &mut BufReader::with_capacity( 13, text.as_bytes()), &cancel).unwrap();
+    jeeves_assert_eq!( ctx, actual.Count(), 2001);
+    jeeves_assert_eq!( ctx, actual._HeaderCount, 2001);
+    jeeves_assert_eq!( ctx, actual, expected);
+
+    // A later one-field line cannot replace the original header.
+    let     text = format!( "2\n1 2 3\n#{}\n42\n4 5 6", "x".repeat( 65_536));
+    let     actual = ReadPts( &mut text.as_bytes(), &cancel).unwrap();
+    jeeves_assert_eq!( ctx, actual._HeaderCount, 2);
+    jeeves_assert_eq!( ctx, actual.Count(), 2);
+    let mut invalid = &b"1 2 3\n\xff\n"[..];
+    jeeves_assert!( ctx, ReadPts( &mut invalid, &cancel).is_err());
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, PtsCancellationDuringRead, |ctx| {
+    use crate::fleck::ptio::ReadPts;
+    use std::io::{ BufReader, Read };
+    use std::sync::atomic::{ AtomicBool, Ordering };
+
+    /// Cancels after the first row, before the importer can ask for a second one.
+    struct Source< 'a>( &'a AtomicBool);
+
+    impl Read for Source< '_>
+    {
+        fn  read( &mut self, bytes: &mut [u8]) -> std::io::Result< usize>
+        {
+            assert!( !self.0.swap( true, Ordering::AcqRel), "Unexpected read after cancellation");
+            b"0 1 2\n".as_slice().read( bytes)
+        }
+    }
+
+    let     cancel = AtomicBool::new( false);
+    let mut source = BufReader::new( Source( &cancel));
+    let     error = ReadPts( &mut source, &cancel).unwrap_err();
+    jeeves_assert_eq!( ctx, error, "Loading cancelled.");
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fleck, PtsParseBytesAndStream, |_ctx| {
     let bytes = b"10.0 20.0 30.0\n";
     let cloudFromBytes = ParsePtsBytes(bytes.into()).unwrap();

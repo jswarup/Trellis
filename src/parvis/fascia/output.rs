@@ -275,7 +275,11 @@ impl OutputStore
     // Record a worker result only for its original pending request
     pub(super) fn  AcceptSketchResult( &mut self, id: JobId, source: SketchOrigin, timing: WorkTiming) -> bool
     {
-        let Some( job) = self.PendingJobMut( id) else { return false; };
+        let Some( job) = self.PendingJobMut( id) else {
+            let     reason = if self.GetJob( id).is_some() { "job already finished" } else { "unknown job" };
+            self.Log( DiagnosticSeverity::Info, "Jobs", format!( "Skipped sketch result for {id}: {reason}"));
+            return false;
+        };
         if job.sketch != Some( source) {
             self.Log( DiagnosticSeverity::Warning, "Jobs", format!( "Ignored mismatched sketch result for {id}"));
             return false;

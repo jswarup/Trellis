@@ -130,6 +130,14 @@ impl GeometryProvider for FleckGeometryProvider
         if ext.eq_ignore_ascii_case("e57") {
             return crate::fleck::E57Reader::Open(path)?.IntoGeometry(4 * 1024 * 1024, cancelled);
         }
+        if ext.eq_ignore_ascii_case( "pts") {
+            let     file = std::fs::File::open( path).map_err( |error| error.to_string())?;
+            let     cloud = crate::fleck::ptio::ReadPts( &mut std::io::BufReader::new( file), cancelled)?;
+            if cancelled.load( std::sync::atomic::Ordering::Acquire) {
+                return Err( "Loading cancelled.".into());
+            }
+            return GeometryAssetFromPts( cloud);
+        }
         let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         return self.LoadFromContent(ext, &content);
     }

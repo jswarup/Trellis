@@ -11,6 +11,8 @@ use crate::{
     { Arr, Buff, Stash, traits::IArr },
 };
 use std::fmt;
+use std::io::BufRead;
+use std::sync::atomic::{ AtomicBool, Ordering };
 
 // PTS point-cloud records, text grammar, and import/export adapters.
 
@@ -228,14 +230,52 @@ impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
             let     streamSz = parser.InStream().Size();
             ( streamSz / 32).max( 128)
         };
-        let     mut pointsStash = Stash::< PtsPoint>::WithCapacity( estimatedCap);
+        let mut rows = PtsRows::New( estimatedCap);
+        rows._HeaderCount = cloud._HeaderCount;
+        let     matched = self.Match( parser, &mut rows);
+        *cloud = rows.Finish();
+        matched
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Owns parsed points across batches. Only the first data row can supply a count.
+struct PtsRows
+{
+    _Points:        Stash< PtsPoint>,
+    _HeaderCount:   u32,
+    _FirstLine:     bool,
+}
+
+impl PtsRows
+{
+    // Reserve from the input size without trusting a file's declared count
+    fn  New( capacity: u32) -> Self
+    {
+        Self { _Points: Stash::WithCapacity( capacity), _HeaderCount: u32::MAX, _FirstLine: true }
+    }
+
+    // Transfer the completed cloud once, after all input has been accepted
+    fn  Finish( self) -> PtsCloud
+    {
+        PtsCloud { _Points: self._Points.IntoBuff(), _HeaderCount: self._HeaderCount }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+impl IGrammar< PtsRows> for PtsGrammar
+{
+    // Append complete rows using the same token rules for files and in-memory streams
+    fn  Match( &self, parser: &mut Parser, rows: &mut PtsRows) -> bool
+    {
         let     mut m = parser.CurrMark();
         let     commentGrammar = ShardTree!( ( "#" | "//" ) < *( Charset::EndLine().Negative()) < "\n");
         let     numGrammar = ShardTree!( Real);
         let     hspcGrammar = ShardTree!( +[ " \t," ] );
         let     nlGrammar = ShardTree!( ( ?'\r' < '\n' ) | '\r' );
         // Helper: skip whitespace, comments, and empty lines
-        let     mut isFirstLine = true;
         let     skippable = ShardTree!( *( commentGrammar | [" \r\n\t,"]));
         while m < parser.InStream().Size() {
             if let      Some( nextM) = parser.Parse( &skippable, m) {
@@ -249,7 +289,7 @@ impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
             let     mut numCount = 0u32;
             while m < parser.InStream().Size() {
                 let     currByte = parser.GetAt( m);
-                if let      Some( nextM) = parser.Parse( &commentGrammar, m) {
+                if matches!( currByte, b'#' | b'/') && let Some( nextM) = parser.Parse( &commentGrammar, m) {
                     m = nextM;
                     break;
                 }
@@ -279,12 +319,11 @@ impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
                     m = nextM;
                 }
             }
-            if isFirstLine && numCount == 1 {
-                // Header line with total points count
-                cloud._HeaderCount = lineNums[0] as u32;
-                isFirstLine = false;
+            if rows._FirstLine && numCount == 1 {
+                rows._HeaderCount = lineNums[0] as u32;
+                rows._FirstLine = false;
             } else if numCount >= 3 {
-                isFirstLine = false;
+                rows._FirstLine = false;
                 let     pt = if numCount == 3 {
                     PtsPoint::New( lineNums[0], lineNums[1], lineNums[2])
                 } else if numCount == 4 {
@@ -314,20 +353,44 @@ impl< 'a> IGrammar< PtsParseCtx< 'a>> for PtsGrammar
                 } else {
                     PtsPoint::New( lineNums[0], lineNums[1], lineNums[2])
                 };
-                pointsStash.Push( pt);
+                rows._Points.Push( pt);
             }
             // Advance past newline
             if let      Some( nextM) = parser.Parse( &nlGrammar, m) {
                 m = nextM;
             }
         }
-        cloud._Points = pointsStash.IntoBuff();
         parser.SetCurrMark( m);
         true
     }
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
+/// Parse complete UTF-8 rows in batches. The temporary text buffer holds at most
+/// the batch target plus one line, including a final line without a newline.
+pub(crate) fn  ReadPts( reader: &mut impl BufRead, cancelled: &AtomicBool) -> Result< PtsCloud, String>
+{
+    const BATCH: usize = 64 * 1024;
+    let mut text = String::with_capacity( BATCH);
+    let mut rows = PtsRows::New( 128);
+    loop {
+        if cancelled.load( Ordering::Acquire) {
+            return Err( "Loading cancelled.".into());
+        }
+        let     end = reader.read_line( &mut text).map_err( |error| error.to_string())? == 0;
+        if !text.is_empty() && ( end || text.len() >= BATCH) {
+            PtsGrammar.ParseStr( &text, &mut rows).map_err( |error| error.to_string())?;
+            text.clear();
+        }
+        if end {
+            break;
+        }
+    }
+    drop( text);
+    Ok( rows.Finish())
+}
+
+//-------------------------------------------------------------------------------------------------
 /// Parses a .pts point cloud file from a string slice.
 pub fn  ParsePts( input: &str) -> Result< PtsCloud, String>
 {

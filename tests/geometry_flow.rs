@@ -102,7 +102,7 @@ enum Case< 'a>
 {
     Rectangle,
     Nested,
-    Points( &'a Path),
+    Points( &'a Path, u32),
 }
 
 // Add a closed square to the sketch before starting its measurement
@@ -159,7 +159,7 @@ fn  Trial( input: Case< '_>, iteration: u32, gpu: &mut Option< UploadProbe>)
 {
     let mut app = AppState::new();
     match input {
-        Case::Points( path) => {
+        Case::Points( path, _) => {
             // The test drives the future directly so it can record the worker's timing.
             let _ = app.update( AppMessage::OpenFile( path.into()));
         }
@@ -178,7 +178,7 @@ fn  Trial( input: Case< '_>, iteration: u32, gpu: &mut Option< UploadProbe>)
     PEAK.store( baseline, Ordering::Relaxed);
     let     start = Instant::now();
     let     ( asset, timing) = match input {
-        Case::Points( path) => Import( &mut app, path),
+        Case::Points( path, _) => Import( &mut app, path),
         _ => Preview( &mut app),
     };
     let     diagnostic = start.elapsed();
@@ -188,7 +188,8 @@ fn  Trial( input: Case< '_>, iteration: u32, gpu: &mut Option< UploadProbe>)
     let     upload = gpu.as_mut().map( |probe| probe.Upload( &asset, view.Mode()));
     let     peak = PEAK.load( Ordering::Relaxed).saturating_sub( baseline);
     let     cancelled = match input {
-        Case::Points( path) => {
+        Case::Points( path, count) => {
+            assert_eq!( asset.PointCount(), count, "A partial point cloud cannot count as a completed import");
             let     token = Arc::new( AtomicBool::new( true));
             let     error = block_on( LoadGeometryMeasured( path.into(), token)).unwrap_err();
             error.contains( "cancelled")
@@ -230,7 +231,8 @@ fn  GeometryFlow()
     let     file = std::fs::File::create_new( &path).unwrap();
     let     points = PointFile( path);
     let mut writer = BufWriter::new( file);
-    USeg::FromLen( if benchmark { 100_000 } else { 1_000 }).Traverse( |i| {
+    let     count = if benchmark { 100_000 } else { 1_000 };
+    USeg::FromLen( count).Traverse( |i| {
         writeln!( writer, "{} {} {}", i % 500, i / 500, i % 17).unwrap();
     });
     writer.flush().unwrap();
@@ -238,7 +240,7 @@ fn  GeometryFlow()
     USeg::FromLen( if benchmark { 6 } else { 1 }).Traverse( |trial| {
         Trial( Case::Rectangle, trial, &mut gpu);
         Trial( Case::Nested, trial, &mut gpu);
-        Trial( Case::Points( &points.0), trial, &mut gpu);
+        Trial( Case::Points( &points.0, count), trial, &mut gpu);
     });
 }
 

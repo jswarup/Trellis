@@ -178,12 +178,10 @@ impl<'a, T: Send + Sync> From<SpawnQuellNode<'a, T>> for ChoreNode
         // Restore a typed MutArr over one disjoint slice and invoke its erased callback.
         fn invoke_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
         {
-            // SAFETY:
-            // - Owner & lifetime: the caller owns the backing buffer for `val._Data` and must
-            //   join the Atelier launch before dropping or mutating it outside this chore tree.
-            // - Initialization & aliasing: `ptr..ptr + len` refers to initialized `T` elements.
-            //   Spawn chunks are partitioned into disjoint `[start, start + sz)` ranges before
-            //   dispatch, and the single quell job runs only after all spawn jobs complete.
+            // SAFETY: The caller must keep the initialized, writable backing buffer alive
+            // and exclusively reserved until the Atelier launch joins. Each spawn receives
+            // a disjoint range of len elements. Quell receives the whole buffer only after
+            // all spawn jobs have finished.
             let arr = unsafe { crate::silo::arr::MutArr::FromRaw(ptr as *mut T, len) };
             // SAFETY: `fn_ptr` was erased from `fn(MutArr<'_, T>, &mut dyn IWorker)` with the
             // exact same type `T` and ABI in this `From` implementation.

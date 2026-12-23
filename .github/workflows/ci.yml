@@ -27,5 +27,5 @@ jobs:
         run: cargo check --all-targets
       - name: Cargo clippy (all targets)
         run: cargo clippy --all-targets -- -D warnings
-      - name: Cargo test (lib)
-        run: cargo test --lib
+      - name: Cargo test (library and integration)
+        run: cargo test --lib --tests
