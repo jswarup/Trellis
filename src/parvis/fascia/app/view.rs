@@ -88,7 +88,15 @@ impl AppState
                 match active_tab.kind {
                     TabKind::Welcome => view_welcome(palette),
                     TabKind::Settings => {
-                        view_settings(self.theme, palette, self.show_sidebar, self.show_status_bar)
+                        view_settings(
+                            self.theme,
+                            palette,
+                            self.show_sidebar,
+                            self.show_status_bar,
+                            self.show_bottom_tray,
+                            self.show_properties,
+                            self.examples_ws.CircuitSplit(),
+                        )
                     }
                     TabKind::FileEditor => {
                         if let Some(editor) = self._Documents.Editor(active_tab.id) {
@@ -530,7 +538,8 @@ fn view_search_sidebar<'a>(
 
 // Build the settings view
 fn view_settings<'a>(current_theme: FasciaTheme, palette: ThemePalette, show_sidebar: bool,
-                     show_status_bar: bool)
+                     show_status_bar: bool, show_bottom_tray: bool, show_properties: bool,
+                     circuit_split: f32)
                      -> Element<'a, AppMessage>
 {
     let header =
@@ -596,6 +605,25 @@ fn view_settings<'a>(current_theme: FasciaTheme, palette: ThemePalette, show_sid
     .padding([8, 14])
     .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
     .on_press(AppMessage::ToggleStatusBar);
+    let toggle_bottom_btn = button(
+        text(if show_bottom_tray { "✓ Bottom Tray Visible" } else { "✕ Bottom Tray Hidden" }).size(13),
+    )
+    .padding([8, 14])
+    .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+    .on_press(AppMessage::ToggleBottomTray);
+    let toggle_props_btn = button(
+        text(if show_properties { "✓ Properties Visible" } else { "✕ Properties Hidden" }).size(13),
+    )
+    .padding([8, 14])
+    .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+    .on_press(AppMessage::ToggleProperties);
+    let split_label = text(format!("Default Circuit + Timing Split: {:.0}%", circuit_split * 100.0))
+        .size(13)
+        .style(move |_| text::Style { color: Some(palette.text_secondary) });
+    let reset_btn = button(text("Reset Preferences to Defaults").size(13))
+        .padding([8, 14])
+        .style(move |_, status| FasciaStyle::toolbar_button(palette, status))
+        .on_press(AppMessage::ResetSettings);
     let content =
         column![header,
                 Space::new().height(Length::Fixed(20.0)),
@@ -605,8 +633,14 @@ fn view_settings<'a>(current_theme: FasciaTheme, palette: ThemePalette, show_sid
                 Space::new().height(Length::Fixed(24.0)),
                 layout_header,
                 Space::new().height(Length::Fixed(8.0)),
-                row![toggle_sidebar_btn, toggle_statusbar_btn].spacing(10),].padding([32, 48])
-                                                                            .max_width(600.0);
+                row![toggle_sidebar_btn, toggle_statusbar_btn].spacing(10),
+                Space::new().height(Length::Fixed(8.0)),
+                row![toggle_bottom_btn, toggle_props_btn].spacing(10),
+                Space::new().height(Length::Fixed(12.0)),
+                split_label,
+                Space::new().height(Length::Fixed(14.0)),
+                reset_btn,].padding([32, 48])
+                              .max_width(600.0);
     scrollable(container(content).width(Length::Fill)
                                  .align_x(Alignment::Center)).into()
 }

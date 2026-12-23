@@ -216,4 +216,45 @@ jeeves_test!( Xeom, InvalidAndExtremeInputs, |ctx| {
     jeeves_assert_eq!( ctx, big.Eval( f64::INFINITY), Err( GeomError::NonFinite));
 });
 
+jeeves_test!( Xeom, PlateWallDiagnosis, XplrExample, |ctx| {
+    let wall = Plane3::New( Frame3::FromNormal( O, WORLD.X()).unwrap());
+    let bore_ok = Cylinder3::New(
+        Frame3::New( Point3::New( 8.0, 20.0, 0.0), WORLD.X(), WORLD.Y()).unwrap(),
+        5.0,
+    ).unwrap();
+    let bore_thin = Cylinder3::New(
+        Frame3::New( Point3::New( 8.0, 20.0, 0.0), WORLD.X(), WORLD.Y()).unwrap(),
+        6.5,
+    ).unwrap();
+
+    let rep_ok = CheckWallToCylinderGap( &wall, &bore_ok, 2.5).unwrap();
+    jeeves_assert!( ctx, ( rep_ok.signed_gap - 3.0).abs() < 1e-12);
+    jeeves_assert!( ctx, rep_ok.passes);
+
+    let rep_thin = CheckWallToCylinderGap( &wall, &bore_thin, 2.5).unwrap();
+    jeeves_assert!( ctx, ( rep_thin.signed_gap - 1.5).abs() < 1e-12);
+    jeeves_assert!( ctx, !rep_thin.passes);
+
+    let ax_a = Line3::New( O, WORLD.Z()).unwrap();
+    let ax_b = Line3::New( Point3::New( 8.0, 20.0, 0.0), WORLD.Z()).unwrap();
+    let align = CheckAxisAlignment( &ax_a, &ax_b, Tolerance::New( 1e-6, 1e-6).unwrap()).unwrap();
+    jeeves_assert!(
+        ctx,
+        matches!( align, LineRelation::Parallel { distance } if ( distance - 8.0f64.hypot( 20.0)).abs() < 1e-9)
+    );
+
+    let summary = format!(
+        "Xeom Analytic CAD Diagnosis\n\nWall-to-bore (r=5.0 mm): gap={:.3} mm (min 2.5 mm -> {})\nWall-to-bore (r=6.5 mm): gap={:.3} mm (min 2.5 mm -> {})\nAxis alignment: {:?}",
+        rep_ok.signed_gap, rep_ok.passes,
+        rep_thin.signed_gap, rep_thin.passes,
+        align
+    );
+    return Ok( Box::new( crate::fenst::example::ExampleText::New(
+        "Measure analytic wall clearance and axis alignment",
+        "example://Xeom/PlateWallDiagnosis",
+        "txt",
+        summary,
+    )));
+});
+
 //-------------------------------------------------------------------------------------------------

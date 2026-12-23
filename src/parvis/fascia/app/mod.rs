@@ -90,6 +90,7 @@ pub enum AppMessage
     SelectTab(usize),
     ToggleSidebar,
     ToggleStatusBar,
+    ResetSettings,
     SelectTheme(FasciaTheme),
     ToggleTheme,
     OpenSettings,

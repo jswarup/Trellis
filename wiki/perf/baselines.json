@@ -22,7 +22,16 @@
     },
     "labyrinth_perf": {
       "target": "examples/labyrinth_perf.rs",
-      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+      "measured": {
+        "train_cpu_median_ms": 126.91,
+        "train_cpu_tok_per_s": 8069,
+        "train_wgpu_median_ms": 47.25,
+        "train_wgpu_tok_per_s": 21671,
+        "infer_cpu_decode_15tok_ms": 1.074,
+        "infer_cpu_tok_per_s": 13969,
+        "infer_wgpu_4b_decode_15tok_ms": 25.147,
+        "infer_wgpu_4b_tok_per_s": 596
+      }
     },
     "rube_perf": {
       "target": "examples/rube_perf.rs",

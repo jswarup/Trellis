@@ -1296,6 +1296,12 @@ impl AppState
             AppMessage::ToggleStatusBar => {
                 self.show_status_bar = !self.show_status_bar;
             }
+            AppMessage::ResetSettings => {
+                let defaults = crate::fascia::settings::WorkbenchSettings::default();
+                self.ApplySettings(&defaults);
+                self.SavePersistedSettings();
+                self.status_info.message = "Reset workbench preferences to defaults".into();
+            }
             AppMessage::SelectTheme(t) => {
                 self.theme = t;
                 let palette = self.palette();

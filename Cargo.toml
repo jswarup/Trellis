@@ -32,8 +32,9 @@ pyo3 = { version = "0.23", optional = true, features = ["auto-initialize"] }
 spirv-builder = { git = "https://github.com/Rust-GPU/rust-gpu.git", rev = "63d5a41422010cd3f732b587b9dcd1d1a2b42de7", version = "0.10.0-alpha.1", optional = true }
 
 [features]
-default = ["tests", "desktop", "gpu-wgpu", "spirv-drove"]
-tests = []
+default = ["examples", "tests", "desktop", "gpu-wgpu", "spirv-drove"]
+examples = []
+tests = ["examples"]
 desktop = ["dep:iced", "dep:iced_aw", "dep:cosmic-text", "gpu-wgpu"]
 gpu-wgpu = ["dep:wgpu"]
 spirv-drove = ["dep:spirv-builder"]
