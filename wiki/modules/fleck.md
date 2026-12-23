@@ -20,16 +20,16 @@ A prepared asset also needs to be easy to frame in the viewer. Fleck keeps the o
 
 ## 1. Module Overview & Mission
 
-`fleck` is Trellis's 3D geometric asset representation, point cloud ingestion, and parametric solid CAD modeling engine. It combines external file ingestion (Wavefront OBJ meshes and dense LiDAR PTS point clouds) with a full suite of constructive 3D solid operations:
+`fleck` reads 3D assets and point clouds, edits sketches and builds meshes from sketch profiles. For the proposed editable solid model and the current limits of mesh operations, see the [solid modeling and diagnosis plan](../plans/solid-modeling-and-diagnosis.md).
 - **3D Solid Sweep (`sketch_sweep.rs`)**: Sweeps 2D closed sketch profiles along arbitrary 3D spatial paths using Frenet-Serret and Bishop rotation-minimizing parallel transport frames.
 - **3D Solid Loft (`sketch_loft.rs`)**: Lofts between multiple distinct planar cross-sections with parametric curve correspondence and smooth skin interpolation.
-- **Constructive Solid Geometry Booleans (`sketch_csg.rs`)**: CSG Union, Difference, and Intersection operations over watertight triangle boundary meshes.
-- **Extrusion & Revolve (`sketch_extrude.rs`, `sketch_revolve.rs`)**: Linear prism extrusion and signed rotational revolve solids around arbitrary 3D axes.
+- **Constructive solid geometry** (`sketch_csg.rs`) offers experimental union, difference and intersection operations on triangle meshes. See the [known limitation](#42-centroid-parity-csg-sketch_csgrs).
+- **Extrusion and revolve** (`sketch_extrude.rs`, `sketch_revolve.rs`) extend a profile along the workplane normal or rotate it around the workplane X or Y axis.
 - **Adaptive Sagitta Tessellation (`sketch_tessellate.rs`)**: Converts parametric curves into piecewise-linear chords respecting max sagitta chordal error tolerances.
 - **Asset Normalization & Buffers (`geometry.rs`)**: Packs vertex positions, calculated surface normals, and triangle indices into flat GPU-ready buffers (`GeometryAsset`).
 
 ### Design Principles
-- **Watertight Manifold Guarantees**: All solid operations generate closed, 2-manifold triangle meshes with consistent outward-facing normals and clean end caps.
+- **Solid validity** requires checking that the surface encloses the intended volume without gaps or self-intersections. A successful mesh operation alone cannot establish that guarantee.
 - **Contiguous Buffer Optimization**: Polygon vertex indices, coordinates, and computed surface normals are packed into flat `silo::Buff` arrays.
 - **Torsion-Free Sweep Frames**: Uses Bishop rotation-minimizing frames along 3D sweep paths to prevent artificial twisting and degenerate self-intersections.
 - **Decoupled Graphics**: `fleck` has zero dependency on `wgpu` or graphics hardware; it produces pure geometry DTOs ready for ingestion by `swarm::viewport`.
@@ -47,7 +47,7 @@ flowchart TD
         Loft[sketch_loft.rs: Multi-Profile Loft]
         CSG[sketch_csg.rs: Boolean Union/Diff/Intersect]
         Tessellate[sketch_tessellate.rs: Adaptive Sagitta]
-        MeshGen[sketch_mesh.rs: Watertight Mesh Builder]
+        MeshGen[sketch_mesh.rs: Sketch Wireframe]
     end
     subgraph ExternalIngestion
         WaveObjIO[waveobjio.rs: Wavefront OBJ Parser]
@@ -59,16 +59,16 @@ flowchart TD
     end
     subgraph AssetModels
         Geometry[geometry.rs: GeometryAsset & FleckGeometryAssetExt]
-        SketchFlux[sketch_flux.rs: Flux .flx Solid Serialization]
+        SketchFlux[sketch_flux.rs: Flux Sketch Serialization]
         SketchIO[sketch_io.rs: Sketch Document Import/Export]
     end
 
-    Extrude --> MeshGen
-    Revolve --> MeshGen
-    Sweep --> MeshGen
-    Loft --> MeshGen
-    CSG --> MeshGen
-    Tessellate --> MeshGen
+    Extrude --> Geometry
+    Revolve --> Geometry
+    Sweep --> Geometry
+    Loft --> Geometry
+    CSG --> Geometry
+    Tessellate --> Extrude
     MeshGen --> Geometry
     WaveObjIO --> Geometry
     PtIO --> Geometry
@@ -126,6 +126,8 @@ Constructed via `GeometryAsset::FromMesh`, `GeometryAsset::FromMeshF64`, `Geomet
 
 ### 4.2 Centroid-Parity CSG (`sketch_csg.rs`)
 `SketchCsg::Apply(mesh_a, mesh_b, op)` computes `CsgOp::Union`, `CsgOp::Difference`, or `CsgOp::Intersection` by classifying each existing input triangle's centroid with ray-casting parity against the partner mesh without splitting faces.
+
+**Known limitation, 23 December 2026 at `6a13572`.** Each extruded mesh can have its own center and display scale. [SketchCsg](../../src/atrium/fleck/sketch_csg.rs) compares these display coordinates directly. In a [two-cube check](../plans/solid-modeling-and-diagnosis.md#a-failure-to-fix-before-trusting-solids), boxes separated by 20 mm returned eight intersection faces. Treat these results as experimental and avoid using them to establish clearance or volume.
 
 ---
 

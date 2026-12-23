@@ -113,6 +113,8 @@ compiler. Renode tests need the emulator, matching guest ELF, and
 ## Further reading
 
 - [Architecture and folder guide](wiki/architecture.md)
+- [Solid modeling, visualization and AI-assisted diagnosis plan](wiki/plans/solid-modeling-and-diagnosis.md)
+- [Simulation roadmap and worked traffic example](wiki/plans/geometry-simulation-roadmap.md)
 - [Workbench and simulation evolution roadmap](wiki/plans/remaining-implementation-roadmap.md)
 - [Geometry viewer](wiki/geometry-viewer.md)
 - [Flux binary and text file format design](wiki/formats/flux-file-format.md)
