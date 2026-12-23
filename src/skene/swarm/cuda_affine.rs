@@ -46,7 +46,9 @@ impl AffineQueue< '_>
         let     api = context._Api;
         let     mut queue = AffineQueue { _Engine: engine, _Stream: 0, _Event: 0 };
         // A nonblocking stream has independent ordering. This event only signals completion.
+        // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
         CheckCuda( api, unsafe { ( api.cu_stream_create)( &mut queue._Stream, K_STREAM_NONBLOCKING) }, "cuStreamCreate")?;
+        // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
         CheckCuda( api, unsafe { ( api.cu_event_create)( &mut queue._Event, K_EVENT_DISABLE_TIMING) }, "cuEventCreate")?;
         return Ok( queue);
     }
@@ -60,6 +62,7 @@ impl Drop for AffineQueue< '_>
         if let Ok( context) = self._Engine.BindContext()
         {
             let     api = context._Api;
+            // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
             unsafe {
                 if self._Stream != 0
                 {
@@ -90,6 +93,7 @@ impl HostStaging< '_>
         let     context = engine.BindContext()?;
         let     api = context._Api;
         let     mut ptr = core::ptr::null_mut();
+        // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
         CheckCuda( api, unsafe { ( api.cu_mem_host_alloc)( &mut ptr, bytes, 0) }, "cuMemHostAlloc")?;
         return Ok( HostStaging { _Engine: engine, _Ptr: ptr.cast() });
     }
@@ -102,6 +106,7 @@ impl Drop for HostStaging< '_>
     {
         if let Ok( context) = self._Engine.BindContext()
         {
+            // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
             unsafe { ( context._Api.cu_mem_free_host)( self._Ptr.cast()) };
         }
     }
@@ -168,6 +173,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         let     api = super::Driver()?;
         let     limit = |attribute| -> Result< u32, SwarmError> {
             let     mut value = 0;
+            // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
             CheckCuda( api, unsafe { ( api.cu_device_get_attribute)( &mut value, attribute, engine._Device) },
                        "cuDeviceGetAttribute")?;
             return u32::try_from( value).map_err( |_| SwarmError::ExecutionError( "Invalid CUDA device limit"));
@@ -237,6 +243,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         self._State = SubmissionState::Retired;
         // The validated bindings are independent allocations. Pinned staging remains exclusively
         // owned until the event following both copies and the kernel has completed.
+        // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
         unsafe {
             core::ptr::copy_nonoverlapping( inputHost.as_ptr(), staging, inputHost.len());
             CheckCuda( api, ( api.cu_memcpy_htod_async)( self._Inputs._Ptr, staging.cast(), self._Inputs.Size(), stream),
@@ -267,6 +274,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         }
         let     context = self._Queue._Engine.BindContext()?;
         let     api = context._Api;
+        // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
         let     code = unsafe { ( api.cu_event_query)( self._Queue._Event) };
         if code == K_CUDA_NOT_READY
         {
@@ -285,6 +293,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         }
         let     context = self._Queue._Engine.BindContext()?;
         let     api = context._Api;
+        // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
         let     code = unsafe { ( api.cu_event_synchronize)( self._Queue._Event) };
         return self.AcceptCompletion( api, code, "cuEventSynchronize");
     }
@@ -306,6 +315,7 @@ impl< 'a> CudaPreparedAffine< 'a>
         self._State = SubmissionState::Idle;
         // The event follows the device-to-host copy. The returned view borrows staging exclusively
         // against further submissions, so the backing storage cannot change while it is read.
+        // SAFETY: CUDA driver API calls use validated pinned/device handles owned by `CudaOxideEngine` and `CudaStream`.
         let     slice = unsafe {
             core::slice::from_raw_parts( self._Staging._Ptr.add( self._InputLen as usize), self._OutputLen as usize)
         };

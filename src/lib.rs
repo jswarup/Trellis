@@ -30,6 +30,7 @@ pub use atrium::karst;
 pub use atrium::labyrinth;
 pub use atrium::metron;
 pub use atrium::rube;
+pub use atrium::xeom;
 pub use atrium::zephyr;
 
 #[cfg( feature = "desktop")]

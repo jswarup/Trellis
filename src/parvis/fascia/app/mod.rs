@@ -30,7 +30,6 @@ use crate::fenst::rube_resource::DADDA_EXAMPLE_URI;
 use crate::silo::{Arr, IArr, Stash};
 use iced::widget::text_editor;
 use iced::{Point, Size, Task, mouse};
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -151,11 +150,12 @@ pub struct AppState
     _SearchJobId:            Option<crate::fascia::output::JobId>,
     pub cursor_pos:          Point,
     pub heist:               HeistUiRuntime,
-    _SketchSaves:            BTreeMap<JobId, PendingSketchSave>,
+    _SketchSaves:            Stash<(JobId, PendingSketchSave)>,
     _CloseQueue:             Stash<TabId>,
     _ClosePrompt:            Option<TabId>,
     _CloseAfterSave:         Option<TabId>,
     _ExitAfterClose:         bool,
+    _PersistSettings:        bool,
 }
 
 //-----------------------------------------------------------------------------------------------------------------------------
@@ -194,8 +194,8 @@ impl Default for AppState
                _SearchJobId: None,
                cursor_pos: Point::ORIGIN,
                heist: HeistUiRuntime::New(),
-               _SketchSaves: BTreeMap::new(), _CloseQueue: Stash::New(), _ClosePrompt: None,
-               _CloseAfterSave: None, _ExitAfterClose: false }
+               _SketchSaves: Stash::New(), _CloseQueue: Stash::New(), _ClosePrompt: None,
+               _CloseAfterSave: None, _ExitAfterClose: false, _PersistSettings: false }
     }
 }
 
@@ -205,6 +205,30 @@ impl AppState
 {
     // Construct AppState
     pub fn new() -> Self { Self::default() }
+
+    // Construct AppState and load user preferences from `DefaultPath` if present
+    pub fn WithPersistedSettings() -> Self
+    {
+        let mut state = Self { _PersistSettings: true, ..Self::default() };
+        if let Some(path) = crate::fascia::settings::WorkbenchSettings::DefaultPath()
+            && path.exists()
+            && let Ok(loaded) = crate::fascia::settings::WorkbenchSettings::LoadFrom(&path)
+        {
+            state.ApplySettings(&loaded);
+        }
+        return state;
+    }
+
+    // Persist user preferences when running in interactive desktop mode
+    pub(super) fn SavePersistedSettings(&self)
+    {
+        if !self._PersistSettings {
+            return;
+        }
+        if let Some(path) = crate::fascia::settings::WorkbenchSettings::DefaultPath() {
+            let _ = self.CaptureSettings().SaveTo(&path);
+        }
+    }
 
     // Capture current workbench layout and theme preferences
     pub fn CaptureSettings(&self) -> crate::fascia::settings::WorkbenchSettings
@@ -841,7 +865,7 @@ impl AppState
 /// Launches the interactive Fascia desktop GUI application.
 pub fn run_app() -> iced::Result
 {
-    iced::application(AppState::new, AppState::update, AppState::view).title(|state: &AppState| {
+    iced::application(AppState::WithPersistedSettings, AppState::update, AppState::view).title(|state: &AppState| {
         if let Some(tab) = state.tab_manager.active_tab() {
             format!("{} - Fascia", tab.title)
         } else {

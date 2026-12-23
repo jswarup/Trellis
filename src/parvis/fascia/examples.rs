@@ -208,6 +208,7 @@ impl ExampleBrowser
                     let (ptr, len) = children.IntoRawParts();
                     let ids = Buff::FromDispenser(len, |child| {
                         let id = self._Nodes.Size();
+                        // SAFETY: `child < len` from `children.IntoRawParts()` so `ptr.add(child)` is initialized and moved once.
                         let xplr = unsafe { std::ptr::read(ptr.add(child as usize)) };
                         self._Nodes.Push(ExampleNode { _Xplr:     xplr,
                                                        _Children: None,
@@ -216,6 +217,7 @@ impl ExampleBrowser
                     });
                     if len > 0 {
                         let layout = std::alloc::Layout::array::<Box<dyn Xplr>>(len as usize).unwrap();
+                        // SAFETY: all `len` elements were moved out above and `ptr` was allocated by `Buff` with `layout`.
                         unsafe { std::alloc::dealloc(ptr as *mut u8, layout); }
                     }
                     self._Nodes[index]._Children = Some(ids);

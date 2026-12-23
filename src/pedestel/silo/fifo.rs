@@ -69,6 +69,7 @@ impl< T, const N: usize> Fifo< T, N>
         if self.IsEmpty() {
             None
         } else {
+            // SAFETY: `!self.IsEmpty()` guarantees `_Head` points to an initialized ring-buffer slot.
             let     val = unsafe { self._Data[self._Head as usize].assume_init_read() };
             self._Head += 1;
             if self._Head == N as u32 {
@@ -83,6 +84,7 @@ impl< T, const N: usize> Fifo< T, N>
         if self.IsEmpty() {
             None
         } else {
+            // SAFETY: `!self.IsEmpty()` guarantees `_Head` points to an initialized ring-buffer slot.
             unsafe { Some( self._Data[self._Head as usize].assume_init_ref()) }
         }
     }

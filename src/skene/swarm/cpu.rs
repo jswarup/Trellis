@@ -408,6 +408,7 @@ impl ComputeDevice {
         for z in 0..threads_z {
             for y in 0..threads_y {
                 for x in 0..threads_x {
+                    // SAFETY: serial loop runs one `(x, y, z)` invocation at a time over exclusive `raw_buffers[out_idx]`.
                     let mut out_slices = [unsafe { outPart.Alias() }];
                     kernel.Execute(in_slices.Arr(), (&mut out_slices).into(), x, y, z);
                 }

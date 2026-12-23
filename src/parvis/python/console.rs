@@ -195,6 +195,7 @@ impl PythonConsoleEngine
             let thread_id = self._ActiveThreadId.load( Ordering::SeqCst);
             if thread_id != 0
             {
+                // SAFETY: GIL is held and `thread_id` is non-zero from `Python::with_gil` on the active console thread.
                 unsafe {
                     let modified = pyo3::ffi::PyThreadState_SetAsyncExc(
                         thread_id as std::os::raw::c_long,

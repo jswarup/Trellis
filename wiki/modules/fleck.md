@@ -12,6 +12,8 @@ In the walkthrough’s triangle file, `f 1 2 3` refers to the first, second, and
 
 A prepared asset also needs to be easy to frame in the viewer. Fleck keeps the original bounds, meaning the minimum and maximum coordinates of the source, while preparing centered, scaled positions for rendering. That lets the viewer fit a model even when the original coordinates are far from the origin. Later sections cover generating geometry from a sketch. For example, pushing a closed shape through a distance is called **extrusion**. A rectangle extruded straight out of its plane gives you a box. [Geometry asset code](../../src/atrium/fleck/geometry.rs) · [Extrusion implementation](../../src/atrium/fleck/sketch_extrude.rs)
 
+For measurements in model coordinates, convert a sketch workplane into a checked [Xeom frame](xeom.md). Xeom also evaluates curves and surfaces directly from their dimensions.
+
 **Path:** [`src/atrium/fleck/`](../../src/atrium/fleck/)\
 **Crate Member:** `trellis::fleck`  
 **Status:** 3D Geometry & Solid Modeling Subsystem

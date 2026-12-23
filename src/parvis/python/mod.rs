@@ -159,6 +159,7 @@ fn ensure_python_home()
     {
         let trimmed = path.trim();
         if !trimmed.is_empty() {
+            // SAFETY: called once inside `INIT.call_once` before `prepare_freethreaded_python()` spawns threads.
             unsafe {
                 std::env::set_var( "PYTHONHOME", trimmed);
             }

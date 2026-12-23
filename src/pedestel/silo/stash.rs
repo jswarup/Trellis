@@ -60,6 +60,7 @@ impl< T> Stash< T>
             // Release owned resources and finish scoped cleanup
             fn  drop( &mut self) {
                 for i in 0..self.init {
+                    // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
                     unsafe {
                         ptr::drop_in_place( self.raw._Ptr.add( i as usize));
                     }
@@ -71,6 +72,7 @@ impl< T> Stash< T>
             init: 0,
         };
         for i in 0..initial_size {
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe {
                 ptr::write( guard.raw.Ptr().add( i as usize), dispenser( i));
             }
@@ -79,6 +81,7 @@ impl< T> Stash< T>
         let     ( ptr, c) = guard.raw.Take().IntoRawParts();
         std::mem::forget( guard);
         Self {
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             _Buff: unsafe { RawBuff::FromRawParts( ptr, c) },
             _Sz: AtomicU32::new( initial_size),
         }
@@ -95,6 +98,7 @@ impl< T> Stash< T>
         );
         let     mut new_raw = RawBuff::WithCapacity( new_cap);
         if cur_sz > 0 {
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe {
                 ptr::copy_nonoverlapping( self._Buff.Ptr(), new_raw.Ptr(), cur_sz as usize);
             }
@@ -137,6 +141,7 @@ impl< T> Stash< T>
         if cur_sz >= self._Buff.Cap() {
             self.grow();
         }
+        // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
         unsafe {
             ptr::write( self._Buff.Ptr().add( cur_sz as usize), val);
         }
@@ -152,6 +157,7 @@ impl< T> Stash< T>
         } else {
             let     new_sz = cur_sz - 1;
             self._Sz.store( new_sz, Ordering::Release);
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe { Some( ptr::read( self._Buff.Ptr().add( new_sz as usize))) }
         }
     }
@@ -163,6 +169,7 @@ impl< T> Stash< T>
         if cur_sz == 0 {
             None
         } else {
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe { Some( &mut *self._Buff.Ptr().add( ( cur_sz - 1) as usize)) }
         }
     }
@@ -175,6 +182,7 @@ impl< T> Stash< T>
         if cur_sz == 0 {
             None
         } else {
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe { Some( *self._Buff.Ptr().add( ( cur_sz - 1) as usize)) }
         }
     }
@@ -217,6 +225,7 @@ impl< T> Stash< T>
         if cur_sz == cur_cap {
             self._Sz.store( 0, Ordering::Release);
             let     ( ptr, cap) = self._Buff.Take().IntoRawParts();
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             return unsafe { Buff::FromRawParts( ptr, cap) };
         }
         if cur_sz == 0 {
@@ -226,6 +235,7 @@ impl< T> Stash< T>
         self.ReplaceBuffer( cur_sz);
         self._Sz.store( 0, Ordering::Release);
         let     ( ptr, cap) = self._Buff.Take().IntoRawParts();
+        // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
         unsafe { Buff::FromRawParts( ptr, cap) }
     }
 
@@ -295,6 +305,7 @@ impl< T> Stash< T>
         if sz == 0 {
             MutArr::Empty()
         } else {
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe { MutArr::New( self._Buff.Ptr(), sz) }
         }
     }
@@ -304,6 +315,7 @@ impl< T> Stash< T>
     pub fn  Stk< 'a>(&'a self) -> Stk< 'a, T> {
         Stk::Create(
             &self._Sz,
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe { MutArr::New( self._Buff.Ptr(), self._Buff.Cap()) },
         )
     }
@@ -339,6 +351,7 @@ impl< T> Index< u32> for Stash< T> {
     fn  index( &self, index: u32) -> &Self::Output
     {
         assert!( index < self.Size(), "Index out of bounds");
+        // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
         unsafe { &*self._Buff.Ptr().add( index as usize) }
     }
 }
@@ -347,6 +360,7 @@ impl< T> IndexMut< u32> for Stash< T> {
     fn  index_mut( &mut self, index: u32) -> &mut Self::Output
     {
         assert!( index < self.Size(), "Index out of bounds");
+        // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
         unsafe { &mut *self._Buff.Ptr().add( index as usize) }
     }
 }
@@ -414,6 +428,7 @@ impl< T> Drop for Stash< T> {
             fn  drop( &mut self) {
                 while self.remaining > 0 {
                     self.remaining -= 1;
+                    // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
                     unsafe {
                         ptr::drop_in_place( self.ptr.add( self.remaining as usize));
                     }
@@ -426,6 +441,7 @@ impl< T> Drop for Stash< T> {
         };
         while guard.remaining > 0 {
             guard.remaining -= 1;
+            // SAFETY: `_Buff` owns the backing allocation and initialized prefix `0.._Size` is maintained across push/pop/resize.
             unsafe {
                 ptr::drop_in_place( guard.ptr.add( guard.remaining as usize));
             }

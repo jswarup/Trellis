@@ -144,6 +144,7 @@ impl<'a, T> Clone for SpawnQuellNode<'a, T>
     // Clone the value
     fn clone(&self) -> Self
     {
+        // SAFETY: `SpawnQuellNode` is cloned only before execution dispatches disjoint partitions.
         Self { _Data:       unsafe { self._Data.Alias() },
                _Target:     self._Target,
                _DocStr:     self._DocStr,
@@ -177,7 +178,9 @@ impl<'a, T: Send + Sync> From<SpawnQuellNode<'a, T>> for ChoreNode
         // Restore typed arguments and invoke the spawn callback
         fn spawn_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
         {
+            // SAFETY: `ptr`/`len` originate from `val._Data` whose borrow outlives the chore execution.
             let arr = unsafe { crate::silo::arr::MutArr::FromRaw(ptr as *mut T, len) };
+            // SAFETY: `fn_ptr` was erased from `fn(MutArr<'_, T>, &mut dyn IWorker)` with identical ABI.
             let f: fn(crate::silo::arr::MutArr<'_, T>, &mut dyn IWorker) =
                 unsafe { std::mem::transmute(fn_ptr) };
             f(arr, worker);
@@ -186,7 +189,9 @@ impl<'a, T: Send + Sync> From<SpawnQuellNode<'a, T>> for ChoreNode
         // Restore typed arguments and invoke the quell callback
         fn quell_thunk<T>(ptr: usize, len: u32, fn_ptr: usize, worker: &mut dyn IWorker)
         {
+            // SAFETY: `ptr`/`len` originate from `val._Data` whose borrow outlives the chore execution.
             let arr = unsafe { crate::silo::arr::MutArr::FromRaw(ptr as *mut T, len) };
+            // SAFETY: `fn_ptr` was erased from `fn(MutArr<'_, T>, &mut dyn IWorker)` with identical ABI.
             let f: fn(crate::silo::arr::MutArr<'_, T>, &mut dyn IWorker) =
                 unsafe { std::mem::transmute(fn_ptr) };
             f(arr, worker);

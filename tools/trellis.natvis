@@ -468,6 +468,25 @@
     </Expand>
   </Type>
 
+  <Type Name="trellislib::atrium::xeom::frame::Point3">
+    <AlternativeType Name="trellis::atrium::xeom::frame::Point3"/>
+    <DisplayString>({x}, {y}, {z})</DisplayString>
+  </Type>
+  <Type Name="trellislib::atrium::xeom::frame::Frame3">
+    <AlternativeType Name="trellis::atrium::xeom::frame::Frame3"/>
+    <DisplayString>Frame origin={_Origin}</DisplayString>
+    <Expand>
+      <Item Name="Origin">_Origin</Item>
+      <Item Name="X axis">_X._Data</Item>
+      <Item Name="Y axis">_Y._Data</Item>
+      <Item Name="Z axis">_Z._Data</Item>
+    </Expand>
+  </Type>
+  <Type Name="trellislib::atrium::xeom::bounds::Bounds3">
+    <AlternativeType Name="trellis::atrium::xeom::bounds::Bounds3"/>
+    <DisplayString>Bounds min={_Min} max={_Max}</DisplayString>
+  </Type>
+
   <Type Name="trellis::atrium::fleck::geometry::GeometryAsset">
     <DisplayString>Geometry vertices={_Vertices._Cap} levels={_Levels._Cap}</DisplayString>
     <Expand>

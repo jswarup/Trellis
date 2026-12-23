@@ -46,6 +46,7 @@ impl< T> RawBuff< T>
             layout.size() > 0,
             "Zero-sized types unsupported in raw Buff"
         );
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         let     ptr = unsafe { alloc( layout) as *mut T };
         if ptr.is_null() {
             std::alloc::handle_alloc_error( layout);
@@ -109,6 +110,7 @@ impl< T> RawBuff< T>
     {
         if self._Cap > 0 && !self._Ptr.is_null() {
             let     layout = Layout::array::< T>( self._Cap as usize).unwrap();
+            // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
             unsafe {
                 dealloc( self._Ptr as *mut u8, layout);
             }
@@ -158,6 +160,7 @@ impl< T: std::fmt::Debug> std::fmt::Debug for Buff< T> {
         let     slice = if self._Cap == 0 {
             &[]
         } else {
+            // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
             unsafe { std::slice::from_raw_parts( self._Ptr, self._Cap as usize) }
         };
         f.debug_list().entries( slice).finish()
@@ -241,6 +244,7 @@ impl< T> Buff< T>
             layout.size() > 0,
             "Zero-sized types unsupported in raw Buff"
         );
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         let     ptr = unsafe { alloc( layout) as *mut T };
         if ptr.is_null() {
             std::alloc::handle_alloc_error( layout);
@@ -258,11 +262,13 @@ impl< T> Buff< T>
             fn  drop( &mut self)
             {
                 for i in 0..self.init {
+                    // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
                     unsafe {
                         ptr::drop_in_place( self.ptr.add( i as usize));
                     }
                 }
                 let     layout = Layout::array::< T>( self.cap as usize).unwrap();
+                // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
                 unsafe {
                     dealloc( self.ptr as *mut u8, layout);
                 }
@@ -274,11 +280,13 @@ impl< T> Buff< T>
             init: 0,
         };
         for i in 0..capacity {
+            // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
             unsafe {
                 ptr::write( guard.ptr.add( i as usize), dispenser( i));
             }
             guard.init += 1;
         }
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         let     buff = unsafe { Self::FromRawParts( guard.ptr, guard.cap) };
         std::mem::forget( guard);
         buff
@@ -298,6 +306,7 @@ impl< T> Buff< T>
             layout.size() > 0,
             "Zero-sized types unsupported in raw Buff"
         );
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         let     ptr = unsafe { alloc( layout) as *mut T };
         if ptr.is_null() {
             std::alloc::handle_alloc_error( layout);
@@ -315,11 +324,13 @@ impl< T> Buff< T>
             fn  drop( &mut self)
             {
                 for i in 0..self.init {
+                    // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
                     unsafe {
                         ptr::drop_in_place( self.ptr.add( i as usize));
                     }
                 }
                 let     layout = Layout::array::< T>( self.cap as usize).unwrap();
+                // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
                 unsafe {
                     dealloc( self.ptr as *mut u8, layout);
                 }
@@ -331,11 +342,13 @@ impl< T> Buff< T>
             init: 0,
         };
         for i in 0..len {
+            // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
             unsafe {
                 ptr::write( guard.ptr.add( i as usize), arr[i].clone());
             }
             guard.init += 1;
         }
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         let     buff = unsafe { Self::FromRawParts( guard.ptr, guard.cap) };
         std::mem::forget( guard);
         buff
@@ -369,6 +382,7 @@ impl< T> Buff< T>
     }
     #[inline]
     pub fn  MutArr( &mut self) -> MutArr< '_, T> {
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         unsafe { MutArr::New( self._Ptr, self._Cap) }
     }
 
@@ -425,6 +439,7 @@ impl< T> Buff< T>
         let     cap = self._Cap;
         self._Ptr = ptr::NonNull::dangling().as_ptr();
         self._Cap = 0;
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         unsafe { Self::FromRawParts( ptr, cap) }
     }
 
@@ -456,6 +471,7 @@ impl< T> Buff< T>
                 // Release owned resources and finish scoped cleanup
                 fn  drop( &mut self) {
                     let     layout = Layout::array::< T>( self.cap as usize).unwrap();
+                    // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
                     unsafe {
                         dealloc( self.ptr as *mut u8, layout);
                     }
@@ -466,6 +482,7 @@ impl< T> Buff< T>
             self._Ptr = ptr::NonNull::dangling().as_ptr();
             self._Cap = 0;
             if initialized_size > 0 {
+                // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
                 USeg::FromLen( initialized_size).Traverse( |i| unsafe {
                     ptr::drop_in_place( ptr.add( i as usize));
                 });
@@ -479,11 +496,13 @@ impl< T> Buff< T>
     {
         let     ( ptr, cap) = self.IntoRawParts();
         let     mut stash = crate::silo::Stash::WithCapacity( cap);
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         USeg::FromLen( cap).Traverse( |i| unsafe {
             stash.Push( ptr::read( ptr.add( i as usize)));
         });
         if cap > 0 && !ptr.is_null() {
             let     layout = Layout::array::< T>( cap as usize).unwrap();
+            // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
             unsafe {
                 dealloc( ptr as *mut u8, layout);
             }
@@ -497,9 +516,11 @@ impl< T> Buff< T>
     {
         assert!( index < self._Cap, "Index out of bounds");
         let     ( ptr, cap) = self.IntoRawParts();
+        // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
         let     target = unsafe { ptr::read( ptr.add( index as usize)) };
         USeg::FromLen( cap).Traverse( |i| {
             if i != index {
+                // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
                 unsafe {
                     ptr::drop_in_place( ptr.add( i as usize));
                 }
@@ -507,6 +528,7 @@ impl< T> Buff< T>
         });
         if cap > 0 && !ptr.is_null() {
             let     layout = Layout::array::< T>( cap as usize).unwrap();
+            // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
             unsafe {
                 dealloc( ptr as *mut u8, layout);
             }
@@ -568,6 +590,7 @@ macro_rules! Buff {
     ( $( $x:expr ),* ) => {
         {
             let     temp = core::mem::ManuallyDrop::new( [ $( $x ),* ]);
+            // SAFETY: pointer, capacity, and initialized-element count are owned exclusively by `Buff`/`RawBuff` and checked before access or deallocation.
             $crate::silo::buff::Buff::FromDispenser( temp.len() as u32, |i| unsafe { core::ptr::read( &temp[i as usize]) })
         }
     };

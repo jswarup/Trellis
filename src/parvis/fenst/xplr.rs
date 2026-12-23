@@ -378,12 +378,14 @@ pub fn TraverseDepthRoots<F>(roots: &[&dyn Xplr], mut lambda: F)
             ancStk.push(tok);
             ancRefs.clear();
             for &ptr in &ancStk {
+                // SAFETY: `ancStk` pointers borrow active nodes owned by ancestor `childIter` frames on this stack.
                 ancRefs.push(unsafe { &*ptr });
             }
             enterFlg = true;
             let res = lambda(&ancRefs, enterFlg); // play the tag and declare that children are coming
             if res {
                 // if lambda returns false, we do not traverse children
+                // SAFETY: `tok` is the top active node in `ancStk` and remains alive for this frame.
                 let node = unsafe { &*tok };
                 if let Some(branch) = node.Branch() {
                     match branch.Children() {
@@ -412,6 +414,7 @@ pub fn TraverseDepthRoots<F>(roots: &[&dyn Xplr], mut lambda: F)
                 // No exit call, if it is a leaf
                 ancRefs.clear();
                 for &ptr in &ancStk {
+                    // SAFETY: `ancStk` pointers borrow active nodes owned by ancestor `childIter` frames on this stack.
                     ancRefs.push(unsafe { &*ptr });
                 }
                 let res = lambda(&ancRefs, false); // exit call for the tag

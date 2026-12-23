@@ -6,7 +6,7 @@ Trellis develops a human–AI coworking model for building Rust software people 
 
 ## Starting point and delivery order
 
-**Merged baseline reviewed on 2026-12-12.** Several foundational workstreams are complete, leaving five focused integration stages below.
+**Merged baseline updated on 2026-12-23 (`02bdd77` + Phase 6).** Build profiles (`cpu-core`, `gpu-wgpu`, `spirv-drove`, `desktop`, `python`, `tests`), top monolith splits (`gpu_decoder`, `fascia/app`, `labyrinth/decoder`, `flux/file`), theme-aware `SignalColorFor`, `WorkbenchSettings` Flux persistence, waveform filter/pin/shortcuts, `OperationReviewRecord::RenderMemoryMapMermaid`, `zero_alloc_gate`, `python_stub_parity`, `safety_comments_gate`, `HeadlessHost`, `HypervisorRuntime`, and `HingeLink::ApplyContactImpulse` are complete and verified.
 
 ### Completed foundations
 

@@ -171,6 +171,7 @@ static NVRTC_API: OnceLock< Result< NvrtcApi, SwarmError>> = OnceLock::new();
 #[cfg( windows)]
 unsafe fn   LoadProc< T: Copy>( module: *mut c_void, name: &CStr) -> Result< T, SwarmError>
 {
+    // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
     let     sym = unsafe { GetProcAddress( module, name.as_ptr()) };
     if sym.is_null()
     {
@@ -179,6 +180,7 @@ unsafe fn   LoadProc< T: Copy>( module: *mut c_void, name: &CStr) -> Result< T, 
             name.to_string_lossy()
         )));
     }
+    // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
     return Ok( unsafe { std::mem::transmute_copy( &sym) });
 }
 
@@ -188,6 +190,7 @@ fn  LoadDll( path: &std::ffi::OsStr, flags: u32) -> *mut c_void
 {
     use std::os::windows::ffi::OsStrExt;
     let     wide: Vec< u16> = path.encode_wide().chain( core::iter::once( 0)).collect();
+    // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
     return unsafe { LoadLibraryExW( wide.as_ptr(), std::ptr::null_mut(), flags) };
 }
 
@@ -201,6 +204,7 @@ fn  LoadCudaDriver() -> Result< CudaDriverApi, SwarmError>
         return Err( SwarmError::DeviceUnavailable( "NVIDIA CUDA driver (nvcuda.dll) not found"));
     }
 
+    // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
     let     api = unsafe {
         let     releaseSym = GetProcAddress( module, c"cuDevicePrimaryCtxRelease_v2".as_ptr());
         let     cu_device_primary_ctx_release: CuDevicePrimaryCtxReleaseFn = if !releaseSym.is_null()
@@ -247,6 +251,7 @@ fn  LoadCudaDriver() -> Result< CudaDriverApi, SwarmError>
         }
     };
 
+    // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
     let     initRes = unsafe { ( api.cu_init)( 0) };
     if initRes != K_CUDA_SUCCESS
     {
@@ -309,6 +314,7 @@ fn  LoadNvrtc() -> Result< NvrtcApi, SwarmError>
         ));
     }
 
+    // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
     return unsafe {
         Ok( NvrtcApi {
             create_program:       LoadProc( module, c"nvrtcCreateProgram")?,
@@ -347,9 +353,11 @@ fn  Nvrtc() -> Result< &'static NvrtcApi, SwarmError>
 fn  DriverErrorText( api: &CudaDriverApi, code: c_int) -> String
 {
     let     mut ptr: *const c_char = std::ptr::null();
+    // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
     let     res = unsafe { ( api.cu_get_error_string)( code, &mut ptr) };
     if res == K_CUDA_SUCCESS && !ptr.is_null()
     {
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         return unsafe { CStr::from_ptr( ptr) }.to_string_lossy().into_owned();
     }
     return format!( "CUDA error {}", code);
@@ -381,6 +389,7 @@ impl CudaContextGuard
     fn  Push( context: usize) -> Result< Self, SwarmError>
     {
         let     api = Driver()?;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         CheckCuda( api, unsafe { ( api.cu_ctx_push_current)( context) }, "cuCtxPushCurrent")?;
         return Ok( Self { _Api: api });
     }
@@ -392,6 +401,7 @@ impl Drop for CudaContextGuard
     fn  drop( &mut self)
     {
         let     mut previous = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         unsafe { ( self._Api.cu_ctx_pop_current)( &mut previous) };
     }
 }
@@ -441,8 +451,10 @@ impl Drop for CudaBuffer
         {
             if let Ok( _context) = CudaContextGuard::Push( self._Ctx)
             {
+                // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
                 unsafe { ( api.cu_mem_free)( self._Ptr) };
             }
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( api.cu_device_primary_ctx_release)( self._Device) };
         }
     }
@@ -508,8 +520,10 @@ impl Drop for CudaKernel
         {
             if let Ok( _context) = CudaContextGuard::Push( self._Ctx)
             {
+                // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
                 unsafe { ( api.cu_module_unload)( self._Module) };
             }
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( api.cu_device_primary_ctx_release)( self._Device) };
         }
     }
@@ -545,6 +559,7 @@ impl CudaProgram
         let     _context = CudaContextGuard::Push( self._Ctx)?;
         let     api = Driver()?;
         let     mut func: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     funcRes = unsafe {
             ( api.cu_module_get_function)( &mut func, self._Module, entryC.as_ptr())
         };
@@ -573,8 +588,10 @@ impl Drop for CudaProgram
         {
             if let Ok( _context) = CudaContextGuard::Push( self._Ctx)
             {
+                // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
                 unsafe { ( api.cu_module_unload)( self._Module) };
             }
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( api.cu_device_primary_ctx_release)( self._Device) };
         }
     }
@@ -629,11 +646,13 @@ impl< 'a> CudaStream< 'a>
         };
         CheckCuda(
             api,
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( api.cu_stream_create)( &mut stream._Stream, K_CU_STREAM_NON_BLOCKING) },
             "cuStreamCreate",
         )?;
         CheckCuda(
             api,
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( api.cu_event_create)( &mut stream._Event, K_CU_EVENT_DISABLE_TIMING) },
             "cuEventCreate",
         )?;
@@ -708,6 +727,7 @@ impl< 'a> CudaStream< 'a>
         let     context = self._Engine.BindContext()?;
         let     api = context._Api;
         let     params: &mut [*mut c_void] = ptrs.MutArr().into();
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe {
             ( api.cu_launch_kernel)(
                 func._Function,
@@ -733,6 +753,7 @@ impl< 'a> CudaStream< 'a>
         let     api = context._Api;
         return CheckCuda(
             api,
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( api.cu_event_record)( self._Event, self._Stream) },
             "cuEventRecord",
         );
@@ -743,6 +764,7 @@ impl< 'a> CudaStream< 'a>
     {
         let     context = self._Engine.BindContext()?;
         let     api = context._Api;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe { ( api.cu_event_query)( self._Event) };
         if res == K_CUDA_SUCCESS
         {
@@ -762,6 +784,7 @@ impl< 'a> CudaStream< 'a>
         let     api = context._Api;
         return CheckCuda(
             api,
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( api.cu_stream_synchronize)( self._Stream) },
             "cuStreamSynchronize",
         );
@@ -776,6 +799,7 @@ impl Drop for CudaStream< '_>
         if let Ok( context) = self._Engine.BindContext()
         {
             let     api = context._Api;
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe {
                 if self._Stream != 0
                 {
@@ -813,6 +837,7 @@ impl Drop for CudaOxideEngine
     {
         if let Ok( api) = Driver()
         {
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe {
                 let _ = ( api.cu_device_primary_ctx_release)( self._Device);
             }
@@ -839,6 +864,7 @@ impl CudaOxideEngine
     {
         let     api = Driver()?;
         let     mut count: c_int = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe { ( api.cu_device_get_count)( &mut count) };
         if res != K_CUDA_SUCCESS
         {
@@ -856,6 +882,7 @@ impl CudaOxideEngine
         }
 
         let     mut dev: c_int = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe { ( api.cu_device_get)( &mut dev, ordinal) };
         if res != K_CUDA_SUCCESS
         {
@@ -866,9 +893,11 @@ impl CudaOxideEngine
         }
 
         let     mut nameBuf = [0i8; 256];
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     nameRes = unsafe { ( api.cu_device_get_name)( nameBuf.as_mut_ptr(), 256, dev) };
         let     deviceName = if nameRes == K_CUDA_SUCCESS
         {
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { CStr::from_ptr( nameBuf.as_ptr()) }
                 .to_string_lossy()
                 .trim()
@@ -881,12 +910,14 @@ impl CudaOxideEngine
 
         let     mut major: c_int = 7;
         let     mut minor: c_int = 5;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         unsafe {
             let _ = ( api.cu_device_get_attribute)( &mut major, K_CU_DEVICE_ATTR_COMPUTE_MAJOR, dev);
             let _ = ( api.cu_device_get_attribute)( &mut minor, K_CU_DEVICE_ATTR_COMPUTE_MINOR, dev);
         }
 
         let     mut ctx: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     ctxRes = unsafe { ( api.cu_device_primary_ctx_retain)( &mut ctx, dev) };
         if ctxRes != K_CUDA_SUCCESS
         {
@@ -922,6 +953,7 @@ impl CudaOxideEngine
     {
         let     api = Driver()?;
         let     mut version = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         CheckCuda( api, unsafe { ( api.cu_driver_get_version)( &mut version) }, "cuDriverGetVersion")?;
         return Ok( version);
     }
@@ -962,6 +994,7 @@ impl CudaOxideEngine
         let     context = self.BindContext()?;
         let     api = context._Api;
         let     slice: &[u8] = data.into();
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe {
             ( api.cu_memcpy_htod)( target._Ptr, slice.as_ptr() as *const c_void, byteLen)
         };
@@ -990,6 +1023,7 @@ impl CudaOxideEngine
         let     context = self.BindContext()?;
         let     api = context._Api;
         let     slice: &mut [u8] = out.MutArr().into();
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe {
             ( api.cu_memcpy_dtoh)( slice.as_mut_ptr() as *mut c_void, source._Ptr, byteCount)
         };
@@ -1035,6 +1069,7 @@ impl CudaOxideEngine
             .map_err( |_| SwarmError::CompilationError( "Kernel label contains interior NUL byte"))?;
 
         let     mut prog: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     createRes = unsafe {
             ( nvrtc.create_program)(
                 &mut prog,
@@ -1059,13 +1094,16 @@ impl CudaOxideEngine
         ))
         .unwrap();
         let     opts = [archOpt.as_ptr()];
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     compileRes = unsafe { ( nvrtc.compile_program)( prog, 1, opts.as_ptr()) };
         if compileRes != 0
         {
             let     mut logSize: usize = 0;
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             let     logResult = unsafe { ( nvrtc.get_program_log_size)( prog, &mut logSize) };
             let     Ok( logCap) = u32::try_from( logSize) else
             {
+                // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
                 unsafe { ( nvrtc.destroy_program)( &mut prog) };
                 return Err( SwarmError::CompilationError( "NVRTC log exceeds u32 capacity"));
             };
@@ -1073,10 +1111,12 @@ impl CudaOxideEngine
             if logResult == 0 && logSize > 1
             {
                 let     slice: &mut [u8] = logBuf.MutArr().into();
+                // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
                 let     _ = unsafe {
                     ( nvrtc.get_program_log)( prog, slice.as_mut_ptr() as *mut c_char)
                 };
             }
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             let     _ = unsafe { ( nvrtc.destroy_program)( &mut prog) };
             let     logSlice: &[u8] = logBuf.Arr().into();
             let     logText = String::from_utf8_lossy( logSlice)
@@ -1089,22 +1129,27 @@ impl CudaOxideEngine
         }
 
         let     mut ptxSize: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     sizeRes = unsafe { ( nvrtc.get_ptx_size)( prog, &mut ptxSize) };
         if sizeRes != 0 || ptxSize == 0
         {
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             let     _ = unsafe { ( nvrtc.destroy_program)( &mut prog) };
             return Err( SwarmError::CompilationError( "nvrtcGetPTXSize failed"));
         }
         let     Ok( ptxCap) = u32::try_from( ptxSize) else
         {
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe { ( nvrtc.destroy_program)( &mut prog) };
             return Err( SwarmError::CompilationError( "NVRTC PTX exceeds u32 capacity"));
         };
         let     mut ptxBuf = Buff::FromDispenser( ptxCap, |_| 0u8);
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     getRes = unsafe {
             let     slice: &mut [u8] = ptxBuf.MutArr().into();
             ( nvrtc.get_ptx)( prog, slice.as_mut_ptr() as *mut c_char)
         };
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     _ = unsafe { ( nvrtc.destroy_program)( &mut prog) };
         if getRes != 0
         {
@@ -1135,6 +1180,7 @@ impl CudaOxideEngine
         ];
 
         let     mut module: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     loadRes = unsafe {
             ( api.cu_module_load_data_ex)(
                 &mut module,
@@ -1157,9 +1203,11 @@ impl CudaOxideEngine
         }
 
         let     mut retainedCtx: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     retainRes = unsafe { ( api.cu_device_primary_ctx_retain)( &mut retainedCtx, self._Device) };
         if retainRes != K_CUDA_SUCCESS
         {
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe {
                 let _ = ( api.cu_module_unload)( module);
             }
@@ -1205,6 +1253,7 @@ impl CudaOxideEngine
     ) -> Result< (), SwarmError>
     {
         let     context = self.BindContext()?;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         return unsafe { self.LaunchOnStream( context._Api, kernel, gridDim, blockDim, 0, kernelParams) };
     }
 
@@ -1226,6 +1275,7 @@ impl CudaOxideEngine
             return Err( SwarmError::ExecutionError( "CUDA kernel belongs to a different context"));
         }
         let     params: &mut [*mut c_void] = kernelParams.into();
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe {
             ( api.cu_launch_kernel)(
                 kernel._Function,
@@ -1275,12 +1325,15 @@ impl IComputeBackend for CudaOxideEngine
         let     api = context._Api;
         let     allocSize = size.max( 4);
         let     mut ptr: u64 = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe { ( api.cu_mem_alloc)( &mut ptr, allocSize) };
         CheckCuda( api, res, "cuMemAlloc_v2")?;
         let     mut retainedCtx: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     retainRes = unsafe { ( api.cu_device_primary_ctx_retain)( &mut retainedCtx, self._Device) };
         if retainRes != K_CUDA_SUCCESS
         {
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe {
                 let _ = ( api.cu_mem_free)( ptr);
             }
@@ -1342,11 +1395,13 @@ impl IComputeBackend for CudaOxideEngine
         let     api = context._Api;
 
         let     mut func: usize = 0;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     funcRes = unsafe {
             ( api.cu_module_get_function)( &mut func, module, entryC.as_ptr())
         };
         if funcRes != K_CUDA_SUCCESS
         {
+            // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
             unsafe {
                 let _ = ( api.cu_module_unload)( module);
                 let _ = ( api.cu_device_primary_ctx_release)( self._Device);
@@ -1395,6 +1450,7 @@ impl IComputeBackend for CudaOxideEngine
         // buffer and kernel borrows end.
         let     context = self.BindContext()?;
         let     api = context._Api;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         unsafe {
             self.LaunchOnStream(
                 api, kernel, ( dim.X(), dim.Y(), dim.Z()), ( desc.workgroup_width, 1, 1), 0,
@@ -1409,6 +1465,7 @@ impl IComputeBackend for CudaOxideEngine
     {
         let     context = self.BindContext()?;
         let     api = context._Api;
+        // SAFETY: CUDA/NVRTC driver function pointers are resolved from loaded libraries with valid context/stream/buffer handles.
         let     res = unsafe { ( api.cu_ctx_synchronize)() };
         return CheckCuda( api, res, "cuCtxSynchronize");
     }

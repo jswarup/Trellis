@@ -101,6 +101,7 @@ impl< 'a, T> std::ops::Deref for SpinMutexGuard<'a, T>
     type Target = T;
     fn  deref( &self) -> &Self::Target
     {
+        // SAFETY: `SpinMutexGuard` holds the spinlock exclusively for `'a`.
         unsafe { &*self._data }
     }
 }
@@ -108,6 +109,7 @@ impl< 'a, T> std::ops::DerefMut for SpinMutexGuard<'a, T>
 {
     fn  deref_mut( &mut self) -> &mut Self::Target
     {
+        // SAFETY: `SpinMutexGuard` holds exclusive mutable access for `'a`.
         unsafe { &mut *self._data }
     }
 }

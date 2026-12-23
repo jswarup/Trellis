@@ -100,6 +100,7 @@ pub fn  ApplyThreadAffinity( mask: &CpuCoreMask) -> bool
                 dwThreadAffinityMask: usize,
             ) -> usize;
         }
+        // SAFETY: `GetCurrentThread()` returns a valid pseudo-handle for this thread.
         unsafe {
             let     hThread = GetCurrentThread();
             let     prev = SetThreadAffinityMask( hThread, mask.Bits() as usize);

@@ -18,7 +18,11 @@ impl WorkerFatPtr
     #[inline]
     pub fn New(ptr: *mut (dyn IWorker + 'static)) -> Self { Self { _Ptr: ptr } }
     #[inline]
-    pub fn Worker(&self) -> &(dyn IWorker + 'static) { unsafe { &*self._Ptr } }
+    pub fn Worker(&self) -> &(dyn IWorker + 'static)
+    {
+        // SAFETY: `_Ptr` is only dereferenced on the active worker thread during `coro.Resume`.
+        unsafe { &*self._Ptr }
+    }
     #[inline]
     pub fn AsPtr(&self) -> *mut (dyn IWorker + 'static) { self._Ptr }
 }
@@ -121,6 +125,7 @@ pub fn coro_job_func(mut coro: Coro<WorkerFatPtr, (), ()>, placement: ChorePlace
     if stored_succ_id == 0 {
         stored_succ_id = worker.CurSuccId();
     }
+    // SAFETY: `worker` outlives the synchronous `coro.Resume(worker_ptr)` call on this thread.
     let worker_ptr = WorkerFatPtr { _Ptr: unsafe {
                                         std::mem::transmute::<&mut dyn IWorker,
                                                             *mut (dyn IWorker + 'static)>(worker)

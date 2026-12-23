@@ -72,6 +72,7 @@ impl< 'a, T> Arr<'a, T>
     /// Callers must uphold the same contract as `FromRaw`.
     pub(in crate::pedestel::silo) const fn  New( ptr: *const T, size: u32) -> Self
     {
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { Self::FromRaw( ptr, size) }
     }
 }
@@ -85,6 +86,7 @@ impl< 'a, T> From<Arr<'a, T>> for &'a [T] {
         if arr.IsEmpty() {
             &[]
         } else {
+            // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
             unsafe { std::slice::from_raw_parts( arr._Ptr, arr._Size as usize) }
         }
     }
@@ -99,6 +101,7 @@ impl< 'a, T> From<MutArr<'a, T>> for &'a mut [T] {
         if arr.IsEmpty() {
             &mut []
         } else {
+            // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
             unsafe { std::slice::from_raw_parts_mut( arr._Ptr, arr._Size as usize) }
         }
     }
@@ -123,6 +126,7 @@ impl< 'a, T> From<&'a mut [T]> for MutArr< 'a, T> {
     // Convert the source value into the destination representation
     #[inline]
     fn  from( slice: &'a mut [T]) -> Self {
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { Self::New(
             slice.as_mut_ptr(),
             u32::try_from( slice.len()).expect( "Array too large"),
@@ -220,6 +224,7 @@ impl< 'a, T> Arr<'a, T>
         if take == 0 {
             return Self::Empty();
         }
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { Self::New( self._Ptr.add( start as usize), take) }
     }
 }
@@ -296,6 +301,7 @@ impl< 'a, T> MutArr<'a, T>
     /// Callers must uphold the same contract as `FromRaw`.
     pub(in crate::pedestel::silo) const unsafe fn   New( ptr: *mut T, size: u32) -> Self
     {
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { Self::FromRaw( ptr, size) }
     }
     #[inline]
@@ -345,6 +351,7 @@ impl< 'a, T> MutArr<'a, T>
     #[inline]
     pub unsafe fn   Alias( &self) -> Self
     {
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { Self::New( self._Ptr, self._Size) }
     }
 
@@ -356,6 +363,7 @@ impl< 'a, T> MutArr<'a, T>
     {
         assert_eq!( self._Size, source.Len(), "Array sizes differ");
         if self._Size > 0 {
+            // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
             unsafe {
                 ptr::copy( source._Ptr, self._Ptr, self._Size as usize);
             }
@@ -367,6 +375,7 @@ impl< 'a, T> MutArr<'a, T>
     pub unsafe fn   WriteAt( &mut self, index: u32, value: T)
     {
         assert!( index < self._Size, "Index out of bounds");
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe {
             self._Ptr.add( index as usize).write( value);
         }
@@ -377,6 +386,7 @@ impl< 'a, T> MutArr<'a, T>
     pub unsafe fn   ReadAt( &mut self, index: u32) -> T
     {
         assert!( index < self._Size, "Index out of bounds");
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { self._Ptr.add( index as usize).read() }
     }
     /// # Safety
@@ -386,6 +396,7 @@ impl< 'a, T> MutArr<'a, T>
     pub unsafe fn   MoveFrom( &mut self, source: Arr< '_, T>) {
         assert!( source.Len() <= self._Size, "Destination too small");
         if !source.IsEmpty() {
+            // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
             unsafe {
                 ptr::copy_nonoverlapping( source._Ptr, self._Ptr, source.Len() as usize);
             }
@@ -408,10 +419,12 @@ impl< 'a, T> MutArr<'a, T>
         self.USeg().QSort(
             |a, b| {
                 assert!( a < size && b < size, "Index out of bounds");
+                // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
                 unsafe { less( &*data.add( a as usize), &*data.add( b as usize)) }
             },
             |a, b| {
                 assert!( a < size && b < size, "Index out of bounds");
+                // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
                 unsafe {
                     ptr::swap( data.add( a as usize), data.add( b as usize));
                 }
@@ -480,7 +493,9 @@ impl< 'a, T> MutArr<'a, T>
     {
         let     left_size = index.min( self._Size);
         let     right_size = self._Size - left_size;
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         let     right_ptr = unsafe { self._Ptr.add( left_size as usize) };
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe {
             (
                 Self::New( self._Ptr, left_size),
@@ -545,6 +560,7 @@ impl< 'a, T> IArrMut<T> for MutArr<'a, T>
 {
     #[inline]
     fn  MutArr( &mut self) -> MutArr< '_, T> {
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { MutArr::New( self._Ptr, self._Size) }
     }
 }
@@ -560,6 +576,7 @@ impl< 'a> Arr<'a, u8>
     pub unsafe fn   ReadValue< U: Copy>( &self, index: u32) -> U
     {
         let     offset = ValueOffset::< U>( index, self._Size);
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { self._Ptr.add( offset as usize).cast::< U>().read_unaligned() }
     }
 
@@ -585,6 +602,7 @@ impl MutArr< '_, u8>
     #[inline]
     pub fn  AsMutSlice( &mut self) -> &mut [u8]
     {
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe { std::slice::from_raw_parts_mut( self._Ptr, self._Size as usize) }
     }
     /// Write a native-endian value at an element index, without requiring alignment.
@@ -594,6 +612,7 @@ impl MutArr< '_, u8>
     pub unsafe fn   WriteValue< U: Copy>( &self, index: u32, value: U)
     {
         let     offset = ValueOffset::< U>( index, self._Size);
+        // SAFETY: bounds, alignment, and non-aliasing invariants are upheld by `Arr`/`MutArr` construction and checked index/range guards.
         unsafe {
             self._Ptr
                 .add( offset as usize)

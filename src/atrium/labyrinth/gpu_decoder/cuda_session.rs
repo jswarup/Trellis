@@ -281,10 +281,12 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
 
         let     res = match spec.kind
         {
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::FillZero | KernelKind::FillZeroU32 => unsafe {
                 let     args = [CudaArg::Buffer( b0), CudaArg::U32( u[0])];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::EmbedFwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -293,6 +295,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::EmbedTokBwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -300,6 +303,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::EmbedPosBwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
@@ -307,6 +311,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LayerNormFwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -317,6 +322,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LayerNormBwdStats => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -326,6 +332,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LayerNormBwdX => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -336,6 +343,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LayerNormBwdParams => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -344,6 +352,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LinearFwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -352,6 +361,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LinearBwdX => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -360,6 +370,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LinearBwdW => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -368,6 +379,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LinearBwdB => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
@@ -375,6 +387,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::ReluFwd | KernelKind::ReluBwdInplace => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
@@ -382,6 +395,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::VecAdd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -389,6 +403,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::AttnFwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -398,6 +413,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::AttnBwdDScores => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -407,6 +423,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::AttnBwdQ => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -415,6 +432,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::AttnBwdKV => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -424,6 +442,7 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::CrossEntropyRows => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -432,14 +451,17 @@ impl< 'a> CudaDecoderTrainingSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::CrossEntropyReduce => unsafe {
                 let     args = [CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0])];
                 self._Stream.Launch( &func, ( 1, 1, 1), ( 1, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::CrossEntropyScale => unsafe {
                 let     args = [CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0])];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::SgdCandidate => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -822,6 +844,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
 
         let     res = match spec.kind
         {
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::KvEmbedTok => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
@@ -830,6 +853,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::KvAttnScores | KernelKind::KvAttnOut => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -838,12 +862,14 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::KvArgmaxLogits => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::U32( u[0]),
                 ];
                 self._Stream.Launch( &func, ( 1, 1, 1), ( 1, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LayerNormFwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -854,6 +880,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::LinearFwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),
@@ -862,6 +889,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::ReluFwd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1),
@@ -869,6 +897,7 @@ impl< 'a> CudaDecoderInferenceSession< 'a>
                 ];
                 self._Stream.Launch( &func, ( spec.grid_x, 1, 1), ( spec.block_x, 1, 1), Arr::from( &args))
             },
+            // SAFETY: CUDA kernel launches pass device pointers and scalar arguments matching the compiled `decoder_kernels.cu` ABI.
             KernelKind::VecAdd => unsafe {
                 let     args = [
                     CudaArg::Buffer( b0), CudaArg::Buffer( b1), CudaArg::Buffer( b2),

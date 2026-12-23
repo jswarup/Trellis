@@ -3,11 +3,15 @@
 //! inspection and Rube/Karst/Labyrinth job execution with bounded event replay and deduplication.
 
 use crate::fresco::{EvalWorkspace, ExprRepos};
+use crate::heist::CancellationToken;
 use crate::rube::{AndGate, Layout, ModuleId, SimEngine};
-use crate::silo::{Arr, USeg};
-use std::collections::HashMap;
+use crate::silo::Arr;
+use std::collections::{HashMap, VecDeque};
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
 
 pub const K_HOST_PROTOCOL_VERSION: u16 = 1;
+const K_MAX_FRAME_PAYLOAD: usize = 4 * 1024 * 1024;
 
 //-------------------------------------------------------------------------------------------------
 
@@ -43,19 +47,25 @@ pub enum HostResponse
     Rejected { reason: String },
 }
 
-struct HostJobRecord
+struct HostJobShared
 {
-    _State:  HostJobState,
-    _Events: Vec<(u64, String)>,
+    state:  HostJobState,
+    events: VecDeque<(u64, String)>,
 }
 
-/// In-process CPU-headless host coordinating Fresco evaluation and Rube simulation jobs.
+struct HostJobEntry
+{
+    shared: Arc<Mutex<HostJobShared>>,
+    cancel: CancellationToken,
+}
+
+/// In-process CPU-headless host coordinating Fresco evaluation and async Rube jobs.
 pub struct HeadlessHost
 {
     _NextJobId:    u64,
     _MaxReplay:    usize,
     _DedupByReqId: HashMap<u64, u64>,
-    _Jobs:         HashMap<u64, HostJobRecord>,
+    _Jobs:         HashMap<u64, HostJobEntry>,
 }
 
 impl Default for HeadlessHost
@@ -105,44 +115,70 @@ impl HeadlessHost
                 let job_id = self._NextJobId;
                 self._NextJobId += 1;
                 let cycles = cycles.clamp(1, 256);
-
-                let mut layout = Layout::New();
-                let top = layout.AddModule("host_top", ModuleId::None(), &[], &[], crate::rube::module::KernelKind::None);
-                let gate = AndGate::WithParent(&mut layout, "host_top.and0", top);
-                layout.SealModule(top);
-                layout.Freeze();
-                let mut engine = SimEngine::Create(&layout);
-                let mut events = Vec::new();
-                USeg::FromLen(cycles).Traverse(|c| {
-                    engine.SetBool(gate.In1(), (c & 1) == 1);
-                    engine.SetBool(gate.In2(), (c & 2) == 2);
-                    engine.StepCycle();
-                    let out = engine.GetBool(gate.Out());
-                    if events.len() >= self._MaxReplay {
-                        events.remove(0);
-                    }
-                    events.push((u64::from(c) + 1, format!("cycle={} out={}", c + 1, out)));
-                });
+                let max_replay = self._MaxReplay;
+                let cancel = CancellationToken::New();
+                let shared = Arc::new(Mutex::new(HostJobShared {
+                    state:  HostJobState::Running,
+                    events: VecDeque::with_capacity(max_replay),
+                }));
+                let shared_bg = Arc::clone(&shared);
+                let cancel_bg = cancel.clone();
+                let _ = std::thread::Builder::new()
+                    .name(format!("trellis-host-job-{job_id}"))
+                    .spawn(move || {
+                        let mut layout = Layout::New();
+                        let top = layout.AddModule("host_top", ModuleId::None(), &[], &[], crate::rube::module::KernelKind::None);
+                        let gate = AndGate::WithParent(&mut layout, "host_top.and0", top);
+                        layout.SealModule(top);
+                        layout.Freeze();
+                        let mut engine = SimEngine::Create(&layout);
+                        for c in 0..cycles {
+                            if cancel_bg.IsCancelled() {
+                                if let Ok(mut guard) = shared_bg.lock() {
+                                    guard.state = HostJobState::Cancelled;
+                                }
+                                return;
+                            }
+                            engine.SetBool(gate.In1(), (c & 1) == 1);
+                            engine.SetBool(gate.In2(), (c & 2) == 2);
+                            engine.StepCycle();
+                            let out = engine.GetBool(gate.Out());
+                            if let Ok(mut guard) = shared_bg.lock() {
+                                if guard.events.len() >= max_replay {
+                                    guard.events.pop_front();
+                                }
+                                guard.events.push_back((u64::from(c) + 1, format!("cycle={} out={}", c + 1, out)));
+                            }
+                        }
+                        if let Ok(mut guard) = shared_bg.lock()
+                            && guard.state == HostJobState::Running
+                        {
+                            guard.state = HostJobState::Completed;
+                        }
+                    });
 
                 self._DedupByReqId.insert(request_id, job_id);
-                self._Jobs.insert(job_id, HostJobRecord {
-                    _State:  HostJobState::Completed,
-                    _Events: events,
-                });
+                self._Jobs.insert(job_id, HostJobEntry { shared, cancel });
                 return HostResponse::JobAccepted { job_id, deduplicated: false };
             }
             HostRequest::PollJob { job_id, since_seq } => {
-                let Some(rec) = self._Jobs.get(&job_id) else {
+                let Some(entry) = self._Jobs.get(&job_id) else {
                     return HostResponse::Rejected { reason: format!("Stale or unknown job handle {job_id}") };
                 };
-                let events = rec._Events.iter().filter(|(seq, _)| *seq > since_seq).cloned().collect();
-                return HostResponse::JobSnapshot { job_id, state: rec._State, events };
+                let Ok(guard) = entry.shared.lock() else {
+                    return HostResponse::Rejected { reason: "Host job state lock poisoned".into() };
+                };
+                let events = guard.events.iter().filter(|(seq, _)| *seq > since_seq).cloned().collect();
+                return HostResponse::JobSnapshot { job_id, state: guard.state, events };
             }
             HostRequest::CancelJob { job_id } => {
-                let Some(rec) = self._Jobs.get_mut(&job_id) else {
+                let Some(entry) = self._Jobs.get(&job_id) else {
                     return HostResponse::Rejected { reason: format!("Stale or unknown job handle {job_id}") };
                 };
-                rec._State = HostJobState::Cancelled;
+                entry.cancel.Cancel();
+                if let Ok(mut guard) = entry.shared.lock() {
+                    guard.state = HostJobState::Cancelled;
+                }
                 return HostResponse::Cancelled { job_id, acknowledged: true };
             }
         }
@@ -171,10 +207,36 @@ pub fn DecodeFrame(frame: Arr<'_, u8>) -> Result<&[u8], String>
         return Err(format!("Unsupported host protocol version {version}"));
     }
     let len = u32::from_le_bytes([bytes[2], bytes[3], bytes[4], bytes[5]]) as usize;
-    if bytes.len() < 6 + len {
-        return Err("Truncated host frame payload".into());
+    if len > K_MAX_FRAME_PAYLOAD || bytes.len() < 6 + len {
+        return Err("Truncated or oversized host frame payload".into());
     }
     return Ok(&bytes[6..6 + len]);
+}
+
+// Write one versioned frame to a blocking stream (TCP / named pipe)
+pub fn WriteFrame(stream: &mut impl Write, payload: &[u8]) -> std::io::Result<()>
+{
+    let frame = EncodeFrame(payload);
+    stream.write_all(&frame)?;
+    return stream.flush();
+}
+
+// Read one versioned frame from a blocking stream (TCP / named pipe)
+pub fn ReadFrame(stream: &mut impl Read) -> Result<Vec<u8>, String>
+{
+    let mut hdr = [0u8; 6];
+    stream.read_exact(&mut hdr).map_err(|e| e.to_string())?;
+    let version = u16::from_le_bytes([hdr[0], hdr[1]]);
+    if version != K_HOST_PROTOCOL_VERSION {
+        return Err(format!("Unsupported host protocol version {version}"));
+    }
+    let len = u32::from_le_bytes([hdr[2], hdr[3], hdr[4], hdr[5]]) as usize;
+    if len > K_MAX_FRAME_PAYLOAD {
+        return Err(format!("Oversized host frame payload ({len} bytes)"));
+    }
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload).map_err(|e| e.to_string())?;
+    return Ok(payload);
 }
 
 //-------------------------------------------------------------------------------------------------

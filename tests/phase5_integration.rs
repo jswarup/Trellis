@@ -2,11 +2,13 @@
 //! and Fleck contact impulse mechanics.
 #![allow(non_snake_case)]
 
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use trellislib::crew::hub::CrewHub;
 use trellislib::fenst::host::{
     DecodeFrame, EncodeFrame, HeadlessHost, HostJobState, HostRequest, HostResponse,
-    K_HOST_PROTOCOL_VERSION,
+    K_HOST_PROTOCOL_VERSION, ReadFrame, WriteFrame,
 };
 use trellislib::fleck::hinge::{HingeLink, HingePose};
 use trellislib::zephyr::app::ZephyrVm;
@@ -41,14 +43,20 @@ fn HeadlessHostProtocolAndDedup()
         HostResponse::JobAccepted { job_id, deduplicated: true }
     );
 
-    match host.Handle(HostRequest::PollJob { job_id, since_seq: 2 }) {
-        HostResponse::JobSnapshot { job_id: jid, state, events } => {
-            assert_eq!(jid, job_id);
-            assert_eq!(state, HostJobState::Completed);
-            assert_eq!(events.len(), 2);
-            assert_eq!(events[0].0, 3);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match host.Handle(HostRequest::PollJob { job_id, since_seq: 2 }) {
+            HostResponse::JobSnapshot { job_id: jid, state: HostJobState::Completed, events } => {
+                assert_eq!(jid, job_id);
+                assert_eq!(events.len(), 2);
+                assert_eq!(events[0].0, 3);
+                break;
+            }
+            HostResponse::JobSnapshot { state: HostJobState::Running, .. } if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            other => panic!("Expected completed JobSnapshot, got {other:?}"),
         }
-        other => panic!("Expected JobSnapshot, got {other:?}"),
     }
 
     assert_eq!(
@@ -64,6 +72,21 @@ fn HeadlessHostProtocolAndDedup()
     assert_eq!(DecodeFrame(frame.as_slice().into()).unwrap(), b"ping");
     frame[0] = 99;
     assert!(DecodeFrame(frame.as_slice().into()).is_err());
+
+    // Loopback TCP framing check
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        let req = ReadFrame(&mut sock).unwrap();
+        assert_eq!(req, b"InspectFresco");
+        WriteFrame(&mut sock, b"10.0").unwrap();
+    });
+    let mut client = TcpStream::connect(addr).unwrap();
+    WriteFrame(&mut client, b"InspectFresco").unwrap();
+    let reply = ReadFrame(&mut client).unwrap();
+    assert_eq!(reply, b"10.0");
+    srv.join().unwrap();
 }
 
 #[test]

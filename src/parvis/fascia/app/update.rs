@@ -61,7 +61,7 @@ impl AppState
                         self.output.Log(severity, channel, message);
                     }
                     HeistUiEvent::Finished { job_id } => {
-                        if self._SketchSaves.contains_key(&job_id) {
+                        if self.HasSketchSave(job_id) {
                             return self.CompleteSketchSave(job_id, Err("Save worker finished without a result".into()));
                         } else if self.output.GetJob(job_id).is_some_and(|job| job.math.is_some() && !job.status.IsTerminal()) {
                             self.RetireMathJob(job_id);
@@ -394,7 +394,11 @@ impl AppState
                 }
             }
             AppMessage::MouseButtonReleased => {
+                let was_dragging = self.layout.IsDragging();
                 self.layout.EndDrag();
+                if was_dragging {
+                    self.SavePersistedSettings();
+                }
             }
             AppMessage::ExampleSchematicKey(action) => {
                 if self.popups.IsModalOpen() {
@@ -1287,6 +1291,7 @@ impl AppState
                 } else {
                     self.show_sidebar = true;
                 }
+                self.SavePersistedSettings();
             }
             AppMessage::ToggleStatusBar => {
                 self.show_status_bar = !self.show_status_bar;
@@ -1295,6 +1300,7 @@ impl AppState
                 self.theme = t;
                 let palette = self.palette();
                 self.status_info.message = format!("Theme: {}", t.display_name());
+                self.SavePersistedSettings();
                 self._Documents.TraverseMut(|document| match document {
                     TabDocument::Cask2d(viewer) => viewer.SetPalette(palette),
                     TabDocument::Sketch(viewer) => {
@@ -1557,6 +1563,7 @@ impl AppState
                 } else {
                     "Bottom panel hidden".to_string()
                 };
+                self.SavePersistedSettings();
                 return Task::none();
             }
             AppMessage::SelectBottomTab(tab) => {
@@ -1588,6 +1595,7 @@ impl AppState
                 } else {
                     "Properties panel hidden".to_string()
                 };
+                self.SavePersistedSettings();
                 return Task::none();
             }
             AppMessage::Properties(action) => {

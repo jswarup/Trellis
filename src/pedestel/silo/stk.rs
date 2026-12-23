@@ -93,6 +93,7 @@ impl< 'a, T> Stk<'a, T>
                 )
                 .is_ok()
             {
+                // SAFETY: `sz > 0` and lock bit held exclusively via CAS so slot `sz - 1` is initialized.
                 let     popped = unsafe { std::ptr::read( self._Arr.Data().add( ( sz - 1) as usize)) };
                 *val = popped;
                 size_atomic.store( sz - 1, Ordering::Release);
@@ -129,6 +130,7 @@ impl< 'a, T> Stk<'a, T>
                 )
                 .is_ok()
             {
+                // SAFETY: `sz < cap` and lock bit held exclusively via CAS so slot `sz` is writable.
                 unsafe {
                     std::ptr::write( self._Arr.Data().add( sz as usize), val);
                 }
@@ -169,6 +171,7 @@ impl< 'a, T> Stk<'a, T>
             return false;
         }
         let     item = std::mem::take( val);
+        // SAFETY: `sz < cap` and lock bit held exclusively via CAS so slot `sz` is writable.
         unsafe {
             std::ptr::write( self._Arr.Data().add( sz as usize), item);
         }
@@ -186,6 +189,7 @@ impl< 'a, T> Stk<'a, T>
     pub fn  MutArr( &mut self) -> MutArr< 'a, T> {
         let     sz = self.Size();
         let     start = self.Capacity() - sz;
+        // SAFETY: `start + sz == self.Capacity()` within `_Arr`'s backing buffer.
         unsafe { MutArr::New( self._Arr.Data().add( start as usize), sz) }
     }
 }

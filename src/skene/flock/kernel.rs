@@ -105,6 +105,7 @@ pub fn  StandardOpCpuKernelFn( op: StandardOp) -> CpuKernelFn
             let   output = outputs.Get( 0).unwrap();
             let   count = output.Len() / std::mem::size_of::< f32>() as u32;
             if gid_x < count {
+                // SAFETY: `gid_x < count` ensures the element index is in-bounds of the sealed `MutArr`.
                 unsafe {
                     output.WriteValue( gid_x, output.Arr().ReadValue::< f32>( gid_x) * 2.0);
                 }
@@ -119,6 +120,7 @@ pub fn  StandardOpCpuKernelFn( op: StandardOp) -> CpuKernelFn
             let   output = outputs.Get( 0).unwrap();
             let   count = ( output.Len() / 4).min( a.Len() / 4).min( b.Len() / 4);
             if gid_x < count {
+                // SAFETY: `gid_x < count` bounds both inputs and output within their respective `Arr`/`MutArr` lengths.
                 unsafe {
                     output.WriteValue( gid_x, a.ReadValue::< f32>( gid_x) + b.ReadValue::< f32>( gid_x));
                 }
@@ -132,6 +134,7 @@ pub fn  StandardOpCpuKernelFn( op: StandardOp) -> CpuKernelFn
             let   output = outputs.Get( 0).unwrap();
             let   count = ( output.Len() / 4).min( input.Len() / 4);
             if gid_x < count {
+                // SAFETY: `gid_x < count` bounds both `input` and `output` `u32` elements.
                 unsafe {
                     output.WriteValue( gid_x, Collatz( input.ReadValue::< u32>( gid_x)));
                 }
@@ -151,6 +154,7 @@ pub fn  StandardOpCpuKernelFn( op: StandardOp) -> CpuKernelFn
                 let   x = HashToFloat( WangHash( gid_x * 3)) * 40.0 - 20.0;
                 let   y = HashToFloat( WangHash( gid_x * 3 + 1)) * 40.0 - 20.0;
                 let   z = HashToFloat( WangHash( gid_x * 3 + 2)) * 40.0 - 20.0;
+                // SAFETY: `base + 3 < output.Len() / 4` guarantees all 4 `f32` writes stay in-bounds.
                 unsafe {
                     output.WriteValue( base, x);
                     output.WriteValue( base + 1, y);
@@ -173,6 +177,7 @@ pub fn  StandardOpCpuKernelFn( op: StandardOp) -> CpuKernelFn
             }
             let inputBase   = gid_x * 3;
             let outputBase  = gid_x * 6;
+            // SAFETY: `gid_x` bounds-check guarantees 3 `f32` reads in `points`, 13 in `camera`, and 6 writes in `output`.
             unsafe {
                 let   x = points.ReadValue::< f32>( inputBase);
                 let   y = points.ReadValue::< f32>( inputBase + 1);

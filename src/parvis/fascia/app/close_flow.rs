@@ -99,9 +99,30 @@ impl AppState
         return Task::none();
     }
 
+    pub(super) fn HasSketchSave(&self, jobId: JobId) -> bool
+    {
+        let mut found = false;
+        self._SketchSaves.Arr().Span(|(id, _)| {
+            if *id == jobId {
+                found = true;
+                return false;
+            }
+            return true;
+        });
+        return found;
+    }
+
     pub(super) fn SketchSaveInFlight(&self, tabId: TabId) -> bool
     {
-        return self._SketchSaves.values().any(|save| save._Tab == tabId);
+        let mut found = false;
+        self._SketchSaves.Arr().Span(|(_, save)| {
+            if save._Tab == tabId {
+                found = true;
+                return false;
+            }
+            return true;
+        });
+        return found;
     }
 
     // Launch sketch save
@@ -112,7 +133,15 @@ impl AppState
             return;
         }
         let     target = SketchSaveTarget(&path);
-        if self._SketchSaves.values().any(|save| SameSaveTarget(&save._Target, &target)) {
+        let mut target_busy = false;
+        self._SketchSaves.Arr().Span(|(_, save)| {
+            if SameSaveTarget(&save._Target, &target) {
+                target_busy = true;
+                return false;
+            }
+            return true;
+        });
+        if target_busy {
             self.status_info.message = format!("A save is already in progress for {}", path.display());
             if self._CloseAfterSave == Some(tabId) {
                 self.CancelClosing();
@@ -127,7 +156,7 @@ impl AppState
         let     message = format!("Saving revision {} to {}", snapshot.revision, path.display());
         viewer.status_message = Some(message.clone());
         self.status_info.message = message;
-        self._SketchSaves.insert(jobId, PendingSketchSave { _Tab: tabId, _Path: path, _Target: target.clone(), _Point: point });
+        self._SketchSaves.Push((jobId, PendingSketchSave { _Tab: tabId, _Path: path, _Target: target.clone(), _Point: point }));
         self.heist.Submit(jobId, crate::heist::scheduler::JobPriority::High, title, move |_, reporter| {
             reporter.ReportProgress(0.0, "Writing sketch snapshot");
             let     result = crate::fascia::sketch_job::SaveSketchSnapshot(&snapshot, &target);
@@ -138,7 +167,17 @@ impl AppState
     // Complete sketch save
     pub(super) fn CompleteSketchSave(&mut self, jobId: JobId, result: Result<crate::flux::FluxValue, String>) -> Task<AppMessage>
     {
-        let Some(save) = self._SketchSaves.remove(&jobId) else { return Task::none(); };
+        let mut removed = None;
+        let mut kept = Stash::WithCapacity(self._SketchSaves.Size());
+        while let Some((id, save)) = self._SketchSaves.Pop() {
+            if id == jobId && removed.is_none() {
+                removed = Some(save);
+            } else {
+                kept.Push((id, save));
+            }
+        }
+        self._SketchSaves = kept;
+        let Some(save) = removed else { return Task::none(); };
         let     succeeded = result.is_ok();
         match &result {
             Ok(_) => self.output.CompleteJob(jobId, format!("Saved revision {} to {}", save._Point.Revision(), save._Path.display()), None),

@@ -52,6 +52,7 @@ The main library modules are:
 | `flux` and `shard` | Stream/field serialization and composable parsing. |
 | `fresco` | Formula storage, symbolic mathematics, numerical evaluation, fitting, and system folios. |
 | `metron` | SAT solver, exact integer difference logic, and DPLL(T) SMT loop. |
+| [`xeom`](wiki/modules/xeom.md) | Double-precision 3D frames, bounds, curves, surfaces, projections and intersections. |
 | `fleck`, `fenst`, and `fascia` | Geometry import, explorer providers, and the Iced desktop workbench. |
 | `swarm`, `flock`, `symph`, and `drove` | Compute contracts, CPU kernels, shared math/shaders, and Rust-GPU artifacts. |
 | `rube` | Digital-circuit simulation, VCD handling, formal CEC, and waveform models. |

@@ -945,11 +945,13 @@ fn unpack_xplr_children(children: Buff<Box<dyn Xplr>>) -> Vec<Box<dyn Xplr>>
     let (ptr, len) = children.IntoRawParts();
     let mut out = Vec::with_capacity(len as usize);
     for idx in 0..len {
+        // SAFETY: `idx < len` from `IntoRawParts()` so `ptr.add(idx)` is initialized and moved once.
         let item = unsafe { std::ptr::read(ptr.add(idx as usize)) };
         out.push(item);
     }
     if len > 0 {
         let layout = std::alloc::Layout::array::<Box<dyn Xplr>>(len as usize).unwrap();
+        // SAFETY: all `len` elements were moved out above and `ptr` was allocated by `Buff` with `layout`.
         unsafe { std::alloc::dealloc(ptr as *mut u8, layout); }
     }
     return out;

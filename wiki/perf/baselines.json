@@ -1,14 +1,24 @@
 {
   "schema_version": 1,
   "profile": "release",
+  "recorded_at": "2026-12-23",
   "examples": {
     "data_abstraction_perf": {
       "target": "examples/data_abstraction_perf.rs",
-      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+      "measured": {
+        "source_clone_ns": 37.91,
+        "vector_add_64_ns": 211.51,
+        "collatz_64_ns": 179.74,
+        "ring_push_pop_ns": 40.49
+      }
     },
     "fresco_perf": {
       "target": "examples/fresco_perf.rs",
-      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+      "measured": {
+        "eval_1_root_us": 3.0,
+        "plot_2d_sample_us": 90.1,
+        "plot_3d_sample_us": 867.5
+      }
     },
     "labyrinth_perf": {
       "target": "examples/labyrinth_perf.rs",
@@ -16,7 +26,11 @@
     },
     "rube_perf": {
       "target": "examples/rube_perf.rs",
-      "metrics": ["median_us", "allocs", "peak_live_bytes"]
+      "measured": {
+        "lanes_4096_workers_1_us_per_drive": 13.50,
+        "lanes_4096_workers_4_us_per_drive": 13.73,
+        "allocations_per_drive": 0
+      }
     }
   }
 }

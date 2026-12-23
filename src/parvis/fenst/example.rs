@@ -459,6 +459,7 @@ impl BranchXplr for ExampleItemXplr
                              .map(crate::fenst::circuit_layout::DecideSubmodulePortSides);
 
             USeg::FromLen(cap).Traverse(|i| {
+                                  // SAFETY: `i < cap` from `IntoRawParts()` so `ptr.add(i)` is initialized and moved once.
                                   let child: Box<dyn Xplr> =
                                       unsafe { std::ptr::read(ptr.add(i as usize)) };
                                   let child_path = if child.Path().starts_with("example://") {
@@ -486,6 +487,7 @@ impl BranchXplr for ExampleItemXplr
                               });
             if cap > 0 && !ptr.is_null() {
                 let layout = std::alloc::Layout::array::<Box<dyn Xplr>>(cap as usize).unwrap();
+                // SAFETY: all `cap` elements were moved out above and `ptr` was allocated by `Buff` with `layout`.
                 unsafe {
                     std::alloc::dealloc(ptr as *mut u8, layout);
                 }
@@ -624,6 +626,7 @@ impl BranchXplr for SubmoduleXplr
                               .map(crate::fenst::circuit_layout::DecideSubmodulePortSides);
 
             USeg::FromLen(cap).Traverse(|i| {
+                                  // SAFETY: `i < cap` from `IntoRawParts()` so `ptr.add(i)` is initialized and moved once.
                                   let child: Box<dyn Xplr> =
                                       unsafe { std::ptr::read(ptr.add(i as usize)) };
                                   let child_path = if child.Path().starts_with("example://") {
@@ -651,6 +654,7 @@ impl BranchXplr for SubmoduleXplr
                               });
             if cap > 0 && !ptr.is_null() {
                 let layout = std::alloc::Layout::array::<Box<dyn Xplr>>(cap as usize).unwrap();
+                // SAFETY: all `cap` elements were moved out above and `ptr` was allocated by `Buff` with `layout`.
                 unsafe {
                     std::alloc::dealloc(ptr as *mut u8, layout);
                 }

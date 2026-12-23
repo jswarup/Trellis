@@ -3,6 +3,7 @@
 //! Strictly independent of UI rendering (`fascia`) or specific geometric algorithms (`fleck`).
 
 use crate::silo::{Arr, Buff, IArr, Stash, USeg};
+use crate::xeom::{ Frame3, GeomError, Vector3 };
 
 // Analytic sketch records and owned document storage with stable entity IDs.
 
@@ -208,6 +209,34 @@ pub struct SketchPlane
     pub _U:      [f64; 3],
     pub _V:      [f64; 3],
     pub _Normal: [f64; 3],
+}
+
+impl TryFrom< SketchPlane> for Frame3
+{
+    type Error = GeomError;
+
+    // Reject skew, scaling and reflected normals instead of silently moving sketch geometry.
+    fn  try_from( plane: SketchPlane) -> Result< Self, Self::Error>
+    {
+        let     frame = Self::New( plane._Origin.into(), plane._U.into(), plane._V.into())?;
+        let     matches = |axis: Vector3, supplied: [f64; 3]| {
+            let     delta = axis - Vector3::from( supplied);
+            delta.X().hypot( delta.Y()).hypot( delta.Z()) <= 1e-12
+        };
+        if !matches( frame.X(), plane._U) || !matches( frame.Y(), plane._V) || !matches( frame.Z(), plane._Normal) {
+            return Err( GeomError::InvalidFrame);
+        }
+        return Ok( frame);
+    }
+}
+
+impl From< Frame3> for SketchPlane
+{
+    // Keep model coordinates and the complete oriented basis when returning to a sketch.
+    fn  from( frame: Frame3) -> Self
+    {
+        Self::New( frame.Origin().into(), frame.X().into(), frame.Y().into(), frame.Z().into())
+    }
 }
 
 impl Default for SketchPlane
