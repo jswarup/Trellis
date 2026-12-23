@@ -2253,6 +2253,9 @@ jeeves_test!(Fascia, Sketch3dViewportAndExtrusionIntegration, |ctx| {
     jeeves_assert!(ctx, ext_asset.Triangles().Size() > 0);
     jeeves_assert!(ctx, ext_asset.FaceCount() > 0);
 
+    viewer.doc.SetUnits( "cm");
+    let     revision = viewer.doc.Revision();
+
     // 5. App-level message dispatch and 3D tab integration
     let mut app = AppState::default();
     let (_, _, sketch_tab_id) = app.tab_manager.open_sketch(None, viewer.title.clone());
@@ -2260,43 +2263,31 @@ jeeves_test!(Fascia, Sketch3dViewportAndExtrusionIntegration, |ctx| {
 
     // Trigger 3D Extrude via App message and complete background job
     let _ = app.update(AppMessage::Sketch(sketch_tab_id, SketchViewAction::Extrude3d(25.0)));
-    let (job_gen, token, snap) = app.SketchMut(sketch_tab_id).unwrap().BeginJob();
-    let ext_outcome = iced::futures::executor::block_on(crate::fascia::sketch_job::ExecuteSketchJob(
-        snap,
-        crate::fascia::sketch_job::SketchJobKind::Extrude(25.0),
-        token.clone(),
-    ));
-    let _ = app.update(AppMessage::SketchJobCompleted {
-        tab_id: sketch_tab_id,
-        generation: job_gen,
-        cancellation: token,
-        snapshot_rev: 0,
-        outcome: ext_outcome,
-    });
+    let     extrudeId = app.output.ActiveJob().unwrap().id;
+    DrainHeistJob( &mut app, extrudeId);
+    jeeves_assert!( ctx, matches!( &app.output.GetJob( extrudeId).unwrap().status,
+        crate::fascia::output::JobStatus::Completed { summary, .. } if summary.contains( "25 cm")));
     let active_tab = app.tab_manager.active_tab().expect("active 3D tab");
     jeeves_assert_eq!(ctx, active_tab.kind, TabKind::ObjViewer);
     jeeves_assert!(ctx, active_tab.title.contains("Extrude: Integration3D"));
-    jeeves_assert!(ctx, app.Geometry(active_tab.id).is_some());
+    let     geometry = app.Geometry( active_tab.id).unwrap();
+    let     preview = geometry.Preview().unwrap();
+    jeeves_assert_eq!( ctx, preview.revision, revision);
+    jeeves_assert_eq!( ctx, preview.detail, "25 cm");
+    jeeves_assert_eq!( ctx, geometry.Asset().unwrap().FaceCount(), ext_asset.FaceCount());
+    drop( crate::fascia::geometry_view::ViewGeometry( active_tab.id.0, geometry, palette, |_| ()));
 
     // Trigger 3D Wireframe via App message and complete background job
     let _ = app.update(AppMessage::Sketch(sketch_tab_id, SketchViewAction::View3dWireframe));
-    let (wire_gen, wire_token, wire_snap) = app.SketchMut(sketch_tab_id).unwrap().BeginJob();
-    let wire_outcome = iced::futures::executor::block_on(crate::fascia::sketch_job::ExecuteSketchJob(
-        wire_snap,
-        crate::fascia::sketch_job::SketchJobKind::Wireframe,
-        wire_token.clone(),
-    ));
-    let _ = app.update(AppMessage::SketchJobCompleted {
-        tab_id: sketch_tab_id,
-        generation: wire_gen,
-        cancellation: wire_token,
-        snapshot_rev: 0,
-        outcome: wire_outcome,
-    });
+    let     wireId = app.output.ActiveJob().unwrap().id;
+    DrainHeistJob( &mut app, wireId);
     let active_wire_tab = app.tab_manager.active_tab().expect("active wireframe tab");
     jeeves_assert_eq!(ctx, active_wire_tab.kind, TabKind::ObjViewer);
     jeeves_assert!(ctx, active_wire_tab.title.contains("3D: Integration3D"));
-    jeeves_assert!(ctx, app.Geometry(active_wire_tab.id).is_some());
+    let     wire = app.Geometry( active_wire_tab.id).unwrap();
+    jeeves_assert_eq!( ctx, wire.Mode(), crate::swarm::viewport::RenderMode::Wireframe);
+    jeeves_assert_eq!( ctx, wire.Asset().unwrap().Edges().Size(), wire_asset.Edges().Size());
+    drop( crate::fascia::geometry_view::ViewGeometry( active_wire_tab.id.0, wire, palette, |_| ()));
 
     // 6. View rendering check
     let v_ref = app.Sketch(sketch_tab_id).unwrap();
@@ -2618,6 +2609,34 @@ jeeves_test!(Fascia, SketchModelSpaceTessellationCaching, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fascia, SketchPreviewRejectsEditsAndReportsFailure, |ctx| {
+    use crate::fascia::app::{ AppMessage, AppState };
+    use crate::fascia::output::JobStatus;
+    use crate::fascia::sketch_view::SketchViewAction;
+
+    let mut app = AppState::new();
+    let _ = app.update( AppMessage::NewSketch);
+    let     tab = app.tab_manager.active_tab().unwrap().id;
+    let     count = app.tab_manager.tabs().Len();
+
+    // Change only the revision before draining the result, leaving the token and generation intact.
+    let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::View3dWireframe));
+    let     stale = app.output.ActiveJob().unwrap().id;
+    app.SketchMut( tab).unwrap().doc.SetUnits( "cm");
+    DrainHeistJob( &mut app, stale);
+    jeeves_assert_eq!( ctx, app.tab_manager.tabs().Len(), count);
+    jeeves_assert!( ctx, matches!( app.output.GetJob( stale).unwrap().status, JobStatus::Cancelled));
+
+    // The generic Finished event must preserve a failed kernel result.
+    let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::Extrude3d( 5.0)));
+    let     failed = app.output.ActiveJob().unwrap().id;
+    DrainHeistJob( &mut app, failed);
+    jeeves_assert_eq!( ctx, app.tab_manager.tabs().Len(), count);
+    jeeves_assert!( ctx, matches!( &app.output.GetJob( failed).unwrap().status,
+        JobStatus::Failed { error } if error.contains( "closed profile") && error == &app.status_info.message));
+});
+
+//-------------------------------------------------------------------------------------------------
 jeeves_test!(Fascia, SketchAsyncJobBridgeAndStaleGenerationCancellation, |ctx| {
     use crate::fascia::app::{AppMessage, AppState};
     use crate::fascia::sketch_job::{ExecuteSketchJob, SketchJobKind, SketchJobOutcome};
@@ -2640,6 +2659,7 @@ jeeves_test!(Fascia, SketchAsyncJobBridgeAndStaleGenerationCancellation, |ctx| {
 
     // 1. Begin job 1 (Revolve)
     let (job_gen1, token1, snap1) = app.SketchMut(tab_id).unwrap().BeginJob();
+    let     firstRevision = snap1.revision;
     let outcome1 = iced::futures::executor::block_on(ExecuteSketchJob(
         snap1,
         SketchJobKind::Revolve { axis: RevolveAxis::Y, angle_deg: 360.0 },
@@ -2658,12 +2678,13 @@ jeeves_test!(Fascia, SketchAsyncJobBridgeAndStaleGenerationCancellation, |ctx| {
         tab_id,
         generation: job_gen1,
         cancellation: token1,
-        snapshot_rev: 1,
+        snapshot_rev: firstRevision,
         outcome: outcome1,
     });
     jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabs_before); // Stale job discarded!
 
     // 4. Complete job 2 with valid generation and token
+    let     secondRevision = snap2.revision;
     let outcome2 = iced::futures::executor::block_on(ExecuteSketchJob(
         snap2,
         SketchJobKind::Wireframe,
@@ -2673,7 +2694,7 @@ jeeves_test!(Fascia, SketchAsyncJobBridgeAndStaleGenerationCancellation, |ctx| {
         tab_id,
         generation: job_gen2,
         cancellation: token2,
-        snapshot_rev: 2,
+        snapshot_rev: secondRevision,
         outcome: outcome2,
     });
     jeeves_assert_eq!(ctx, app.tab_manager.tabs().Len(), tabs_before + 1); // Opened 3D wireframe tab!

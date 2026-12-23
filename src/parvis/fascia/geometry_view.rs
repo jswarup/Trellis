@@ -82,11 +82,32 @@ impl std::fmt::Display for PointColor {
     }
 }
 
+//-------------------------------------------------------------------------------------------------
+/// Provenance retained by the preview after the source sketch changes or closes.
+pub(super) struct SketchPreview
+{
+    pub source:    String,
+    pub revision:  u64,
+    pub operation: &'static str,
+    pub detail:    String,
+}
+
+impl SketchPreview
+{
+    // Capture display information without retaining the source document
+    pub fn  New( source: &str, revision: u64, operation: &'static str, detail: String) -> Self
+    {
+        Self { source: source.into(), revision, operation, detail }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
 /// Owns a geometry tab's asset, camera, render resources, and interaction settings.
 pub struct GeometryViewerState
 {
     _Loading:       bool,
     _Asset:         Option< Arc< GeometryAsset>>,
+    _Preview:       Option< SketchPreview>,
     _Error:         Option< String>,
     _ReloadError:   Option< String>,
     _Cancelled:     Arc< AtomicBool>,
@@ -110,6 +131,7 @@ impl Default for GeometryViewerState
         Self {
             _Loading:       true,
             _Asset:         None,
+            _Preview:       None,
             _Error:         None,
             _ReloadError:   None,
             _Cancelled:     Arc::new( AtomicBool::new( false)),
@@ -136,6 +158,25 @@ impl Drop for GeometryViewerState {
 }
 impl GeometryViewerState
 {
+    // Generated assets own a snapshot label and have no file to reload
+    pub(super) fn  FromPreview( asset: Arc< GeometryAsset>, preview: SketchPreview) -> Self
+    {
+        let mut view = Self::default();
+        view.Complete( Ok( asset));
+        view._Preview = Some( preview);
+        view
+    }
+
+    pub(super) fn  Preview( &self) -> Option< &SketchPreview> { self._Preview.as_ref() }
+
+    // A depth change can alter which drawing primitives are available
+    pub fn  Mode( &self) -> RenderMode
+    {
+        let Some( asset) = self.Asset() else { return self._Mode; };
+        let     [_, triangles, edges] = asset.DrawCounts( self._MaxDepth);
+        self._Mode.Resolve( triangles, edges)
+    }
+
     // Begin reload
     pub fn BeginReload( &mut self) -> Arc<AtomicBool>
     {
@@ -203,12 +244,9 @@ impl GeometryViewerState
                         else { self._MaxDepth.clamp( 1, self._RootDepth) };
                     if first { self._Opacity = 0.0; self._Directional = true; }
                 }
-                if first { self._Mode = if asset.IsPointCloud() {
-                    RenderMode::Points
+                if first && asset.IsPointCloud() {
+                    self._Mode = RenderMode::Points;
                 }
-                else {
-                    RenderMode::ShadedWire
-                }; }
                 self._Asset = Some( asset);
                 if first && self._Size[0] > 0.0 {
                     self._Camera.Fit( self._Size[0] / self._Size[1].max( 1.0));
@@ -320,15 +358,15 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
     })
     .width( Length::Fill)
     .height( Length::Fill);
+    let     [vertices, triangles, edges] = asset.DrawCounts( state._MaxDepth);
+    let     counts = match state.Mode() {
+        RenderMode::Points => format!( "{} points", asset.PointDrawCount( state._MaxDepth)),
+        RenderMode::Wireframe => format!( "{vertices} vertices  |  {edges} edges"),
+        RenderMode::Solid => format!( "{vertices} vertices  |  {triangles} triangles"),
+        RenderMode::ShadedWire => format!( "{vertices} vertices  |  {triangles} triangles  |  {edges} edges"),
+    };
     let     footer = row![
-        text( format!(
-            "{} {}  |  {} faces  |  {:?}",
-            if state._Mode == RenderMode::Points { asset.PointCount() } else { asset.VertexCount() },
-            if state._Mode == RenderMode::Points { "points" } else { "vertices" },
-            asset.FaceCount(),
-            state._Mode
-        ))
-        .size( 11),
+        text( counts).size( 11),
         Space::new().width( Length::Fill),
         text( format!( "Drag to {:?}    Shift / middle drag to pan    Wheel to zoom", state._Tool)).size( 11)
     ]
@@ -349,7 +387,7 @@ fn ViewToolbar<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
 {
     let asset = state._Asset.as_ref().unwrap();
     let     control = |label, action| {
-        let     selected = matches!( &action, GeometryAction::Mode( mode) if *mode == state._Mode);
+        let     selected = matches!( &action, GeometryAction::Mode( mode) if *mode == state.Mode());
         button( text( label).size( 12))
             .padding( [6, 10])
             .style( move |_, status| {
@@ -363,28 +401,26 @@ fn ViewToolbar<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
             })
             .on_press( map( action))
     };
-    let     mut modes = row![].spacing( 3);
-    if !asset.IsPointCloud() {
-        modes = modes
-            .push( control( "Solid", GeometryAction::Mode( RenderMode::Solid)))
-            .push( control(
-                "Edges",
-                GeometryAction::Mode( RenderMode::ShadedWire),
-            ))
-            .push( control( "Wire", GeometryAction::Mode( RenderMode::Wireframe)));
+    let     [_, triangles, edges] = asset.DrawCounts( state._MaxDepth);
+    let mut modes = row![].spacing( 3);
+    if triangles > 0 {
+        modes = modes.push( control( "Solid", GeometryAction::Mode( RenderMode::Solid)));
+        if edges > 0 {
+            modes = modes.push( control( "Solid + edges", GeometryAction::Mode( RenderMode::ShadedWire)));
+        }
+    }
+    if edges > 0 {
+        modes = modes.push( control( "Wire", GeometryAction::Mode( RenderMode::Wireframe)));
     }
     modes = modes.push( control( "Points", GeometryAction::Mode( RenderMode::Points)));
-    let     toolbar = row![
-        text( if state._RootDepth > 0 {
-            "CASK 3D"
-        }
-        else if asset.IsPointCloud() {
-            "POINT CLOUD"
-        }
-        else {
-            "WAVEFRONT"
-        })
-        .size( 12),
+    let     label = match ( state._RootDepth, triangles, edges) {
+        ( 1.., _, _) => "CASK 3D",
+        ( _, 0, 0) => "POINT CLOUD",
+        ( _, 0, _) => "WIREFRAME",
+        _ => "MESH",
+    };
+    let mut toolbar = row![
+        text( label).size( 12),
         modes,
         Space::new().width( Length::Fill),
         control(
@@ -397,12 +433,14 @@ fn ViewToolbar<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
             GeometryAction::Projection
         ),
         control( "Fit  F", GeometryAction::Fit),
-        control( "Reset", GeometryAction::Reset),
-        control( "Refresh", GeometryAction::Refresh)
+        control( "Reset", GeometryAction::Reset)
     ]
     .spacing( 12)
     .padding( [6, 12])
     .align_y( Alignment::Center);
+    if state.Preview().is_none() {
+        toolbar = toolbar.push( control( "Refresh", GeometryAction::Refresh));
+    }
     toolbar.into()
 }
 
@@ -412,9 +450,8 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
                                                 map: impl Fn( GeometryAction) -> Message + Copy + 'static)
                                                 -> Element<'a, Message>
 {
-    let asset = state._Asset.as_ref().unwrap();
     let pointControls: Element<'_, Message> =
-        if asset.IsPointCloud() || state._Mode == RenderMode::Points {
+        if state.Mode() == RenderMode::Points {
             column![text( "Point color").size( 12),
                     pick_list( [PointColor::Rgb, PointColor::Intensity, PointColor::Height],
                               Some( state._Color),
@@ -427,23 +464,28 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
         } else {
             Space::new().height( 0).into()
         };
-    let transparency = 1.0 - state._Opacity;
-    let mut inspector = column![Navigation( state._Camera, state._Tool, palette, map),
-                                text( "Display").size( 14),
-                                text( format!( "{}: {:.1}%",
-                                             if state._Directional {
-                                                 "Surface cutaway"
-                                             } else {
-                                                 "Transparency"
-                                             },
-                                             transparency * 100.0)).size( 12),
-                                slider( 0.0..=1.0, transparency, move |value| {
-                                    map( GeometryAction::Opacity( 1.0 - value))
-                                }).step( 0.005_f32),
-                                pointControls,].spacing( 12)
-                                               .padding( 12)
-                                               .width( 222);
-    if !asset.IsPointCloud() {
+    let mut inspector = column![].spacing( 12).padding( 12).width( 222);
+    if let Some( preview) = state.Preview() {
+        inspector = inspector
+            .push( text( format!( "{} · {}", preview.operation, preview.detail)).size( 14).color( palette.accent))
+            .push( text( format!( "{} · revision {}", preview.source, preview.revision)).size( 12));
+    }
+    inspector = inspector.push( Navigation( state._Camera, state._Tool, palette, map));
+    let     surfaces = matches!( state.Mode(), RenderMode::Solid | RenderMode::ShadedWire);
+    if surfaces || state.Mode() == RenderMode::Points {
+        inspector = inspector.push( text( "Display").size( 14));
+        if surfaces || !state._Directional {
+            let     transparency = 1.0 - state._Opacity;
+            let     label = if state._Directional { "Surface cutaway" } else { "Transparency" };
+            inspector = inspector
+                .push( text( format!( "{label} · {:.1}%", transparency * 100.0)).size( 12))
+                .push( slider( 0.0..=1.0, transparency, move |value| {
+                    map( GeometryAction::Opacity( 1.0 - value))
+                }).step( 0.005_f32));
+        }
+        inspector = inspector.push( pointControls);
+    }
+    if surfaces {
         inspector =
             inspector.push( checkbox( state._Directional).label( "Directional surfaces")
                                                        .on_toggle( move |enabled| {

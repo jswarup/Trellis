@@ -75,4 +75,6 @@ A name such as `trellis::silo` is how Rust code refers to a group of related cod
 
 When you open the source, start with its file summary, then the type descriptions and operation headings. [Read a source file](project-reference.md#read-a-source-file) walks through a result record, a writable partition, and the traits that describe array access.
 
+For a walkthrough of a sketch from editing through background computation to the display, read the [implementation review and phased plan](plans/implementation-review.md). It also tracks open issues in geometry, storage and job handling.
+
 If you’re contributing, start with the [Workbench and simulation evolution roadmap](plans/remaining-implementation-roadmap.md). It follows a simulated result from the workbench into the framework and tracks the active integration stages, while the [Metron implementation plan](plans/metron-implementation-plan.md) and [Metron enhancement plan](plans/metron-integrated-enhancement-plan.md) record the completed SAT/SMT phases. [Flux file format](formats/flux-file-format.md) · [Engineering and documentation guidance](../agents/AGENTS.md#writing-documentation)

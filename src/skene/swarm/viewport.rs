@@ -28,6 +28,22 @@ pub enum RenderMode {
     Points,
 }
 
+impl RenderMode
+{
+    // Resolve against the active depth so line drawings keep their edges
+    // and a mesh without an edge buffer can still show its faces.
+    pub fn  Resolve( self, triangles: u32, edges: u32) -> Self
+    {
+        match ( self, triangles, edges) {
+            ( Self::Points, _, _) | ( _, 0, 0) => Self::Points,
+            ( _, 0, _) => Self::Wireframe,
+            ( _, _, 0) => Self::Solid,
+            _ => self,
+        }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
 /// GPU-compatible camera and viewport parameter record.
 #[repr( C)]
 #[derive( Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -331,7 +347,9 @@ impl ViewportRenderer
             return Err( "Labels exceed this GPU's limits.".into());
         }
         let counts = asset.DrawCounts( frame._MaxDepth);
-        let points = frame._Mode == RenderMode::Points || counts[1] == 0;
+        let mut frame = frame;
+        frame._Mode = frame._Mode.Resolve( counts[1], counts[2]);
+        let     points = frame._Mode == RenderMode::Points;
         if points && u64::from( asset.PointCount())
                      * std::mem::size_of::<GeometryVertex>() as u64 > limits.max_buffer_size
         {
@@ -427,7 +445,8 @@ impl ViewportRenderer
                                                 samples.Vertices(), wgpu::BufferUsages::VERTEX));
             self._SampleUploads += 1;
         }
-        if view._Frame._Uniforms._Appearance[0] < 1.0 && view._Transparency.is_none() {
+        if frame._Mode != RenderMode::Wireframe && frame._Uniforms._Appearance[0] < 1.0
+            && view._Transparency.is_none() {
             view._Transparency = Some( self._Transparency.Targets( device, view._Frame._Size));
         }
         let view = self._Views.get_mut( &id).unwrap();
@@ -520,7 +539,7 @@ impl ViewportRenderer
             return;
         }
         let mode = view._Frame._Mode;
-        let points = mode == RenderMode::Points || view._IndexCount == 0;
+        let points = mode == RenderMode::Points;
         let directional = view._Frame._Uniforms._Appearance[1] > 0.5;
         // Point samples have no surface normals: cutaway strength affects surfaces only.
         let opacity = if points && directional {
@@ -560,7 +579,7 @@ impl ViewportRenderer
             pass.set_bind_group( 0, &view._BindGroup, &[]);
             pass.set_vertex_buffer( 0, view._Vertices.slice( ..));
             if opacity >= 1.0 {
-                if mode == RenderMode::Points || view._IndexCount == 0 {
+                if points {
                     pass.set_vertex_buffer( 0, view.PointBuffer().slice( ..));
                     pass.set_pipeline( &self._Points);
                     pass.draw( 0..6, 0..view._PointCount);

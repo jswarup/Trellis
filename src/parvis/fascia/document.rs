@@ -6,7 +6,7 @@ use crate::fascia::{
     Cask2dViewerState, FrescoViewerState, Plot2dState, PythonConsoleState, SketchViewerState,
     TabId, TabKind, WaveformState,
 };
-use crate::silo::{Arr, IArr, IArrMut, Stash, USeg};
+use crate::silo::{Arr, IArr, IArrMut, ISortedPairs, Stash};
 use iced::widget::text_editor;
 use std::sync::atomic::Ordering;
 
@@ -203,57 +203,32 @@ impl DocumentStore
 
     pub fn Len(&self) -> u32 { return self._Entries.Size(); }
 
-    // Binary-search the document registry by tab ID
-    fn Find(&self, id: TabId) -> Result<u32, u32>
+    // Borrow a document by stable tab ID
+    pub fn  Get( &self, id: TabId) -> Option< &TabDocument>
     {
-        return USeg::FromLen(self._Entries.Size()).BinarySearch(|index| {
-                                                      self._Entries[index].0.0.cmp(&id.0)
-                                                  });
+        self._Entries.Value( &id)
     }
 
-    pub fn Get(&self, id: TabId) -> Option<&TabDocument>
+    // Borrow a document exclusively
+    pub fn  GetMut( &mut self, id: TabId) -> Option< &mut TabDocument>
     {
-        let index = self.Find(id).ok()?;
-        return Some(&self._Entries[index].1);
+        self._Entries.ValueMut( &id)
     }
 
-    // Get mutable
-    pub fn GetMut(&mut self, id: TabId) -> Option<&mut TabDocument>
+    // Cancel work owned by the displaced document
+    pub fn  Insert( &mut self, id: TabId, document: TabDocument)
     {
-        let index = self.Find(id).ok()?;
-        return Some(&mut self._Entries[index].1);
+        if let Some( mut previous) = self._Entries.InsertKey( id, document) {
+            previous.CancelJobs();
+        }
     }
 
-    // Insert the prepared entry
-    pub fn Insert(&mut self, id: TabId, document: TabDocument)
+    // Stop outstanding jobs before handing off the document
+    pub fn  Remove( &mut self, id: TabId) -> Option< TabDocument>
     {
-        let index = match self.Find(id) {
-            Ok(index) => {
-                self._Entries[index].1.CancelJobs();
-                self._Entries[index].1 = document;
-                return;
-            }
-            Err(index) => index,
-        };
-        let count = self._Entries.Size();
-        self._Entries.Push((id, document));
-        USeg::WithLen(index, count - index).TraverseRev(|at| {
-                                               self._Entries.MutArr().Swap(at, at + 1)
-                                           });
-    }
-
-    // Remove the selected entry
-    pub fn Remove(&mut self, id: TabId) -> Option<TabDocument>
-    {
-        let index = self.Find(id).ok()?;
-        USeg::WithLen(index, self._Entries.Size() - index - 1).Traverse(|at| {
-                                                                  self._Entries
-                                                                      .MutArr()
-                                                                      .Swap(at, at + 1)
-                                                              });
-        let (_, mut document) = self._Entries.Pop().unwrap();
+        let mut document = self._Entries.RemoveKey( &id)?;
         document.CancelJobs();
-        return Some(document);
+        Some( document)
     }
 
     // Clear the stored contents

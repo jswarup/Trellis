@@ -17,7 +17,7 @@ pub use dset::DisjointSet;
 pub use fifo::Fifo;
 pub use stash::Stash;
 pub use stk::Stk;
-pub use traits::{ IArr, IArrMut };
+pub use traits::{ IArr, IArrMut, ISortedPairs };
 pub use useg::USeg;
 
 // Owning containers, borrowed views, index segments, and array-access trait exports.

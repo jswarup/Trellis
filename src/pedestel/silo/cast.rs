@@ -8,28 +8,21 @@ use bytemuck::Pod;
 
 //-----------------------------------------------------------------------------------------------------------------------------
 
-/// Low-level bitwise value conversion requiring compatible layouts and valid destination bits.
-pub trait ICastExt: Sized {
-    /// Casts a value to another type, asserting size equivalence at runtime in debug mode.
-    /// Acts as a postfix wrapper around std::mem::transmute.
-    fn Cast<U>(self) -> U;
+/// Reinterpret plain data with no padding or invalid bit patterns.
+/// A size mismatch panics in every build, before reading the destination.
+pub trait ICastExt: Pod
+{
+    fn  Cast< U: Pod>( self) -> U;
 }
 
-//-----------------------------------------------------------------------------------------------------------------------------
-
-impl<T: Sized> ICastExt for T {
-    // Reinterpret the value through the low-level cast boundary
-    #[inline(always)]
-    fn Cast<U>(self) -> U {
-        debug_assert_eq!(
-            std::mem::size_of::<T>(),
-            std::mem::size_of::<U>(),
-            "Cast size mismatch"
-        );
-        // SAFETY: `size_of::<T>() == size_of::<U>()` asserted above and `self` is forgotten below.
-        let res = unsafe { std::mem::transmute_copy(&self) };
-        std::mem::forget(self);
-        res
+//-------------------------------------------------------------------------------------------------
+impl< T: Pod> ICastExt for T
+{
+    // Apply the same plain-data restriction as the byte-array conversions
+    #[inline]
+    fn  Cast< U: Pod>( self) -> U
+    {
+        bytemuck::cast( self)
     }
 }
 

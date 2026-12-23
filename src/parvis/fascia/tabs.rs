@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 //-------------------------------------------------------------------------------------------------
 /// Unique ID for a tab in the workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TabId(pub u64);
 /// Represents the nature of content displayed in the tab.
 #[derive(Debug, Clone, PartialEq, Eq)]

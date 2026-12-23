@@ -3,6 +3,7 @@
 
 pub mod close_flow;
 pub mod math_examples;
+mod sketch_jobs;
 pub mod update;
 pub mod view;
 

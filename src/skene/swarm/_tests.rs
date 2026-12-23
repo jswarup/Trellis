@@ -362,6 +362,19 @@ jeeves_test!(Swarm,
              });
 
 //-------------------------------------------------------------------------------------------------
+#[cfg(feature = "desktop")]
+jeeves_test!( Swarm, ViewportResolvesAvailablePrimitives, |ctx| {
+    use crate::swarm::viewport::RenderMode::{ Points, ShadedWire, Solid, Wireframe };
+
+    jeeves_assert_eq!( ctx, ShadedWire.Resolve( 0, 8), Wireframe);
+    jeeves_assert_eq!( ctx, Solid.Resolve( 0, 8), Wireframe);
+    jeeves_assert_eq!( ctx, Wireframe.Resolve( 0, 0), Points);
+    jeeves_assert_eq!( ctx, Wireframe.Resolve( 4, 0), Solid);
+    jeeves_assert_eq!( ctx, ShadedWire.Resolve( 4, 8), ShadedWire);
+    jeeves_assert_eq!( ctx, Points.Resolve( 0, 8), Points);
+});
+
+//-------------------------------------------------------------------------------------------------
 // Opt-in hardware test: TRELLIS_GPU_TEST=1 cargo run -- -t ViewportGpu
 #[cfg(feature = "desktop")]
 jeeves_test!(Swarm, ViewportGpu, |ctx| {
@@ -1103,6 +1116,17 @@ jeeves_test!(Swarm, ViewportGpuTransparency, |ctx| {
     jeeves_assert!(ctx,
                    point[1] > 150 && point[0] < 5,
                    "Surface cutaway must not hide point samples");
+    // The diagonal crosses the centre pixel. Its endpoints alone leave that pixel black.
+    let     line = Arc::new( GeometryAsset::FromMesh(
+        crate::Buff![GeometryVertex::New( [-1.0, 1.0, 0.0], [1.0; 4]),
+                     GeometryVertex::New( [1.0, -1.0, 0.0], [1.0; 4])],
+        Buff::New(), crate::Buff![[0, 1]], Buff::New(),
+        ( [-1.0, -1.0, 0.0], [1.0, 1.0, 0.0])).unwrap());
+    let     wire = sample( &line, 1.0, false, 1, 4.0, RenderMode::ShadedWire);
+    let     endpoints = sample( &line, 1.0, false, 1, 4.0, RenderMode::Points);
+    jeeves_assert!( ctx, wire[0] > 50, "An edge without triangles must remain visible");
+    jeeves_assert_eq!( ctx, endpoints, [0, 0, 0]);
+
     let root = crate::fenst::cask::Cask::NewWindow("GPU label");
     let labelled = Arc::new( crate::fascia::cask_scene::Build(
         crate::fenst::cask_scene::CaskScene::FromRoot( &root).unwrap(),
@@ -1110,7 +1134,7 @@ jeeves_test!(Swarm, ViewportGpuTransparency, |ctx| {
     sample(&labelled, 0.0, true, 1, 4.0, RenderMode::Solid);
     jeeves_assert_eq!(ctx,
                       renderer.UploadCount(),
-                      4,
+                      5,
                       "Only replacement assets upload, not camera/depth/opacity changes");
     jeeves_assert_eq!(ctx,
                       renderer.SampleUploadCount(),

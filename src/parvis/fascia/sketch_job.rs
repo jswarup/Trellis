@@ -46,6 +46,39 @@ impl SketchDocumentSnapshot
 
 //-------------------------------------------------------------------------------------------------
 
+/// Read one document for the duration of a geometry operation. Only the
+/// background caller needs to share the resulting asset across threads.
+pub trait ISketchGeometry
+{
+    fn  Sketch( &self) -> &SketchDocument;
+
+    // Project the workplane and entities with the same defaults in both paths
+    fn  Wireframe( &self) -> Result< GeometryAsset, String>
+    {
+        crate::fleck::Sketch3dProjection::ProjectDocument( self.Sketch(), Default::default())
+    }
+
+    // Use the source document's units
+    fn  Extrude( &self, depth: f64) -> Result< GeometryAsset, String>
+    {
+        crate::fleck::SketchExtrude::ExtrudeDocument( self.Sketch(), depth)
+    }
+
+    // Use one tessellation policy for both preview sources
+    fn  Revolve( &self, axis: crate::fleck::RevolveAxis, angleDeg: f64) -> Result< GeometryAsset, String>
+    {
+        let     options = crate::fleck::SketchRevolveOptions { axis, angle_deg: angleDeg, segments: 36 };
+        crate::fleck::SketchRevolve::RevolveDocument( self.Sketch(), options)
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+impl ISketchGeometry for SketchDocumentSnapshot
+{
+    fn  Sketch( &self) -> &SketchDocument { &self.doc }
+}
+
+//-------------------------------------------------------------------------------------------------
 /// Kind of background job to execute.
 #[derive(Clone, Debug)]
 pub enum SketchJobKind
@@ -63,6 +96,23 @@ pub enum SketchJobKind
 
 //-------------------------------------------------------------------------------------------------
 
+impl SketchJobKind
+{
+    // Keep the worker activity and output history on the same revision
+    pub(super) fn  Title( &self, snapshot: &SketchDocumentSnapshot) -> String
+    {
+        let     operation = match self {
+            Self::Wireframe => "Wireframe",
+            Self::Extrude( _) => "Extrude",
+            Self::Revolve { .. } => "Revolve",
+            Self::ExportSvg( _) => "Export SVG",
+            Self::Save( _) => "Save sketch",
+        };
+        format!( "{operation} · {} · revision {}", snapshot.title, snapshot.revision)
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
 /// Structured outcome of a background sketch job.
 #[derive(Clone, Debug)]
 pub enum SketchJobOutcome
@@ -84,6 +134,7 @@ pub enum SketchJobOutcome
         path:     PathBuf,
         metadata: Result<FluxValue, String>,
     },
+    Failed( String),
     Cancelled,
 }
 
@@ -100,30 +151,21 @@ pub fn RunSketchJobOnHeist(
     cancelled: Arc<AtomicBool>,
 ) -> crate::heist::token::CancellationToken
 {
-    let title = format!("Sketch {:?}: {}", kind, snapshot.title);
+    let title = kind.Title( &snapshot);
     let snapshot_rev = snapshot.revision;
     return runtime.Submit(
         job_id,
         crate::heist::scheduler::JobPriority::High,
         title,
         move |token, reporter| {
-            if cancelled.load(Ordering::Acquire) || token.IsCancelled() {
-                reporter.Emit(crate::fascia::heist_bridge::HeistUiEvent::SketchCompleted {
-                    tab_id,
-                    generation,
-                    snapshot_rev,
-                    cancellation: cancelled,
-                    outcome: SketchJobOutcome::Cancelled,
-                });
-                return;
-            }
-            reporter.ReportProgress(0.2, "Running sketch kernel");
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                RunJobInternal(&snapshot, kind, &cancelled)
-            }))
-            .unwrap_or(SketchJobOutcome::Wireframe(Err("Job panicked during computation".into())));
-            reporter.ReportProgress(1.0, "Complete");
-            reporter.Emit(crate::fascia::heist_bridge::HeistUiEvent::SketchCompleted {
+            let     outcome = if cancelled.load( Ordering::Acquire) || token.IsCancelled() {
+                SketchJobOutcome::Cancelled
+            } else {
+                reporter.ReportProgress( 0.2, "Running sketch kernel");
+                RunChecked( &snapshot, kind, &cancelled)
+            };
+            reporter.Emit( crate::fascia::heist_bridge::HeistUiEvent::SketchCompleted {
+                job_id,
                 tab_id,
                 generation,
                 snapshot_rev,
@@ -153,22 +195,13 @@ pub async fn ExecuteSketchJob(
         .spawn(move || {
             let atelier = Atelier::New(1);
             atelier.MainMaestro().Post(move |_| {
-                if thread_token.load(Ordering::Acquire) {
-                    let _ = reply.send(SketchJobOutcome::Cancelled);
-                    return;
-                }
-                let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    RunJobInternal(&snapshot, kind, &thread_token)
-                }))
-                .unwrap_or(SketchJobOutcome::Wireframe(Err("Job panicked during computation".into())));
-
-                let _ = reply.send(outcome);
+                let _ = reply.send( RunChecked( &snapshot, kind, &thread_token));
             });
             atelier.DoLaunch();
         });
 
     if let Err(e) = worker {
-        return SketchJobOutcome::Wireframe(Err(format!("Could not spawn worker thread: {e}")));
+        return SketchJobOutcome::Failed( format!( "Could not spawn worker thread: {e}"));
     }
 
     receiver.await.unwrap_or(SketchJobOutcome::Cancelled)
@@ -176,11 +209,18 @@ pub async fn ExecuteSketchJob(
 
 //-------------------------------------------------------------------------------------------------
 
+// Preserve a worker failure without attributing it to an unrelated operation
+fn  RunChecked( snapshot: &SketchDocumentSnapshot, kind: SketchJobKind, cancelled: &AtomicBool) -> SketchJobOutcome
+{
+    std::panic::catch_unwind( std::panic::AssertUnwindSafe( || RunJobInternal( snapshot, kind, cancelled)))
+        .unwrap_or_else( |_| SketchJobOutcome::Failed( "Sketch worker panicked".into()))
+}
+
 // Run job internal
 fn RunJobInternal(
     snapshot: &SketchDocumentSnapshot,
     kind: SketchJobKind,
-    cancelled: &Arc<AtomicBool>,
+    cancelled: &AtomicBool,
 ) -> SketchJobOutcome
 {
     if cancelled.load(Ordering::Acquire) {
@@ -188,27 +228,15 @@ fn RunJobInternal(
     }
 
     match kind {
-        SketchJobKind::Wireframe => {
-            let opts = crate::fleck::Sketch3dProjectionOptions::default();
-            let res = crate::fleck::Sketch3dProjection::ProjectDocument(&snapshot.doc, opts)
-                .map(Arc::new);
-            SketchJobOutcome::Wireframe(res)
-        }
-        SketchJobKind::Extrude(depth) => {
-            let res = crate::fleck::SketchExtrude::ExtrudeDocument(&snapshot.doc, depth)
-                .map(Arc::new);
-            SketchJobOutcome::Extrude { depth, asset: res }
-        }
-        SketchJobKind::Revolve { axis, angle_deg } => {
-            let opts = crate::fleck::SketchRevolveOptions {
-                axis,
-                angle_deg,
-                segments: 36,
-            };
-            let res = crate::fleck::SketchRevolve::RevolveDocument(&snapshot.doc, opts)
-                .map(Arc::new);
-            SketchJobOutcome::Revolve { angle_deg, asset: res }
-        }
+        SketchJobKind::Wireframe => SketchJobOutcome::Wireframe( snapshot.Wireframe().map( Arc::new)),
+        SketchJobKind::Extrude( depth) => SketchJobOutcome::Extrude {
+            depth,
+            asset: snapshot.Extrude( depth).map( Arc::new),
+        },
+        SketchJobKind::Revolve { axis, angle_deg } => SketchJobOutcome::Revolve {
+            angle_deg,
+            asset: snapshot.Revolve( axis, angle_deg).map( Arc::new),
+        },
         SketchJobKind::ExportSvg(target_path) => {
             let svg = crate::fleck::SketchIo::ExportSvg(&snapshot.doc);
             if cancelled.load(Ordering::Acquire) {

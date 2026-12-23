@@ -3,6 +3,7 @@ use crate::fascia::sketch_canvas::{SketchCanvasAction, SketchCanvasProgram, Sket
 use crate::fascia::sketch_inspector::{
     SketchInspectorAction, SketchInspectorState,
 };
+use crate::fascia::sketch_job::ISketchGeometry;
 use crate::fascia::sketch_tool::{SketchToolController, SketchToolKind};
 use crate::fascia::theme::ThemePalette;
 use crate::fenst::sketch::{
@@ -106,6 +107,12 @@ pub struct SketchViewerState
     pub(super) _ArcSweep:            String,
 }
 
+impl ISketchGeometry for SketchViewerState
+{
+    fn  Sketch( &self) -> &SketchDocument { &self.doc }
+}
+
+//-------------------------------------------------------------------------------------------------
 impl SketchViewerState
 {
     // Construct SketchViewerState
@@ -309,24 +316,20 @@ impl SketchViewerState
     // Project the current sketch into an owned 3D wireframe asset
     pub fn Generate3dWireframe(&self) -> Result<crate::fleck::GeometryAsset, String>
     {
-        let options = crate::fleck::Sketch3dProjectionOptions::default();
-        crate::fleck::Sketch3dProjection::ProjectDocument(&self.doc, options)
+        self.Wireframe()
     }
 
     // Extrude the current sketch by the supplied depth
     pub fn Generate3dExtrude(&self, depth: f64) -> Result<crate::fleck::GeometryAsset, String>
     {
-        crate::fleck::SketchExtrude::ExtrudeDocument(&self.doc, depth)
+        self.Extrude( depth)
     }
 
     // Revolve the sketch around the selected axis using the requested sweep
     pub fn Generate3dRevolve(&self, axis: crate::fleck::RevolveAxis, angle_deg: f64)
                              -> Result<crate::fleck::GeometryAsset, String>
     {
-        let options = crate::fleck::SketchRevolveOptions { axis,
-                                                           angle_deg,
-                                                           segments: 36 };
-        crate::fleck::SketchRevolve::RevolveDocument(&self.doc, options)
+        self.Revolve( axis, angle_deg)
     }
 
     // Process action

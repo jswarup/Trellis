@@ -18,6 +18,38 @@ use std::sync::atomic::AtomicU32;
 // Silo component tests and fixtures for the registered Cove/Rust test harnesses.
 
 //-------------------------------------------------------------------------------------------------
+jeeves_test!( Silo, SortedPairsPreserveOrderAndOwnership, |ctx| {
+    use crate::silo::{ IArr, ISortedPairs };
+
+    let mut rows = Stash::New();
+    let     initial = rows.InsertKey( 3, String::from( "last"));
+    jeeves_assert!( ctx, initial.is_none());
+    rows.InsertKey( 1, String::from( "first"));
+    rows.InsertKey( 2, String::from( "middle"));
+    let     previous = rows.InsertKey( 2, String::from( "new"));
+    jeeves_assert_eq!( ctx, previous.as_deref(), Some( "middle"));
+    rows.ValueMut( &2).unwrap().push( '!');
+    jeeves_assert_eq!( ctx, rows.Value( &2).unwrap(), "new!");
+    let mut visits = 0;
+    let     found = rows.Arr().Any( |( key, _)| {
+        visits += 1;
+        *key == 2
+    });
+    jeeves_assert!( ctx, found);
+    jeeves_assert_eq!( ctx, visits, 2);
+    jeeves_assert!( ctx, rows.RemoveKey( &4).is_none());
+    let     previous = rows.RemoveKey( &2);
+    jeeves_assert_eq!( ctx, previous.as_deref(), Some( "new!"));
+    jeeves_assert_eq!( ctx, rows[0].0, 1);
+    jeeves_assert_eq!( ctx, rows[1].0, 3);
+    let     previous = rows.RemoveKey( &1);
+    jeeves_assert_eq!( ctx, previous.as_deref(), Some( "first"));
+    let     previous = rows.RemoveKey( &3);
+    jeeves_assert_eq!( ctx, previous.as_deref(), Some( "last"));
+    jeeves_assert!( ctx, !rows.Arr().Any( |_| true));
+});
+
+//-------------------------------------------------------------------------------------------------
 // USeg Tests
 jeeves_test!(Silo, ArrSliceInterop, |ctx| {
     let bytes = [b'a', 0xff, b'z'];
@@ -565,15 +597,21 @@ jeeves_test!(Silo, ArrTextAndMutableBytesRespectViewContracts, |ctx| {
     let     mut writable = MutArr::from( &mut writableBytes);
     writable.AsMutSlice().copy_from_slice( b"flow");
     jeeves_assert_eq!( ctx, writable.Arr().TryStr().unwrap(), "flow");
+    let mut letter = b'g';
+    writable.SwapAt( 0, &mut letter);
+    jeeves_assert_eq!( ctx, letter, b'f');
+    jeeves_assert_eq!( ctx, writable.Arr().TryStr().unwrap(), "glow");
 });
 
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!(Silo, CastTraits, |ctx| {
-    // 1. ICastExt: value transmute
+    // 1. ICastExt preserves bits and rejects mismatched sizes
     let val_u32: u32 = 0x12345678;
     let val_i32: i32 = val_u32.Cast();
     jeeves_assert_eq!(ctx, val_i32, 0x12345678i32);
+    let     mismatch = std::panic::catch_unwind( || val_u32.Cast::< u64>());
+    jeeves_assert!( ctx, mismatch.is_err());
     // 2. ISliceExt -> IArrExt: CastArr & CastArrFrom
     let u32_slice: [u32; 2] = [0xAABBCCDD, 0x11223344];
     let u32_arr = Arr::from(&u32_slice);

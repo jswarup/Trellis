@@ -9,6 +9,7 @@ use crate::fascia::waveform::DaddaRecording;
 use crate::fenst::rube_resource::DaddaRunError;
 use crate::heist::scheduler::{JobPriority, PriorityJob, PriorityScheduler};
 use crate::heist::token::CancellationToken;
+use crate::silo::{ ISortedPairs, Stash };
 use crate::stalks::work::SpinMutex;
 use iced::futures::channel::mpsc;
 use iced::futures::stream::BoxStream;
@@ -59,6 +60,7 @@ pub enum HeistUiEvent
     },
     SketchCompleted
     {
+        job_id:       JobId,
         tab_id:       TabId,
         generation:   u64,
         snapshot_rev: u64,
@@ -187,7 +189,7 @@ struct HeistPoolInner
     _WakeCv:    Condvar,
     _Shutdown:  AtomicBool,
     _Tx:        mpsc::UnboundedSender<HeistUiEvent>,
-    _Tokens:    SpinMutex<Vec<(JobId, CancellationToken)>>,
+    _Tokens:    SpinMutex<Stash<(JobId, CancellationToken)>>,
     _NextJobId: AtomicU64,
 }
 
@@ -220,7 +222,7 @@ impl HeistUiRuntime
             _WakeCv:    Condvar::new(),
             _Shutdown:  AtomicBool::new(false),
             _Tx:        tx,
-            _Tokens:    SpinMutex::New(Vec::new()),
+            _Tokens:    SpinMutex::New(Stash::New()),
             _NextJobId: AtomicU64::new(1),
         });
 
@@ -260,13 +262,7 @@ impl HeistUiRuntime
         let token = CancellationToken::New();
         let token_for_job = token.clone();
         let token_return = token.clone();
-        {
-            let mut tokens = self._Inner._Tokens.Lock();
-            match tokens.binary_search_by_key(&job_id.0, |(id, _)| id.0) {
-                Ok(idx) => tokens[idx].1 = token,
-                Err(idx) => tokens.insert(idx, (job_id, token)),
-            }
-        }
+        self._Inner._Tokens.Lock().InsertKey( job_id, token);
 
         let title_str = title.into();
         let tx = self._Inner._Tx.clone();
@@ -286,12 +282,7 @@ impl HeistUiRuntime
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 task(&token_for_job, &reporter);
             }));
-            {
-                let mut tokens = inner_ref._Tokens.Lock();
-                if let Ok(idx) = tokens.binary_search_by_key(&job_id.0, |(id, _)| id.0) {
-                    tokens.remove(idx);
-                }
-            }
+            inner_ref._Tokens.Lock().RemoveKey( &job_id);
             let _ = tx.unbounded_send(HeistUiEvent::Finished { job_id });
         });
 
@@ -306,13 +297,7 @@ impl HeistUiRuntime
     /// Cancels a running or queued job by `JobId`.
     pub fn Cancel(&self, job_id: JobId) -> bool
     {
-        let removed = {
-            let mut tokens = self._Inner._Tokens.Lock();
-            match tokens.binary_search_by_key(&job_id.0, |(id, _)| id.0) {
-                Ok(idx) => Some(tokens.remove(idx).1),
-                Err(_) => None,
-            }
-        };
+        let     removed = self._Inner._Tokens.Lock().RemoveKey( &job_id);
         if let Some(token) = removed {
             token.Cancel();
             return true;

@@ -49,6 +49,18 @@ its own camera and display state. OBJ supports solid, solid-with-edges, wirefram
 and point modes. PTS uses adjustable circular point sprites, with RGB, intensity,
 or Y-height coloring. Missing color/intensity values receive defaults.
 
+## Sketch previews
+
+Open a sketch and request its 3D wireframe. Choose **Wire** to see connected
+edges or **Points** to inspect the vertices. **Solid** and **Solid + edges**
+appear when the drawing contains the required triangles. The footer counts
+the primitives at the current depth.
+
+An extrusion preview keeps the source title, revision and depth in the sketch's
+units. Return to the sketch to request a new preview after an edit. A generated
+tab has no backing file to refresh. If an edit arrives before the worker finishes,
+the [workbench](../src/parvis/fascia/app/sketch_jobs.rs) skips the older preview.
+
 ## Implementation boundaries
 
 - `fleck::geometry`: validates parsed data and creates immutable, contiguous

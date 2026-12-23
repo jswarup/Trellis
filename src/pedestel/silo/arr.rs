@@ -455,10 +455,9 @@ impl< 'a, T> MutArr<'a, T>
 
     // Exchange the indexed element with the caller value
     #[inline]
-    pub fn  SwapAt( &self, k: u32, val: &mut T)
+    pub fn  SwapAt( &mut self, k: u32, val: &mut T)
     {
-        assert!( k < self._Size, "Index out of bounds");
-        std::mem::swap( self._Ptr.MutRefAt( k as usize), val);
+        std::mem::swap( &mut self[k], val);
     }
 
     // L snip

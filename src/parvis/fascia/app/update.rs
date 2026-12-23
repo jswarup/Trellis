@@ -78,19 +78,9 @@ impl AppState
                         return self.CompleteSketchSave(job_id, result);
                     }
                     HeistUiEvent::SketchCompleted {
-                        tab_id,
-                        generation,
-                        snapshot_rev,
-                        cancellation,
-                        outcome,
+                        job_id, tab_id, generation, snapshot_rev, cancellation, outcome,
                     } => {
-                        return self.update(AppMessage::SketchJobCompleted {
-                            tab_id,
-                            generation,
-                            cancellation,
-                            snapshot_rev,
-                            outcome,
-                        });
+                        self.CompleteSketchJob( Some( job_id), tab_id, generation, &cancellation, snapshot_rev, outcome);
                     }
                     HeistUiEvent::PythonCompleted { tab_id, result } => {
                         self.CompletePythonConsole(tab_id, result);
@@ -670,18 +660,7 @@ impl AppState
                 snapshot_rev,
                 outcome,
             } => {
-                if cancellation.load(std::sync::atomic::Ordering::Acquire) {
-                    return Task::none();
-                }
-                let Some(viewer) = self._Documents.SketchMut(tab_id) else {
-                    return Task::none();
-                };
-                if viewer.job_generation != generation
-                    || !Arc::ptr_eq(&cancellation, &viewer.job_cancellation)
-                {
-                    return Task::none();
-                }
-                self.handle_sketch_job_outcome(tab_id, snapshot_rev, outcome);
+                self.CompleteSketchJob( None, tab_id, generation, &cancellation, snapshot_rev, outcome);
                 return Task::none();
             }
             AppMessage::RequestExit => { return self.BeginClosing(|_| true, true); }
@@ -1010,7 +989,7 @@ impl AppState
                         crate::fascia::sketch_inspector::SketchInspectorAction::View3dWireframe
                     )))
                 {
-                    self.launch_sketch_job_on_heist(id, crate::fascia::sketch_job::SketchJobKind::Wireframe);
+                    self.LaunchSketchJob(id, crate::fascia::sketch_job::SketchJobKind::Wireframe);
                     return Task::none();
                 }
 
@@ -1034,19 +1013,19 @@ impl AppState
                 };
 
                 if let Some(depth) = extrude_req {
-                    self.launch_sketch_job_on_heist(id, crate::fascia::sketch_job::SketchJobKind::Extrude(depth));
+                    self.LaunchSketchJob(id, crate::fascia::sketch_job::SketchJobKind::Extrude(depth));
                     return Task::none();
                 }
 
                 if let crate::fascia::sketch_view::SketchViewAction::Revolve3d { axis, angle_deg } = action {
-                    self.launch_sketch_job_on_heist(id, crate::fascia::sketch_job::SketchJobKind::Revolve { axis, angle_deg });
+                    self.LaunchSketchJob(id, crate::fascia::sketch_job::SketchJobKind::Revolve { axis, angle_deg });
                     return Task::none();
                 }
 
                 if matches!(action, crate::fascia::sketch_view::SketchViewAction::ExportSvg) {
                     let svg_path = self._Documents.Sketch(id).and_then(|v| v.path.as_ref().map(|p| p.with_extension("svg")));
                     if let Some(svg_path) = svg_path {
-                        self.launch_sketch_job_on_heist(id, crate::fascia::sketch_job::SketchJobKind::ExportSvg(svg_path));
+                        self.LaunchSketchJob(id, crate::fascia::sketch_job::SketchJobKind::ExportSvg(svg_path));
                     } else if let Some(viewer) = self._Documents.SketchMut(id) {
                         viewer.status_message = Some("Save the sketch before exporting SVG".into());
                     }
