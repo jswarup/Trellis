@@ -1532,6 +1532,15 @@ jeeves_test!( Fleck, ExtrusionEdgeCurveAndSplitInheritance, |ctx| {
 
     let     wall_edge = model.EdgeForWall( ExtrusionFace::Wall { source: rect, edge: 0 }).unwrap();
     jeeves_assert!( ctx, !wall_edge.curved);
+    jeeves_assert!( ctx, wall_edge.curve.is_none());
+
+    // Exact analytic evaluation of the retained trimmed circle curve matches the circle geometry.
+    let     curve = bore_edge.curve.unwrap();
+    jeeves_assert_eq!( ctx, left.curve, Some( curve));
+    let     p0 = curve.Eval( model.Frame(), 0.0).unwrap().point;
+    let     p_quarter = curve.Eval( model.Frame(), 0.25).unwrap().point;
+    jeeves_assert!( ctx, p0.Distance( crate::xeom::Point3::New( 12.0, 5.0, 0.0)) < 1e-12);
+    jeeves_assert!( ctx, p_quarter.Distance( crate::xeom::Point3::New( 10.0, 7.0, 0.0)) < 1e-12);
 });
 
 jeeves_test!( Fleck, ConstraintResidualChecks, |ctx| {
@@ -2871,6 +2880,34 @@ jeeves_test!( Fleck, CsgKernelBoundaryValidation, |ctx| {
     let     stop = std::sync::atomic::AtomicBool::new( true);
     let     cancelled = GeometryAsset::FromKernelBoundaryChecked( "mm", size, ( [0.0; 3], [1.0; 3]), points, faces, false, &stop);
     jeeves_assert_eq!( ctx, cancelled.unwrap_err(), CsgError::Cancelled);
+});
+
+jeeves_test!( Fleck, BoundaryFaceHistoryValidation, |ctx| {
+    use crate::fleck::geometry::{ FaceHistoryEntry, FaceHistoryStatus };
+    use crate::fleck::CsgError;
+
+    let     points = Buff![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let     faces = Buff![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    let     asset = GeometryAsset::FromKernelBoundary( "mm", 1.0 / 6.0, ( [0.0; 3], [1.0; 3]), points, faces, false).unwrap();
+    let     history = Buff![
+        FaceHistoryEntry { face_id: 1, status: FaceHistoryStatus::Preserved, parents: Buff![1] },
+        FaceHistoryEntry { face_id: 2, status: FaceHistoryStatus::Modified, parents: Buff![2, 5] },
+        FaceHistoryEntry { face_id: 3, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+    ];
+    let     tracked = asset.clone().WithFaceHistory( history).unwrap();
+    jeeves_assert_eq!( ctx, tracked.FaceHistory().Size(), 3);
+    jeeves_assert_eq!( ctx, tracked.FaceHistory()[1].status, FaceHistoryStatus::Modified);
+
+    let     dup = Buff![
+        FaceHistoryEntry { face_id: 1, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 1, status: FaceHistoryStatus::Deleted, parents: Buff::New() },
+    ];
+    jeeves_assert!( ctx, matches!( asset.clone().WithFaceHistory( dup), Err( CsgError::InvalidMesh( _))));
+
+    let     orphan = Buff![
+        FaceHistoryEntry { face_id: 4, status: FaceHistoryStatus::Modified, parents: Buff::New() },
+    ];
+    jeeves_assert!( ctx, matches!( asset.WithFaceHistory( orphan), Err( CsgError::InvalidMesh( _))));
 });
 
 //-------------------------------------------------------------------------------------------------

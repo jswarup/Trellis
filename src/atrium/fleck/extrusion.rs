@@ -52,11 +52,18 @@ impl Profile
             while end < self.points.Size() && self.Wall( end) == wall {
                 end += 1;
             }
+            let     curve = self.circle.map( |circle| TrimmedCurve::Circle {
+                center: circle._Center,
+                radius: circle._Radius,
+                start:  0.0,
+                sweep:  std::f64::consts::TAU,
+            });
             edges.Push( ExtrusionEdge {
                 wall,
                 samples: USeg::WithLen( first + begin, end - begin),
                 end:     first + end % self.points.Size(),
                 curved:  self.circle.is_some() || self.faceted,
+                curve,
             });
             begin = end;
         }
@@ -109,6 +116,42 @@ pub enum ExtrusionFace
     Wall { source: u32, edge: u32 },
 }
 
+/// Analytic trimmed curve metadata retained on a swept extrusion edge.
+#[derive( Clone, Copy, Debug, PartialEq)]
+pub enum TrimmedCurve
+{
+    Circle { center: SketchPoint, radius: f64, start: f64, sweep: f64 },
+    Ellipse { center: SketchPoint, semi_major: f64, semi_minor: f64, rotation: f64, start: f64, sweep: f64 },
+}
+
+impl TrimmedCurve
+{
+    /// Evaluate the trimmed curve at normalized parameter `t` in `[0, 1]` using `xeom`.
+    pub fn  Eval( &self, frame: Frame3, t: f64) -> Result< crate::xeom::CurveSample, crate::xeom::GeomError>
+    {
+        use crate::xeom::{ Ellipse3, ICurve3, Trim3, Vector3 };
+
+        match *self
+        {
+            Self::Circle { center, radius, start, sweep } => {
+                let     origin = frame.ToWorld( Point3::New( center._X, center._Y, 0.0));
+                let     local = Frame3::New( origin, frame.X(), frame.Y())?;
+                let     ellipse = Ellipse3::Circle( local, radius)?;
+                Trim3::New( &ellipse, start, start + sweep)?.Eval( t)
+            }
+            Self::Ellipse { center, semi_major, semi_minor, rotation, start, sweep } => {
+                let     ( sin, cos) = rotation.sin_cos();
+                let     x_axis = frame.X() * cos + frame.Y() * sin;
+                let     y_axis: Vector3 = frame.Y() * cos - frame.X() * sin;
+                let     origin = frame.ToWorld( Point3::New( center._X, center._Y, 0.0));
+                let     local = Frame3::New( origin, x_axis, y_axis)?;
+                let     ellipse = Ellipse3::New( local, semi_major, semi_minor)?;
+                Trim3::New( &ellipse, start, start + sweep)?.Eval( t)
+            }
+        }
+    }
+}
+
 /// A section edge sweeps out one wall. The sample range excludes the end vertex,
 /// which wraps back to the first vertex for a closed curve.
 #[derive( Clone, Copy, Debug)]
@@ -118,11 +161,12 @@ pub struct ExtrusionEdge
     pub samples:    USeg,
     pub end:        u32,
     pub curved:     bool,
+    pub curve:      Option< TrimmedCurve>,
 }
 
 impl ExtrusionEdge
 {
-    /// Split an edge at an interior sample vertex while inheriting the same face key and curve flag.
+    /// Split an edge at an interior sample vertex while inheriting the same face key and curve metadata.
     pub fn  SplitAt( &self, splitVertex: u32) -> Option< ( Self, Self)>
     {
         let     first = self.samples.First();
@@ -136,12 +180,14 @@ impl ExtrusionEdge
             samples: USeg::WithLen( first, splitVertex - first),
             end:     splitVertex,
             curved:  self.curved,
+            curve:   self.curve,
         };
         let     right = Self {
             wall:    self.wall,
             samples: USeg::WithLen( splitVertex, limit - splitVertex),
             end:     self.end,
             curved:  self.curved,
+            curve:   self.curve,
         };
         Some( ( left, right))
     }

@@ -14,7 +14,7 @@ pub mod sketch_flux;
 pub use geometry::{FleckGeometryAssetExt, GeometryAsset, GeometryLabels, GeometrySamples, GeometryVertex, LabelVertex};
 pub mod ptio;
 mod extrusion;
-pub use extrusion::{ Extrusion, ExtrusionEdge, ExtrusionFace, ExtrusionLoop, WallEvidence };
+pub use extrusion::{ Extrusion, ExtrusionEdge, ExtrusionFace, ExtrusionLoop, TrimmedCurve, WallEvidence };
 mod wall_check;
 mod bore_edit;
 pub use bore_edit::BoreProposal;

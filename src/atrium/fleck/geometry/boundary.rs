@@ -10,13 +10,33 @@ use crate::xeom::{ ICrossProduct, IInnerProductSpace, Point3 };
 
 //-------------------------------------------------------------------------------------------------
 
-/// A measured boundary owns world vertices but no foreign kernel handles or editable sketch.
+/// Role of a solid face across a Boolean or feature modeling step.
+#[derive( Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaceHistoryStatus
+{
+    Preserved,
+    Modified,
+    Generated,
+    Deleted,
+}
+
+/// Lineage entry mapping an output face ID back to its parent face IDs.
+#[derive( Clone, Debug, PartialEq, Eq)]
+pub struct FaceHistoryEntry
+{
+    pub face_id:    u32,
+    pub status:     FaceHistoryStatus,
+    pub parents:    Buff< u32>,
+}
+
+/// A measured boundary owns world vertices and optional face lineage, with no foreign kernel handles.
 #[derive( Clone)]
 pub(super) struct Boundary
 {
     _Units:     String,
     _Volume:    f64,
     _Points:    Buff< [f64; 3]>,
+    _History:   Buff< FaceHistoryEntry>,
 }
 
 impl Boundary
@@ -24,6 +44,8 @@ impl Boundary
     pub(super) fn  Volume( &self) -> f64 { self._Volume }
 
     pub(super) fn  Units( &self) -> &str { &self._Units }
+
+    pub(super) fn  History( &self) -> Arr< '_, FaceHistoryEntry> { self._History.Arr() }
 
     pub(super) fn  Vertex( &self, i: u32) -> Option< Point3>
     {
@@ -166,9 +188,47 @@ impl GeometryAsset
         let     colors = Buff::FromDispenser( vertices.Size(), |_| [0.76, 0.81, 0.89, 1.0]);
         let mut asset = Self::FromMeshF64( vertices.Arr(), colors.Arr(), faces, edges, Buff::New(), bounds)
             .map_err( CsgError::InvalidMesh)?;
-        let     model = Boundary { _Units: units.into(), _Volume: volume, _Points: vertices };
+        let     model = Boundary { _Units: units.into(), _Volume: volume, _Points: vertices, _History: Buff::New() };
         asset._Solid = Some( Box::new( SolidModel::Boundary( model)));
         Ok( asset)
+    }
+
+    /// Attach validated face lineage entries onto a boundary solid asset.
+    /// Rejects duplicate face IDs and `Preserved`/`Modified` entries missing parent IDs.
+    pub fn  WithFaceHistory( mut self, history: Buff< FaceHistoryEntry>) -> Result< Self, CsgError>
+    {
+        let     Some( SolidModel::Boundary( boundary)) = self._Solid.as_deref_mut() else {
+            return Err( CsgError::MissingModel);
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let     valid = history.Span( |entry| {
+            if !seen.insert( entry.face_id)
+            {
+                return false;
+            }
+            if matches!( entry.status, FaceHistoryStatus::Preserved | FaceHistoryStatus::Modified)
+                && entry.parents.IsEmpty()
+            {
+                return false;
+            }
+            true
+        });
+        if !valid
+        {
+            return Err( CsgError::InvalidMesh( "Invalid or duplicate face history entry".into()));
+        }
+        boundary._History = history;
+        Ok( self)
+    }
+
+    /// Borrow any recorded face lineage entries for a boundary solid.
+    pub fn  FaceHistory( &self) -> Arr< '_, FaceHistoryEntry>
+    {
+        match self._Solid.as_deref()
+        {
+            Some( SolidModel::Boundary( boundary)) => boundary.History(),
+            _ => Arr::Empty(),
+        }
     }
 }
 
