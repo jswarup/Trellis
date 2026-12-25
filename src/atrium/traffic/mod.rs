@@ -8,6 +8,10 @@ use crate::silo::{ Arr, Buff, MutArr, Stash };
 
 // One published row is one second. Internal controller ticks have no physical duration.
 
+mod network;
+pub use network::{
+    NetworkSample, NodeSample, RoadNetworkInput, RoadNetworkRun, RoadNode, SignalPhase, TurnLink,
+};
 mod recording;
 
 #[cfg( feature = "tests")]

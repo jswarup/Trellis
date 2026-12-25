@@ -115,3 +115,128 @@ jeeves_test!( Traffic, RoadFlowDiscard, |ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+
+// Helper to fetch a road's sample by ID from a canonical NetworkSample.
+fn  NodeOf( sample: &NetworkSample, id: u32) -> NodeSample
+{
+    let mut found = NodeSample::default();
+    sample.nodes.Traverse( |n| {
+        if n.road_id == id
+        {
+            found = *n;
+        }
+    });
+    found
+}
+
+jeeves_test!( Traffic, NetworkMergeAtOneGate, |ctx| {
+    let     a = RoadNode { id: 1, capacity: 4, travel_seconds: 0, external_arrival_per_step: 1,
+                           exit_capacity: 0, initial_on_road: 0, initial_outside: 0 };
+    let     b = RoadNode { id: 2, capacity: 4, travel_seconds: 0, external_arrival_per_step: 1,
+                           exit_capacity: 0, initial_on_road: 0, initial_outside: 0 };
+    let     gate = RoadNode { id: 3, capacity: 1, travel_seconds: 0, external_arrival_per_step: 0,
+                              exit_capacity: 1, initial_on_road: 0, initial_outside: 0 };
+    let     l1 = TurnLink { from_road: 1, to_road: 3, capacity_per_step: 1, priority: 0 };
+    let     l2 = TurnLink { from_road: 2, to_road: 3, capacity_per_step: 1, priority: 1 };
+
+    let     run1 = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes: crate::Buff![a, b, gate], links: crate::Buff![l1, l2], signals: Buff::New(), steps: 4,
+    }).unwrap();
+    // Swapping stored road and link order must produce identical traces.
+    let     run2 = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes: crate::Buff![gate, b, a], links: crate::Buff![l2, l1], signals: Buff::New(), steps: 4,
+    }).unwrap();
+    jeeves_assert_eq!( ctx, run1.Samples().Size(), run2.Samples().Size());
+    run1.Samples().USeg().Traverse( |i| {
+        jeeves_assert_eq!( ctx, run1.Samples()[i], run2.Samples()[i]);
+    });
+    // Departures free downstream space on the next step, matching single-road backpressure semantics.
+    // Higher-priority road 1 always enters gate road 3 before road 2.
+    let     end = &run1.Samples()[4];
+    jeeves_assert_eq!( ctx, end.arrived, 8);
+    jeeves_assert_eq!( ctx, NodeOf( end, 1).on_road, 2);
+    jeeves_assert_eq!( ctx, NodeOf( end, 2).on_road, 4);
+    jeeves_assert_eq!( ctx, NodeOf( end, 3).departed, 2);
+    jeeves_assert!( ctx, run1.Replay().is_ok());
+});
+
+jeeves_test!( Traffic, NetworkForkWithBypass, |ctx| {
+    let     in_road = RoadNode { id: 10, capacity: 6, travel_seconds: 0, external_arrival_per_step: 2,
+                                 exit_capacity: 0, initial_on_road: 0, initial_outside: 0 };
+    let     main = RoadNode { id: 11, capacity: 1, travel_seconds: 0, external_arrival_per_step: 0,
+                              exit_capacity: 1, initial_on_road: 0, initial_outside: 0 };
+    let     bypass = RoadNode { id: 12, capacity: 2, travel_seconds: 0, external_arrival_per_step: 0,
+                                exit_capacity: 1, initial_on_road: 0, initial_outside: 0 };
+    let     run = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes: crate::Buff![in_road, main, bypass],
+        links: crate::Buff![
+            TurnLink { from_road: 10, to_road: 11, capacity_per_step: 1, priority: 0 },
+            TurnLink { from_road: 10, to_road: 12, capacity_per_step: 1, priority: 1 },
+        ],
+        signals: Buff::New(),
+        steps: 4,
+    }).unwrap();
+    let     end = &run.Samples()[4];
+    jeeves_assert_eq!( ctx, end.arrived, 8);
+    jeeves_assert_eq!( ctx, NodeOf( end, 10).on_road, 2);
+    jeeves_assert_eq!( ctx, NodeOf( end, 11).departed, 2);
+    jeeves_assert_eq!( ctx, NodeOf( end, 12).departed, 3);
+    jeeves_assert_eq!( ctx, NodeOf( end, 11).on_road + NodeOf( end, 12).on_road, 1);
+});
+
+jeeves_test!( Traffic, NetworkBlockedExitLoop, |ctx| {
+    let     r1 = RoadNode { id: 1, capacity: 2, travel_seconds: 0, external_arrival_per_step: 0,
+                            exit_capacity: 0, initial_on_road: 2, initial_outside: 0 };
+    let     r2 = RoadNode { id: 2, capacity: 2, travel_seconds: 0, external_arrival_per_step: 0,
+                            exit_capacity: 0, initial_on_road: 1, initial_outside: 0 };
+    let     run = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes: crate::Buff![r1, r2],
+        links: crate::Buff![
+            TurnLink { from_road: 1, to_road: 2, capacity_per_step: 1, priority: 0 },
+            TurnLink { from_road: 2, to_road: 1, capacity_per_step: 1, priority: 0 },
+        ],
+        signals: Buff::New(),
+        steps: 10,
+    }).unwrap();
+    // Total vehicles stay exactly 3 forever and terminate cleanly at horizon.
+    jeeves_assert_eq!( ctx, run.InitialVehicles(), 3);
+    let     end = &run.Samples()[10];
+    jeeves_assert_eq!( ctx, NodeOf( end, 1).on_road + NodeOf( end, 2).on_road, 3);
+    jeeves_assert_eq!( ctx, NodeOf( end, 1).departed + NodeOf( end, 2).departed, 0);
+});
+
+jeeves_test!( Traffic, NetworkCrossingNoJunction, |ctx| {
+    let     ns = RoadNode { id: 1, capacity: 4, travel_seconds: 0, external_arrival_per_step: 2,
+                            exit_capacity: 1, initial_on_road: 0, initial_outside: 0 };
+    let     ew = RoadNode { id: 2, capacity: 4, travel_seconds: 0, external_arrival_per_step: 1,
+                            exit_capacity: 2, initial_on_road: 0, initial_outside: 0 };
+    let     run = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes: crate::Buff![ns, ew], links: Buff::New(), signals: Buff::New(), steps: 4,
+    }).unwrap();
+    let     end = &run.Samples()[4];
+    jeeves_assert_eq!( ctx, NodeOf( end, 1).departed, 4);
+    jeeves_assert_eq!( ctx, NodeOf( end, 1).on_road, 3);
+    jeeves_assert_eq!( ctx, NodeOf( end, 1).outside, 1);
+    jeeves_assert_eq!( ctx, NodeOf( end, 2).departed, 4);
+    jeeves_assert_eq!( ctx, NodeOf( end, 2).on_road, 0);
+});
+
+jeeves_test!( Traffic, NetworkTravelTimeAndSignal, |ctx| {
+    // 2-second travel delay and a signal green only on step 1 and 3 of every 2-step period.
+    let     road = RoadNode { id: 1, capacity: 6, travel_seconds: 2, external_arrival_per_step: 1,
+                              exit_capacity: 2, initial_on_road: 0, initial_outside: 0 };
+    let     sig = SignalPhase { road_id: 1, period: 2, green_steps: 1, offset: 0 };
+    let     run = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes: crate::Buff![road], links: Buff::New(), signals: crate::Buff![sig], steps: 5,
+    }).unwrap();
+    // Arrival at step 1 matures after step 2 -> eligible at step 3 (green -> departs).
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[1], 1).departed, 0);
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[2], 1).departed, 0);
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[3], 1).departed, 1);
+    // Step 4 is red -> second arrival waits. Step 5 is green -> both remaining ready cars depart.
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[4], 1).departed, 1);
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[5], 1).departed, 3);
+    jeeves_assert!( ctx, run.Replay().is_ok());
+});
+
+//-------------------------------------------------------------------------------------------------
