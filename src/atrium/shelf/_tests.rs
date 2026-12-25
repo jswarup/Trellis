@@ -71,4 +71,33 @@ jeeves_test!( Shelf, ShelfRejectsInvalidLayouts, |ctx| {
     jeeves_assert!( ctx, ShelfRun::Run( overlap).is_err());
 });
 
+jeeves_test!( Shelf, ShelfRecordingRoundTrip, |ctx| {
+    use crate::flux::{ FluxFile, FluxFileFormat, FluxValue };
+
+    let     run = ShelfRun::Run( ShelfInput {
+        shelf_id:         4,
+        revision:         2,
+        shelf_width_mm:   1200,
+        product_width_mm: 100,
+        reserved:         crate::Buff![ShelfSpan { start_mm: 200, width_mm: 200 }],
+        demand_events:    crate::Buff![11, 2],
+        delivery_events:  crate::Buff![0, 5],
+    }).unwrap();
+    let     file = run.File().unwrap();
+    let     bytes = file.Encode( FluxFileFormat::Binary).unwrap();
+    let     decoded = FluxFile::Decode( bytes.Arr()).unwrap();
+    jeeves_assert_eq!( ctx, ShelfRun::FromFile( &decoded).unwrap(), run);
+
+    let mut payload = file.Payload().clone();
+    let     FluxValue::Object( fields) = &mut payload else { unreachable!() };
+    fields.USeg().Traverse( |i| {
+        if fields[i].0 == "Rows"
+        {
+            fields[i].1 = FluxValue::Null;
+        }
+    });
+    let     tampered = FluxFile::FromParts( file.Metadata().clone(), payload).unwrap();
+    jeeves_assert!( ctx, ShelfRun::FromFile( &tampered).is_err());
+});
+
 //-------------------------------------------------------------------------------------------------

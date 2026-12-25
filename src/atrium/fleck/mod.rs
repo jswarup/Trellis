@@ -3,6 +3,8 @@ pub mod e57;
 pub use e57::{ E57Point, E57Reader, E57ScanInfo };
 pub mod geometry;
 pub mod hinge;
+mod crank_slider;
+pub use crank_slider::{ CrankSlider, CrankSliderSample };
 pub use hinge::{ CoupledLinkage, HingeError, HingeLink, HingePose, LinkSpec };
 pub mod point;
 pub mod sketch;

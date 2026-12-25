@@ -3,6 +3,8 @@
 
 use crate::silo::{ Arr, Buff, Stash };
 
+mod recording;
+
 #[cfg( feature = "tests")]
 mod _tests;
 

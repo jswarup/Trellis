@@ -187,3 +187,14 @@ Each domain needs its own time rules and validation. A replenishment event can j
 | 5 | Workbench engineer and reviewer | Replay one good and one misleading assistant request through the same local operations. Review the proposed edit, diagnostics and evidence together. |
 
 Review one complete comparison at the end of each phase. Track time to a correct comparison, the number of unaided completions, unsupported claims, reproducible runs and prediction error where observations exist. If users can run a model but cannot tell which assumption drove the answer, spend the next iteration on that failure.
+
+## Implemented reference modules (25 December 2026)
+
+| Phase | Module & recording | Headless host | Tests |
+| --- | --- | --- | --- |
+| Phase 1 · Single-road gate | [traffic/mod.rs](../../src/atrium/traffic/mod.rs), [recording.rs](../../src/atrium/traffic/recording.rs) (`trellis.road-gate`), [road-20m.tflx](../examples/road-20m.tflx), [road-25m.tflx](../examples/road-25m.tflx) | `HostRequest::RunRoad` | `RoadFlowReference`, `RoadFlowLimits`, `RoadFlowRecording`, `RoadFlowDiscard`, `RoadFlowViewerAndHost` |
+| Phase 4 · Multi-route network | [network.rs](../../src/atrium/traffic/network.rs), [network_recording.rs](../../src/atrium/traffic/network_recording.rs) (`trellis.road-network`) | `HostRequest::RunRoadNetwork` | `NetworkMergeAtOneGate`, `NetworkForkWithBypass`, `NetworkBlockedExitLoop`, `NetworkCrossingNoJunction`, `NetworkTravelTimeAndSignal`, `NetworkRecordingRoundTrip` |
+| Phase 5 · Retail shelf space | [shelf/mod.rs](../../src/atrium/shelf/mod.rs), [recording.rs](../../src/atrium/shelf/recording.rs) (`trellis.shelf-space`) | `HostRequest::RunShelf` | `ShelfLayoutDemandAndReplenishment`, `ShelfRejectsInvalidLayouts`, `ShelfRecordingRoundTrip` |
+| Phase 6 · Crank–rod–piston | [crank_slider.rs](../../src/atrium/fleck/crank_slider.rs) | Library reference | `CrankSliderFullTurnReference` (30 mm crank, 100 mm rod, 60 mm travel) |
+
+Remaining non-code work in this roadmap includes live assistant evaluation (Phase 2), 5-user usability testing (Phase 3), held-out real traffic counts and SUMO comparison (Phase 4), and interactive desktop 5-theme QA from [remaining-implementation-roadmap.md](remaining-implementation-roadmap.md).

@@ -239,4 +239,33 @@ jeeves_test!( Traffic, NetworkTravelTimeAndSignal, |ctx| {
     jeeves_assert!( ctx, run.Replay().is_ok());
 });
 
+jeeves_test!( Traffic, NetworkRecordingRoundTrip, |ctx| {
+    use crate::flux::{ FluxFile, FluxFileFormat, FluxValue };
+
+    let     run = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes:   crate::Buff![
+            RoadNode { id: 1, capacity: 4, travel_seconds: 1, external_arrival_per_step: 1,
+                       exit_capacity: 1, initial_on_road: 0, initial_outside: 0 },
+        ],
+        links:   Buff::New(),
+        signals: crate::Buff![SignalPhase { road_id: 1, period: 2, green_steps: 1, offset: 0 }],
+        steps:   4,
+    }).unwrap();
+    let     file = run.File().unwrap();
+    let     bytes = file.Encode( FluxFileFormat::Binary).unwrap();
+    let     decoded = FluxFile::Decode( bytes.Arr()).unwrap();
+    jeeves_assert_eq!( ctx, RoadNetworkRun::FromFile( &decoded).unwrap(), run);
+
+    let mut payload = file.Payload().clone();
+    let     FluxValue::Object( fields) = &mut payload else { unreachable!() };
+    fields.USeg().Traverse( |i| {
+        if fields[i].0 == "Rows"
+        {
+            fields[i].1 = FluxValue::Null;
+        }
+    });
+    let     tampered = FluxFile::FromParts( file.Metadata().clone(), payload).unwrap();
+    jeeves_assert!( ctx, RoadNetworkRun::FromFile( &tampered).is_err());
+});
+
 //-------------------------------------------------------------------------------------------------

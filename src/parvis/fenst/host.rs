@@ -4,7 +4,8 @@
 
 use crate::fleck::{ BoreProposal, GeometryAsset, SketchDocument, SketchExtrude, SketchHistory, WallReport };
 use crate::fresco::{EvalWorkspace, ExprRepos};
-use crate::traffic::{ RoadInput, RoadRun };
+use crate::shelf::{ ShelfInput, ShelfRun };
+use crate::traffic::{ RoadInput, RoadNetworkInput, RoadNetworkRun, RoadRun };
 use crate::rube::{AndGate, Layout, ModuleId, SimEngine};
 use crate::silo::{ Arr, ISortedPairs, Stash, USeg };
 use std::collections::VecDeque;
@@ -40,6 +41,8 @@ pub enum HostRequest
     ApplyBore { rule: WallRule, preview_id: u64 },
     UndoBore( WallRule),
     RunRoad( RoadInput),
+    RunRoadNetwork( RoadNetworkInput),
+    RunShelf( ShelfInput),
     RunRubeCycle { request_id: u64, cycles: u32 },
     PollJob { job_id: u64, since_seq: u64 },
     CancelJob { job_id: u64 },
@@ -63,6 +66,8 @@ pub enum HostResponse
     FrescoValue(f64),
     Walls( WallReport),
     Road( RoadRun),
+    RoadNetwork( RoadNetworkRun),
+    Shelf( ShelfRun),
     BorePreview {
         preview_id:     u64,
         base_revision:  u64,
@@ -283,6 +288,10 @@ impl HeadlessHost
                 self.WithModel( rule, |m, minimum| m.Apply( minimum, preview_id)),
             HostRequest::UndoBore( rule) => self.WithModel( rule, HostExtrusion::Undo),
             HostRequest::RunRoad( input) => RoadRun::Run( input).map( HostResponse::Road)
+                .unwrap_or_else( |reason| HostResponse::Rejected { reason }),
+            HostRequest::RunRoadNetwork( input) => RoadNetworkRun::Run( input).map( HostResponse::RoadNetwork)
+                .unwrap_or_else( |reason| HostResponse::Rejected { reason }),
+            HostRequest::RunShelf( input) => ShelfRun::Run( input).map( HostResponse::Shelf)
                 .unwrap_or_else( |reason| HostResponse::Rejected { reason }),
             HostRequest::InspectFresco { formula, x } => {
                 let mut repos = ExprRepos::New();

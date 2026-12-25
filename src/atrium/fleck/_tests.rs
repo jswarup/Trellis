@@ -2943,6 +2943,24 @@ jeeves_test!( Fleck, BoundaryFaceHistoryValidation, |ctx| {
     jeeves_assert!( ctx, matches!( asset.WithFaceHistory( orphan), Err( CsgError::InvalidMesh( _))));
 });
 
+jeeves_test!( Fleck, CrankSliderFullTurnReference, |ctx| {
+    use crate::fleck::CrankSlider;
+    use std::f64::consts::{ PI, TAU };
+
+    // 30 mm crank radius and 100 mm connecting rod -> 60 mm travel and constant rod length.
+    let     mech = CrankSlider::New( 30.0, 100.0).unwrap();
+    jeeves_assert!( ctx, CrankSlider::New( 30.0, 30.0).is_err());
+    jeeves_assert_eq!( ctx, mech.Stroke(), 60.0);
+    let     tdc = mech.Eval( 0.0).unwrap();
+    let     bdc = mech.Eval( PI).unwrap();
+    jeeves_assert!( ctx, ( ( tdc.piston_x - bdc.piston_x) - 60.0).abs() < 1e-12);
+    crate::silo::USeg::FromLen( 37).Traverse( |i| {
+        let     angle = f64::from( i) * TAU / 36.0;
+        let     sample = mech.Eval( angle).unwrap();
+        jeeves_assert!( ctx, ( sample.rod_length - 100.0).abs() < 1e-12);
+    });
+});
+
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Fleck, SketchCsgWorkLimit, |ctx| {
