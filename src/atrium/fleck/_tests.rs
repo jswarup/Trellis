@@ -1507,6 +1507,33 @@ jeeves_test!( Fleck, SketchConstraintFluxRoundTrip, |ctx| {
     jeeves_assert_eq!( ctx, reopened.Constraints()[0]._IndexB, 1);
 });
 
+jeeves_test!( Fleck, ExtrusionEdgeCurveAndSplitInheritance, |ctx| {
+    use crate::fleck::{ ExtrusionFace, SketchDocument, SketchExtrude, SketchPoint as P };
+    use crate::silo::Arr;
+
+    let mut doc = SketchDocument::New();
+    let     corners = [P::ORIGIN, P::New( 20.0, 0.0), P::New( 20.0, 10.0), P::New( 0.0, 10.0)];
+    let     rect = doc.AddPolyline( Arr::from( &corners), true).unwrap();
+    let     hole = doc.AddCircle( P::New( 10.0, 5.0), 2.0).unwrap();
+    let     asset = SketchExtrude::ExtrudeDocument( &doc, 4.0).unwrap();
+    let     model = asset.Extrusion().unwrap();
+
+    let     bore_edge = model.EdgeForWall( ExtrusionFace::Wall { source: hole, edge: 0 }).unwrap();
+    jeeves_assert!( ctx, bore_edge.curved);
+    jeeves_assert!( ctx, bore_edge.samples.Len() >= 3);
+    let     mid = bore_edge.samples.First() + 1;
+    let     ( left, right) = bore_edge.SplitAt( mid).unwrap();
+    jeeves_assert_eq!( ctx, left.wall, bore_edge.wall);
+    jeeves_assert_eq!( ctx, right.wall, bore_edge.wall);
+    jeeves_assert!( ctx, left.curved && right.curved);
+    jeeves_assert_eq!( ctx, left.end, mid);
+    jeeves_assert_eq!( ctx, right.end, bore_edge.end);
+    jeeves_assert!( ctx, bore_edge.SplitAt( bore_edge.samples.First()).is_none());
+
+    let     wall_edge = model.EdgeForWall( ExtrusionFace::Wall { source: rect, edge: 0 }).unwrap();
+    jeeves_assert!( ctx, !wall_edge.curved);
+});
+
 jeeves_test!( Fleck, ConstraintResidualChecks, |ctx| {
     use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, SketchPoint as P, SolverStatus };
 

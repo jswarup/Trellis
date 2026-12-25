@@ -52,8 +52,12 @@ impl Profile
             while end < self.points.Size() && self.Wall( end) == wall {
                 end += 1;
             }
-            edges.Push( ExtrusionEdge { wall, samples: USeg::WithLen( first + begin, end - begin),
-                                        end: first + end % self.points.Size() });
+            edges.Push( ExtrusionEdge {
+                wall,
+                samples: USeg::WithLen( first + begin, end - begin),
+                end:     first + end % self.points.Size(),
+                curved:  self.circle.is_some() || self.faceted,
+            });
             begin = end;
         }
         USeg::WithLen( base, edges.Size() - base)
@@ -113,6 +117,34 @@ pub struct ExtrusionEdge
     pub wall:       ExtrusionFace,
     pub samples:    USeg,
     pub end:        u32,
+    pub curved:     bool,
+}
+
+impl ExtrusionEdge
+{
+    /// Split an edge at an interior sample vertex while inheriting the same face key and curve flag.
+    pub fn  SplitAt( &self, splitVertex: u32) -> Option< ( Self, Self)>
+    {
+        let     first = self.samples.First();
+        let     limit = first + self.samples.Len();
+        if splitVertex <= first || splitVertex >= limit
+        {
+            return None;
+        }
+        let     left = Self {
+            wall:    self.wall,
+            samples: USeg::WithLen( first, splitVertex - first),
+            end:     splitVertex,
+            curved:  self.curved,
+        };
+        let     right = Self {
+            wall:    self.wall,
+            samples: USeg::WithLen( splitVertex, limit - splitVertex),
+            end:     self.end,
+            curved:  self.curved,
+        };
+        Some( ( left, right))
+    }
 }
 
 /// A closest pair in sketch coordinates. Equal minima use the first enclosing edge.
@@ -178,6 +210,21 @@ impl Extrusion
     pub fn  Loops( &self) -> Arr< '_, ExtrusionLoop> { self._Loops.Arr() }
 
     pub fn  Edges( &self) -> Arr< '_, ExtrusionEdge> { self._Edges.Arr() }
+
+    /// Look up the first swept edge carrying the requested source wall key.
+    pub fn  EdgeForWall( &self, wall: ExtrusionFace) -> Option< ExtrusionEdge>
+    {
+        let mut found = None;
+        self._Edges.Arr().USeg().Span( |i| {
+            if self._Edges[i].wall == wall
+            {
+                found = Some( self._Edges[i]);
+                return false;
+            }
+            true
+        });
+        found
+    }
 
     pub fn  Section( &self) -> Arr< '_, SketchPoint> { self._Points.Arr() }
 
