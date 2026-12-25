@@ -62,6 +62,10 @@ impl RoadInput
     fn  Dimensions( &self) -> Result< ( f64, u32), String>
     {
         let     id = self.road_id;
+        if id == u32::MAX
+        {
+            return Err( "A road needs a valid sketch line ID".into());
+        }
         let     scale = match self.units.as_str() {
             "m" => 1.0,
             "cm" => 0.01,
@@ -80,7 +84,17 @@ impl RoadInput
         if !space.is_finite() || space <= 0.0 {
             return Err( format!( "Road #{id} needs a finite positive space per vehicle in metres"));
         }
-        let     capacity = ( length / space).floor();
+        // Unit conversion and division can place an exact multiple just below the integer.
+        let     slots = length / space;
+        let     nearest = slots.round();
+        let     capacity = if ( slots - nearest).abs() <= 4.0 * f64::EPSILON * slots
+        {
+            nearest
+        }
+        else
+        {
+            slots.floor()
+        };
         if capacity > f64::from( u32::MAX) {
             return Err( format!( "Road #{id} capacity exceeds the supported vehicle count"));
         }

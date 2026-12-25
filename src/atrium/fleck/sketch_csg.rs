@@ -1,16 +1,21 @@
-// sketch_csg.rs ------------------------------------------------------------------------------------------------------
-//! Constructive Solid Geometry (CSG) Boolean operations for solid 3D meshes.
-//! Supports Union, Difference, and Intersection between manifold closed boundary representation meshes.
+// sketch_csg.rs ----------------------------------------------------------------------------------
+//! Experimental regularized Boolean operations on orthogonal solids in a shared physical frame.
 
-use crate::fleck::geometry::GeometryAsset;
-use crate::silo::{Arr, Buff, IArr, Stash};
+use crate::fleck::{ Extrusion, GeometryAsset, SketchExtrude, SketchPoint };
+use crate::silo::{ Arr, Buff, IArr, Stash, USeg };
+use crate::xeom::{ Frame3, Point3, Tolerance };
 
-// Boolean solid operations over sketch-derived triangle meshes.
+// Each operand supplies its separating planes. Every open cell between planes is entirely inside
+// or entirely outside. Only boundaries across which material changes become display triangles.
+
+const AXES: USeg = USeg::FromLen( 3);
+const MAX_CELLS: u32 = 65_536;
+const MAX_SECTION_TESTS: u64 = 16_777_216;
 
 //-------------------------------------------------------------------------------------------------
 
-/// Boolean operation kind for Constructive Solid Geometry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Which material to retain from the two operands.
+#[derive( Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CsgOp
 {
     Union,
@@ -18,231 +23,417 @@ pub enum CsgOp
     Intersection,
 }
 
-/// Groups Boolean solid-mesh operations over sketch-derived geometry.
+/// Failures are separate from a valid operation yielding no material.
+#[derive( Clone, Debug, PartialEq, Eq)]
+pub enum CsgError
+{
+    MissingModel,
+    UnitMismatch,
+    UnsupportedProfile,
+    IncompatibleAxes,
+    UnresolvedPlanes,
+    WorkLimit,
+    NonManifoldContact,
+    InvalidMesh( String),
+}
+
+/// A reusable solid in the first operand's frame, with lengths in the original sketch units.
+#[derive( Clone)]
+pub struct CsgSolid
+{
+    _Frame:     Frame3,
+    _Units:     String,
+    _Cuts:      [Buff< f64>; 3],
+    _Size:      [u32; 3],
+    _Inside:    Buff< bool>,
+    _Volume:    f64,
+    _Vertices:  Buff< [f64; 3]>,
+}
+
+impl CsgSolid
+{
+    pub fn  Frame( &self) -> Frame3 { self._Frame }
+
+    pub fn  Units( &self) -> &str { &self._Units }
+
+    pub fn  Volume( &self) -> f64 { self._Volume }
+
+    pub fn  Vertices( &self) -> Arr< '_, [f64; 3]> { self._Vertices.Arr() }
+
+    // Beyond the outer planes, including a wrapped negative index, lies empty space.
+    fn  Filled( &self, p: [u32; 3]) -> bool
+    {
+        AXES.Span( |i| p[i as usize] < self._Size[i as usize]) && self._Inside[Index( p, self._Size)]
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// Read a solid's local partition and classify points strictly between its boundary planes.
+trait IOrthogonal
+{
+    fn  Placement( &self) -> Frame3;
+
+    fn  LengthUnit( &self) -> &str;
+
+    fn  Planes( &self, emit: &mut dyn FnMut( usize, f64)) -> Result< (), CsgError>;
+
+    fn  Contains( &self, p: [f64; 3]) -> bool;
+
+    fn  SectionCost( &self) -> u32 { 0 }
+}
+
+impl IOrthogonal for Extrusion
+{
+    fn  Placement( &self) -> Frame3 { self.Frame() }
+
+    fn  LengthUnit( &self) -> &str { self.Units() }
+
+    fn  SectionCost( &self) -> u32 { self.Section().Size() }
+
+    // Require exact horizontal or vertical profile edges, including every inner loop.
+    fn  Planes( &self, emit: &mut dyn FnMut( usize, f64)) -> Result< (), CsgError>
+    {
+        if self.IsFaceted() || !self.Loops().Span( |ring| {
+            let     pts = self.Section().Slice( ring.first, ring.count);
+            ring.circle.is_none() && pts.USeg().Span( |i| {
+                let     a = pts[i];
+                let     b = pts[( i + 1) % ring.count];
+                if a._X == b._X
+                {
+                    emit( 0, a._X);
+                }
+                else if a._Y == b._Y
+                {
+                    emit( 1, a._Y);
+                }
+                else
+                {
+                    return false;
+                }
+                true
+            })
+        })
+        {
+            return Err( CsgError::UnsupportedProfile);
+        }
+        emit( 2, 0.0);
+        emit( 2, self.Depth());
+        Ok(())
+    }
+
+    // Even-odd containment handles separate outlines, holes and islands.
+    fn  Contains( &self, [x, y, z]: [f64; 3]) -> bool
+    {
+        if z <= self.Depth().min( 0.0) || z >= self.Depth().max( 0.0)
+        {
+            return false;
+        }
+        let mut material = false;
+        self.Loops().Traverse( |ring| {
+            let     pts = self.Section().Slice( ring.first, ring.count);
+            material ^= super::extrusion::Inside( pts, SketchPoint::New( x, y));
+        });
+        material
+    }
+}
+
+impl IOrthogonal for CsgSolid
+{
+    fn  Placement( &self) -> Frame3 { self.Frame() }
+
+    fn  LengthUnit( &self) -> &str { self.Units() }
+
+    // Reuse physical planes for later operations, independent of display normalization.
+    fn  Planes( &self, emit: &mut dyn FnMut( usize, f64)) -> Result< (), CsgError>
+    {
+        AXES.Traverse( |i| self._Cuts[i as usize].Traverse( |&v| emit( i as usize, v)));
+        Ok(())
+    }
+
+    // Each interior point has one enclosing interval per axis.
+    fn  Contains( &self, p: [f64; 3]) -> bool
+    {
+        let     cell = std::array::from_fn( |i| {
+            let     cuts = &self._Cuts[i];
+            let     at = cuts.USeg().BinarySearch( |j| cuts[j].total_cmp( &p[i])).unwrap_or_else( |j| j);
+            at.wrapping_sub( 1)
+        });
+        self.Filled( cell)
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// A signed permutation and translation from the second operand to the first.
+struct Placement
+{
+    _Origin:    [f64; 3],
+    _Axes:      [usize; 3],
+    _Signs:     [f64; 3],
+}
+
+impl Placement
+{
+    // Reject any tilt that would cut across a cell instead of lying on its boundary.
+    fn  New( target: Frame3, source: Frame3) -> Result< Self, CsgError>
+    {
+        let mut map = Self { _Origin: target.ToLocal( source.Origin()).into(), _Axes: [0; 3], _Signs: [1.0; 3] };
+        let     basis = [source.X(), source.Y(), source.Z()];
+        let     aligned = AXES.Span( |i| {
+            let     i = i as usize;
+            let     v = target.ToLocalVector( basis[i]);
+            let     components = [v.X(), v.Y(), v.Z()];
+            let     axis = if v.X().abs() > 0.5 { 0 } else if v.Y().abs() > 0.5 { 1 } else { 2 };
+            map._Axes[i] = axis;
+            map._Signs[i] = components[axis].signum();
+            AXES.Span( |j| {
+                let     j = j as usize;
+                let     expected = if j == axis { map._Signs[i] } else { 0.0 };
+                ( components[j] - expected).abs() <= 64.0 * f64::EPSILON
+            })
+        });
+        if !aligned
+        {
+            return Err( CsgError::IncompatibleAxes);
+        }
+        Ok( map)
+    }
+
+    // Express a cell centre in the second operand's local coordinates.
+    fn  Local( &self, point: [f64; 3]) -> [f64; 3]
+    {
+        std::array::from_fn( |i| {
+            let     j = self._Axes[i];
+            self._Signs[i] * ( point[j] - self._Origin[j])
+        })
+    }
+}
+
+// Sort and deduplicate coincident planes. Refuse ambiguous slivers instead of deleting them.
+fn  SortedCuts( mut values: Stash< f64>) -> Result< Buff< f64>, CsgError>
+{
+    values.MutArr().QSort( |a, b| a < b);
+    let mut cuts = Stash::New();
+    if !values.Arr().Span( |&value| {
+        if !value.is_finite()
+        {
+            return false;
+        }
+        if let Some( last) = cuts.Top()
+        {
+            if value == last
+            {
+                return true;
+            }
+            let     width: f64 = value - last;
+            if !width.is_finite() || width <= Tolerance::SKETCH.Linear()
+                || !( last < last + width * 0.5 && last + width * 0.5 < value)
+            {
+                return false;
+            }
+        }
+        cuts.Push( value);
+        true
+    }) || cuts.Size() < 2
+    {
+        return Err( CsgError::UnresolvedPlanes);
+    }
+    Ok( cuts.IntoBuff())
+}
+
+// Both cell and vertex arrays use X as the fastest varying coordinate.
+fn  Index( [x, y, z]: [u32; 3], size: [u32; 3]) -> u32
+{
+    x + size[0] * ( y + size[1] * z)
+}
+
+// Invert the flat index without depending on traversal order.
+fn  Coordinates( i: u32, size: [u32; 3]) -> [u32; 3]
+{
+    [i % size[0], i / size[0] % size[1], i / size[0] / size[1]]
+}
+
+// Only models with authoritative physical placement can be operands.
+fn  Operand( asset: &GeometryAsset) -> Result< &dyn IOrthogonal, CsgError>
+{
+    if let Some( extrusion) = asset.Extrusion()
+    {
+        return Ok( extrusion);
+    }
+    asset.Csg().map( |model| model as &dyn IOrthogonal).ok_or( CsgError::MissingModel)
+}
+
+/// Experimental orthogonal Boolean operations. Empty intersections have no display asset.
 pub struct SketchCsg;
 
 impl SketchCsg
 {
-    /// Evaluates a CSG Boolean operation between solid mesh A and solid mesh B.
-    pub fn Apply(mesh_a: &GeometryAsset, mesh_b: &GeometryAsset, op: CsgOp) -> Result<GeometryAsset, String>
+    // Preserve the original nonempty-asset API for the example viewer.
+    pub fn  Apply( a: &GeometryAsset, b: &GeometryAsset, op: CsgOp) -> Result< GeometryAsset, String>
     {
-        let vA = mesh_a.Vertices();
-        let tA = mesh_a.Triangles();
-        let vB = mesh_b.Vertices();
-        let tB = mesh_b.Triangles();
+        Self::Evaluate( a, b, op).map_err( |e| format!( "Experimental Boolean failed ({e:?})"))?
+            .ok_or_else( || "CSG operation yielded empty volume.".into())
+    }
 
-        if tA.IsEmpty() && tB.IsEmpty() {
-            return Err("Both input meshes for CSG operation are empty.".into());
+    /// Return Ok(None) for a valid empty result. Never classify normalized display vertices.
+    pub fn  Evaluate( a: &GeometryAsset, b: &GeometryAsset, op: CsgOp) -> Result< Option< GeometryAsset>, CsgError>
+    {
+        let     a = Operand( a)?;
+        let     b = Operand( b)?;
+        if a.LengthUnit() != b.LengthUnit()
+        {
+            return Err( CsgError::UnitMismatch);
         }
-        if tA.IsEmpty() {
-            return match op {
-                CsgOp::Union => Ok(mesh_b.clone()),
-                CsgOp::Difference | CsgOp::Intersection => Err("First operand mesh is empty.".into()),
-            };
-        }
-        if tB.IsEmpty() {
-            return match op {
-                CsgOp::Union | CsgOp::Difference => Ok(mesh_a.clone()),
-                CsgOp::Intersection => Err("Second operand mesh is empty.".into()),
-            };
+        let     map = Placement::New( a.Placement(), b.Placement())?;
+        let mut values: [Stash< f64>; 3] = std::array::from_fn( |_| Stash::New());
+        a.Planes( &mut |axis, value| values[axis].Push( value))?;
+        b.Planes( &mut |i, value| {
+            let     axis = map._Axes[i];
+            values[axis].Push( map._Origin[axis] + map._Signs[i] * value);
+        })?;
+        let     [x, y, z] = values;
+        let     cuts = [SortedCuts( x)?, SortedCuts( y)?, SortedCuts( z)?];
+        let     size = std::array::from_fn( |i| cuts[i].Size() - 1);
+        let     count = size[0].checked_mul( size[1]).and_then( |n| n.checked_mul( size[2]))
+            .filter( |&n| n <= MAX_CELLS).ok_or( CsgError::WorkLimit)?;
+        if u64::from( count) * ( u64::from( a.SectionCost()) + u64::from( b.SectionCost())) > MAX_SECTION_TESTS
+        {
+            return Err( CsgError::WorkLimit);
         }
 
-        let mut out_positions: Stash<[f64; 3]> = Stash::New();
-        let mut out_colors: Stash<[f32; 4]> = Stash::New();
-        let mut out_triangles: Stash<[u32; 3]> = Stash::New();
-        let mut out_edges: Stash<[u32; 2]> = Stash::New();
+        let mut volume = 0.0;
+        let     inside = Buff::FromDispenser( count, |index| {
+            let     cell = Coordinates( index, size);
+            let     lo: [f64; 3] = std::array::from_fn( |i| cuts[i][cell[i]]);
+            let     span: [f64; 3] = std::array::from_fn( |i| cuts[i][cell[i] + 1] - lo[i]);
+            let     p = std::array::from_fn( |i| lo[i] + span[i] * 0.5);
+            let     first = a.Contains( p);
+            let     second = b.Contains( map.Local( p));
+            let     keep = match op
+            {
+                CsgOp::Union => first || second,
+                CsgOp::Difference => first && !second,
+                CsgOp::Intersection => first && second,
+            };
+            if keep
+            {
+                volume += span[0] * span[1] * span[2];
+            }
+            keep
+        });
+        if volume == 0.0
+        {
+            return Ok( None);
+        }
+        if !volume.is_finite()
+        {
+            return Err( CsgError::UnresolvedPlanes);
+        }
+        let     model = CsgSolid {
+            _Frame: a.Placement(), _Units: a.LengthUnit().into(), _Cuts: cuts, _Size: size,
+            _Inside: inside, _Volume: volume, _Vertices: Buff::New(),
+        };
+        model.Mesh().map( Some)
+    }
+}
 
-        // 1. Process triangles from Mesh A
-        tA.Traverse(|tri| {
-            let (Some(a0), Some(a1), Some(a2)) = (vA.Get(tri[0]), vA.Get(tri[1]), vA.Get(tri[2])) else {
-                return;
-            };
-            let p0 = Self::VertexPos(a0);
-            let p1 = Self::VertexPos(a1);
-            let p2 = Self::VertexPos(a2);
-            let centroid = [
-                (p0[0] + p1[0] + p2[0]) / 3.0,
-                (p0[1] + p1[1] + p2[1]) / 3.0,
-                (p0[2] + p1[2] + p2[2]) / 3.0,
-            ];
-            let insideB = Self::IsPointInsideMesh(centroid, vB, tB);
-            let keepA = match op {
-                CsgOp::Union | CsgOp::Difference => !insideB,
-                CsgOp::Intersection => insideB,
-            };
-            if keepA {
-                Self::EmitTriangle([p0, p1, p2], a0.Color(), &mut out_positions, &mut out_colors, &mut out_triangles, &mut out_edges);
+//-------------------------------------------------------------------------------------------------
+
+impl CsgSolid
+{
+    // The eight cells meeting at a vertex. Bit zero is the cell extending in all positive directions.
+    // Octant numbers use one bit per axis to select the neighbour on its negative side.
+    fn  Neighbours( &self, p: [u32; 3]) -> u8
+    {
+        let mut mask = 0;
+        USeg::FromLen( 8).Traverse( |octant| {
+            let     cell = std::array::from_fn( |i| p[i].wrapping_sub( ( octant >> i) & 1));
+            if self.Filled( cell)
+            {
+                mask |= 1 << octant;
             }
         });
+        mask
+    }
 
-        // 2. Process triangles from Mesh B
-        tB.Traverse(|tri| {
-            let (Some(b0), Some(b1), Some(b2)) = (vB.Get(tri[0]), vB.Get(tri[1]), vB.Get(tri[2])) else {
-                return;
-            };
-            let p0 = Self::VertexPos(b0);
-            let p1 = Self::VertexPos(b1);
-            let p2 = Self::VertexPos(b2);
-            let centroid = [
-                (p0[0] + p1[0] + p2[0]) / 3.0,
-                (p0[1] + p1[1] + p2[1]) / 3.0,
-                (p0[2] + p1[2] + p2[2]) / 3.0,
-            ];
-            let insideA = Self::IsPointInsideMesh(centroid, vA, tA);
-            let col = b0.Color();
-
-            match op {
-                CsgOp::Union => {
-                    if !insideA {
-                        Self::EmitTriangle([p0, p1, p2], col, &mut out_positions, &mut out_colors, &mut out_triangles, &mut out_edges);
-                    }
-                }
-                CsgOp::Difference => {
-                    if insideA {
-                        // Reverse winding for subtracted cavity facing inward
-                        Self::EmitTriangle([p0, p2, p1], col, &mut out_positions, &mut out_colors, &mut out_triangles, &mut out_edges);
-                    }
-                }
-                CsgOp::Intersection => {
-                    if insideA {
-                        Self::EmitTriangle([p0, p1, p2], col, &mut out_positions, &mut out_colors, &mut out_triangles, &mut out_edges);
-                    }
-                }
+    // Share a single vertex at each boundary grid point. Adjacent quads then agree on every split.
+    fn  Mesh( mut self) -> Result< GeometryAsset, CsgError>
+    {
+        let     size = self._Size.map( |n| n + 1);
+        let     stride = [1, size[0], size[0] * size[1]];
+        let mut vertices = Stash::New();
+        let     nodes = Buff::FromDispenser( size[0] * size[1] * size[2], |i| {
+            let     p = Coordinates( i, size);
+            let     mask = self.Neighbours( p);
+            if mask == 0 || mask == u8::MAX
+            {
+                return ( mask, u32::MAX);
             }
+            let     point = Point3::New( self._Cuts[0][p[0]], self._Cuts[1][p[1]], self._Cuts[2][p[2]]);
+            let     id = vertices.Size();
+            vertices.Push( <[f64; 3]>::from( self._Frame.ToWorld( point)));
+            ( mask, id)
         });
-
-        if out_positions.IsEmpty() {
-            return Err("CSG operation yielded empty volume.".into());
-        }
-
-        let bounds = Self::ComputeBoundsF64(out_positions.Arr());
-
-        GeometryAsset::FromMeshF64(
-            out_positions.Arr(),
-            out_colors.Arr(),
-            out_triangles.IntoBuff(),
-            out_edges.IntoBuff(),
-            Buff::New(),
-            bounds,
-        )
-    }
-
-    // Vertex position
-    fn VertexPos(v: &crate::fleck::geometry::GeometryVertex) -> [f64; 3]
-    {
-        let p = v.Position();
-        [p[0] as f64, p[1] as f64, p[2] as f64]
-    }
-
-    // Emit triangle
-    fn EmitTriangle(
-        pts: [[f64; 3]; 3],
-        color: [f32; 4],
-        positions: &mut Stash<[f64; 3]>,
-        colors: &mut Stash<[f32; 4]>,
-        triangles: &mut Stash<[u32; 3]>,
-        edges: &mut Stash<[u32; 2]>,
-    )
-    {
-        let base = positions.Size();
-        positions.Push(pts[0]);
-        positions.Push(pts[1]);
-        positions.Push(pts[2]);
-        colors.Push(color);
-        colors.Push(color);
-        colors.Push(color);
-        triangles.Push([base, base + 1, base + 2]);
-        edges.Push([base, base + 1]);
-        edges.Push([base + 1, base + 2]);
-        edges.Push([base + 2, base]);
-    }
-
-    /// Point-in-polyhedron parity test via ray casting along fixed non-axis-aligned ray.
-    fn IsPointInsideMesh(
-        point: [f64; 3],
-        vertices: Arr<'_, crate::fleck::geometry::GeometryVertex>,
-        triangles: Arr<'_, [u32; 3]>,
-    ) -> bool
-    {
-        // Fixed non-degenerate unit ray vector
-        let rayDir = [0.2672612419, 0.5345224838, 0.8017837257];
-        let mut hitCount = 0u32;
-
-        triangles.Traverse(|tri| {
-            let (Some(a0), Some(a1), Some(a2)) = (vertices.Get(tri[0]), vertices.Get(tri[1]), vertices.Get(tri[2])) else {
-                return;
-            };
-            let v0 = Self::VertexPos(a0);
-            let v1 = Self::VertexPos(a1);
-            let v2 = Self::VertexPos(a2);
-
-            if Self::RayIntersectsTriangle(point, rayDir, v0, v1, v2) {
-                hitCount += 1;
+        let mut edges = Stash::New();
+        let mut faces = Stash::New();
+        let     valid = nodes.USeg().Span( |i| {
+            let     ( mask, a) = nodes[i];
+            if a == u32::MAX
+            {
+                return true;
             }
+            // Two opposite octants of material or void touch at a single point.
+            let     pair = if mask.count_ones() == 6 { !mask } else { mask };
+            if matches!( pair, 0x81 | 0x42 | 0x24 | 0x18)
+            {
+                return false;
+            }
+            let     filled = |octant: usize| mask & ( 1 << octant) != 0;
+            AXES.Span( |axis| {
+                let     u = axis as usize;
+                let     v = ( u + 1) % 3;
+                let     w = ( u + 2) % 3;
+                // Around the positive U edge, alternating material gives four incident faces.
+                // One or three occupied cells give a visible crease. Two adjacent cells are flat.
+                let     opposite = filled( ( 1 << v) | ( 1 << w));
+                let     side = filled( 1 << v);
+                let     other = filled( 1 << w);
+                if filled( 0) == opposite && side == other && side != opposite
+                {
+                    return false;
+                }
+                if filled( 0) ^ opposite ^ side ^ other
+                {
+                    edges.Push( [a, nodes[i + stride[u]].1]);
+                }
+                // A cyclic V,W face points along +U. Reverse it if material is on the positive side.
+                if filled( 0) != filled( 1 << u)
+                {
+                    let mut b = nodes[i + stride[v]].1;
+                    let     c = nodes[i + stride[v] + stride[w]].1;
+                    let mut d = nodes[i + stride[w]].1;
+                    if filled( 0)
+                    {
+                        std::mem::swap( &mut b, &mut d);
+                    }
+                    faces.Push( [a, b, c]);
+                    faces.Push( [a, c, d]);
+                }
+                true
+            })
         });
-
-        (hitCount % 2) == 1
-    }
-
-    /// Möller–Trumbore ray-triangle intersection algorithm.
-    fn RayIntersectsTriangle(
-        orig: [f64; 3],
-        dir: [f64; 3],
-        v0: [f64; 3],
-        v1: [f64; 3],
-        v2: [f64; 3],
-    ) -> bool
-    {
-        let e1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
-        let e2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
-
-        let h = [
-            dir[1] * e2[2] - dir[2] * e2[1],
-            dir[2] * e2[0] - dir[0] * e2[2],
-            dir[0] * e2[1] - dir[1] * e2[0],
-        ];
-
-        let a = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
-        if a.abs() < 1e-9 {
-            return false;
+        if !valid
+        {
+            return Err( CsgError::NonManifoldContact);
         }
-
-        let f = 1.0 / a;
-        let s = [orig[0] - v0[0], orig[1] - v0[1], orig[2] - v0[2]];
-        let u = f * (s[0] * h[0] + s[1] * h[1] + s[2] * h[2]);
-        if !(0.0..=1.0).contains(&u) {
-            return false;
-        }
-
-        let q = [
-            s[1] * e1[2] - s[2] * e1[1],
-            s[2] * e1[0] - s[0] * e1[2],
-            s[0] * e1[1] - s[1] * e1[0],
-        ];
-
-        let v = f * (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]);
-        if v < 0.0 || u + v > 1.0 {
-            return false;
-        }
-
-        let t = f * (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]);
-        t > 1e-9
-    }
-
-    // Compute bounds f64
-    fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
-    {
-        let mut min = [f64::INFINITY; 3];
-        let mut max = [f64::NEG_INFINITY; 3];
-        positions.Traverse(|p| {
-            min[0] = min[0].min(p[0]);
-            min[1] = min[1].min(p[1]);
-            min[2] = min[2].min(p[2]);
-            max[0] = max[0].max(p[0]);
-            max[1] = max[1].max(p[1]);
-            max[2] = max[2].max(p[2]);
-        });
-        (min, max)
+        self._Vertices = vertices.IntoBuff();
+        let     bounds = SketchExtrude::ComputeBoundsF64( self.Vertices());
+        let     colors = Buff::FromDispenser( self._Vertices.Size(), |_| [0.76, 0.81, 0.89, 1.0]);
+        let     asset = GeometryAsset::FromMeshF64( self.Vertices(), colors.Arr(), faces.IntoBuff(),
+                                                    edges.IntoBuff(), Buff::New(), bounds)
+            .map_err( CsgError::InvalidMesh)?;
+        Ok( asset.WithCsg( self))
     }
 }
 

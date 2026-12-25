@@ -180,6 +180,14 @@ impl GeometrySamples
 
 //-------------------------------------------------------------------------------------------------
 
+/// Model-space provenance is independent of the mesh used by the viewport.
+#[derive( Clone)]
+enum SolidModel
+{
+    Extrusion( super::Extrusion),
+    Boolean( super::CsgSolid),
+}
+
 /// Owns validated geometry buffers and the metadata needed to inspect and render them.
 #[derive(Clone)]
 pub struct GeometryAsset
@@ -194,7 +202,7 @@ pub struct GeometryAsset
     _PointCloud:  bool,
     _Levels:      Buff<[u32; 3]>,
     _WorldBounds: Option<([f64; 3], [f64; 3])>,
-    _Extrusion:   Option< Box< super::Extrusion>>,
+    _Solid:       Option< Box< SolidModel>>,
 }
 
 impl std::fmt::Debug for GeometryAsset
@@ -214,11 +222,28 @@ impl GeometryAsset
     // Attach model-space provenance only after the mesh has passed validation
     pub(super) fn  WithExtrusion( mut self, model: super::Extrusion) -> Self
     {
-        self._Extrusion = Some( Box::new( model));
+        self._Solid = Some( Box::new( SolidModel::Extrusion( model)));
         self
     }
 
-    pub fn  Extrusion( &self) -> Option< &super::Extrusion> { self._Extrusion.as_deref() }
+    pub fn  Extrusion( &self) -> Option< &super::Extrusion>
+    {
+        let SolidModel::Extrusion( model) = self._Solid.as_deref()? else { return None; };
+        Some( model)
+    }
+
+    // Publish the physical Boolean result alongside its validated display mesh.
+    pub(super) fn  WithCsg( mut self, model: super::CsgSolid) -> Self
+    {
+        self._Solid = Some( Box::new( SolidModel::Boolean( model)));
+        self
+    }
+
+    pub fn  Csg( &self) -> Option< &super::CsgSolid>
+    {
+        let SolidModel::Boolean( model) = self._Solid.as_deref()? else { return None; };
+        Some( model)
+    }
 
     /// Attaches an independent point stream in source units, with matching depth prefixes.
     pub fn WithSamples(
@@ -358,7 +383,7 @@ impl GeometryAsset
             _PointCloud:  false,
             _Levels:      levels,
             _WorldBounds: None,
-            _Extrusion:   None,
+            _Solid:       None,
         })
     }
 
@@ -439,7 +464,7 @@ impl GeometryAsset
             _PointCloud:  false,
             _Levels:      levels,
             _WorldBounds: Some(bounds),
-            _Extrusion:   None,
+            _Solid:       None,
         })
     }
 
@@ -460,7 +485,7 @@ impl GeometryAsset
             _PointCloud:  true,
             _Levels:      Buff::New(),
             _WorldBounds: None,
-            _Extrusion:   None,
+            _Solid:       None,
         }
     }
 

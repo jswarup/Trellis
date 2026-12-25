@@ -5,6 +5,12 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
+    inputs:
+      run_gpu_tests:
+        description: "Run hardware graphics-adapter tests (TRELLIS_GPU_TEST=1)"
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,3 +35,20 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Cargo test (library and integration)
         run: cargo test --lib --tests
+      - name: Report GPU test status
+        shell: bash
+        run: |
+          echo "Hardware graphics-adapter tests (TRELLIS_GPU_TEST=1) were skipped on ${{ matrix.os }} (no hardware GPU guaranteed on hosted runners)." >> "$GITHUB_STEP_SUMMARY"
+
+  gpu:
+    name: Graphics-adapter tests (${{ inputs.run_gpu_tests }})
+    if: github.event_name == 'workflow_dispatch' && inputs.run_gpu_tests
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+      - uses: Swatinem/rust-cache@v2
+      - name: Cargo test (ViewportGpu)
+        env:
+          TRELLIS_GPU_TEST: "1"
+        run: cargo test -p trellis --lib -- ViewportGpu --nocapture --test-threads=1

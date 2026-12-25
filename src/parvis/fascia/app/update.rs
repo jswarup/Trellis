@@ -15,7 +15,7 @@ use crate::fascia::output::{JobId, MathJobKind, MathJobSource, SketchOrigin, WAV
 use crate::fascia::popups::{
     PALETTE_QUERY_ID, QuickOpenEntry,
 };
-use crate::fascia::sketch_view::SketchViewAction;
+use crate::fascia::sketch_view::{ RoadAction, SketchViewAction };
 use crate::fascia::{
     ActivityTab, Cask2dAction, Cask2dViewerState, CommandId, ExplorerAction, FasciaTheme, HeistUiEvent, MenuAction, Plot2dState, PopupAction, PopupMode,
     ShellAction, TabBarAction, TabKind,
@@ -980,6 +980,17 @@ impl AppState
                             }
                         }
                     }
+                }
+            }
+            AppMessage::Sketch( id, SketchViewAction::Road( action @ ( RoadAction::Save | RoadAction::Load))) => {
+                if let Some( view) = self._Documents.SketchMut( id)
+                    && let Some( job) = view.PrepareRecording( &action)
+                {
+                    let     ( generation, token) = view.BeginRequest();
+                    let     source = crate::fascia::output::SketchOrigin { tab: id, generation, revision: view.doc.Revision() };
+                    let     title = job.Title();
+                    let     jobId = self.output.StartSketchJob( title.clone(), source);
+                    crate::fascia::sketch_job::SubmitSketchWork( &self.heist, jobId, source, title, token, move |_| job.Run());
                 }
             }
             AppMessage::Sketch(id, action) => {

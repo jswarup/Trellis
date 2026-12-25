@@ -261,7 +261,10 @@ revision, timestep and rows in a versioned `trellis.road-gate` Flux file.
 replay reproduces every count. In the workbench, the
 [road panel](../../src/parvis/fascia/sketch_view/road.rs) owns the controls,
 time cursor and last completed `RoadRun`. Scrubbing, camera changes and
-overlay rendering only borrow the trace.
+overlay rendering only borrow the trace. **Save new** and **Open run** use
+the [sketch job queue](../../src/parvis/fascia/sketch_job.rs). The worker
+receives the path and, for a save, the completed run. A load must pass replay
+and still belong to the same panel request before the controls change.
 
 | What to verify | Evidence |
 | --- | --- |
@@ -270,6 +273,54 @@ overlay rendering only borrow the trace.
 | Exact replay from saved files | `RoadFlowRecording` round-trips binary and text Flux recordings and rejects tampered rows. |
 | Staged discard | `RoadFlowDiscard` checks that discarding a polled Rube step prevents publication without affecting prior rows. |
 | Viewer, host and display independence | `RoadFlowViewerAndHost` in [Fascia tests](../../src/parvis/fascia/_tests.rs) compares the panel output against `HeadlessHost::Handle( HostRequest::RunRoad( ...))`, scrubs the cursor, pans and zooms, renders via `tiny-skia`, replays, rejects invalid spacing without altering the run or revision, and tests a closed gate and removed entity. |
+| Workbench file handoff | `RoadFlowRecordingInWorkbench` checks 600 seconds, an existing destination, changed controls during a read, corrupt input and preservation of the sketch revision. |
+
+## Follow-up checks on 25 December 2026
+
+### How much clearance does a tilted bore have?
+
+Take a wall at X = 0 and a bore of radius 2. Its centre starts at X = 10 and
+moves 0.6 units toward the wall per unit of travel along its axis. At the far
+end of an interval from −2 to 5, the centre is at X = 7. The radius projected
+onto the wall normal is 1.6, so the smallest signed gap is **5.4**. A minimum
+of 5 passes. A minimum of 5.5 fails. Reversing the axis and interval puts the
+same minimum at the other end.
+
+[CheckWallToCylinderGapInRange](../../src/atrium/xeom/diagnosis.rs) evaluates
+that limiting end. The unbounded check requires a bore parallel to the plane
+within the sketch angular tolerance. The [projection tests](../../src/atrium/xeom/_tests.rs)
+also cover a translated, rotated axis. Near that axis the angle is uncertain.
+A cylinder or ellipse reports ambiguity. A sphere uses longitude zero at a
+pole and reports ambiguity at the centre.
+
+### What happens when a sketch solve fails?
+
+The [Fleck solver](../../src/atrium/fleck/sketch_constraint.rs) extracts a
+`ConstraintMapping` for lines, circles and circular arcs. Use `PointId` to
+look up a control point, then supply the rules to solve. Extraction alone
+produces no rules. Python callers can distinguish this case with
+[`solve_constraints_report`](../modules/python.md), which returns
+`("Unconstrained", 0, False)` for geometry alone.
+
+Direct and staged solves publish only converged points. `CommitToDocument`
+checks the original revision, mapped primitives, layer locks and candidate
+geometry before handing one patch to the caller's `SketchHistory`. An invalid
+arc rejects an earlier line change in the same edit. An unchanged solution
+leaves the revision and undo stack alone. `ApplyToDocument` is the convenience
+path for callers that only need a changed flag. See
+[ConstraintAtomicDocumentEdit and ConstraintResidualChecks](../../src/atrium/fleck/_tests.rs).
+
+### How long can a client retry a job?
+
+The [headless host](../../src/parvis/fenst/host.rs) keeps 64 jobs by default.
+`WithJobLimit` configures a minimum of one slot. A retry with the original
+request ID and cycle count returns the existing handle while it is retained.
+When full, the host replaces the earliest submitted finished job only after
+a replacement worker starts. Its retry ID expires with it. An expired handle
+is rejected and a new submission with that request ID gets a higher handle.
+If all slots are running, retry after one finishes. This history lives only
+in the current process. The [expiry test](../../src/parvis/fenst/_tests.rs)
+and [capacity test](../../src/parvis/fenst/host/_tests.rs) check both paths.
 
 ## Remaining findings in priority order
 
@@ -277,12 +328,10 @@ overlay rendering only borrow the trace.
 | --- | --- | --- |
 | P0 · [Mesh operations](../../src/atrium/fleck/sketch_csg.rs) and [asset construction](../../src/atrium/fleck/geometry.rs) | Each asset can be centred and scaled independently for display. The Boolean code compares those vertices and classifies whole triangles by their centres. Translated parts can coincide and crossing faces cannot be split correctly. | Keep model coordinates in double precision with units and transforms. Gate mesh Booleans as experimental. Repeat the [two-cube case](solid-modeling-and-diagnosis.md) and check disjoint, touching and overlapping volumes before allowing downstream measurements. |
 | P1 · [Extrusion](../../src/atrium/fleck/extrusion.rs) | Arcs and ellipses still use samples. A polyline edge number can change when vertices are inserted. | Retain trimmed curves, define how split edges inherit references and test reopen after inserting a vertex. |
-| P0 · [Xeom clearance](../../src/atrium/xeom/diagnosis.rs) and [projection](../../src/atrium/xeom/curve.rs) | Wall clearance samples the cylinder at axial coordinate zero. A tilted bore can get closer elsewhere. An exact zero test for azimuth can give a spurious direction after a rotated coordinate transform. | Require the wall to be parallel to the axis or supply a bounded axial interval and check its extrema. Establish a scale-aware ambiguity tolerance. Test translated and oblique axes, near-axis points and both ends of a tilted bore. |
-| P0 · [Sketch constraints](../../src/atrium/fleck/sketch_constraint.rs) and [Python entry](../../src/parvis/python/sketch.rs) | Extracting control points alone can leave zero constraints. Solve then reports convergence in zero iterations. Applying a mapping touches the document even when nothing moved. | Report unconstrained, unsupported and converged separately. Stage changes, check residuals, map all supported targets and publish one undoable edit only when values changed. A no-op must preserve the revision. |
-| P1 · [Headless host](../../src/parvis/fenst/host.rs) | Replay is bounded per job. The host still retains job records and retry IDs for its lifetime. | Specify retention, expiry and recovery for long-running sessions. Verify expired handles cannot resolve to a different job. |
+| P1 · [Sketch constraints](../../src/atrium/fleck/sketch_constraint.rs) | Sketch documents still have no stored solver rules. Ellipses and polylines have no solver control-point mapping. | Persist rules against stable entity targets and verify a saved, reopened constrained sketch through Python and the viewer. |
 | P1 · [Import queue](../../src/parvis/fascia/geometry_load.rs), [file provider](../../src/parvis/fenst/geometry.rs) and [Heist](../../src/parvis/fascia/heist_bridge.rs) | One import consumer now reuses its atelier. PTS reads batches. OBJ still reads the full text, and worker progress uses an unbounded channel. | Bound bytes in flight, coalesce progress by job and preserve results and errors. Test a small request behind a large import. |
 | P1 · [Silo views](../../src/pedestel/silo/stash.rs) and [pointer helpers](../../src/pedestel/silo/cast.rs) | Some shared or raw-pointer entry points still require the caller to reason about initialization, exclusive access and lifetime. The sorted registry also relies on caller discipline. | Inventory callers of `Stk` and raw conversions, document each ownership handoff, and require exclusive views or a synchronized producer interface. Test empty, full, split and drop paths with non-copy values. |
-| P2 · [CI workflow](../../.github/workflows/ci.yml) | Library and integration tests now run together. Hardware rendering remains opt-in. | Publish a separate graphics-adapter result and report skipped device checks explicitly. |
+| P2 · [CI workflow](../../.github/workflows/ci.yml) | **Resolved (25 Dec 2026).** Library and integration tests run on both platforms; the workflow now writes an explicit skipped GPU notice to `$GITHUB_STEP_SUMMARY` and provides an opt-in `workflow_dispatch` `gpu` job (`TRELLIS_GPU_TEST=1`) on self-hosted hardware. |
 
 ## Proposed delivery sequence
 
@@ -292,21 +341,28 @@ Each phase ends with a demonstration and a failure case. The order keeps a plaus
 2. **Establish model geometry and topology.** [Planar extrusion results](#phase-2-results-for-planar-extrusions) cover Xeom placement and tolerances, Fleck topology, a plate, a cut and undo. The source face key survives translation, tessellation changes and rebuilding a saved sketch. Persist the feature settings and selected key together to restore the complete working view on reopen.
 3. **Make diagnostics usable in the viewer and by a model.** [Phase 3 wall diagnostics](#phase-3-wall-diagnostics) cover the circular bore example. The viewer and host identify the same two faces. Stale edits fail before staging a candidate. Extend this contract as new geometric checks become available.
 4. **Verify a proposed edit.** [Phase 4 bore approval and undo](#phase-4-bore-approval-and-undo) covers fixed-centre circular openings. Preview, explicit approval and undo restore the original diameter and wall diagnosis. Broader edits still need persistent geometric constraints and checks for dependent parts.
-5. **Apply the same workflow to flow simulation.** [Phase 5 results for road flow](#phase-5-results-for-road-flow) cover the one-road gate junction using Rube staged steps, Flock partitions, versioned Flux recordings, the sketch road panel and overlay, and display-independence checks. Multi-route merges and external evidence remain future roadmap items.
+5. **Apply the same workflow to flow simulation.** [Phase 5 results](#phase-5-results-for-road-flow) cover one approach road, two alternative gate settings, conservation checks, replay and display independence. Reopen the [20 m](../examples/road-20m.tflx) and [25 m](../examples/road-25m.tflx) recordings to compare spillover at second four. A junction with competing approaches will need explicit admission and priority rules.
 
 For later domains, keep each solver responsible for its own equations, units and validation. Reuse the job, revision, diagnostic and display contracts. Add another trait when two real callers share a rule that can be tested independently.
 
 ## Verification guide
 
-**Verified locally on 23 December 2026.** The non-incremental test build passed 631 library tests and 8 integration tests, including the geometry flow smoke test, worker publication cases and host replay tests. The all-target build check and Clippy with warnings denied passed. Both viewport tests also passed with hardware rendering enabled. The geometry correctness cases in the remaining findings still need separate work.
+**Verified locally on 25 December 2026.** The non-incremental test build passed 654 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`. The all-target build check and Clippy with warnings denied passed. A separate focused run with Python enabled passed 17 tests, including the binding check. Both road recordings also matched replay in fresh processes. The mesh Boolean cases in the remaining findings still need separate work.
 
 From the Trellis repository root with the pinned Rust toolchain and project dependencies installed, run the following commands. The first selects focused regression tests. The remaining commands check the broader build, lint rules and integration suites. Look for zero failed tests and a successful exit for each command.
 
 ```powershell
+cargo test -p trellis --lib -- Constraint HostProtects HostExpires TiltedBore RoadFlow
 cargo test -p trellis --lib -- SortedPairs CastTraits ViewportResolves Sketch3dViewport SketchPreview SketchAsync SketchSave
 cargo check --all-targets
 cargo clippy --all-targets -- -D warnings
 cargo test -p trellis --lib --tests
+```
+
+To include the Python binding test, use an installed Python interpreter and development libraries that PyO3 can find. The following command skips the desktop. Look for `SketchConstraintReport ... ok` in the results.
+
+```powershell
+cargo test -p trellis --lib --no-default-features --features tests,python -- Constraint HostProtects HostExpires TiltedBore RoadFlow
 ```
 
 The [Swarm tests](../../src/skene/swarm/_tests.rs) gate hardware rendering behind `TRELLIS_GPU_TEST=1`. A normal library run checks mode selection and widget construction. In a fresh PowerShell session with a supported graphics adapter, run the following from the same directory.

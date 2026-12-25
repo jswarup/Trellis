@@ -118,33 +118,51 @@ If the source has changed, regenerate its extrusion before reviewing another
 change. The check covers the selected outer wall. Check mating parts, other
 openings and any required fit separately. See the [approval checks](plans/implementation-review.md#phase-4-bore-approval-and-undo).
 
-## Run a road gate comparison
-
-In a sketch in metres, draw a straight line from (−20, 0) to (0, 0). The
-downstream end is the gate. Select the line and choose **Road flow** in the
-contextual strip. The panel starts with the hand-worked defaults: 2 vehicles
-arriving per second, Gate A serving 1/s, Gate B serving 2/s, 5 m per vehicle
-and 4 seconds.
-
-With 20 m of road and 5 m per vehicle, the road holds 4 vehicles. At second 4:
-
-- **Total arrived:** 8 vehicles.
-- **Gate A (1/s):** 3 on road, 1 outside, 4 through.
-- **Gate B (2/s):** 0 on road, 0 outside, 8 through.
-
-Drag the second slider to inspect each earlier state. The overlay draws Gate
-A's occupied fraction back from the gate while the time plot compares total
-waiting vehicles for both gates. Choosing **Replay** recomputes the run from
-its saved snapshot and checks every count. Panning, zooming, fitting the camera
-or moving the slider only changes the display; the recorded run stays intact.
-If you edit the sketch or change an input field, the panel marks the trace as
-a **Previous run** and hides the overlay until you run again. See the
-[Phase 5 results](plans/implementation-review.md#phase-5-results-for-road-flow)
-for the conservation checks and recording format.
-
 The outer wall measurement covers the enclosing contour. Check spacing to
 other holes separately. The ≈ sign warns that the sketch includes an arc
 or ellipse measured using straight segments. See [how extrusion works](modules/fleck.md#how-a-hole-stays-open).
+
+## Run a road gate comparison
+
+Would extending a road get more cars through a gate? In a millimetre sketch,
+draw a straight line from (−20000, 0) to (0, 0). Its end marks the gate.
+Select the line and choose **Road flow**. The panel starts with two vehicles
+arriving each second. Gate A can serve one per second and Gate B can serve two.
+They are alternative settings for the same gate. Each vehicle uses 5 m.
+
+Move the slider to second 4. Each second, vehicles join the outside queue,
+enter free spaces and then pass through the gate. A newly freed space is
+available the following second. The model ignores travel time.
+
+| Road and gate | Arrived | On road | Outside | Through |
+| --- | ---: | ---: | ---: | ---: |
+| 20 m, A | 8 | 3 | 1 | 4 |
+| 25 m, A | 8 | 4 | 0 | 4 |
+| Either length, B | 8 | 0 | 0 | 8 |
+
+Try changing the starting X coordinate to −25000, then select the line and
+choose **Run selected**. The extra 5 m gives one waiting vehicle a place
+inside. The faster gate changes how many vehicles get through.
+
+The overlay shows Gate A's occupied fraction. The plot compares all waiting
+vehicles, including those outside. Panning, zooming and moving the slider
+leave the counts alone. An edit to the sketch or settings marks the result
+**Previous run** and hides the overlay. **Replay** checks the recorded inputs
+even if the controls have changed. Runs may last 1 to 600 seconds.
+
+### Save and reopen a comparison
+
+Two ready-to-open examples show the [20 m road](examples/road-20m.tflx)
+and the [25 m road](examples/road-25m.tflx). To inspect one, go straight to
+step 3 and enter the full path to the file in your local `wiki/examples` folder.
+
+1. Enter a fresh path in **Recording path**, for example `C:\Work\Lapwing\Trellis\gate20.tflx` on Windows. Choose an existing folder you can write to. Use `.tflx` for readable text or `.flx` for binary.
+2. Click **Save new**. This saves the last completed run, including both gates. An existing file stays untouched. Wait for the saved message before sharing the file.
+3. In another session, select a straight line and open **Road flow**. Enter the saved path and click **Open run**. Trellis recalculates every row before replacing the previous result. The chart works even on a different sketch. The overlay requires matching geometry, line ID, units and revision.
+
+A rejected file leaves the previous run available. Loading a recording
+never edits the sketch. See [Phase 5 results](plans/implementation-review.md#phase-5-results-for-road-flow)
+for the conservation checks and recording format.
 
 ## Implementation boundaries
 

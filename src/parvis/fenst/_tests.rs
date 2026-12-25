@@ -2393,6 +2393,16 @@ jeeves_test!( Fenst, SketchConstraintSolverIterativeRelaxationAndDocumentIntegra
     // 4. Document Round-Trip Integration
     let mut doc = SketchDocument::New();
     let lineId = doc.AddLine( SketchPoint::New( 5.0, 10.0 ), SketchPoint::New( 35.0, 25.0 )).unwrap();
+    let baseRev = doc.Revision();
+
+    // Extracting with no constraints reports Unconstrained and preserves revision on apply.
+    let (mut unconstrained, emptyMap) = ConstraintSolver::ExtractFromDocument( &doc);
+    jeeves_assert_eq!( ctx, unconstrained.PointCount(), 2);
+    let emptyRes = unconstrained.Solve( 20, 1e-6);
+    jeeves_assert!( ctx, !emptyRes._Converged);
+    jeeves_assert_eq!( ctx, emptyRes._Status, crate::fenst::sketch_constraint::SolverStatus::Unconstrained);
+    jeeves_assert!( ctx, !unconstrained.ApplyToDocument( &mut doc, &emptyMap));
+    jeeves_assert_eq!( ctx, doc.Revision(), baseRev);
 
     let (mut solverDoc, mapping) = ConstraintSolver::ExtractFromDocument( &doc);
     jeeves_assert_eq!( ctx, solverDoc.PointCount(), 2);
@@ -2401,8 +2411,14 @@ jeeves_test!( Fenst, SketchConstraintSolverIterativeRelaxationAndDocumentIntegra
     solverDoc.AddConstraint( GeometricConstraintKind::Horizontal { _PtA: 0, _PtB: 1 });
     let resDoc = solverDoc.Solve( 20, 1e-6);
     jeeves_assert!( ctx, resDoc._Converged);
+    jeeves_assert_eq!( ctx, resDoc._Status, crate::fenst::sketch_constraint::SolverStatus::Converged);
 
-    solverDoc.ApplyToDocument( &mut doc, &mapping);
+    jeeves_assert!( ctx, solverDoc.ApplyToDocument( &mut doc, &mapping));
+    jeeves_assert!( ctx, doc.Revision() > baseRev);
+    // Re-applying identical solved coordinates must be a no-op.
+    let afterRev = doc.Revision();
+    jeeves_assert!( ctx, !solverDoc.ApplyToDocument( &mut doc, &mapping));
+    jeeves_assert_eq!( ctx, doc.Revision(), afterRev);
     let modifiedLine = match doc.FindEntity( lineId).unwrap().Primitive() {
         SketchPrimitive::Line( l) => *l,
         _ => panic!( "Expected line primitive"),
@@ -2412,6 +2428,45 @@ jeeves_test!( Fenst, SketchConstraintSolverIterativeRelaxationAndDocumentIntegra
         "Solve sketch constraints", "example://Fenst/SketchConstraintSolverIterativeRelaxationAndDocumentIntegration", "txt",
         format!( "Original start (5, 10), end (35, 25).\nSolved endpoints: ({:.3}, {:.3}) and ({:.3}, {:.3}).", modifiedLine._Start._X, modifiedLine._Start._Y, modifiedLine._End._X, modifiedLine._End._Y),
     )));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fenst, HostExpiresOldFinishedJobsWithoutIdReuse, |ctx| {
+    use crate::fenst::host::{ HeadlessHost, HostJobState, HostRequest, HostResponse };
+
+    let mut host = HeadlessHost::WithJobLimit( 2);
+    let     wait = |host: &mut HeadlessHost, job_id| {
+        let mut tries = 0u32;
+        while tries < 1000 {
+            if let HostResponse::JobSnapshot { state, .. } = host.Handle( HostRequest::PollJob { job_id, since_seq: 0 })
+                && state != HostJobState::Running
+            {
+                return state;
+            }
+            tries += 1;
+            std::thread::sleep( std::time::Duration::from_millis( 1));
+        }
+        panic!( "Job {job_id} did not finish");
+    };
+    let     HostResponse::JobAccepted { job_id: j1, deduplicated: false } =
+        host.Handle( HostRequest::RunRubeCycle { request_id: 10, cycles: 1 }) else { panic!() };
+    jeeves_assert_eq!( ctx, wait( &mut host, j1), HostJobState::Completed);
+    let     HostResponse::JobAccepted { job_id: j2, deduplicated: false } =
+        host.Handle( HostRequest::RunRubeCycle { request_id: 11, cycles: 1 }) else { panic!() };
+    jeeves_assert_eq!( ctx, wait( &mut host, j2), HostJobState::Completed);
+    // Starting a third job evicts finished job j1 and its retry ID 10.
+    let     HostResponse::JobAccepted { job_id: j3, deduplicated: false } =
+        host.Handle( HostRequest::RunRubeCycle { request_id: 12, cycles: 1 }) else { panic!() };
+    jeeves_assert_eq!( ctx, wait( &mut host, j3), HostJobState::Completed);
+    jeeves_assert!( ctx, j1 < j2 && j2 < j3);
+    jeeves_assert!( ctx, matches!( host.Handle( HostRequest::PollJob { job_id: j1, since_seq: 0 }), HostResponse::Rejected { .. }));
+    jeeves_assert!( ctx, matches!( host.Handle( HostRequest::PollJob { job_id: j2, since_seq: 0 }), HostResponse::JobSnapshot { .. }));
+    // Reusing request ID 10 after eviction starts a fresh, strictly higher job ID rather than resolving to j1.
+    let     HostResponse::JobAccepted { job_id: j4, deduplicated: false } =
+        host.Handle( HostRequest::RunRubeCycle { request_id: 10, cycles: 2 }) else { panic!() };
+    jeeves_assert!( ctx, j4 > j3);
+    jeeves_assert_eq!( ctx, wait( &mut host, j4), HostJobState::Completed);
 });
 
 //-------------------------------------------------------------------------------------------------

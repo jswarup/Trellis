@@ -41,6 +41,14 @@ jeeves_test!( Traffic, RoadFlowReference, |ctx| {
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Traffic, RoadFlowLimits, |ctx| {
+    let mut exact = Approach( 300.0, "mm");
+    exact.plan.metres_per_vehicle = 0.1;
+    jeeves_assert_eq!( ctx, RoadRun::Run( exact.clone()).unwrap().Capacity(), 3);
+    exact.line._Start._X = -299.0;
+    jeeves_assert_eq!( ctx, RoadRun::Run( exact.clone()).unwrap().Capacity(), 2);
+    exact.road_id = u32::MAX;
+    jeeves_assert!( ctx, RoadRun::Run( exact).is_err());
+
     let mut input = Approach( 4.9, "m");
     input.plan.seconds = RoadRun::MAX_SECONDS;
     let     full = RoadRun::Run( input.clone()).unwrap();

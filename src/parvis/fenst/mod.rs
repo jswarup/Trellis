@@ -64,7 +64,7 @@ pub use sketch::{
     SketchEntity, SketchGroup, SketchLayer, SketchPlane, SketchPoint, SketchPrimitive, SketchStyle,
 };
 pub use sketch_constraint::{
-    ConstraintSolver, GeometricConstraintKind, PointTarget, SolverResult,
+    ConstraintMapping, ConstraintSolver, GeometricConstraintKind, PointTarget, SolverResult, SolverStatus,
 };
 pub use sketch_dimension::{DimensionKind, SketchDimension};
 pub use sketch_edit::{SketchChangeSet, SketchHistory, SketchPatch};

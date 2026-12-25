@@ -5,7 +5,8 @@
 
 use crate::fleck::sketch::{SketchDocument, SketchPoint, SketchPrimitive};
 use crate::heist::CancellationToken;
-use crate::silo::{ Arr, Buff, MutArr, Stash, USeg };
+use crate::silo::{ Arr, Buff, IArr, MutArr, Stash };
+use crate::fleck::{ SketchHistory, SketchPatchBuilder };
 use crate::rube::{ IStagedWork, PollStatus };
 
 // Geometric constraint preparation and iterative solving of sketch control points.
@@ -62,10 +63,21 @@ impl GeometricConstraintKind
     }
 }
 
+/// Outcome classification for a constraint solve attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SolverStatus
+{
+    Converged,
+    Unconstrained,
+    DidNotConverge,
+    Unsupported,
+}
+
 /// Result of an iterative constraint relaxation solve.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SolverResult
 {
+    pub _Status:      SolverStatus,
     pub _Converged:   bool,
     pub _Iterations:  u32,
     pub _MaxResidual: f64,
@@ -81,103 +93,91 @@ struct SolverPoint
     _Fixed: bool,
 }
 
-/// 2D Geometric Constraint Solver managing points, constraints, and iterative relaxation.
-#[derive(Clone, Debug, Default)]
+/// Solver-local points and constraints retain their indices as new entries are appended.
+#[derive( Clone, Default)]
 pub struct ConstraintSolver
 {
-    _Points:      Buff<SolverPoint>,
-    _Constraints: Buff<GeometricConstraintKind>,
+    _Points:      Stash< SolverPoint>,
+    _Constraints: Stash< GeometricConstraintKind>,
+    _Verified:    bool,
+}
+
+impl std::fmt::Debug for ConstraintSolver
+{
+    // Summarize the state without copying the point buffers.
+    fn  fmt( &self, f: &mut std::fmt::Formatter< '_>) -> std::fmt::Result
+    {
+        f.debug_struct( "ConstraintSolver").field( "points", &self.PointCount())
+            .field( "constraints", &self.ConstraintCount()).field( "verified", &self._Verified).finish()
+    }
 }
 
 impl ConstraintSolver
 {
-    // Construct ConstraintSolver
-    pub fn New() -> Self
-    {
-        Self {
-            _Points:      Buff::New(),
-            _Constraints: Buff::New(),
-        }
-    }
+    // Start without a solution.
+    pub fn  New() -> Self { Self::default() }
 
-    // Add point
-    pub fn AddPoint(&mut self, pos: SketchPoint, fixed: bool) -> u32
+    // Append one point and return its stable solver index.
+    pub fn  AddPoint( &mut self, pos: SketchPoint, fixed: bool) -> u32
     {
-        let mut stash = Stash::WithCapacity(self._Points.Size() + 1);
-        let arr = self._Points.Arr();
-        USeg::FromLen(arr.Len()).Traverse(|i| {
-            stash.Push(*arr.Get(i).unwrap());
-        });
-        let id = stash.Size();
-        stash.Push(SolverPoint { _Pos: pos, _Fixed: fixed });
-        self._Points = stash.IntoBuff();
+        let     id = self.PointCount();
+        self._Points.Push( SolverPoint { _Pos: pos, _Fixed: fixed });
+        self._Verified = false;
         id
     }
 
-    pub fn PointCount(&self) -> u32 { self._Points.Size() }
+    pub fn  PointCount( &self) -> u32 { self._Points.Size() }
 
-    pub fn GetPoint(&self, id: u32) -> Option<SketchPoint>
+    pub fn  GetPoint( &self, id: u32) -> Option< SketchPoint>
     {
-        self._Points.Arr().Get(id).map(|p| p._Pos)
+        self._Points.Arr().Get( id).map( |p| p._Pos)
     }
 
-    // Set point
-    pub fn SetPoint(&mut self, id: u32, pos: SketchPoint) -> bool
+    // Changing a point invalidates the previously checked solution.
+    pub fn  SetPoint( &mut self, id: u32, pos: SketchPoint) -> bool
     {
-        if id >= self._Points.Size() {
+        if id >= self.PointCount()
+        {
             return false;
         }
-        let mut stash = Stash::WithCapacity(self._Points.Size());
-        let arr = self._Points.Arr();
-        USeg::FromLen(arr.Len()).Traverse(|i| {
-            let mut pt = *arr.Get(i).unwrap();
-            if i == id {
-                pt._Pos = pos;
-            }
-            stash.Push(pt);
-        });
-        self._Points = stash.IntoBuff();
+        self._Points[id]._Pos = pos;
+        self._Verified = false;
         true
     }
 
-    // Add constraint
-    pub fn AddConstraint(&mut self, constraint: GeometricConstraintKind) -> u32
+    // Append a constraint without copying its predecessors.
+    pub fn  AddConstraint( &mut self, constraint: GeometricConstraintKind) -> u32
     {
-        let mut stash = Stash::WithCapacity(self._Constraints.Size() + 1);
-        let arr = self._Constraints.Arr();
-        USeg::FromLen(arr.Len()).Traverse(|i| {
-            stash.Push(*arr.Get(i).unwrap());
-        });
-        let id = stash.Size();
-        stash.Push(constraint);
-        self._Constraints = stash.IntoBuff();
+        let     id = self.ConstraintCount();
+        self._Constraints.Push( constraint);
+        self._Verified = false;
         id
     }
 
-    pub fn ConstraintCount(&self) -> u32 { self._Constraints.Size() }
+    pub fn  ConstraintCount( &self) -> u32 { self._Constraints.Size() }
 
-    // Solve the prepared constraint problem
-    pub fn Solve(&mut self, max_iterations: u32, tolerance: f64) -> SolverResult
+    // Direct and Rube callers share candidate storage, validation and publication.
+    pub fn  Solve( &mut self, maxIterations: u32, tolerance: f64) -> SolverResult
     {
-        if self._Points.Size() == 0 || self._Constraints.Size() == 0 {
-            return SolverResult { _Converged: true, _Iterations: 0, _MaxResidual: 0.0 };
-        }
-
-        let     (mut positions, fixed) = self.Scratch();
-        let mut iter = 0u32;
-        let mut maxRes = f64::INFINITY;
-
-        while iter < max_iterations && maxRes > tolerance {
-            (maxRes, _) = self.RelaxSweep( positions.MutArr(), fixed.Arr());
-            iter += 1;
-        }
-
-        self.WritePositions( positions.Arr());
-
-        SolverResult {
-            _Converged:   maxRes <= tolerance,
-            _Iterations:  iter,
-            _MaxResidual: maxRes,
+        let mut slot = ConstraintSolveSlot::New( self, maxIterations, tolerance);
+        slot.Submit().expect( "A new solver slot is idle");
+        loop
+        {
+            match slot.Poll()
+            {
+                PollStatus::Pending => continue,
+                PollStatus::CompletedOk => {
+                    slot.Publish().expect( "A direct solve cannot be cancelled");
+                    return slot.LastResult().unwrap();
+                }
+                PollStatus::CompletedErr( ConstraintSolveError::DidNotConverge( result)) => return result,
+                PollStatus::CompletedErr( _) => return SolverResult {
+                    _Status:      SolverStatus::Unsupported,
+                    _Converged:   false,
+                    _Iterations:  0,
+                    _MaxResidual: f64::INFINITY,
+                },
+            }
         }
     }
 
@@ -203,7 +203,7 @@ impl ConstraintSolver
         let     fixed: &[bool] = fixed.into();
         let     mut maxResidual = 0.0_f64;
         let     mut finite = true;
-        self._Constraints.Traverse( |constraint| {
+        self._Constraints.Arr().Traverse( |constraint| {
             let     residual = Self::RelaxConstraint( constraint, positions, fixed);
             finite &= residual.is_finite();
             maxResidual = maxResidual.max( residual);
@@ -245,10 +245,13 @@ impl ConstraintSolver
                 let idx = p as usize;
                 if idx < pts.len() {
                     let err = pts[idx].DistanceTo(target);
-                    pts[idx] = target;
+                    if !fixed[idx]
+                    {
+                        pts[idx] = target;
+                    }
                     err
                 } else {
-                    0.0
+                    f64::NAN
                 }
             }
         }
@@ -257,7 +260,7 @@ impl ConstraintSolver
     // Relax coincident
     fn RelaxCoincident(a: usize, b: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
+        if a >= pts.len() || b >= pts.len() || a == b { return f64::NAN; }
         let pA = pts[a];
         let pB = pts[b];
         let dx = pB._X - pA._X;
@@ -280,7 +283,7 @@ impl ConstraintSolver
     // Relax horizontal
     fn RelaxHorizontal(a: usize, b: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
+        if a >= pts.len() || b >= pts.len() || a == b { return f64::NAN; }
         let diff = (pts[b]._Y - pts[a]._Y).abs();
         if fixed[a] && fixed[b] { return diff; }
         if fixed[a] {
@@ -298,7 +301,7 @@ impl ConstraintSolver
     // Relax vertical
     fn RelaxVertical(a: usize, b: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
+        if a >= pts.len() || b >= pts.len() || a == b { return f64::NAN; }
         let diff = (pts[b]._X - pts[a]._X).abs();
         if fixed[a] && fixed[b] { return diff; }
         if fixed[a] {
@@ -316,11 +319,12 @@ impl ConstraintSolver
     // Relax distance
     fn RelaxDistance(a: usize, b: usize, target: f64, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if a >= pts.len() || b >= pts.len() || a == b { return 0.0; }
+        if a >= pts.len() || b >= pts.len() || a == b { return f64::NAN; }
         let pA = pts[a];
         let pB = pts[b];
         let dx = pB._X - pA._X;
         let dy = pB._Y - pA._Y;
+        if !target.is_finite() || target < 0.0 { return f64::NAN; }
         let curDist = (dx * dx + dy * dy).sqrt();
         let err = (curDist - target).abs();
         if curDist < 1e-12 || (fixed[a] && fixed[b]) { return err; }
@@ -347,14 +351,14 @@ impl ConstraintSolver
     // Relax parallel
     fn RelaxParallel(s1: usize, e1: usize, s2: usize, e2: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if s1 >= pts.len() || e1 >= pts.len() || s2 >= pts.len() || e2 >= pts.len() { return 0.0; }
+        if s1 >= pts.len() || e1 >= pts.len() || s2 >= pts.len() || e2 >= pts.len() { return f64::NAN; }
         let d1x = pts[e1]._X - pts[s1]._X;
         let d1y = pts[e1]._Y - pts[s1]._Y;
         let d2x = pts[e2]._X - pts[s2]._X;
         let d2y = pts[e2]._Y - pts[s2]._Y;
         let len1 = (d1x * d1x + d1y * d1y).sqrt();
         let len2 = (d2x * d2x + d2y * d2y).sqrt();
-        if len1 < 1e-12 || len2 < 1e-12 { return 0.0; }
+        if len1 < 1e-12 || len2 < 1e-12 { return f64::NAN; }
 
         let cross = (d1x * d2y - d1y * d2x) / (len1 * len2);
         let angErr = cross.abs();
@@ -385,14 +389,14 @@ impl ConstraintSolver
     // Relax perpendicular
     fn RelaxPerpendicular(s1: usize, e1: usize, s2: usize, e2: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if s1 >= pts.len() || e1 >= pts.len() || s2 >= pts.len() || e2 >= pts.len() { return 0.0; }
+        if s1 >= pts.len() || e1 >= pts.len() || s2 >= pts.len() || e2 >= pts.len() { return f64::NAN; }
         let d1x = pts[e1]._X - pts[s1]._X;
         let d1y = pts[e1]._Y - pts[s1]._Y;
         let d2x = pts[e2]._X - pts[s2]._X;
         let d2y = pts[e2]._Y - pts[s2]._Y;
         let len1 = (d1x * d1x + d1y * d1y).sqrt();
         let len2 = (d2x * d2x + d2y * d2y).sqrt();
-        if len1 < 1e-12 || len2 < 1e-12 { return 0.0; }
+        if len1 < 1e-12 || len2 < 1e-12 { return f64::NAN; }
 
         let dot = (d1x * d2x + d1y * d2y) / (len1 * len2);
         let dotErr = dot.abs();
@@ -411,23 +415,21 @@ impl ConstraintSolver
     // Relax tangent
     fn RelaxTangent(s: usize, e: usize, c: usize, r: f64, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if s >= pts.len() || e >= pts.len() || c >= pts.len() { return 0.0; }
+        if s >= pts.len() || e >= pts.len() || c >= pts.len() { return f64::NAN; }
         let pS = pts[s];
         let pE = pts[e];
+        if !r.is_finite() || r <= 0.0 { return f64::NAN; }
         let pC = pts[c];
         let dx = pE._X - pS._X;
         let dy = pE._Y - pS._Y;
         let len = (dx * dx + dy * dy).sqrt();
-        if len < 1e-12 { return 0.0; }
+        if len < 1e-12 { return f64::NAN; }
 
-        let cross = (dx * (pS._Y - pC._Y) - dy * (pS._X - pC._X)).abs();
-        let curDist = cross / len;
-        let err = (curDist - r).abs();
-        if err < 1e-9 { return err; }
-
-        let nx = -dy / len;
-        let ny = dx / len;
-        let shift = curDist - r;
+        let     nx = -dy / len;
+        let     ny = dx / len;
+        let     distance = ( pC._X - pS._X) * nx + ( pC._Y - pS._Y) * ny;
+        let     shift = r.copysign( distance) - distance;
+        let     err = shift.abs();
 
         if !fixed[c] {
             pts[c]._X += nx * shift;
@@ -448,7 +450,7 @@ impl ConstraintSolver
     // Relax symmetric
     fn RelaxSymmetric(a: usize, b: usize, s: usize, e: usize, pts: &mut [SketchPoint], fixed: &[bool]) -> f64
     {
-        if a >= pts.len() || b >= pts.len() || s >= pts.len() || e >= pts.len() { return 0.0; }
+        if a >= pts.len() || b >= pts.len() || s >= pts.len() || e >= pts.len() { return f64::NAN; }
         let pA = pts[a];
         let pB = pts[b];
         let pS = pts[s];
@@ -456,103 +458,187 @@ impl ConstraintSolver
         let axisDx = pE._X - pS._X;
         let axisDy = pE._Y - pS._Y;
         let axisLen = (axisDx * axisDx + axisDy * axisDy).sqrt();
-        if axisLen < 1e-12 { return 0.0; }
+        if axisLen < 1e-12 { return f64::NAN; }
 
-        let midX = (pA._X + pB._X) * 0.5;
-        let midY = (pA._Y + pB._Y) * 0.5;
-
-        // Project midpoint onto axis
-        let t = ((midX - pS._X) * axisDx + (midY - pS._Y) * axisDy) / (axisLen * axisLen);
-        let projX = pS._X + t * axisDx;
-        let projY = pS._Y + t * axisDy;
-
-        let shiftX = projX - midX;
-        let shiftY = projY - midY;
-        let err = (shiftX * shiftX + shiftY * shiftY).sqrt();
-
-        if !fixed[a] {
-            pts[a]._X += shiftX;
-            pts[a]._Y += shiftY;
+        // Reflection requires both a midpoint on the axis and a normal joining segment.
+        let     ux = axisDx / axisLen;
+        let     uy = axisDy / axisLen;
+        let     offset = ( pA._X - pS._X) * ux + ( pA._Y - pS._Y) * uy;
+        let     dx = 2.0 * ( pS._X + offset * ux) - pA._X - pB._X;
+        let     dy = 2.0 * ( pS._Y + offset * uy) - pA._Y - pB._Y;
+        let     step = if fixed[a] || fixed[b] { 1.0 } else { 0.5 };
+        if !fixed[a]
+        {
+            let     along = dx * ux + dy * uy;
+            pts[a]._X += step * ( dx - 2.0 * along * ux);
+            pts[a]._Y += step * ( dy - 2.0 * along * uy);
         }
-        if !fixed[b] {
-            pts[b]._X += shiftX;
-            pts[b]._Y += shiftY;
+        if !fixed[b]
+        {
+            pts[b]._X += step * dx;
+            pts[b]._Y += step * dy;
         }
-        err
+        dx.hypot( dy)
     }
 
-    /// Extracts control points from a SketchDocument into the solver, returning the point mapping.
-    pub fn ExtractFromDocument(doc: &SketchDocument) -> (Self, Vec<(u32, PointTarget)>)
+    /// Capture source primitives alongside their first solver indices for a checked, single edit.
+    pub fn  ExtractFromDocument( doc: &SketchDocument) -> ( Self, ConstraintMapping)
     {
         let mut solver = Self::New();
-        let mut mapping = Vec::new();
-        let entities = doc.Entities();
-        USeg::FromLen(entities.Len()).Traverse(|i| {
-            let entity = entities.Get(i).unwrap();
-            let id = entity.Id();
-            match entity.Primitive() {
-                SketchPrimitive::Line(l) => {
-                    let pt0 = solver.AddPoint(l._Start, false);
-                    mapping.push((pt0, PointTarget::LineStart(id)));
-                    let pt1 = solver.AddPoint(l._End, false);
-                    mapping.push((pt1, PointTarget::LineEnd(id)));
+        let mut sources = Stash::WithCapacity( doc.EntityCount());
+        doc.Entities().Traverse( |entity| {
+            let     first = solver.PointCount();
+            let     locked = doc.FindLayer( entity.LayerId()).is_some_and( |layer| layer.IsLocked());
+            match entity.Primitive()
+            {
+                SketchPrimitive::Line( line) => {
+                    solver.AddPoint( line._Start, locked);
+                    solver.AddPoint( line._End, locked);
                 }
-                SketchPrimitive::Circle(c) => {
-                    let pt0 = solver.AddPoint(c._Center, false);
-                    mapping.push((pt0, PointTarget::CircleCenter(id)));
+                SketchPrimitive::Circle( circle) => {
+                    solver.AddPoint( circle._Center, locked);
                 }
-                SketchPrimitive::Arc(a) => {
-                    let pt0 = solver.AddPoint(a._Center, false);
-                    mapping.push((pt0, PointTarget::ArcCenter(id)));
-                    let pt1 = solver.AddPoint(a.StartPoint(), false);
-                    mapping.push((pt1, PointTarget::ArcStart(id)));
-                    let pt2 = solver.AddPoint(a.EndPoint(), false);
-                    mapping.push((pt2, PointTarget::ArcEnd(id)));
+                SketchPrimitive::Arc( arc) => {
+                    solver.AddPoint( arc._Center, locked);
+                    solver.AddPoint( arc.StartPoint(), locked);
+                    solver.AddPoint( arc.EndPoint(), locked);
                 }
-                _ => {}
+                _ => return,
             }
+            sources.Push( ( entity.Id(), first, *entity.Primitive()));
         });
-        (solver, mapping)
+        let     mapping = ConstraintMapping {
+            _Revision: doc.Revision(), _Sources: sources.IntoBuff(), _Count: solver.PointCount(),
+        };
+        ( solver, mapping)
     }
 
-    /// Applies resolved solver point positions back into the SketchDocument.
-    pub fn ApplyToDocument(&self, doc: &mut SketchDocument, mapping: &[(u32, PointTarget)])
+    /// Apply a checked solution when the caller does not keep an undo history.
+    pub fn  ApplyToDocument( &self, doc: &mut SketchDocument, mapping: &ConstraintMapping) -> bool
     {
-        for &(pId, target) in mapping {
-            let Some(pt) = self.GetPoint(pId) else { continue; };
-            match target {
-                PointTarget::LineStart(eId) => {
-                    if let Some(entity) = doc.FindEntityMut(eId)
-                        && let SketchPrimitive::Line(l) = entity.PrimitiveMut()
-                    {
-                        l._Start = pt;
-                    }
-                }
-                PointTarget::LineEnd(eId) => {
-                    if let Some(entity) = doc.FindEntityMut(eId)
-                        && let SketchPrimitive::Line(l) = entity.PrimitiveMut()
-                    {
-                        l._End = pt;
-                    }
-                }
-                PointTarget::CircleCenter(eId) => {
-                    if let Some(entity) = doc.FindEntityMut(eId)
-                        && let SketchPrimitive::Circle(c) = entity.PrimitiveMut()
-                    {
-                        c._Center = pt;
-                    }
-                }
-                PointTarget::ArcCenter(eId) => {
-                    if let Some(entity) = doc.FindEntityMut(eId)
-                        && let SketchPrimitive::Arc(a) = entity.PrimitiveMut()
-                    {
-                        a._Center = pt;
-                    }
-                }
-                _ => {}
-            }
+        self.CommitToDocument( doc, mapping, &mut SketchHistory::New( 1)).unwrap_or( false)
+    }
+
+    /// Validate every target before submitting one patch, including dependent dimensions, to history.
+    pub fn  CommitToDocument( &self, doc: &mut SketchDocument, mapping: &ConstraintMapping,
+                              history: &mut SketchHistory) -> Result< bool, String>
+    {
+        if !self._Verified
+        {
+            return Err( "A converged solution is required".into());
         }
-        doc.Touch();
+        if doc.Revision() != mapping._Revision || self.PointCount() != mapping._Count
+        {
+            return Err( "The sketch or its control points changed since extraction".into());
+        }
+        let mut patch = SketchPatchBuilder::New();
+        let mut error = None;
+        mapping._Sources.Span( |&( id, first, source)| {
+            let     result = self.StageEntity( doc, &mut patch, id, first, source);
+            error = result.err();
+            error.is_none()
+        });
+        if let Some( reason) = error
+        {
+            return Err( reason);
+        }
+        let     patch = patch.Build();
+        if patch.IsEmpty()
+        {
+            return Ok( false);
+        }
+        history.CommitPatch( doc, patch)?;
+        Ok( true)
+    }
+
+    // Each source contributes a complete primitive or rejects the entire candidate.
+    fn  StageEntity( &self, doc: &SketchDocument, patch: &mut SketchPatchBuilder, id: u32, first: u32,
+                     source: SketchPrimitive) -> Result< (), String>
+    {
+        let     old = doc.FindEntity( id).filter( |e| *e.Primitive() == source)
+            .ok_or_else( || format!( "Sketch entity #{id} changed since extraction"))?;
+        let     point = |offset| self._Points[first + offset]._Pos;
+        let mut candidate = source;
+        match &mut candidate
+        {
+            SketchPrimitive::Line( line) => {
+                line._Start = point( 0);
+                line._End = point( 1);
+                if line._Start.DistanceSqTo( line._End) < 1e-12
+                {
+                    return Err( format!( "Solution collapses line #{id}"));
+                }
+            }
+            SketchPrimitive::Circle( circle) => circle._Center = point( 0),
+            SketchPrimitive::Arc( arc) => {
+                let     start = point( 1);
+                let     end = point( 2);
+                arc._Center = point( 0);
+                if start != arc.StartPoint() || end != arc.EndPoint()
+                {
+                    let     centre = arc._Center;
+                    let     radius = centre.DistanceTo( start);
+                    let     angle = |p: SketchPoint| ( p._Y - centre._Y).atan2( p._X - centre._X);
+                    let     sign = arc._SweepAngle.signum();
+                    let     sweep = ( sign * ( angle( end) - angle( start))).rem_euclid( std::f64::consts::TAU);
+                    if !radius.is_finite() || radius <= 1e-9 || sweep <= 1e-9
+                    {
+                        return Err( format!( "Solution collapses arc #{id}"));
+                    }
+                    arc._Radius = radius;
+                    arc._StartAngle = angle( start);
+                    arc._SweepAngle = sign * sweep;
+                    if arc.StartPoint().DistanceTo( start) > 1e-9 || arc.EndPoint().DistanceTo( end) > 1e-9
+                    {
+                        return Err( format!( "Solved endpoints of arc #{id} must share a radius"));
+                    }
+                }
+            }
+            _ => return Err( format!( "Unsupported constraint target #{id}")),
+        }
+        if candidate != source
+        {
+            if doc.FindLayer( old.LayerId()).is_some_and( |layer| layer.IsLocked())
+            {
+                return Err( format!( "Sketch entity #{id} is locked"));
+            }
+            let mut new = old.clone();
+            new.SetPrimitive( candidate);
+            patch.ReplaceEntity( old.clone(), new);
+        }
+        Ok(())
+    }
+}
+
+/// Binds the sketch revision and original primitives to contiguous solver control points.
+#[derive( Clone, Debug)]
+pub struct ConstraintMapping
+{
+    _Revision:  u64,
+    _Sources:   Buff< ( u32, u32, SketchPrimitive)>,
+    _Count:     u32,
+}
+
+impl ConstraintMapping
+{
+    // Resolve an entity control point without depending on the order of preceding sketch entities.
+    pub fn  PointId( &self, target: PointTarget) -> u32
+    {
+        let mut result = u32::MAX;
+        self._Sources.Span( |&( id, first, source)| {
+            result = match ( target, source)
+            {
+                ( PointTarget::LineStart( key), SketchPrimitive::Line( _))
+                | ( PointTarget::CircleCenter( key), SketchPrimitive::Circle( _))
+                | ( PointTarget::ArcCenter( key), SketchPrimitive::Arc( _)) if key == id => first,
+                ( PointTarget::LineEnd( key), SketchPrimitive::Line( _))
+                | ( PointTarget::ArcStart( key), SketchPrimitive::Arc( _)) if key == id => first + 1,
+                ( PointTarget::ArcEnd( key), SketchPrimitive::Arc( _)) if key == id => first + 2,
+                _ => u32::MAX,
+            };
+            result == u32::MAX
+        });
+        result
     }
 }
 
@@ -642,6 +728,7 @@ impl IStagedWork for ConstraintSolveSlot< '_>
     fn  Submit( &mut self) -> Result< (), Self::Error>
     {
         if !self.CanSubmit() { return Err( ConstraintSolveError::SlotUnavailable); }
+        self._Solver._Verified = false;
         self._Candidate.Arr().USeg().Traverse( |i| self._Candidate[i] = self._Solver._Points[i]._Pos);
         self._State = if self.IsCancelled()
         {
@@ -655,13 +742,23 @@ impl IStagedWork for ConstraintSolveSlot< '_>
         {
             SolveState::Failed( ConstraintSolveError::NonFinite)
         }
-        else if self._Candidate.Len() == 0 || self._Solver.ConstraintCount() == 0
+        else if self._Solver.ConstraintCount() == 0
         {
-            SolveState::Ready( SolverResult { _Converged: true, _Iterations: 0, _MaxResidual: 0.0 })
+            SolveState::Ready( SolverResult {
+                _Status:      SolverStatus::Unconstrained,
+                _Converged:   false,
+                _Iterations:  0,
+                _MaxResidual: 0.0,
+            })
         }
         else
         {
-            SolveState::Solving( SolverResult { _Converged: false, _Iterations: 0, _MaxResidual: f64::INFINITY })
+            SolveState::Solving( SolverResult {
+                _Status:      SolverStatus::DidNotConverge,
+                _Converged:   false,
+                _Iterations:  0,
+                _MaxResidual: f64::INFINITY,
+            })
         };
         return Ok(());
     }
@@ -681,10 +778,18 @@ impl IStagedWork for ConstraintSolveSlot< '_>
             }
             else
             {
-                let     (residual, finite) = self._Solver.RelaxSweep( self._Candidate.MutArr(), self._Fixed.Arr());
+                let     ( mut residual, mut finite) = self._Solver.RelaxSweep( self._Candidate.MutArr(), self._Fixed.Arr());
+                // A later correction can invalidate an earlier constraint. Measure the final points
+                // with all movement disabled before publishing a nonzero-tolerance solution.
+                if finite && residual > 0.0 && residual <= self._Tolerance
+                {
+                    let     frozen = Buff::FromDispenser( self._Candidate.Size(), |_| true);
+                    ( residual, finite) = self._Solver.RelaxSweep( self._Candidate.MutArr(), frozen.Arr());
+                }
                 result._Iterations += 1;
                 result._MaxResidual = residual;
                 result._Converged = residual <= self._Tolerance;
+                result._Status = if result._Converged { SolverStatus::Converged } else { SolverStatus::DidNotConverge };
                 if !finite || !self.CandidateIsFinite()
                 {
                     SolveState::Failed( ConstraintSolveError::NonFinite)
@@ -725,7 +830,11 @@ impl IStagedWork for ConstraintSolveSlot< '_>
             return Err( ConstraintSolveError::SlotUnavailable);
         };
         if self.IsCancelled() { return Err( ConstraintSolveError::Cancelled); }
-        self._Solver.WritePositions( self._Candidate.Arr());
+        if result._Converged
+        {
+            self._Solver.WritePositions( self._Candidate.Arr());
+            self._Solver._Verified = true;
+        }
         self._LastResult = Some( result);
         self._State = SolveState::Idle;
         return Ok(());

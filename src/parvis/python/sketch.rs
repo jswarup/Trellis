@@ -67,13 +67,23 @@ impl PySketchDocument
         self._Inner.Entities().Size()
     }
 
-    // Solve constraints
+    // Keep the iteration-count API for existing scripts.
+    #[pyo3( signature = ( max_iterations = 100))]
     pub fn  solve_constraints( &mut self, max_iterations: u32) -> PyResult< u32>
+    {
+        self.solve_constraints_report( max_iterations).map( |( _, iterations, _)| iterations)
+    }
+
+    // Return status, iteration count and whether any sketch geometry changed.
+    #[pyo3( signature = ( max_iterations = 100))]
+    pub fn  solve_constraints_report( &mut self, max_iterations: u32) -> PyResult< ( String, u32, bool)>
     {
         let     ( mut solver, mapping) = ConstraintSolver::ExtractFromDocument( &self._Inner);
         let     result = solver.Solve( max_iterations, 1e-6);
-        solver.ApplyToDocument( &mut self._Inner, &mapping);
-        Ok( result._Iterations)
+        let     changed = result._Converged && solver.CommitToDocument(
+            &mut self._Inner, &mapping, &mut crate::fleck::SketchHistory::New( 1)
+        ).map_err( PyValueError::new_err)?;
+        Ok( ( format!( "{:?}", result._Status), result._Iterations, changed))
     }
 
     // Build an extruded solid from the sketch

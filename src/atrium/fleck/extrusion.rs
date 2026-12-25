@@ -310,7 +310,7 @@ fn  Intersect( a: SketchPoint, b: SketchPoint, c: SketchPoint, d: SketchPoint) -
 }
 
 // Odd ray crossings locate material inside one simple polygon
-fn  Inside( pts: Arr< '_, SketchPoint>, p: SketchPoint) -> bool
+pub(super) fn  Inside( pts: Arr< '_, SketchPoint>, p: SketchPoint) -> bool
 {
     let mut inside = false;
     EachEdge( pts, |a, b| {

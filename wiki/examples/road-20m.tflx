@@ -1,0 +1,33 @@
+TFLX 1.0
+Features u64(0);
+Metadata {
+  "Schema": "trellis.road-gate",
+  "SchemaVersion": u64(1),
+  "DocumentId": "9ab31895d1d907ecff27b30faccd8055",
+  "DocumentRevision": u64(0),
+  "CreatedUtc": null,
+  "ModifiedUtc": null,
+  "Producer": {
+    "Name": "Trellis",
+    "Version": "0.1.0"
+  }
+};
+Data {
+  "Road": u64(1),
+  "Revision": u64(1),
+  "Units": "mm",
+  "StartX": f64(-20000.0),
+  "StartY": f64(0.0),
+  "EndX": f64(0.0),
+  "EndY": f64(0.0),
+  "StepSeconds": u64(1),
+  "Seconds": u64(4),
+  "ArrivalsPerSecond": u64(2),
+  "GateA": u64(1),
+  "GateB": u64(2),
+  "MetresPerVehicle": f64(5.0),
+  "Capacity": u64(4),
+  "Rows": [[u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0)], [u64(1), u64(2), u64(0), u64(1), u64(1), u64(0), u64(0), u64(2)], [u64(2), u64(4), u64(0), u64(2), u64(2), u64(0), u64(0), u64(4)], [u64(3), u64(6), u64(0), u64(3), u64(3), u64(0), u64(0), u64(6)], [u64(4), u64(8), u64(1), u64(3), u64(4), u64(0), u64(0), u64(8)]]
+};
+Integrity crc32c(0xbc1470a6, 0x35b19c63);
+End;

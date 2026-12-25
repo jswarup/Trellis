@@ -257,4 +257,47 @@ jeeves_test!( Xeom, PlateWallDiagnosis, XplrExample, |ctx| {
     )));
 });
 
+jeeves_test!( Xeom, TiltedBoreAndNearAxisProjection, |ctx| {
+    let wall = Plane3::New( Frame3::FromNormal( O, WORLD.X()).unwrap());
+    // Tilted bore: axis leans toward the wall as `v` increases.
+    let axis = Vector3::New3( -0.6, 0.0, 0.8);
+    let tilted = Cylinder3::New( Frame3::FromNormal( Point3::New( 10.0, 0.0, 0.0), axis).unwrap(), 2.0).unwrap();
+    // Unbounded check must refuse a non-parallel bore instead of sampling only v=0.
+    jeeves_assert_eq!( ctx, CheckWallToCylinderGap( &wall, &tilted, 1.0), Err( GeomError::OutsideDomain));
+    // Over v in [-2, 5], the closer end is v = 5: center_x = 10 - 3 = 7, projected radius = 2 * 0.8 = 1.6 -> 5.4.
+    let bounded = CheckWallToCylinderGapInRange( &wall, &tilted, -2.0, 5.0, 5.0).unwrap();
+    jeeves_assert!( ctx, ( bounded.signed_gap - 5.4).abs() < 1e-12);
+    jeeves_assert!( ctx, bounded.passes);
+    // Reversing the axis moves the minimum to the lower endpoint.
+    let     reverse = Cylinder3::New( Frame3::FromNormal( tilted.Frame().Origin(), -axis).unwrap(), 2.0).unwrap();
+    let     lower = CheckWallToCylinderGapInRange( &wall, &reverse, -5.0, 2.0, 5.5).unwrap();
+    jeeves_assert!( ctx, ( lower.signed_gap - 5.4).abs() < 1e-12);
+    jeeves_assert!( ctx, !lower.passes);
+    // Reversing the interval must be rejected.
+    jeeves_assert_eq!( ctx, CheckWallToCylinderGapInRange( &wall, &tilted, 5.0, -2.0, 5.0), Err( GeomError::InvalidTrim));
+    // Perpendicular bore (axis parallel to wall normal): every azimuth gives identical gap equal to center x.
+    let perp = Cylinder3::New( Frame3::FromNormal( Point3::New( 5.0, 0.0, 0.0), WORLD.X()).unwrap(), 2.0).unwrap();
+    let perp_gap = CheckWallToCylinderGapInRange( &wall, &perp, 1.0, 4.0, 6.0).unwrap();
+    jeeves_assert!( ctx, ( perp_gap.signed_gap - 6.0).abs() < 1e-12);
+    jeeves_assert!( ctx, perp_gap.passes);
+
+    // Oblique rotated frame with a point on the axis (subject to floating-point roundoff).
+    let oblique = Frame3::FromNormal( Point3::New( 1e3, -2e3, 3e3), Vector3::New3( 2.0, -3.0, 4.0)).unwrap();
+    let cyl = Cylinder3::New( oblique, 5.0).unwrap();
+    let on_axis = oblique.ToWorld( Point3::New( 0.0, 0.0, 12.0));
+    let roundoff = on_axis + oblique.X() * 1e-12;
+    jeeves_assert_eq!( ctx, cyl.Project( on_axis), Err( GeomError::AmbiguousProjection));
+    jeeves_assert_eq!( ctx, cyl.Project( roundoff), Err( GeomError::AmbiguousProjection));
+    let     ellipse = Ellipse3::New( oblique, 3.0, 5.0).unwrap();
+    jeeves_assert_eq!( ctx, ellipse.AngleOf( roundoff), Err( GeomError::AmbiguousProjection));
+    let     sphere = Sphere3::New( oblique, 5.0).unwrap();
+    jeeves_assert_eq!( ctx, sphere.Project( oblique.Origin()), Err( GeomError::AmbiguousProjection));
+    jeeves_assert_eq!( ctx, sphere.Project( roundoff).unwrap().u, 0.0);
+    // Off-axis point at normal distance still projects cleanly (modulo the 0 / 2π seam).
+    let off_axis = oblique.ToWorld( Point3::New( 5.0, 0.0, 12.0));
+    let uv = cyl.Project( off_axis).unwrap();
+    jeeves_assert!( ctx, uv.u.min( TAU - uv.u) < 1e-12);
+    jeeves_assert!( ctx, ( uv.v - 12.0).abs() < 1e-12);
+});
+
 //-------------------------------------------------------------------------------------------------

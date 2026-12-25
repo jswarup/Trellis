@@ -29,9 +29,9 @@ Imagine drawing a 20 metre line before a gate. Ask an AI assistant to compare it
 
 At second four **the longer road moves one waiting car inside. Both gates still pass four cars.** If the objective is to clear cars faster, try a separate experiment with a gate that can serve two cars per second. Under these assumptions all eight pass. If the objective is to keep the entrance clear, measure the outside queue. The two questions lead to different decisions.
 
-This is the first **flow** test. A user should be able to draw the road, review the assistant's assumptions, inspect that fourth second, change one input and give a colleague a reproducible comparison. Neither person should need to write Rust. The calculation should still work with the assistant disconnected.
+**Update, 25 December 2026.** You can now [run this example in the workbench](../geometry-viewer.md#run-a-road-gate-comparison) without an assistant. Each of the [20 m](../examples/road-20m.tflx) and [25 m](../examples/road-25m.tflx) recordings contains both gate settings. Each file was reopened in a separate process and all five samples, including the empty initial state, matched replay. The model covers one road and one gate. Connecting multiple roads and reviewing an assistant's proposed scenario remain future work.
 
-## Where Trellis stands
+## Where Trellis stood on 23 December 2026
 
 Trellis can already run substantial simulations written by developers. The largest missing piece is a way for a user to describe **which shapes mean what, which quantities flow between them, and how to test the answer**. I found no complete path from an assistant's proposal through an editable scenario to a saved, independently replayable comparison.
 

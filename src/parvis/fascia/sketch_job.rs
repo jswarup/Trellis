@@ -132,6 +132,39 @@ impl SketchJobKind
 }
 
 //-------------------------------------------------------------------------------------------------
+
+/// Recording jobs carry only the file path and the optional bounded trace.
+pub(crate) enum RoadFileJob
+{
+    Save( PathBuf, crate::traffic::RoadRun),
+    Load( PathBuf),
+}
+
+impl RoadFileJob
+{
+    // A previous run has its own revision, independent of the live sketch.
+    pub fn  Title( &self) -> String
+    {
+        match self
+        {
+            Self::Save( _, run) => format!( "Save road #{} · revision {}", run.Input().road_id, run.Input().revision),
+            Self::Load( path) => format!( "Open road run · {}", path.display()),
+        }
+    }
+
+    // Perform all encoding, file access and replay on the worker.
+    pub fn  Run( self) -> SketchJobOutcome
+    {
+        match self
+        {
+            Self::Save( path, run) => SketchJobOutcome::RoadSaved( run.SaveNew( &path).map( |()| path)),
+            Self::Load( path) => SketchJobOutcome::RoadLoaded( crate::traffic::RoadRun::Open( &path).map( Box::new)),
+        }
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
 /// Structured outcome of a background sketch job.
 #[derive(Clone, Debug)]
 pub enum SketchJobOutcome
@@ -149,6 +182,8 @@ pub enum SketchJobOutcome
         asset:     Result<Arc<GeometryAsset>, String>,
     },
     ExportSvg(Result<PathBuf, String>),
+    RoadSaved( Result< PathBuf, String>),
+    RoadLoaded( Result< Box< crate::traffic::RoadRun>, String>),
     Save
     {
         path:     PathBuf,
@@ -171,8 +206,22 @@ pub fn RunSketchJobOnHeist(
     cancelled: Arc<AtomicBool>,
 ) -> crate::heist::token::CancellationToken
 {
-    let title = kind.Title( &snapshot);
-    let snapshot_rev = snapshot.revision;
+    let     title = kind.Title( &snapshot);
+    let     source = crate::fascia::output::SketchOrigin { tab: tab_id, generation, revision: snapshot.revision };
+    SubmitSketchWork( runtime, job_id, source, title, cancelled, move |flag| RunChecked( &snapshot, kind, flag))
+}
+
+// Use the same generation and cancellation checks for both geometry and independent recording files.
+pub(super) fn  SubmitSketchWork(
+    runtime:    &crate::fascia::heist_bridge::HeistUiRuntime,
+    job_id:     crate::fascia::output::JobId,
+    source:     crate::fascia::output::SketchOrigin,
+    title:      String,
+    cancelled:  Arc< AtomicBool>,
+    work:       impl FnOnce( &AtomicBool) -> SketchJobOutcome + Send + 'static,
+) -> crate::heist::token::CancellationToken
+{
+    let     crate::fascia::output::SketchOrigin { tab: tab_id, generation, revision: snapshot_rev } = source;
     let     queued = std::time::Instant::now();
     return runtime.Submit(
         job_id,
@@ -183,8 +232,8 @@ pub fn RunSketchJobOnHeist(
                 if cancelled.load( Ordering::Acquire) || token.IsCancelled() {
                     return SketchJobOutcome::Cancelled;
                 }
-                reporter.ReportProgress( 0.2, "Running sketch kernel");
-                RunChecked( &snapshot, kind, &cancelled)
+                reporter.ReportProgress( 0.2, "Running sketch job");
+                work( &cancelled)
             });
             reporter.Emit( crate::fascia::heist_bridge::HeistUiEvent::SketchCompleted {
                 job_id,

@@ -2,7 +2,7 @@
 //! Analytic CAD clearance and axis-alignment diagnosis built on `xeom` primitives.
 
 use super::{
-    Cylinder3, GeomError, IInnerProductSpace, ISurface3, Line3, LineRelation, Plane3, Tolerance, Uv,
+    Cylinder3, Finite, GeomError, IInnerProductSpace, ISurface3, Line3, LineRelation, Plane3, Tolerance,
 };
 
 // Analytic wall-gap and axis-alignment checks for CAD/CAE validation without meshing.
@@ -17,26 +17,40 @@ pub struct WallGapReport
     pub passes:     bool,
 }
 
-/// Measure signed wall thickness between `wall` and the closest point on `bore` along `-wall.Normal()`.
-pub fn CheckWallToCylinderGap(
-    wall: &Plane3,
-    bore: &Cylinder3,
-    min_wall: f64,
-) -> Result<WallGapReport, GeomError>
+/// Measure the signed gap to a bore parallel to the wall within the sketch angular tolerance.
+/// A tilted bore needs a finite interval in CheckWallToCylinderGapInRange.
+pub fn  CheckWallToCylinderGap( wall: &Plane3, bore: &Cylinder3, minWall: f64)
+    -> Result< WallGapReport, GeomError>
 {
-    if !min_wall.is_finite() || min_wall < 0.0 {
-        return Err(GeomError::InvalidTolerance);
+    let     alignment = wall.Frame().Z().Dot( &bore.Frame().Z()).abs();
+    if alignment > Tolerance::SKETCH.AngularSin()
+    {
+        return Err( GeomError::OutsideDomain);
     }
-    let dir = -wall.Frame().Z();
-    let bore_x = bore.Frame().X();
-    let bore_y = bore.Frame().Y();
-    let angle = dir.Dot(&bore_y).atan2(dir.Dot(&bore_x));
-    let sample = bore.Eval(Uv { u: angle, v: 0.0 })?;
-    let signed_gap = wall.SignedDistance(sample.point)?;
-    return Ok(WallGapReport {
-        signed_gap,
-        passes: signed_gap >= min_wall,
-    });
+    CheckWallToCylinderGapInRange( wall, bore, 0.0, 0.0, minWall)
+}
+
+/// The closest point on each circular section lies one projected radius toward the wall.
+/// The centre distance is affine in the axial coordinate, so one endpoint gives the minimum.
+pub fn  CheckWallToCylinderGapInRange( wall: &Plane3, bore: &Cylinder3, vMin: f64, vMax: f64, minWall: f64)
+    -> Result< WallGapReport, GeomError>
+{
+    if !minWall.is_finite() || minWall < 0.0
+    {
+        return Err( GeomError::InvalidTolerance);
+    }
+    if !vMin.is_finite() || !vMax.is_finite() || vMin > vMax
+    {
+        return Err( GeomError::InvalidTrim);
+    }
+    let     axis = bore.Frame();
+    let     normal = wall.Frame().Z();
+    let     slope = normal.Dot( &axis.Z());
+    let     v = if slope < 0.0 { vMax } else { vMin };
+    let     radius = bore.Radius() * normal.Dot( &axis.X()).hypot( normal.Dot( &axis.Y()));
+    let     centre = wall.SignedDistance( axis.Origin())?;
+    let     gap = Finite( slope.mul_add( v, centre) - radius)?;
+    Ok( WallGapReport { signed_gap: gap, passes: gap >= minWall })
 }
 
 /// Classify the geometric relation and minimum separation between two 3D axes.

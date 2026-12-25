@@ -11,6 +11,9 @@ use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
+#[cfg( feature = "tests")]
+mod _tests;
+
 pub const K_HOST_PROTOCOL_VERSION: u16 = 1;
 const K_MAX_FRAME_PAYLOAD: usize = 4 * 1024 * 1024;
 
@@ -84,10 +87,12 @@ pub enum HostResponse
 //-------------------------------------------------------------------------------------------------
 
 const K_REPLAY_LIMIT: usize = 64;
+const K_MAX_RETAINED_JOBS: u32 = 64;
 
 /// The worker and the host use the same lock to publish events and retire a job.
 struct HostJobShared
 {
+    _RequestId: u64,
     _State:     HostJobState,
     _Events:    VecDeque< ( u64, String)>,
 }
@@ -210,11 +215,12 @@ impl HostExtrusion
 /// In-process CPU-headless host coordinating geometry, Fresco evaluation and async Rube jobs.
 pub struct HeadlessHost
 {
-    _NextJobId:    u64,
-    _Model:        Option< Box< HostExtrusion>>,
-    _NextPreview:  u64,
-    _DedupByReqId: Stash< ( u64, CycleRequest)>,
-    _Jobs:         Stash< ( u64, Arc< Mutex< HostJobShared>>)>,
+    _NextJobId:      u64,
+    _MaxJobs:        u32,
+    _Model:          Option< Box< HostExtrusion>>,
+    _NextPreview:    u64,
+    _DedupByReqId:   Stash< ( u64, CycleRequest)>,
+    _Jobs:           Stash< ( u64, Arc< Mutex< HostJobShared>>)>,
 }
 
 impl Default for HeadlessHost
@@ -224,11 +230,19 @@ impl Default for HeadlessHost
 
 impl HeadlessHost
 {
-    // Construct HeadlessHost with bounded per-job event replay
+    // Construct HeadlessHost with bounded per-job event replay and retained job history
     pub fn New() -> Self
+    {
+        return Self::WithJobLimit( K_MAX_RETAINED_JOBS);
+    }
+
+    // Bound job records and retry IDs together. A full host keeps all live handles.
+    // Job IDs increase monotonically so an expired handle can never resolve to a newer job.
+    pub fn  WithJobLimit( maxJobs: u32) -> Self
     {
         return Self {
             _NextJobId:    1,
+            _MaxJobs:      maxJobs.max( 1),
             _Model:        None,
             _NextPreview:  1,
             _DedupByReqId: Stash::New(),
@@ -322,6 +336,22 @@ impl HeadlessHost
         action( &mut guard)
     }
 
+    // Monotonic job IDs already put the sorted registry in submission order.
+    fn  OldestFinished( &self) -> Option< ( u64, u64)>
+    {
+        let mut expired = None;
+        self._Jobs.USeg().Span( |i| {
+            let     ( id, job) = &self._Jobs[i];
+            let     guard = job.lock().unwrap_or_else( std::sync::PoisonError::into_inner);
+            if guard._State != HostJobState::Running
+            {
+                expired = Some( ( *id, guard._RequestId));
+                return false;
+            }
+            true
+        });
+        expired
+    }
     // Register a request only after a worker exists to deliver its result
     fn  StartCycles( &mut self, requestId: u64, cycles: u32) -> HostResponse
     {
@@ -337,7 +367,22 @@ impl HeadlessHost
             return HostResponse::Rejected { reason: "Expected 1 to 256 cycles".into() };
         }
         let     jobId = self._NextJobId;
+        let Some( nextId) = jobId.checked_add( 1) else {
+            return HostResponse::Rejected { reason: "Job ID space exhausted".into() };
+        };
+        let     expired = if self._Jobs.Size() >= self._MaxJobs
+        {
+            let Some( entry) = self.OldestFinished() else {
+                return HostResponse::Rejected { reason: "All job slots are running. Retry after completion.".into() };
+            };
+            Some( entry)
+        }
+        else
+        {
+            None
+        };
         let     job = Arc::new( Mutex::new( HostJobShared {
+            _RequestId: requestId,
             _State:     HostJobState::Running,
             _Events:    VecDeque::with_capacity( K_REPLAY_LIMIT),
         }));
@@ -354,7 +399,13 @@ impl HeadlessHost
         if let Err( error) = launch {
             return HostResponse::Rejected { reason: format!( "Could not start cycle worker: {error}") };
         }
-        self._NextJobId += 1;
+        // A failed launch leaves both the previous result and its retry key available.
+        if let Some( ( oldJob, oldRequest)) = expired
+        {
+            self._Jobs.RemoveKey( &oldJob);
+            self._DedupByReqId.RemoveKey( &oldRequest);
+        }
+        self._NextJobId = nextId;
         self._DedupByReqId.InsertKey( requestId, CycleRequest { cycles, jobId });
         self._Jobs.InsertKey( jobId, job);
         HostResponse::JobAccepted { job_id: jobId, deduplicated: false }

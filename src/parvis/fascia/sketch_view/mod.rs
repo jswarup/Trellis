@@ -1127,12 +1127,19 @@ impl SketchViewerState
             Arc<std::sync::atomic::AtomicBool>,
             crate::fascia::sketch_job::SketchDocumentSnapshot)
     {
+        let     ( generation, token) = self.BeginRequest();
+        ( generation, token, self.Snapshot())
+    }
+
+    // Invalidate older worker replies without taking a copy of the sketch.
+    pub(crate) fn  BeginRequest( &mut self) -> ( u64, Arc< std::sync::atomic::AtomicBool>)
+    {
         self.job_generation += 1;
         self.job_cancellation
             .store(true, std::sync::atomic::Ordering::Release);
         let cancellation = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.job_cancellation = cancellation.clone();
-        (self.job_generation, cancellation, self.Snapshot())
+        ( self.job_generation, cancellation)
     }
 
     // Take pending save

@@ -125,7 +125,8 @@ pub struct PySketchDocument {
 - `add_line(x0, y0, x1, y1)`: Creates a 2D line segment.
 - `add_circle(cx, cy, r)`: Creates a 2D circle.
 - `add_arc(cx, cy, r, start_deg, end_deg)`: Creates a 2D arc segment.
-- `solve_constraints(max_iterations: u32) -> u32`: Invokes `fleck::sketch_constraint::ConstraintSolver` with `1e-6` tolerance.
+- `solve_constraints(max_iterations=100)` returns the iteration count for compatibility.
+- `solve_constraints_report(max_iterations=100)` returns the status, iteration count and whether the sketch changed. The Python sketch currently stores geometry without solver rules. Extracting points alone gives `("Unconstrained", 0, False)`. See the [binding test](../../src/parvis/python/_tests.rs).
 - `extrude(depth)`: Extrudes the sketch profile into a 3D triangle mesh (`PyGeometryAsset`).
 
 ### 3.3 `PyGeometryAsset`
@@ -171,7 +172,7 @@ assert engine.get_signal("carry") == 1
 ```
 
 ### 4.3 Scripted CAD & Constraint Relaxation
-Parametric CAD geometry can be generated and constrained via Python:
+Draw a square and check whether the sketch contains solver rules before extruding it.
 ```python
 import trellis
 
@@ -181,10 +182,10 @@ l2 = sketch.add_line(10.0, 0.0, 10.0, 10.0)
 l3 = sketch.add_line(10.0, 10.0, 0.0, 10.0)
 l4 = sketch.add_line(0.0, 10.0, 0.0, 0.0)
 
-# Relax constraints and extrude 3D solid
-iterations = sketch.solve_constraints(max_iter=50)
+status, iterations, changed = sketch.solve_constraints_report(max_iterations=50)
+print(status, iterations, changed)  # Unconstrained 0 False
 mesh = sketch.extrude(depth=5.0)
-print(f"Generated watertight mesh with {mesh.vertex_count()} vertices")
+print(f"Generated a mesh with {mesh.vertex_count} vertices")
 ```
 
 ---

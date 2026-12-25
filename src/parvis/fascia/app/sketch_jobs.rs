@@ -105,6 +105,10 @@ impl AppState
                 let     message = self.status_info.message.clone();
                 if success { Ok( message) } else { Err( message) }
             }
+            SketchJobOutcome::RoadSaved( result) => result.map( |path| format!( "Saved road run to {}", path.display())),
+            SketchJobOutcome::RoadLoaded( result) => result.and_then( |run| {
+                self._Documents.SketchMut( tabId).unwrap().ReceiveRoad( *run)
+            }),
             SketchJobOutcome::ExportSvg( result) => result
                 .map( |path| format!( "Exported revision {revision} to {}", path.display()))
                 .map_err( |error| format!( "SVG export failed: {error}")),

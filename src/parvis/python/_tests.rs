@@ -16,6 +16,21 @@ where
     Python::with_gil( f)
 }
 
+jeeves_test!( Python, SketchConstraintReport, |ctx| {
+    with_python( |py| {
+        let     mut sketch = crate::python::PySketchDocument::new();
+        sketch.add_line( 0.0, 0.0, 4.0, 2.0).unwrap();
+        let     rev = sketch._Inner.Revision();
+        let     object = Py::new( py, sketch).unwrap();
+        let     report = object.call_method0( py, "solve_constraints_report").unwrap();
+        let     values = report.extract::< ( String, u32, bool)>( py).unwrap();
+        jeeves_assert_eq!( ctx, values, ( "Unconstrained".to_string(), 0, false));
+        let     count = object.call_method1( py, "solve_constraints", ( 8,)).unwrap();
+        jeeves_assert_eq!( ctx, count.extract::< u32>( py).unwrap(), 0);
+        jeeves_assert_eq!( ctx, object.borrow( py)._Inner.Revision(), rev);
+    });
+});
+
 jeeves_test!( Python, ConsoleEarlyImportFailureClearsCancellationTarget, |ctx| {
     let engine = crate::python::console::PythonConsoleEngine::new().unwrap();
     with_python( |py| {

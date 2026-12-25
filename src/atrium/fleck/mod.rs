@@ -37,7 +37,10 @@ pub use sketch::{
     Circle, CircularArc, Ellipse, LineSegment, PolylineHeader, SketchBounds, SketchDocument,
     SketchEntity, SketchGroup, SketchLayer, SketchPlane, SketchPoint, SketchPrimitive, SketchStyle,
 };
-pub use sketch_constraint::{ ConstraintSolveError, ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind };
+pub use sketch_constraint::{
+    ConstraintMapping, ConstraintSolveError, ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind,
+    PointTarget, SolverResult, SolverStatus,
+};
 pub use sketch_dimension::{DimensionKind, SketchDimension};
 pub use sketch_edit::{SketchHistory, SketchPatch, SketchPatchBuilder};
 pub use sketch_fillet::SketchFillet;
@@ -46,7 +49,7 @@ pub use sketch_flux::SketchFlux;
 pub use sketch_revolve::{RevolveAxis, SketchRevolve, SketchRevolveOptions};
 pub use sketch_sweep::SketchSweep;
 pub use sketch_loft::{LoftSection, SketchLoft};
-pub use sketch_csg::{CsgOp, SketchCsg};
+pub use sketch_csg::{ CsgError, CsgOp, CsgSolid, SketchCsg };
 pub use sketch_geometry::SketchGeometry;
 pub use sketch_io::SketchIo;
 pub use sketch_mesh::{Sketch3dProjection, Sketch3dProjectionOptions};

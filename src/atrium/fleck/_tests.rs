@@ -1366,6 +1366,75 @@ jeeves_test!( Fleck, CoupledLinkagePartitionParityAndRollback, |ctx| {
     jeeves_assert_eq!( ctx, <&[_]>::from( runner.Work().Poses()), <&[_]>::from( serialPoses.Arr()));
 });
 
+jeeves_test!( Fleck, ConstraintAtomicDocumentEdit, |ctx| {
+    use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, PointTarget, SketchDocument,
+                       SketchHistory, SketchPoint as P, SketchPrimitive, SolverStatus };
+
+    let mut doc = SketchDocument::New();
+    let     line = doc.AddLine( P::ORIGIN, P::New( 4.0, 2.0)).unwrap();
+    let     arc = doc.AddArc( P::ORIGIN, 2.0, 0.0, -std::f64::consts::FRAC_PI_2).unwrap();
+    let     original = |doc: &SketchDocument, id| *doc.FindEntity( id).unwrap().Primitive();
+    let     before = ( original( &doc, line), original( &doc, arc));
+    let     revision = doc.Revision();
+    let mut history = SketchHistory::New( 4);
+    let     ( mut solver, mapping) = ConstraintSolver::ExtractFromDocument( &doc);
+    let     start = mapping.PointId( PointTarget::LineStart( line));
+    let     end = mapping.PointId( PointTarget::LineEnd( line));
+    let     tip = mapping.PointId( PointTarget::ArcEnd( arc));
+    jeeves_assert_eq!( ctx, mapping.PointId( PointTarget::ArcStart( line)), u32::MAX);
+    solver.AddConstraint( Rule::Horizontal { _PtA: start, _PtB: end });
+    jeeves_assert_eq!( ctx, solver.Solve( 1, 1e-8)._Status, SolverStatus::DidNotConverge);
+    jeeves_assert_eq!( ctx, solver.GetPoint( start), Some( P::ORIGIN));
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut doc, &mapping, &mut history).is_err());
+
+    // A later invalid arc must leave the earlier line untouched.
+    solver.SetPoint( tip, P::New( -3.0, 0.0));
+    jeeves_assert!( ctx, solver.Solve( 8, 1e-8)._Converged);
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut doc, &mapping, &mut history).is_err());
+    jeeves_assert_eq!( ctx, original( &doc, line), before.0);
+    jeeves_assert_eq!( ctx, doc.Revision(), revision);
+    jeeves_assert_eq!( ctx, history.UndoCount(), 0);
+
+    solver.SetPoint( tip, P::New( -2.0, 0.0));
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut doc, &mapping, &mut history).is_err());
+    jeeves_assert!( ctx, solver.Solve( 8, 1e-8)._Converged);
+    let mut stale = doc.clone();
+    stale.FindEntityMut( arc).unwrap().SetPrimitive( before.0);
+    jeeves_assert_eq!( ctx, stale.Revision(), revision);
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut stale, &mapping, &mut history).is_err());
+    jeeves_assert_eq!( ctx, original( &stale, line), before.0);
+    jeeves_assert_eq!( ctx, history.UndoCount(), 0);
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut doc, &mapping, &mut history).unwrap());
+    jeeves_assert_eq!( ctx, history.UndoCount(), 1);
+    jeeves_assert!( ctx, original( &doc, line) != before.0);
+    let     SketchPrimitive::Arc( solved) = original( &doc, arc) else { panic!() };
+    jeeves_assert!( ctx, ( solved._SweepAngle + std::f64::consts::PI).abs() < 1e-12);
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut doc, &mapping, &mut history).is_err());
+    history.Undo( &mut doc).unwrap();
+    jeeves_assert_eq!( ctx, ( original( &doc, line), original( &doc, arc)), before);
+});
+
+jeeves_test!( Fleck, ConstraintResidualChecks, |ctx| {
+    use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, SketchPoint as P, SolverStatus };
+
+    let mut solver = ConstraintSolver::New();
+    let     a = solver.AddPoint( P::ORIGIN, true);
+    let     b = solver.AddPoint( P::New( 1.0, 0.0), true);
+    let     c = solver.AddPoint( P::New( 0.0, 3.0), false);
+    let     d = solver.AddPoint( P::New( 4.0, -2.0), false);
+    solver.AddConstraint( Rule::Tangent { _LineStart: a, _LineEnd: b, _Center: c, _Radius: 2.0 });
+    solver.AddConstraint( Rule::Symmetric { _PtA: c, _PtB: d, _AxisStart: a, _AxisEnd: b });
+    jeeves_assert_eq!( ctx, solver.Solve( 8, 1e-8)._Status, SolverStatus::Converged);
+    jeeves_assert_eq!( ctx, solver.GetPoint( c), Some( P::New( 2.0, 2.0)));
+    jeeves_assert_eq!( ctx, solver.GetPoint( d), Some( P::New( 2.0, -2.0)));
+    solver.AddConstraint( Rule::Horizontal { _PtA: a, _PtB: u32::MAX });
+    jeeves_assert_eq!( ctx, solver.Solve( 8, 1e-8)._Status, SolverStatus::Unsupported);
+    jeeves_assert_eq!( ctx, solver.Solve( 8, f64::INFINITY)._Status, SolverStatus::Unsupported);
+    jeeves_assert_eq!( ctx, solver.GetPoint( c), Some( P::New( 2.0, 2.0)));
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!( Fleck, SharedCycleConstraintSolve, |ctx| {
     use crate::fleck::{ ConstraintSolveSlot, ConstraintSolver, GeometricConstraintKind, sketch::SketchPoint };
     use crate::rube::{ CycleEvent, CycleInput, CycleRunner };
@@ -1735,15 +1804,19 @@ fn  MeshVolume( asset: &GeometryAsset) -> f64
 {
     use crate::silo::{ IArr, ISortedPairs, Stash, USeg };
 
-    let     model = asset.Extrusion().unwrap();
-    let     origin = model.Vertex( 0).unwrap();
+    let     vertex = |index| match asset.Extrusion()
+    {
+        Some( model) => model.Vertex( index).unwrap(),
+        None => crate::xeom::Point3::from( asset.Csg().unwrap().Vertices()[index]),
+    };
+    let     origin = vertex( 0);
     let mut volume = 0.0;
     let mut edges = Stash::New();
     let     triangles = asset.Triangles();
     triangles.USeg().Traverse( |i| {
         let     tri = triangles[i];
-        assert!( model.Face( i).is_some());
-        let     p = tri.map( |index| model.Vertex( index).unwrap() - origin);
+        assert!( asset.Extrusion().is_none_or( |model| model.Face( i).is_some()));
+        let     p = tri.map( |index| vertex( index) - origin);
         volume += Dot( &p[0], &Cross( &p[1], &p[2])) / 6.0;
         USeg::FromLen( 3).Traverse( |k| {
             let     a = tri[k as usize];
@@ -1756,7 +1829,7 @@ fn  MeshVolume( asset: &GeometryAsset) -> f64
         });
     });
     assert!( edges.Arr().Span( |( _, counts)| *counts == ( 2, 0)), "Open or inconsistently wound boundary");
-    assert!( model.Face( triangles.Size()).is_none());
+    assert!( asset.Extrusion().is_none_or( |model| model.Face( triangles.Size()).is_none()));
     volume
 }
 
@@ -2489,40 +2562,108 @@ jeeves_test!( Fleck, LoftBetweenProfiles, |_ctx| {
     assert!( loftAsset.FaceCount() >= 10, "Loft must generate 8 side triangles + 2 end caps");
 });
 
-jeeves_test!( Fleck, SketchCsgBooleanOperations, |_ctx| {
-    use crate::fleck::sketch::{ SketchPlane, SketchPoint };
-    use crate::silo::Stash;
+// Build a square prism with the workplane origin as its first corner.
+fn  CsgBox( origin: [f64; 3], side: f64, depth: f64) -> GeometryAsset
+{
+    use crate::fleck::{ SketchPlane, SketchPoint as P };
+    use crate::silo::Arr;
 
-    // 3. Test CSG Boolean Operations (Union, Difference, Intersection)
-    let mut boxPts = Stash::New();
-    boxPts.Push( SketchPoint::New( 0.0, 0.0 ));
-    boxPts.Push( SketchPoint::New( 20.0, 0.0 ));
-    boxPts.Push( SketchPoint::New( 20.0, 20.0 ));
-    boxPts.Push( SketchPoint::New( 0.0, 20.0 ));
-    let boxBuff = boxPts.IntoBuff();
+    let     pts = [P::ORIGIN, P::New( side, 0.0), P::New( side, side), P::New( 0.0, side)];
+    let     plane = SketchPlane { _Origin: origin, ..SketchPlane::Xy() };
+    SketchExtrude::ExtrudeProfile( Arr::from( &pts), &plane, depth).unwrap()
+}
 
-    let planeA = SketchPlane::Xy();
-    let solidA = SketchExtrude::ExtrudeProfile( boxBuff.Arr(), &planeA, 20.0).unwrap();
+// Check the analytical answer, watertight winding, signed mesh volume and world placement together.
+fn  CheckCsg( a: &GeometryAsset, b: &GeometryAsset, op: CsgOp, expected: f64, x: [f64; 2])
+{
+    let     result = SketchCsg::Evaluate( a, b, op).unwrap();
+    if expected == 0.0
+    {
+        assert!( result.is_none());
+        return;
+    }
+    let     asset = result.unwrap();
+    let     model = asset.Csg().unwrap();
+    assert!( ( model.Volume() - expected).abs() < 1e-8);
+    assert!( ( MeshVolume( &asset) - expected).abs() < 1e-8);
+    let     ( min, max) = asset.WorldBounds().unwrap();
+    assert_eq!( [min[0], max[0]], x);
+    assert_eq!( model.Vertices().Size(), asset.VertexCount());
+}
 
-    let planeB = SketchPlane {
-        _Origin: [ 10.0, 0.0, 0.0 ],
-        _U: [ 1.0, 0.0, 0.0 ],
-        _V: [ 0.0, 1.0, 0.0 ],
-        _Normal: [ 0.0, 0.0, 1.0 ],
-    };
-    let solidB = SketchExtrude::ExtrudeProfile( boxBuff.Arr(), &planeB, 20.0).unwrap();
+jeeves_test!( Fleck, SketchCsgBooleanOperations, |ctx| {
+    let     a = CsgBox( [0.0; 3], 20.0, 20.0);
+    let     moved = |x| CsgBox( [x, 0.0, 0.0], 20.0, 20.0);
+    let     overlap = moved( 10.0);
+    let     touching = moved( 20.0);
+    let     separate = moved( 40.0);
+    CheckCsg( &a, &overlap, CsgOp::Union, 12000.0, [0.0, 30.0]);
+    CheckCsg( &a, &overlap, CsgOp::Intersection, 4000.0, [10.0, 20.0]);
+    CheckCsg( &a, &overlap, CsgOp::Difference, 4000.0, [0.0, 10.0]);
+    CheckCsg( &overlap, &a, CsgOp::Difference, 4000.0, [20.0, 30.0]);
+    CheckCsg( &a, &touching, CsgOp::Union, 16000.0, [0.0, 40.0]);
+    CheckCsg( &a, &touching, CsgOp::Intersection, 0.0, [0.0; 2]);
+    CheckCsg( &a, &touching, CsgOp::Difference, 8000.0, [0.0, 20.0]);
+    CheckCsg( &a, &separate, CsgOp::Union, 16000.0, [0.0, 60.0]);
+    CheckCsg( &a, &separate, CsgOp::Intersection, 0.0, [0.0; 2]);
+    CheckCsg( &a, &separate, CsgOp::Difference, 8000.0, [0.0, 20.0]);
+    CheckCsg( &a, &a, CsgOp::Union, 8000.0, [0.0, 20.0]);
+    CheckCsg( &a, &a, CsgOp::Intersection, 8000.0, [0.0, 20.0]);
+    CheckCsg( &a, &a, CsgOp::Difference, 0.0, [0.0; 2]);
+    CheckCsg( &a, &moved( 20.000001), CsgOp::Intersection, 0.0, [0.0; 2]);
+    CheckCsg( &a, &moved( 0.000001), CsgOp::Difference, 0.0004, [0.0, 0.000001]);
+    let     cut = CsgBox( [5.0, 5.0, 15.0], 10.0, -10.0);
+    let     cavity = SketchCsg::Apply( &a, &cut, CsgOp::Difference).unwrap();
+    jeeves_assert_eq!( ctx, cavity.Csg().unwrap().Volume(), 7000.0);
+    jeeves_assert!( ctx, ( MeshVolume( &cavity) - 7000.0).abs() < 1e-8);
+    CheckCsg( &cavity, &cut, CsgOp::Intersection, 0.0, [0.0; 2]);
+    CheckCsg( &cavity, &cut, CsgOp::Union, 8000.0, [0.0, 20.0]);
+    CheckCsg( &a, &CsgBox( [10.0; 3], 20.0, 20.0), CsgOp::Union, 15000.0, [0.0, 30.0]);
+});
 
-    let csgUnion = SketchCsg::Apply( &solidA, &solidB, CsgOp::Union);
-    assert!( csgUnion.is_ok(), "CSG Union should succeed");
-    assert!( csgUnion.unwrap().FaceCount() > 0, "CSG Union should yield faces");
+//-------------------------------------------------------------------------------------------------
 
-    let csgDiff = SketchCsg::Apply( &solidA, &solidB, CsgOp::Difference);
-    assert!( csgDiff.is_ok(), "CSG Difference should succeed");
-    assert!( csgDiff.unwrap().FaceCount() > 0, "CSG Difference should yield faces");
+jeeves_test!( Fleck, SketchCsgPlacementAndLimits, |ctx| {
+    use crate::fleck::{ CsgError, SketchDocument, SketchPlane, SketchPoint as P };
+    use crate::silo::Arr;
 
-    let csgIntersect = SketchCsg::Apply( &solidA, &solidB, CsgOp::Intersection);
-    assert!( csgIntersect.is_ok(), "CSG Intersection should succeed");
-    assert!( csgIntersect.unwrap().FaceCount() > 0, "CSG Intersection should yield faces");
+    let     a = CsgBox( [0.0; 3], 20.0, 20.0);
+    let     square = [P::ORIGIN, P::New( 20.0, 0.0), P::New( 20.0, 20.0), P::New( 0.0, 20.0)];
+    let     rotated = SketchPlane { _Origin: [10.0, 0.0, 20.0], ..SketchPlane::Xz() };
+    let     b = SketchExtrude::ExtrudeProfile( Arr::from( &square), &rotated, 20.0).unwrap();
+    CheckCsg( &a, &b, CsgOp::Intersection, 4000.0, [10.0, 20.0]);
+    let     far = CsgBox( [1e10; 3], 20.0, 20.0);
+    let     other = CsgBox( [1e10 + 10.0, 1e10, 1e10], 20.0, 20.0);
+    CheckCsg( &far, &other, CsgOp::Intersection, 4000.0, [1e10 + 10.0, 1e10 + 20.0]);
+
+    let     failure = |b: &GeometryAsset| SketchCsg::Evaluate( &a, b, CsgOp::Union).unwrap_err();
+    let     tilted = SketchPlane { _U: [0.8, 0.6, 0.0], _V: [-0.6, 0.8, 0.0], ..SketchPlane::Xy() };
+    let     angled = SketchExtrude::ExtrudeProfile( Arr::from( &square), &tilted, 20.0).unwrap();
+    jeeves_assert_eq!( ctx, failure( &angled), CsgError::IncompatibleAxes);
+    let     same = SketchExtrude::ExtrudeProfile( Arr::from( &square), &tilted, 20.0).unwrap();
+    CheckCsg( &angled, &same, CsgOp::Union, 8000.0, [-12.0, 16.0]);
+    let     tri = SketchExtrude::ExtrudeProfile( Arr::from( &square).Slice( 0, 3), &SketchPlane::Xy(), 10.0).unwrap();
+    jeeves_assert_eq!( ctx, failure( &tri), CsgError::UnsupportedProfile);
+    let     edge = CsgBox( [20.0, 20.0, 0.0], 20.0, 20.0);
+    let     point = CsgBox( [20.0; 3], 20.0, 20.0);
+    jeeves_assert_eq!( ctx, failure( &edge), CsgError::NonManifoldContact);
+    jeeves_assert_eq!( ctx, failure( &point), CsgError::NonManifoldContact);
+    CheckCsg( &a, &edge, CsgOp::Intersection, 0.0, [0.0; 2]);
+    let     sliver = CsgBox( [20.0 - 1e-10, 0.0, 0.0], 20.0, 20.0);
+    jeeves_assert_eq!( ctx, failure( &sliver), CsgError::UnresolvedPlanes);
+
+    let mut doc = SketchDocument::New();
+    doc.AddPolyline( Arr::from( &square), true).unwrap();
+    let     hole = [P::New( 5.0, 5.0), P::New( 15.0, 5.0), P::New( 15.0, 15.0), P::New( 5.0, 15.0)];
+    doc.AddPolyline( Arr::from( &hole), true).unwrap();
+    let     plate = SketchExtrude::ExtrudeDocument( &doc, 20.0).unwrap();
+    let     result = SketchCsg::Apply( &plate, &plate, CsgOp::Intersection).unwrap();
+    jeeves_assert_eq!( ctx, result.Csg().unwrap().Units(), "mm");
+    jeeves_assert!( ctx, ( MeshVolume( &result) - 6000.0).abs() < 1e-8);
+    doc.SetUnits( "m");
+    let     metres = SketchExtrude::ExtrudeDocument( &doc, 20.0).unwrap();
+    let     mismatch = SketchCsg::Evaluate( &plate, &metres, CsgOp::Intersection);
+    jeeves_assert_eq!( ctx, mismatch.unwrap_err(), CsgError::UnitMismatch);
 });
 
 //-------------------------------------------------------------------------------------------------

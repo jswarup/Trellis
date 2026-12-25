@@ -95,7 +95,9 @@ impl Ellipse3
     pub fn  AngleOf( self, point: Point3) -> Result< f64, GeomError>
     {
         let     local = self._Frame.ToLocal( point).Checked()?;
-        return Azimuth( Finite( local.x / self._RadiusX)?, Finite( local.y / self._RadiusY)?);
+        let     scale = ProjectionScale( self._Frame, local.z, self._RadiusX.min( self._RadiusY));
+        AzimuthWithScale( Finite( local.x / self._RadiusX)?, Finite( local.y / self._RadiusY)?,
+                          scale / self._RadiusX.min( self._RadiusY))
     }
 }
 
@@ -112,10 +114,22 @@ impl ICurve3 for Ellipse3
     }
 }
 
-// Select a canonical angle in [0, 2π) for periodic curves and surfaces.
-pub(super) fn   Azimuth( x: f64, y: f64) -> Result< f64, GeomError>
+// Relative tolerance used to reject near-axis points whose azimuth is numerically ambiguous.
+pub(super) const AZIMUTH_AMBIGUITY_REL: f64 = 1e-13;
+
+// Account for the precision lost subtracting a large translated origin or projecting along an axis.
+pub(super) fn   ProjectionScale( frame: Frame3, axial: f64, radius: f64) -> f64
 {
-    if x == 0.0 && y == 0.0 {
+    let     origin = frame.Origin();
+    radius.max( axial.abs()).max( origin.x.abs()).max( origin.y.abs()).max( origin.z.abs())
+}
+
+// Select a canonical angle in [0, 2π) for periodic curves and surfaces using a scale-aware tolerance.
+pub(super) fn   AzimuthWithScale( x: f64, y: f64, scale: f64) -> Result< f64, GeomError>
+{
+    let     radial = Finite( x.hypot( y))?;
+    let     limit = Finite( scale)?.max( 0.0) * AZIMUTH_AMBIGUITY_REL;
+    if radial <= limit {
         return Err( GeomError::AmbiguousProjection);
     }
     let     angle = y.atan2( x).rem_euclid( TAU);

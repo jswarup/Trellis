@@ -3,7 +3,9 @@
 
 use super::{ GatePlan, RoadInput, RoadRun };
 use crate::fleck::{ LineSegment, SketchPoint };
-use crate::flux::{ FluxFile, FluxValue as V };
+use crate::flux::{ FluxFile, FluxFileFormat, FluxReadLimits, FluxValue as V };
+use std::io::Write;
+use std::path::Path;
 use crate::silo::Buff;
 
 // The schema fixes the initial condition and the order of admission and service.
@@ -48,6 +50,25 @@ impl RoadRun
             ( "Rows", self.Rows()),
         ]);
         Ok( FluxFile::New( SCHEMA, 1, payload)?)
+    }
+
+    /// Create a separate recording without overwriting an existing sketch or run.
+    pub fn  SaveNew( &self, path: &Path) -> Result< (), String>
+    {
+        let     format = FluxFileFormat::FromPath( path)?;
+        let     bytes = self.File()?.Encode( format)?;
+        let mut file = std::fs::File::create_new( path).map_err( |e| format!( "Cannot create {} ({e})", path.display()))?;
+        file.write_all( bytes.Arr().into()).and_then( |()| file.sync_all())
+            .map_err( |e| format!( "Incomplete recording at {} ({e})", path.display()))
+    }
+
+    /// Even the longest trace has only 601 rows of eight counts.
+    pub fn  Open( path: &Path) -> Result< Self, String>
+    {
+        let     limits = FluxReadLimits::Strict().WithMaxFileBytes( 1024 * 1024)
+            .WithMaxTotalValues( 8192).WithMaxDepth( 8);
+        let     file = FluxFile::ReadWithLimits( path, limits)?;
+        Self::FromFile( &file)
     }
 
     // Decode bounded input first. A trace is accepted only after exact replay.

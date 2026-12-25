@@ -1,7 +1,7 @@
 // surface.rs -------------------------------------------------------------------------------------
 use std::f64::consts::FRAC_PI_2;
 
-use super::curve::Azimuth;
+use super::curve::{ AZIMUTH_AMBIGUITY_REL, AzimuthWithScale, ProjectionScale };
 use super::frame::Length;
 use super::{ Finite, Frame3, GeomError, Point3, Radius, Vector3 };
 
@@ -122,7 +122,8 @@ impl ISurface3 for Cylinder3
     fn  Project( &self, point: Point3) -> Result< Uv, GeomError>
     {
         let     p = self._Frame.ToLocal( point).Checked()?;
-        return Ok( Uv { u: Azimuth( p.x, p.y)?, v: p.z });
+        let     scale = ProjectionScale( self._Frame, p.z, self._Radius);
+        return Ok( Uv { u: AzimuthWithScale( p.x, p.y, scale)?, v: p.z });
     }
 
     // Subtract the radius from the perpendicular distance to the axis.
@@ -179,12 +180,14 @@ impl ISurface3 for Sphere3
     fn  Project( &self, point: Point3) -> Result< Uv, GeomError>
     {
         let     p = self._Frame.ToLocal( point).Checked()?;
-        let     radial = p.x.hypot( p.y);
-        if radial == 0.0 && p.z == 0.0 {
+        let     radial = Finite( p.x.hypot( p.y))?;
+        let     scale = ProjectionScale( self._Frame, p.z, self._Radius);
+        let     limit = Finite( scale)?.max( 0.0) * AZIMUTH_AMBIGUITY_REL;
+        if radial <= limit && p.z.abs() <= limit {
             return Err( GeomError::AmbiguousProjection);
         }
-        let     u = if radial == 0.0 { 0.0 } else { Azimuth( p.x, p.y)? };
-        return Ok( Uv { u, v: p.z.atan2( Finite( radial)?) });
+        let     u = if radial <= limit { 0.0 } else { AzimuthWithScale( p.x, p.y, scale)? };
+        return Ok( Uv { u, v: p.z.atan2( radial) });
     }
 
     // Measure radial separation without relying on projection at the center.

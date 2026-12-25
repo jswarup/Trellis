@@ -15,7 +15,9 @@ mod _tests;
 pub use crate::fleck::vex::{ ICrossProduct, IInnerProductSpace, Vex3d as Vector3 };
 pub use bounds::Bounds3;
 pub use curve::{ CurveSample, Ellipse3, ICurve3, Line3, Trim3 };
-pub use diagnosis::{ CheckAxisAlignment, CheckWallToCylinderGap, WallGapReport };
+pub use diagnosis::{
+    CheckAxisAlignment, CheckWallToCylinderGap, CheckWallToCylinderGapInRange, WallGapReport,
+};
 pub use frame::{ Frame3, Point3 };
 pub use intersect::{ LineHit, LineIntersection, LineRelation, PlaneIntersection };
 pub use surface::{ Cylinder3, ISurface3, Plane3, Sphere3, SurfaceSample, Uv };

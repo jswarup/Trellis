@@ -2278,6 +2278,62 @@ jeeves_test!( Fascia, RoadFlowViewerAndHost, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fascia, RoadFlowRecordingInWorkbench, |ctx| {
+    use crate::fascia::output::JobStatus;
+    use crate::fascia::sketch_view::{ RoadAction, SketchViewAction };
+    use crate::fleck::SketchPoint as P;
+    use crate::traffic::RoadRun;
+
+    let     name = crate::flux::FluxFile::NewId().unwrap();
+    let     path = std::env::temp_dir().join( format!( "road-{name}.tflx"));
+    let mut app = AppState::default();
+    let _ = app.update( AppMessage::NewSketch);
+    let     tab = app.tab_manager.active_tab().unwrap().id;
+    let     view = app.SketchMut( tab).unwrap();
+    let     road = view.doc.AddLine( P::ORIGIN, P::New( 20_000.0, 0.0)).unwrap();
+    let     revision = view.doc.Revision();
+    view.tool_ctrl.SetSelectedEntityId( road);
+    let     send = |app: &mut AppState, action| {
+        let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::Road( action)));
+    };
+    let     finish = |app: &mut AppState| {
+        let     job = app.output.ActiveJob().unwrap().id;
+        DrainHeistJob( app, job);
+        !matches!( app.output.GetJob( job).unwrap().status, JobStatus::Failed { .. })
+    };
+    send( &mut app, RoadAction::Run);
+    send( &mut app, RoadAction::Duration( RoadRun::MAX_SECONDS.to_string()));
+    send( &mut app, RoadAction::Run);
+    let     reference = app.Sketch( tab).unwrap().RoadResult().unwrap().clone();
+    send( &mut app, RoadAction::FilePath( path.to_string_lossy().into_owned()));
+    send( &mut app, RoadAction::Save);
+    jeeves_assert!( ctx, finish( &mut app));
+    jeeves_assert_eq!( ctx, RoadRun::Open( &path).unwrap(), reference);
+    send( &mut app, RoadAction::GateA( "0".into()));
+    send( &mut app, RoadAction::Run);
+    send( &mut app, RoadAction::Save);
+    jeeves_assert!( ctx, !finish( &mut app));
+    jeeves_assert_eq!( ctx, RoadRun::Open( &path).unwrap(), reference);
+
+    // A pending read must not replace newer edits, even if the worker finished first.
+    send( &mut app, RoadAction::Load);
+    send( &mut app, RoadAction::GateB( "7".into()));
+    jeeves_assert!( ctx, !finish( &mut app));
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().RoadResult().unwrap().Input().plan.gates_per_second[0], 0);
+    send( &mut app, RoadAction::Load);
+    jeeves_assert!( ctx, finish( &mut app));
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().RoadResult(), Some( &reference));
+    std::fs::write( &path, b"invalid recording").unwrap();
+    send( &mut app, RoadAction::Load);
+    jeeves_assert!( ctx, !finish( &mut app));
+    std::fs::remove_file( &path).unwrap();
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().RoadResult(), Some( &reference));
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().doc.Revision(), revision);
+    jeeves_assert!( ctx, !app.Sketch( tab).unwrap().CanUndo());
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!( Fascia, BoreApprovalInWorkbench, |ctx| {
     use crate::fascia::app::{ AppMessage, AppState };
     use crate::fascia::geometry_view::{ GeometryAction, ViewGeometry };
