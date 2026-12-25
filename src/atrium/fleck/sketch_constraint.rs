@@ -20,6 +20,7 @@ pub enum PointTarget
     LineStart(u32),
     LineEnd(u32),
     CircleCenter(u32),
+    EllipseCenter(u32),
     ArcStart(u32),
     ArcEnd(u32),
     ArcCenter(u32),
@@ -498,6 +499,9 @@ impl ConstraintSolver
                 SketchPrimitive::Circle( circle) => {
                     solver.AddPoint( circle._Center, locked);
                 }
+                SketchPrimitive::Ellipse( ellipse) => {
+                    solver.AddPoint( ellipse._Center, locked);
+                }
                 SketchPrimitive::Arc( arc) => {
                     solver.AddPoint( arc._Center, locked);
                     solver.AddPoint( arc.StartPoint(), locked);
@@ -570,6 +574,7 @@ impl ConstraintSolver
                 }
             }
             SketchPrimitive::Circle( circle) => circle._Center = point( 0),
+            SketchPrimitive::Ellipse( ellipse) => ellipse._Center = point( 0),
             SketchPrimitive::Arc( arc) => {
                 let     start = point( 1);
                 let     end = point( 2);
@@ -630,6 +635,7 @@ impl ConstraintMapping
             {
                 ( PointTarget::LineStart( key), SketchPrimitive::Line( _))
                 | ( PointTarget::CircleCenter( key), SketchPrimitive::Circle( _))
+                | ( PointTarget::EllipseCenter( key), SketchPrimitive::Ellipse( _))
                 | ( PointTarget::ArcCenter( key), SketchPrimitive::Arc( _)) if key == id => first,
                 ( PointTarget::LineEnd( key), SketchPrimitive::Line( _))
                 | ( PointTarget::ArcStart( key), SketchPrimitive::Arc( _)) if key == id => first + 1,

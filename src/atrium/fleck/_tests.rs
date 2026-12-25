@@ -1421,6 +1421,41 @@ jeeves_test!( Fleck, ConstraintAtomicDocumentEdit, |ctx| {
     jeeves_assert_eq!( ctx, ( original( &doc, line), original( &doc, arc)), before);
 });
 
+jeeves_test!( Fleck, ConstraintEllipseCenterMapping, |ctx| {
+    use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, PointTarget, SketchDocument,
+                       SketchHistory, SketchPoint as P, SketchPrimitive };
+
+    let mut doc = SketchDocument::New();
+    let     circle = doc.AddCircle( P::New( 10.0, 20.0), 5.0).unwrap();
+    let     ellipse = doc.AddEllipse( P::New( 0.0, 0.0), 8.0, 4.0, 0.0).unwrap();
+    let     ( mut solver, mapping) = ConstraintSolver::ExtractFromDocument( &doc);
+    let     c = mapping.PointId( PointTarget::CircleCenter( circle));
+    let     e = mapping.PointId( PointTarget::EllipseCenter( ellipse));
+    jeeves_assert!( ctx, c != u32::MAX && e != u32::MAX);
+    solver.AddConstraint( Rule::Concentric { _CenterA: c, _CenterB: e });
+    solver.AddConstraint( Rule::Fixed { _Pt: c, _Position: P::New( 10.0, 20.0) });
+    jeeves_assert!( ctx, solver.Solve( 60, 1e-8)._Converged);
+    let mut history = SketchHistory::New( 2);
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut doc, &mapping, &mut history).unwrap());
+    let     SketchPrimitive::Ellipse( updated) = doc.FindEntity( ellipse).unwrap().Primitive() else {
+        panic!( "Expected ellipse");
+    };
+    jeeves_assert!( ctx, updated._Center.DistanceTo( P::New( 10.0, 20.0)) < 1e-8);
+    // Re-committing after exact equality is established must be a no-op.
+    let     ( mut again, map2) = ConstraintSolver::ExtractFromDocument( &doc);
+    let     c2 = map2.PointId( PointTarget::CircleCenter( circle));
+    let     e2 = map2.PointId( PointTarget::EllipseCenter( ellipse));
+    again.AddConstraint( Rule::Concentric { _CenterA: c2, _CenterB: e2 });
+    jeeves_assert!( ctx, again.Solve( 10, 1e-8)._Converged);
+    let _ = again.CommitToDocument( &mut doc, &map2, &mut history).unwrap();
+    let     ( mut third, map3) = ConstraintSolver::ExtractFromDocument( &doc);
+    let     c3 = map3.PointId( PointTarget::CircleCenter( circle));
+    let     e3 = map3.PointId( PointTarget::EllipseCenter( ellipse));
+    third.AddConstraint( Rule::Concentric { _CenterA: c3, _CenterB: e3 });
+    jeeves_assert!( ctx, third.Solve( 10, 1e-8)._Converged);
+    jeeves_assert!( ctx, !third.CommitToDocument( &mut doc, &map3, &mut history).unwrap());
+});
+
 jeeves_test!( Fleck, ConstraintResidualChecks, |ctx| {
     use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, SketchPoint as P, SolverStatus };
 
