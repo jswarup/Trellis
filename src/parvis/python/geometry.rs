@@ -9,7 +9,7 @@ use std::path::Path;
 use pyo3::prelude::*;
 use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
 use crate::fleck::geometry::{FleckGeometryAssetExt, GeometryAsset};
-use crate::fleck::{ParsePts, ParseWaveObj};
+use crate::fleck::{ CsgOp, IBooleanKernel, ParsePts, ParseWaveObj, SketchCsg };
 use crate::silo::IArr;
 
 // Python geometry-asset access and file-loading service wrappers.
@@ -68,6 +68,36 @@ impl PyGeometryAsset
     pub fn bounds(&self) -> ([f32; 3], [f32; 3])
     {
         return self.inner.Bounds();
+    }
+
+    /// Physical volume in cubic model units, when backed by a measured solid.
+    #[getter]
+    pub fn  model_volume( &self) -> Option< f64> { self.inner.ModelVolume() }
+
+    #[getter]
+    pub fn  model_units( &self) -> Option< &str> { self.inner.ModelUnits() }
+
+    /// Run the requested backend explicitly. A valid empty result becomes Python None.
+    #[pyo3( signature = ( other, operation, *, backend = "native"))]
+    pub fn  boolean( &self, py: Python< '_>, other: &PyGeometryAsset, operation: &str, backend: &str)
+        -> PyResult< Option< PyGeometryAsset>>
+    {
+        let     op = match operation
+        {
+            "union" => CsgOp::Union,
+            "difference" => CsgOp::Difference,
+            "intersection" => CsgOp::Intersection,
+            _ => return Err( PyValueError::new_err( "Expected union, difference or intersection")),
+        };
+        let     run = |kernel: &dyn IBooleanKernel| kernel.Evaluate( &self.inner, &other.inner, op);
+        let     result = match backend
+        {
+            "native" => run( &SketchCsg),
+            "occt" => super::OcctKernel::New( py).and_then( |kernel| run( &kernel)),
+            _ => return Err( PyValueError::new_err( "Expected native or occt backend")),
+        };
+        result.map( |asset| asset.map( Self::new))
+            .map_err( |e| PyValueError::new_err( format!( "{backend} {operation} failed ({e:?})")))
     }
 
     /// Returns a list of vertex 3D positions in local normalized coordinates [-1.0, 1.0].

@@ -1,0 +1,161 @@
+// boundary.rs ------------------------------------------------------------------------------------
+//! Check a solid kernel's tessellation before publishing its measurement and display asset.
+
+use super::{ GeometryAsset, SolidModel };
+use crate::fleck::{ CsgError, SketchExtrude };
+use crate::silo::{ Arr, Buff, USeg };
+use crate::xeom::{ ICrossProduct, IInnerProductSpace, Point3 };
+
+// Keep the kernel's volume separate from the approximation displayed by the viewer.
+
+//-------------------------------------------------------------------------------------------------
+
+/// A measured boundary owns world vertices but no foreign kernel handles or editable sketch.
+#[derive( Clone)]
+pub(super) struct Boundary
+{
+    _Units:     String,
+    _Volume:    f64,
+    _Points:    Buff< [f64; 3]>,
+}
+
+impl Boundary
+{
+    pub(super) fn  Volume( &self) -> f64 { self._Volume }
+
+    pub(super) fn  Units( &self) -> &str { &self._Units }
+
+    pub(super) fn  Vertex( &self, i: u32) -> Option< Point3>
+    {
+        self._Points.Arr().Get( i).copied().map( Into::into)
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+// The next directed edge of the same triangle.
+fn  Next( edge: u32) -> u32
+{
+    edge / 3 * 3 + ( edge + 1) % 3
+}
+
+// Match opposite directed edges and require a single connected fan around each vertex.
+fn  ClosedEdges( faces: Arr< '_, [u32; 3]>, points: u32) -> Result< Buff< [u32; 2]>, CsgError>
+{
+    let     count = faces.Size() * 3;
+    let     start = |i: u32| faces[i / 3][( i % 3) as usize];
+    let mut order = Buff::FromDispenser( count, |i| {
+        let     a = start( i);
+        let     b = start( Next( i));
+        ( [a.min( b), a.max( b)], i)
+    });
+    order.MutArr().QSort( |a, b| a.0 < b.0);
+    let mut around = Buff::FromDispenser( count, |_| u32::MAX);
+    let     paired = USeg::FromLen( count / 2).Span( |i| {
+        let     ( key, a) = order[2 * i];
+        let     ( other, b) = order[2 * i + 1];
+        if key != other || start( a) == start( b) || ( i > 0 && order[2 * i - 1].0 == key)
+        {
+            return false;
+        }
+        around[a] = Next( b);
+        around[b] = Next( a);
+        true
+    });
+    if !paired || !count.is_multiple_of( 2)
+    {
+        return Err( CsgError::InvalidMesh( "Expected two opposite triangles at every edge".into()));
+    }
+    let mut seen = Buff::FromDispenser( points, |_| false);
+    let     connected = USeg::FromLen( count).Span( |first| {
+        if around[first] == u32::MAX
+        {
+            return true;
+        }
+        let     point = start( first);
+        if seen[point]
+        {
+            return false;
+        }
+        seen[point] = true;
+        let mut edge = first;
+        loop
+        {
+            edge = std::mem::replace( &mut around[edge], u32::MAX);
+            if edge == first
+            {
+                return true;
+            }
+        }
+    });
+    if !connected || !seen.Span( |&used| used)
+    {
+        return Err( CsgError::NonManifoldContact);
+    }
+    Ok( Buff::FromDispenser( count / 2, |i| order[2 * i].0))
+}
+
+//-------------------------------------------------------------------------------------------------
+
+impl GeometryAsset
+{
+    /// Publish a trusted kernel's analytic bounds and volume only after checking the returned mesh.
+    /// This checks consistency of the tessellation. The kernel must validate the source solid itself.
+    pub fn  FromKernelBoundary( units: &str, volume: f64, bounds: ( [f64; 3], [f64; 3]),
+                                vertices: Buff< [f64; 3]>, faces: Buff< [u32; 3]>, curved: bool)
+        -> Result< Self, CsgError>
+    {
+        if faces.Size() > 200_000 || vertices.Size() > 600_000
+        {
+            return Err( CsgError::WorkLimit);
+        }
+        if vertices.IsEmpty() || faces.IsEmpty() || !volume.is_finite() || volume <= 0.0
+            || !vertices.Span( |v| v.iter().all( |x| x.is_finite()))
+        {
+            return Err( CsgError::InvalidMesh( "Missing or non-finite solid data".into()));
+        }
+        let     measured = SketchExtrude::ComputeBoundsF64( vertices.Arr());
+        let     extent = |i: usize| bounds.1[i] - bounds.0[i];
+        let     size = extent( 0).max( extent( 1)).max( extent( 2));
+        let     deviation = if curved { size * 0.0002 } else { 1e-8 };
+        if !USeg::FromLen( 3).Span( |i| {
+            let     i = i as usize;
+            extent( i).is_finite() && extent( i) > 0.0
+                && ( measured.0[i] - bounds.0[i]).abs() <= deviation
+                && ( measured.1[i] - bounds.1[i]).abs() <= deviation
+        })
+        {
+            return Err( CsgError::InvalidMesh( "Tessellation disagrees with the solid bounds".into()));
+        }
+
+        let     origin = Point3::from( vertices[0]);
+        let mut sixVolume = 0.0;
+        if !faces.Span( |tri| {
+            if tri.iter().any( |&i| i >= vertices.Size())
+            {
+                return false;
+            }
+            let     [a, b, c] = tri.map( |i| Point3::from( vertices[i]));
+            let     normal = ( b - a).Cross( &( c - a));
+            sixVolume += ( a - origin).Dot( &normal);
+            normal.Dot( &normal) > 0.0
+        })
+        {
+            return Err( CsgError::InvalidMesh( "Degenerate or invalid triangle".into()));
+        }
+        let     tolerance = if curved { 0.005 } else { 1e-8 };
+        if !sixVolume.is_finite() || ( sixVolume / 6.0 - volume).abs() > volume * tolerance
+        {
+            return Err( CsgError::InvalidMesh( "Signed triangle volume disagrees with the solid".into()));
+        }
+        let     edges = ClosedEdges( faces.Arr(), vertices.Size())?;
+        let     colors = Buff::FromDispenser( vertices.Size(), |_| [0.76, 0.81, 0.89, 1.0]);
+        let mut asset = Self::FromMeshF64( vertices.Arr(), colors.Arr(), faces, edges, Buff::New(), bounds)
+            .map_err( CsgError::InvalidMesh)?;
+        let     model = Boundary { _Units: units.into(), _Volume: volume, _Points: vertices };
+        asset._Solid = Some( Box::new( SolidModel::Boundary( model)));
+        Ok( asset)
+    }
+}
+
+//-------------------------------------------------------------------------------------------------

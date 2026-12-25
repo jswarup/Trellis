@@ -16,7 +16,7 @@ use iced::futures::stream::BoxStream;
 use iced::futures::StreamExt;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 // Workbench job scheduling through Heist with progress and result delivery.
@@ -123,18 +123,24 @@ pub enum HeistUiEvent
 #[derive(Clone)]
 pub struct HeistProgressReporter
 {
-    _JobId: JobId,
-    _Tx:    mpsc::UnboundedSender<HeistUiEvent>,
+    _JobId:        JobId,
+    _Tx:           mpsc::UnboundedSender<HeistUiEvent>,
+    _LastPercent:  Arc<AtomicU32>,
 }
 
 impl HeistProgressReporter
 {
-    // Send a bounded progress update and stage label to the UI event channel
+    // Send a coalesced progress update (deduplicated per integer percent) to the UI event channel.
     pub fn ReportProgress(&self, progress: f32, stage: impl Into<String>)
     {
+        let clamped = progress.clamp(0.0, 1.0);
+        let percent = (clamped * 100.0).round() as u32;
+        if self._LastPercent.swap(percent, Ordering::AcqRel) == percent {
+            return;
+        }
         let _ = self._Tx.unbounded_send(HeistUiEvent::Progress {
             job_id:   self._JobId,
-            progress: progress.clamp(0.0, 1.0),
+            progress: clamped,
             stage:    stage.into(),
         });
     }
@@ -277,8 +283,9 @@ impl HeistUiRuntime
 
         let job = PriorityJob::WithToken(seq, priority, token_for_job.clone(), move || {
             let reporter = HeistProgressReporter {
-                _JobId: job_id,
-                _Tx:    tx.clone(),
+                _JobId:       job_id,
+                _Tx:          tx.clone(),
+                _LastPercent: Arc::new(AtomicU32::new(u32::MAX)),
             };
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 task(&token_for_job, &reporter);

@@ -49,7 +49,7 @@ pub use sketch_flux::SketchFlux;
 pub use sketch_revolve::{RevolveAxis, SketchRevolve, SketchRevolveOptions};
 pub use sketch_sweep::SketchSweep;
 pub use sketch_loft::{LoftSection, SketchLoft};
-pub use sketch_csg::{ CsgError, CsgOp, CsgSolid, SketchCsg };
+pub use sketch_csg::{ CsgError, CsgOp, CsgSolid, IBooleanKernel, SketchCsg };
 pub use sketch_geometry::SketchGeometry;
 pub use sketch_io::SketchIo;
 pub use sketch_mesh::{Sketch3dProjection, Sketch3dProjectionOptions};

@@ -386,6 +386,49 @@ jeeves_test!(Silo, StkAtomicStackOps, |ctx| {
     jeeves_assert_eq!(ctx, stk.Size(), 1);
 });
 
+jeeves_test!(Silo, StashNonCopyEmptyFullAndDrop, |ctx| {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct Tracked<'a> {
+        _Id: u32,
+        _Drops: &'a AtomicU32,
+    }
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self._Drops.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let drops = AtomicU32::new(0);
+    {
+        let mut stash: Stash<Tracked<'_>> = Stash::WithCapacity(2);
+        jeeves_assert!(ctx, stash.IsEmpty());
+        jeeves_assert!(ctx, stash.Pop().is_none());
+        stash.Push(Tracked { _Id: 1, _Drops: &drops });
+        stash.Push(Tracked { _Id: 2, _Drops: &drops });
+        jeeves_assert_eq!(ctx, stash.Size(), 2);
+        // Stk::Push on a full stash must return false and drop the rejected value without overwriting slots.
+        jeeves_assert!(ctx, !stash.Stk().Push(Tracked { _Id: 3, _Drops: &drops }));
+        jeeves_assert_eq!(ctx, drops.load(Ordering::Relaxed), 1);
+        jeeves_assert_eq!(ctx, stash.Size(), 2);
+        // Split via MutArr preserves disjoint non-overlapping views.
+        {
+            let view = stash.MutArr();
+            let (left, right) = view.SplitAt(1);
+            jeeves_assert_eq!(ctx, left.Size(), 1);
+            jeeves_assert_eq!(ctx, right.Size(), 1);
+            jeeves_assert_eq!(ctx, left[0]._Id, 1);
+            jeeves_assert_eq!(ctx, right[0]._Id, 2);
+        }
+        let popped = stash.Pop().unwrap();
+        jeeves_assert_eq!(ctx, popped._Id, 2);
+        drop(popped);
+        jeeves_assert_eq!(ctx, drops.load(Ordering::Relaxed), 2);
+        jeeves_assert_eq!(ctx, stash.Size(), 1);
+    }
+    jeeves_assert_eq!(ctx, drops.load(Ordering::Relaxed), 3);
+});
+
 //-------------------------------------------------------------------------------------------------
 // DisjointSet Tests (Backed by Stash)
 jeeves_test!(Silo, DsetUnionFind, |ctx| {

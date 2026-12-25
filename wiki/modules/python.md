@@ -137,7 +137,9 @@ pub struct PyGeometryAsset {
     _Inner: GeometryAsset,
 }
 ```
-- Getters: `vertex_count`, `face_count`, `point_count`, `is_point_cloud`, `bounds`.
+- Read `vertex_count`, `face_count`, `point_count`, `is_point_cloud` and `bounds` for display data.
+- Read `model_volume` and `model_units` for a solid. A plain display mesh returns `None` for both.
+- Use `a.boolean(b, "difference")` to subtract one solid from another. The [solid kernel guide](solid-kernels.md) covers union, intersection and the optional Open CASCADE backend.
 - `vertex_positions()`, `vertex_colors()`, `faces()`: Return vertex coordinates, RGBA colors, and triangle indices.
 
 ---

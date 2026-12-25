@@ -20,7 +20,7 @@ The important handoff is from a visible defect to its cause and then back to a v
 
 ## A failure to fix before trusting solids
 
-I ran a CPU probe against the public Fleck library using the two boxes in [SketchCsgBooleanOperations](../../src/atrium/fleck/_tests.rs#L2189). Each is a square from 0 to 20 in both sketch directions, extruded 20 along the workplane normal. Keep A at the origin. Translate B's workplane along X. Use millimetres for this check.
+**Original finding, 23 December 2026.** I ran a CPU probe against the public Fleck library using the two boxes in [SketchCsgBooleanOperations](../../src/atrium/fleck/_tests.rs). Each is a square from 0 to 20 in both sketch directions, extruded 20 along the workplane normal. Keep A at the origin. Translate B's workplane along X. Use millimetres for this check.
 
 | B origin X | Expected intersection | Actual intersection from `SketchCsg::Apply` | Expected union X bounds |
 | ---: | --- | --- | --- |
@@ -34,6 +34,30 @@ The union also returned X bounds of approximately −0.57735 to +0.57735 in both
 3. There is a second problem. The algorithm keeps or drops whole triangles based on their centers. When a cut passes through a triangle, the new edge has to be constructed. Fixing the coordinate frame alone cannot make those cuts reliable.
 
 **First regression.** Preserve both cases above. Check union volumes of 12,000 and 16,000 mm³ and A minus B volumes of 4,000 and 8,000 mm³ respectively. Distinguish a valid empty intersection from failure. Add translated, rotated, nested, coincident, tangent, barely separated and thin-wall fixtures. A failed geometric check must block publication as a verified solid, even if the preview draws successfully.
+
+### Orthogonal solid results on 25 December 2026
+
+The [Fleck Boolean solver](../modules/fleck.md#42-combining-orthogonal-solids)
+now evaluates these cubes from their double-precision profiles and placements.
+All lengths below use millimetres. The starting X coordinate of A is zero.
+
+| B origin X | Intersection (mm³) | Union (mm³) | A minus B (mm³) | Union X bounds (mm) |
+| ---: | ---: | ---: | ---: | --- |
+| 10 | 4,000 | 12,000 | 4,000 | 0 to 30 |
+| 20 | Empty | 16,000 | 8,000 | 0 to 40 |
+| 40 | Empty | 16,000 | 8,000 | 0 to 60 |
+
+The [regressions](../../src/atrium/fleck/_tests.rs) compare these numbers
+with the signed volume of the emitted triangles and check that every shared
+edge occurs twice in opposite directions. They also cover reversed depth,
+a nested cut, reusing the cut result, a shared rotation, axis permutations,
+large translations, small gaps, thin walls and invalid contacts.
+
+The [G0 kernel comparison](../modules/solid-kernels.md) checks the same
+12 cube results with Open CASCADE and adds a rotated diamond, a tilted
+cavity and a round bore. Keep the native solver as the default. Use the
+optional backend for experiments with oblique and circular cuts from two
+original extrusions. Both distinguish an empty result from an error.
 
 ## How the components fit
 
@@ -73,7 +97,13 @@ flowchart TD
 
 Use a boundary representation for editable mechanical parts. It describes each face by its underlying surface and the edges that trim it. A cylindrical bore can keep its radius and axis when the viewer changes the number of triangles. Retain mesh and point-cloud imports as useful reference geometry, with explicit checks before enabling solid-only operations.
 
-Start with a small evaluation of a mature kernel such as Open CASCADE behind a Fleck adapter. Compare its [Boolean operations](https://occt3d.com/dev/doc/overview/html/specification__boolean_operations.html) and [shape checks](https://occt3d.com/dev/doc/refman/html/class_b_rep_check___analyzer.html) with a limited native implementation on the cube and plate fixtures. Test preservation of references after edits, numerical error, cancellation, build and distribution cost, licensing review, memory use and latency. Keep foreign handles private to the adapter with an explicit owner and release point. Make the choice after the comparison. No new dependency is assumed.
+The [experimental adapter](../../src/parvis/python/occt.rs) uses Open CASCADE
+[Boolean operations](https://occt3d.com/dev/doc/overview/html/specification__boolean_operations.html)
+and [shape checks](https://occt3d.com/dev/doc/refman/html/class_b_rep_check___analyzer.html).
+Foreign shapes live only for one evaluation. Before choosing a production kernel,
+measure peak memory and latency on larger parts, test cancellation and reference
+preservation after edits, and review packaging and licensing. Imported meshes
+still need a way to establish a valid solid before a Boolean operation.
 
 Keep the editable recipe and stable feature IDs in Trellis. For a face, record how it was created, such as the cylindrical wall of hole 12 on instance 4. After a rebuild, follow the operation's history and check the expected surface and neighbors. If a face splits, disappears or has multiple matches, return the candidates and mark dependent joints or measurements unresolved. Never silently bind a joint to the nearest triangle.
 

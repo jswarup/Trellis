@@ -138,6 +138,14 @@ impl GeometryProvider for FleckGeometryProvider
             }
             return GeometryAssetFromPts( cloud);
         }
+        if ext.eq_ignore_ascii_case( "obj") {
+            let     file = std::fs::File::open( path).map_err( |error| error.to_string())?;
+            let     model = crate::fleck::waveobjio::ReadWaveObj( &mut std::io::BufReader::new( file), cancelled)?;
+            if cancelled.load( std::sync::atomic::Ordering::Acquire) {
+                return Err( "Loading cancelled.".into());
+            }
+            return GeometryAssetFromObj( model);
+        }
         let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         return self.LoadFromContent(ext, &content);
     }

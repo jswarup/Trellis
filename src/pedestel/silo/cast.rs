@@ -29,6 +29,7 @@ impl< T: Pod> ICastExt for T
 //-------------------------------------------------------------------------------------------------
 
 /// Raw const-pointer conversion contract requiring the caller to ensure exclusive access.
+/// Inventory note (25 Dec 2026): zero production callers outside `cast.rs`; keep unexposed from new APIs.
 pub trait IConstPtrMutRefExt<T: ?Sized> {
     // Mutable ref
     fn MutRef<'a>(self) -> &'a mut T;
@@ -170,6 +171,7 @@ pub trait IMutArrExt {
 //-------------------------------------------------------------------------------------------------
 /// A generic fat pointer wrapper that erases lifetimes and mutability rules.
 /// Use with extreme caution for work-stealing/parallel contexts where disjoint access is guaranteed.
+/// Inventory note (25 Dec 2026): zero production callers outside `cast.rs` and `silo/_tests.rs`.
 #[derive(Copy, Clone)]
 pub struct MutAliasPtr<T: ?Sized> {
     _Ptr: *const T,

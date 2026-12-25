@@ -14,6 +14,8 @@ pub mod circuit;
 pub mod console;
 pub mod fresco;
 pub mod geometry;
+mod occt;
+pub use occt::OcctKernel;
 pub mod labyrinth;
 pub mod session;
 pub mod sketch;

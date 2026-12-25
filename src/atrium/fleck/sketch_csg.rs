@@ -9,6 +9,7 @@ use crate::xeom::{ Frame3, Point3, Tolerance };
 // or entirely outside. Only boundaries across which material changes become display triangles.
 
 const AXES: USeg = USeg::FromLen( 3);
+const MAX_PLANES_PER_AXIS: u32 = 4096;
 const MAX_CELLS: u32 = 65_536;
 const MAX_SECTION_TESTS: u64 = 16_777_216;
 
@@ -35,6 +36,8 @@ pub enum CsgError
     WorkLimit,
     NonManifoldContact,
     InvalidMesh( String),
+    KernelUnavailable( String),
+    KernelFailure( String),
 }
 
 /// A reusable solid in the first operand's frame, with lengths in the original sketch units.
@@ -213,6 +216,10 @@ impl Placement
 // Sort and deduplicate coincident planes. Refuse ambiguous slivers instead of deleting them.
 fn  SortedCuts( mut values: Stash< f64>) -> Result< Buff< f64>, CsgError>
 {
+    if values.Size() > MAX_PLANES_PER_AXIS
+    {
+        return Err( CsgError::WorkLimit);
+    }
     values.MutArr().QSort( |a, b| a < b);
     let mut cuts = Stash::New();
     if !values.Arr().Span( |&value| {
@@ -264,8 +271,25 @@ fn  Operand( asset: &GeometryAsset) -> Result< &dyn IOrthogonal, CsgError>
     asset.Csg().map( |model| model as &dyn IOrthogonal).ok_or( CsgError::MissingModel)
 }
 
+/// Boolean backends must use model coordinates, validate their output and preserve valid emptiness.
+pub trait IBooleanKernel
+{
+    fn  Evaluate( &self, a: &GeometryAsset, b: &GeometryAsset, op: CsgOp)
+        -> Result< Option< GeometryAsset>, CsgError>;
+}
+
 /// Experimental orthogonal Boolean operations. Empty intersections have no display asset.
 pub struct SketchCsg;
+
+impl IBooleanKernel for SketchCsg
+{
+    // Use the native partition without loading any external kernel.
+    fn  Evaluate( &self, a: &GeometryAsset, b: &GeometryAsset, op: CsgOp)
+        -> Result< Option< GeometryAsset>, CsgError>
+    {
+        Self::Evaluate( a, b, op)
+    }
+}
 
 impl SketchCsg
 {
@@ -288,10 +312,18 @@ impl SketchCsg
         let     map = Placement::New( a.Placement(), b.Placement())?;
         let mut values: [Stash< f64>; 3] = std::array::from_fn( |_| Stash::New());
         a.Planes( &mut |axis, value| values[axis].Push( value))?;
+        let mut resolved = true;
         b.Planes( &mut |i, value| {
             let     axis = map._Axes[i];
-            values[axis].Push( map._Origin[axis] + map._Signs[i] * value);
+            let     projected = map._Origin[axis] + map._Signs[i] * value;
+            let     recovered = map._Signs[i] * ( projected - map._Origin[axis]);
+            resolved &= ( recovered - value).abs() <= Tolerance::SKETCH.Linear() * 0.25;
+            values[axis].Push( projected);
         })?;
+        if !resolved
+        {
+            return Err( CsgError::UnresolvedPlanes);
+        }
         let     [x, y, z] = values;
         let     cuts = [SortedCuts( x)?, SortedCuts( y)?, SortedCuts( z)?];
         let     size = std::array::from_fn( |i| cuts[i].Size() - 1);
@@ -363,6 +395,7 @@ impl CsgSolid
         let     size = self._Size.map( |n| n + 1);
         let     stride = [1, size[0], size[0] * size[1]];
         let mut vertices = Stash::New();
+        let mut resolved = true;
         let     nodes = Buff::FromDispenser( size[0] * size[1] * size[2], |i| {
             let     p = Coordinates( i, size);
             let     mask = self.Neighbours( p);
@@ -372,9 +405,16 @@ impl CsgSolid
             }
             let     point = Point3::New( self._Cuts[0][p[0]], self._Cuts[1][p[1]], self._Cuts[2][p[2]]);
             let     id = vertices.Size();
-            vertices.Push( <[f64; 3]>::from( self._Frame.ToWorld( point)));
+            let     world = self._Frame.ToWorld( point);
+            // A large translation can erase a small feature even in double precision.
+            resolved &= self._Frame.ToLocal( world).Distance( point) <= Tolerance::SKETCH.Linear() * 0.25;
+            vertices.Push( <[f64; 3]>::from( world));
             ( mask, id)
         });
+        if !resolved
+        {
+            return Err( CsgError::UnresolvedPlanes);
+        }
         let mut edges = Stash::New();
         let mut faces = Stash::New();
         let     valid = nodes.USeg().Span( |i| {

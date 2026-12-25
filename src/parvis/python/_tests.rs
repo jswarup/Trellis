@@ -16,6 +16,116 @@ where
     Python::with_gil( f)
 }
 
+jeeves_test!( Python, OcctKernelComparison, |ctx| {
+    use crate::fleck::{ CsgError, CsgOp, GeometryAsset, IBooleanKernel, SketchCsg, SketchDocument,
+                        SketchExtrude, SketchPlane, SketchPoint as P };
+    use crate::silo::Arr;
+
+    if std::env::var( "TRELLIS_OCCT_TEST").as_deref() != Ok( "1")
+    {
+        println!( "Open CASCADE comparison skipped. Set TRELLIS_OCCT_TEST=1 to require the adapter.");
+        return;
+    }
+    let     start = std::time::Instant::now();
+    let     kernel = with_python( crate::python::OcctKernel::New).unwrap();
+    println!( "Open CASCADE adapter startup {:?}", start.elapsed());
+    let     prism = |plane: SketchPlane, side: f64, depth| {
+        let     points = [P::ORIGIN, P::New( side, 0.0), P::New( side, side), P::New( 0.0, side)];
+        SketchExtrude::ExtrudeProfile( Arr::from( &points), &plane, depth).unwrap()
+    };
+    let     cube = |x| prism( SketchPlane { _Origin: [x, 0.0, 0.0], ..SketchPlane::Xy() }, 20.0, 20.0);
+    let     a = cube( 0.0);
+    let     compare = |x| {
+        let     b = cube( x);
+        let     test = |op| {
+            let     reference = SketchCsg::Evaluate( &a, &b, op).unwrap();
+            let     result = kernel.Evaluate( &a, &b, op).unwrap();
+            assert_eq!( reference.is_some(), result.is_some());
+            if let ( Some( native), Some( external)) = ( reference, result)
+            {
+                assert!( ( native.ModelVolume().unwrap() - external.ModelVolume().unwrap()).abs() < 1e-8);
+                assert_eq!( native.WorldBounds(), external.WorldBounds());
+                assert_eq!( native.ModelUnits(), external.ModelUnits());
+                assert!( external.ModelVertex( 0).is_some());
+            }
+        };
+        test( CsgOp::Union);
+        test( CsgOp::Intersection);
+        test( CsgOp::Difference);
+    };
+    compare( 0.0);
+    compare( 10.0);
+    compare( 20.0);
+    compare( 40.0);
+
+    // Time the same nonempty solid including validation and asset construction after warmup.
+    let     b = cube( 10.0);
+    let     time = |kernel: &dyn IBooleanKernel| {
+        let     start = std::time::Instant::now();
+        crate::silo::USeg::FromLen( 10).Traverse( |_| {
+            let     asset = kernel.Evaluate( &a, &b, CsgOp::Intersection).unwrap().unwrap();
+            assert!( ( asset.ModelVolume().unwrap() - 4000.0).abs() < 1e-8);
+        });
+        start.elapsed() / 10
+    };
+    println!( "Mean cube intersection, native {:?}, OCCT {:?}", time( &SketchCsg), time( &kernel));
+
+    // A diamond clipped by the four corners of the cube removes four 5 by 5 right triangles.
+    let     t = std::f64::consts::FRAC_1_SQRT_2;
+    let     diamond = prism( SketchPlane {
+        _Origin: [10.0, -5.0, 0.0], _U: [t, t, 0.0], _V: [-t, t, 0.0], ..SketchPlane::Xy()
+    }, 30.0 * t, 20.0);
+    let     check = |b: &GeometryAsset, op, expected: f64| {
+        let     output = kernel.Evaluate( &a, b, op).unwrap().unwrap();
+        assert!( ( output.ModelVolume().unwrap() - expected).abs() < 1e-7);
+    };
+    check( &diamond, CsgOp::Intersection, 7000.0);
+    check( &diamond, CsgOp::Difference, 1000.0);
+    check( &diamond, CsgOp::Union, 10000.0);
+    let     tilted = prism( SketchPlane {
+        _Origin: [5.0; 3], _U: [0.8, 0.0, -0.6], _V: [0.0, 1.0, 0.0], _Normal: [0.6, 0.0, 0.8],
+    }, 4.0, 4.0);
+    check( &tilted, CsgOp::Difference, 7936.0);
+
+    let     mut doc = SketchDocument::New();
+    let     outline = [P::ORIGIN, P::New( 60.0, 0.0), P::New( 60.0, 40.0), P::New( 0.0, 40.0)];
+    doc.AddPolyline( Arr::from( &outline), true).unwrap();
+    let     plate = SketchExtrude::ExtrudeDocument( &doc, 8.0).unwrap();
+    let     centre = P::New( 8.0, 20.0);
+    doc.AddCircle( centre, 6.0).unwrap();
+    let     drilled = SketchExtrude::ExtrudeDocument( &doc, 8.0).unwrap();
+    let mut tool = SketchDocument::New();
+    tool.AddCircle( centre, 6.0).unwrap();
+    let     bore = SketchExtrude::ExtrudeDocument( &tool, 8.0).unwrap();
+    let     cut = kernel.Evaluate( &plate, &bore, CsgOp::Difference).unwrap().unwrap();
+    jeeves_assert!( ctx, ( drilled.ModelVolume().unwrap() - cut.ModelVolume().unwrap()).abs() < 1e-7);
+    jeeves_assert_eq!( ctx, cut.ModelUnits(), Some( "mm"));
+    let     empty = kernel.Evaluate( &drilled, &bore, CsgOp::Intersection).unwrap();
+    jeeves_assert!( ctx, empty.is_none());
+    let     chained = kernel.Evaluate( &cut, &bore, CsgOp::Difference);
+    jeeves_assert_eq!( ctx, chained.unwrap_err(), CsgError::MissingModel);
+    let     bad = kernel.Evaluate( &plate, &a, CsgOp::Union);
+    jeeves_assert_eq!( ctx, bad.unwrap_err(), CsgError::UnitMismatch);
+
+    // Exercise the same keyword and getters exposed to Python scripts.
+    with_python( |py| {
+        use crate::python::PyGeometryAsset;
+        let     base = Py::new( py, PyGeometryAsset::new( plate)).unwrap();
+        let     cutter = Py::new( py, PyGeometryAsset::new( bore)).unwrap();
+        let     options = pyo3::types::PyDict::new( py);
+        options.set_item( "backend", "occt").unwrap();
+        let     result = base.bind( py).call_method( "boolean", ( &cutter, "difference"), Some( &options)).unwrap();
+        let     volume = result.getattr( "model_volume").unwrap().extract::< f64>().unwrap();
+        jeeves_assert!( ctx, ( volume - cut.ModelVolume().unwrap()).abs() < 1e-7);
+        jeeves_assert_eq!( ctx, result.getattr( "model_units").unwrap().extract::< String>().unwrap(), "mm");
+        jeeves_assert!( ctx, base.call_method1( py, "boolean", ( &cutter, "difference")).is_err());
+        let     same = base.call_method1( py, "boolean", ( &base, "difference")).unwrap();
+        jeeves_assert!( ctx, same.is_none( py));
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!( Python, SketchConstraintReport, |ctx| {
     with_python( |py| {
         let     mut sketch = crate::python::PySketchDocument::new();

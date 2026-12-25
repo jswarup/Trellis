@@ -803,6 +803,13 @@ jeeves_test!(Fleck, WaveObjToDtoAndTriangulate, |_ctx| {
     let mut stream = FixedStream::from("v 5.0 5.0 5.0\n");
     let streamModel = ParseWaveObjStream(&mut stream).unwrap();
     assert_eq!(streamModel.VertexCount() as usize, 1);
+
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    assert!(crate::fleck::waveobjio::ReadWaveObj(&mut std::io::Cursor::new(objData), &cancelled).is_err());
+    let active = std::sync::atomic::AtomicBool::new(false);
+    let batched = crate::fleck::waveobjio::ReadWaveObj(&mut std::io::Cursor::new(objData), &active).unwrap();
+    assert_eq!(batched.VertexCount(), model.VertexCount());
+    assert_eq!(batched.FaceCount(), model.FaceCount());
 });
 
 //---------------------------------------------------------------------------------------------------------------------------------
@@ -1804,11 +1811,7 @@ fn  MeshVolume( asset: &GeometryAsset) -> f64
 {
     use crate::silo::{ IArr, ISortedPairs, Stash, USeg };
 
-    let     vertex = |index| match asset.Extrusion()
-    {
-        Some( model) => model.Vertex( index).unwrap(),
-        None => crate::xeom::Point3::from( asset.Csg().unwrap().Vertices()[index]),
-    };
+    let     vertex = |index| asset.ModelVertex( index).unwrap();
     let     origin = vertex( 0);
     let mut volume = 0.0;
     let mut edges = Stash::New();
@@ -2664,6 +2667,113 @@ jeeves_test!( Fleck, SketchCsgPlacementAndLimits, |ctx| {
     let     metres = SketchExtrude::ExtrudeDocument( &doc, 20.0).unwrap();
     let     mismatch = SketchCsg::Evaluate( &plate, &metres, CsgOp::Intersection);
     jeeves_assert_eq!( ctx, mismatch.unwrap_err(), CsgError::UnitMismatch);
+    let     wire = Sketch3dProjection::ProjectDocument( &doc, Default::default()).unwrap();
+    jeeves_assert_eq!( ctx, failure( &wire), CsgError::MissingModel);
+    let mut round = SketchDocument::New();
+    round.AddCircle( P::ORIGIN, 10.0).unwrap();
+    let     cylinder = SketchExtrude::ExtrudeDocument( &round, 20.0).unwrap();
+    let     curved = SketchCsg::Evaluate( &plate, &cylinder, CsgOp::Difference);
+    jeeves_assert_eq!( ctx, curved.unwrap_err(), CsgError::UnsupportedProfile);
+    let     lost = CsgBox( [1e18, 0.0, 0.0], 20.0, 20.0);
+    jeeves_assert_eq!( ctx, failure( &lost), CsgError::UnresolvedPlanes);
+    jeeves_assert_eq!( ctx, SketchCsg::Evaluate( &lost, &lost, CsgOp::Union).unwrap_err(), CsgError::UnresolvedPlanes);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, SketchCsgTranslationSweep, |ctx| {
+    use crate::fleck::CsgError;
+    use crate::silo::USeg;
+
+    // Offsets of -30 through +30 in each direction include face, edge and point contact.
+    let     a = CsgBox( [0.0; 3], 20.0, 20.0);
+    let mut counts = [0_u32; 3];
+    USeg::FromLen( 343).Traverse( |i| {
+        let     origin = [i % 7, i / 7 % 7, i / 49].map( |n| f64::from( n) * 10.0 - 30.0);
+        let     b = CsgBox( origin, 20.0, 20.0);
+        let     [x, y, z] = origin.map( |v| 20.0 - v.abs());
+        let     common = x.max( 0.0) * y.max( 0.0) * z.max( 0.0);
+        let     contact = x.min( y).min( z) == 0.0
+            && u32::from( x == 0.0) + u32::from( y == 0.0) + u32::from( z == 0.0) >= 2;
+        let mut check = |op, expected: f64| {
+            let     result = SketchCsg::Evaluate( &a, &b, op);
+            if op == CsgOp::Union && contact
+            {
+                assert_eq!( result.unwrap_err(), CsgError::NonManifoldContact);
+                counts[2] += 1;
+            }
+            else if expected == 0.0
+            {
+                assert!( result.unwrap().is_none(), "{op:?} at {origin:?}");
+                counts[1] += 1;
+            }
+            else
+            {
+                let     solid = result.unwrap().unwrap();
+                assert_eq!( solid.Csg().unwrap().Volume(), expected, "{op:?} at {origin:?}");
+                assert!( ( MeshVolume( &solid) - expected).abs() < 1e-8, "{op:?} at {origin:?}");
+                counts[0] += 1;
+            }
+        };
+        check( CsgOp::Union, 16000.0 - common);
+        check( CsgOp::Difference, 8000.0 - common);
+        check( CsgOp::Intersection, common);
+    });
+    jeeves_assert_eq!( ctx, counts, [668, 317, 44]);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, CsgKernelBoundaryValidation, |ctx| {
+    use crate::fleck::CsgError;
+
+    // A tetrahedron with unit legs has signed volume 1/6. Its base contributes zero
+    // to the volume sum, so removing or reversing it must be caught by the edge test.
+    let     points = Buff![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    let     faces = Buff![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    let     size = 1.0 / 6.0;
+    let     build = |tris, volume| GeometryAsset::FromKernelBoundary(
+        "mm", volume, ( [0.0; 3], [1.0; 3]), points.clone(), tris, false);
+    let     asset = build( faces.clone(), size).unwrap();
+    jeeves_assert_eq!( ctx, asset.ModelVolume(), Some( size));
+    jeeves_assert_eq!( ctx, asset.ModelUnits(), Some( "mm"));
+    jeeves_assert_eq!( ctx, asset.Edges().Size(), 6);
+    jeeves_assert_eq!( ctx, asset.ModelVertex( 0), Some( crate::xeom::Point3::ORIGIN));
+    jeeves_assert_eq!( ctx, asset.ModelVertex( 4), None);
+    jeeves_assert!( ctx, build( faces.clone(), 2.0 * size).is_err());
+    let     open = Buff![faces[1], faces[2], faces[3]];
+    jeeves_assert!( ctx, matches!( build( open, size), Err( CsgError::InvalidMesh( _))));
+    let mut bad = faces.clone();
+    bad[0] = [0, 1, 2];
+    jeeves_assert!( ctx, build( bad.clone(), size).is_err());
+    bad[0] = [0, 1, 5];
+    jeeves_assert!( ctx, build( bad, size).is_err());
+
+    // Each edge of two tetrahedra touching only at the origin is paired, but the vertex fan splits.
+    let     pair = Buff![points[0], points[1], points[2], points[3],
+                         [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
+    let     both = Buff![faces[0], faces[1], faces[2], faces[3], [0, 4, 5], [0, 6, 4], [0, 5, 6], [4, 6, 5]];
+    let     pinched = GeometryAsset::FromKernelBoundary( "mm", size * 2.0, ( [-1.0; 3], [1.0; 3]), pair, both, false);
+    jeeves_assert_eq!( ctx, pinched.unwrap_err(), CsgError::NonManifoldContact);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, SketchCsgWorkLimit, |ctx| {
+    use crate::fleck::{ CsgError, SketchDocument, SketchPlane, SketchPoint as P };
+    use crate::silo::{ Arr, USeg };
+
+    // The two orientations introduce more than 65,536 cells even though each input is small.
+    let mut doc = SketchDocument::New();
+    USeg::FromLen( 24).Traverse( |i| {
+        let     t = f64::from( i) * 3.0;
+        let     pts = [P::New( t, t), P::New( t + 1.0, t), P::New( t + 1.0, t + 1.0), P::New( t, t + 1.0)];
+        doc.AddPolyline( Arr::from( &pts), true).unwrap();
+    });
+    let     a = SketchExtrude::ExtrudeDocument( &doc, 1.0).unwrap();
+    doc.SetPlane( SketchPlane::Xz());
+    let     b = SketchExtrude::ExtrudeDocument( &doc, 1.0).unwrap();
+    jeeves_assert_eq!( ctx, SketchCsg::Evaluate( &a, &b, CsgOp::Union).unwrap_err(), CsgError::WorkLimit);
 });
 
 //-------------------------------------------------------------------------------------------------

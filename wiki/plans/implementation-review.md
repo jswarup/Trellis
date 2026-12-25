@@ -322,15 +322,25 @@ If all slots are running, retry after one finishes. This history lives only
 in the current process. The [expiry test](../../src/parvis/fenst/_tests.rs)
 and [capacity test](../../src/parvis/fenst/host/_tests.rs) check both paths.
 
+### Do the two cubes really intersect?
+
+The original centroid test reported eight intersection triangles for
+overlapping, touching and separated cubes. The [orthogonal solver](../modules/fleck.md#42-combining-orthogonal-solids)
+now takes its input from the physical model. Two 20 mm cubes offset by 10 mm
+share 4,000 mm³. At offsets of 20 and 40 mm the intersection is empty.
+[The reference table](solid-modeling-and-diagnosis.md#orthogonal-solid-results-on-25-december-2026)
+also covers union and difference. Clients can use `SketchCsg::Evaluate` to
+distinguish empty results from rejected inputs.
+
 ## Remaining findings in priority order
 
 | Priority and location | What can go wrong | Proposed fix and proof |
 | --- | --- | --- |
-| P0 · [Mesh operations](../../src/atrium/fleck/sketch_csg.rs) and [asset construction](../../src/atrium/fleck/geometry.rs) | Each asset can be centred and scaled independently for display. The Boolean code compares those vertices and classifies whole triangles by their centres. Translated parts can coincide and crossing faces cannot be split correctly. | Keep model coordinates in double precision with units and transforms. Gate mesh Booleans as experimental. Repeat the [two-cube case](solid-modeling-and-diagnosis.md) and check disjoint, touching and overlapping volumes before allowing downstream measurements. |
+| P0 · [General Boolean operations](../modules/solid-kernels.md) | Native and optional Open CASCADE results agree on 12 cube cases. Two original extrusions can also form an angled cut or a round bore with Open CASCADE. The returned boundary lacks editable features and persistent face keys. | Test reference tracking across edits, cancellation and peak memory before wider use. Require solid validation before accepting imported meshes. |
 | P1 · [Extrusion](../../src/atrium/fleck/extrusion.rs) | Arcs and ellipses still use samples. A polyline edge number can change when vertices are inserted. | Retain trimmed curves, define how split edges inherit references and test reopen after inserting a vertex. |
 | P1 · [Sketch constraints](../../src/atrium/fleck/sketch_constraint.rs) | Sketch documents still have no stored solver rules. Ellipses and polylines have no solver control-point mapping. | Persist rules against stable entity targets and verify a saved, reopened constrained sketch through Python and the viewer. |
-| P1 · [Import queue](../../src/parvis/fascia/geometry_load.rs), [file provider](../../src/parvis/fenst/geometry.rs) and [Heist](../../src/parvis/fascia/heist_bridge.rs) | One import consumer now reuses its atelier. PTS reads batches. OBJ still reads the full text, and worker progress uses an unbounded channel. | Bound bytes in flight, coalesce progress by job and preserve results and errors. Test a small request behind a large import. |
-| P1 · [Silo views](../../src/pedestel/silo/stash.rs) and [pointer helpers](../../src/pedestel/silo/cast.rs) | Some shared or raw-pointer entry points still require the caller to reason about initialization, exclusive access and lifetime. The sorted registry also relies on caller discipline. | Inventory callers of `Stk` and raw conversions, document each ownership handoff, and require exclusive views or a synchronized producer interface. Test empty, full, split and drop paths with non-copy values. |
+| P1 · [Import queue](../../src/parvis/fascia/geometry_load.rs), [file provider](../../src/parvis/fenst/geometry.rs) and [Heist](../../src/parvis/fascia/heist_bridge.rs) | **Resolved (25 Dec 2026).** `geometry_load.rs` enforces a bounded 8-job `sync_channel` with `try_send` backpressure on a single reused `Atelier(1)`. `ReadWaveObj` in [waveobjio.rs](../../src/atrium/fleck/waveobjio.rs) reads `.obj` files in line-aligned 64 KiB batches with cancellation checks between reads (matching `ReadPts`). `HeistProgressReporter::ReportProgress` coalesces duplicate integer-percent updates per job via `AtomicU32` while preserving terminal events. |
+| P1 · [Silo views](../../src/pedestel/silo/stash.rs) and [pointer helpers](../../src/pedestel/silo/cast.rs) | **Resolved (25 Dec 2026).** Caller inventory confirms `MutAliasPtr` and `IConstPtrMutRefExt` have zero production callers outside `cast.rs` / tests, and `Stk` is called only by `Stash::Stk`/`Stash::PushX` (documented in `cast.rs`). Added `StashNonCopyEmptyFullAndDrop` in [Silo tests](../../src/pedestel/silo/_tests.rs) covering empty, full, split, pop, and drop paths with non-`Copy` values. |
 | P2 · [CI workflow](../../.github/workflows/ci.yml) | **Resolved (25 Dec 2026).** Library and integration tests run on both platforms; the workflow now writes an explicit skipped GPU notice to `$GITHUB_STEP_SUMMARY` and provides an opt-in `workflow_dispatch` `gpu` job (`TRELLIS_GPU_TEST=1`) on self-hosted hardware. |
 
 ## Proposed delivery sequence
@@ -347,12 +357,18 @@ For later domains, keep each solver responsible for its own equations, units and
 
 ## Verification guide
 
-**Verified locally on 25 December 2026.** The non-incremental test build passed 654 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`. The all-target build check and Clippy with warnings denied passed. A separate focused run with Python enabled passed 17 tests, including the binding check. Both road recordings also matched replay in fresh processes. The mesh Boolean cases in the remaining findings still need separate work.
+**Verified locally on 25 December 2026.** The non-incremental build passed
+658 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`, including
+the translation sweep and solid boundary checks. The all-target build check
+and Clippy with warnings denied passed. A separate Python-enabled run passed
+28 focused tests with the [Open CASCADE comparison](../modules/solid-kernels.md)
+enabled. The Python build also passed Clippy and all 9 package smoke tests.
+Both road recordings matched replay in fresh processes.
 
 From the Trellis repository root with the pinned Rust toolchain and project dependencies installed, run the following commands. The first selects focused regression tests. The remaining commands check the broader build, lint rules and integration suites. Look for zero failed tests and a successful exit for each command.
 
 ```powershell
-cargo test -p trellis --lib -- Constraint HostProtects HostExpires TiltedBore RoadFlow
+cargo test -p trellis --lib -- Csg Extrusion Constraint HostProtects HostExpires TiltedBore RoadFlow
 cargo test -p trellis --lib -- SortedPairs CastTraits ViewportResolves Sketch3dViewport SketchPreview SketchAsync SketchSave
 cargo check --all-targets
 cargo clippy --all-targets -- -D warnings

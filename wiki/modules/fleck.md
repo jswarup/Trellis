@@ -25,7 +25,7 @@ For measurements in model coordinates, convert a sketch workplane into a checked
 `fleck` reads 3D assets and point clouds, edits sketches and builds meshes from sketch profiles. For the proposed editable solid model and the current limits of mesh operations, see the [solid modeling and diagnosis plan](../plans/solid-modeling-and-diagnosis.md).
 - **3D Solid Sweep (`sketch_sweep.rs`)**: Sweeps 2D closed sketch profiles along arbitrary 3D spatial paths using Frenet-Serret and Bishop rotation-minimizing parallel transport frames.
 - **3D Solid Loft (`sketch_loft.rs`)**: Lofts between multiple distinct planar cross-sections with parametric curve correspondence and smooth skin interpolation.
-- **Constructive solid geometry** (`sketch_csg.rs`) offers experimental union, difference and intersection operations on triangle meshes. See the [known limitation](#42-centroid-parity-csg-sketch_csgrs).
+- **Constructive solid geometry** (`sketch_csg.rs`) offers [experimental Boolean operations](#42-combining-orthogonal-solids) on orthogonal extrusions and earlier Boolean results.
 - **Extrusion and revolve** (`sketch_extrude.rs`, `sketch_revolve.rs`) extend a profile along the workplane normal or rotate it around the workplane X or Y axis.
 - **Adaptive Sagitta Tessellation (`sketch_tessellate.rs`)**: Converts parametric curves into piecewise-linear chords respecting max sagitta chordal error tolerances.
 - **Asset Normalization & Buffers (`geometry.rs`)**: Packs vertex positions, calculated surface normals, and triangle indices into flat GPU-ready buffers (`GeometryAsset`).
@@ -84,7 +84,7 @@ flowchart TD
 | `hinge.rs` | `HingeLink`, `CoupledLinkage`, `HingePose`, `LinkSpec` | Planar hinge dynamics and parallel multi-link chains behind `IStagedWork` and `CpuOutputPartition`. |
 | `sketch_sweep.rs` | `SketchSweep` | 3D solid sweep extruding 2D profiles along a 3D guide path using normal-reorthogonalized frames (`SweepDocument`, `SweepSingleProfile`). |
 | `sketch_loft.rs` | `LoftSection`, `SketchLoft` | 3D solid lofting across cross-sections using uniform arc-length resampling and linear quad skinning. |
-| `sketch_csg.rs` | `CsgOp`, `SketchCsg` | Mesh Boolean operations (`Union`, `Difference`, `Intersection`) filtering input triangles by centroid parity ray-casting. |
+| `sketch_csg.rs` | `CsgOp`, `SketchCsg`, `CsgSolid`, `CsgError` | Combine physical solids, preserve double-precision coordinates and distinguish an empty result from an unsupported operation. |
 | `sketch_extrude.rs` | `SketchExtrude` | Extracts closed contours with source IDs and triangulates caps. |
 | `extrusion.rs` | `Extrusion` | Owns the section, workplane, loop nesting, edge ranges, measurements and triangle-to-face mapping. |
 | `sketch_revolve.rs` | `RevolveAxis`, `SketchRevolveOptions`, `SketchRevolve` | Rotational solid revolution around workplane `X` or `Y` axis with end-cap triangulation. |
@@ -163,10 +163,81 @@ depth again to rebuild it. The [Fleck tests](../../src/atrium/fleck/_tests.rs)
 check binary sketch reopening, measurements, undo and the direction of each
 shared triangle edge.
 
-### 4.2 Centroid-Parity CSG (`sketch_csg.rs`)
-`SketchCsg::Apply(mesh_a, mesh_b, op)` computes `CsgOp::Union`, `CsgOp::Difference`, or `CsgOp::Intersection` by classifying each existing input triangle's centroid with ray-casting parity against the partner mesh without splitting faces.
+### 4.2 Combining orthogonal solids
 
-**Known limitation, 23 December 2026 at `6a13572`.** Each extruded mesh can have its own center and display scale. [SketchCsg](../../src/atrium/fleck/sketch_csg.rs) compares these display coordinates directly. In a [two-cube check](../plans/solid-modeling-and-diagnosis.md#a-failure-to-fix-before-trusting-solids), boxes separated by 20 mm returned eight intersection faces. Treat these results as experimental and avoid using them to establish clearance or volume.
+Start with two cubes, each 20 mm on a side. Keep the first at X = 0 and
+move the second along X. **Union** keeps material in either cube.
+**Intersection** keeps only the shared material. **Difference** removes
+the second cube from the first.
+
+| Second cube starts at | Union (mm³) | Intersection (mm³) | Difference (mm³) | Union X bounds (mm) |
+| ---: | ---: | ---: | ---: | --- |
+| 0 mm | 8,000 | 8,000 | Empty | 0 to 20 |
+| 10 mm | 12,000 | 4,000 | 4,000 | 0 to 30 |
+| 20 mm | 16,000 | Empty | 8,000 | 0 to 40 |
+| 40 mm | 16,000 | Empty | 8,000 | 0 to 60 |
+
+When the cubes share a face, their intersection has zero volume. Their union
+has no internal face. When they meet only at an edge or a corner, joining
+them would create a boundary that branches or pinches. Trellis rejects that
+union with `NonManifoldContact`.
+
+**Run the example.** Open PowerShell in the folder containing `Cargo.toml`
+with the [project toolchain](../README.md#run-one-small-check) installed.
+The following command runs the [Fleck checks](../../src/atrium/fleck/_tests.rs)
+without a desktop or graphics device. Look for `SketchCsgBooleanOperations`,
+`SketchCsgPlacementAndLimits`, `SketchCsgTranslationSweep` and `SketchCsgWorkLimit` to pass.
+
+```powershell
+cargo test -p trellis --lib --no-default-features --features tests -- SketchCsg
+```
+
+The translation sweep moves the second cube from −30 to +30 in steps of 10
+along each of the three axes. Across 343 placements and three operations,
+the expected outcomes are 668 solids, 317 empty results and 44 rejected
+unions that would connect pieces only at an edge or corner.
+
+**For callers.** [SketchCsg::Evaluate](../../src/atrium/fleck/sketch_csg.rs)
+accepts two geometry assets and a `CsgOp`. It returns one of three outcomes.
+
+| Result | Meaning |
+| --- | --- |
+| `Ok(Some(asset))` | Read `asset.Csg().unwrap().Volume()` in cubic sketch units and `asset.WorldBounds()` in world coordinates. The result can be used as another operand. |
+| `Ok(None)` | The operation succeeded with no material left. No display mesh is needed. |
+| `Err(CsgError)` | The inputs, precision, topology or work limit prevented the operation. Do not infer a volume from this result. |
+
+`SketchCsg::Apply` remains available to callers requiring a nonempty display
+asset. It returns a string error for an empty result. Use `Evaluate` when
+making decisions about interference or material removal.
+
+**What the calculation uses.** Each operand supplies its local boundary
+planes and tests whether a point is inside it. The solver expresses both sets
+of planes in the first operand's workplane. Between consecutive planes, each
+open cell lies entirely inside or outside each operand. Trellis sums the
+volumes of the retained cells and builds shared vertices and outward-facing
+triangles only where material meets empty space. `GeometryAsset::ModelVertex`
+returns a double-precision world point for a solid vertex. The viewer uses its
+own normalized copies. The tests also integrate the oriented triangles and
+require each shared edge to appear twice in opposite directions.
+
+[Comparing solid kernels](solid-kernels.md) shows how to opt into Open CASCADE
+for a circular bore or a cut at an angle. Both solvers implement `IBooleanKernel`.
+Read `ModelVolume()`, `ModelUnits()` and `ModelVertex(i)` on the returned asset
+to inspect measurements in model space, regardless of the chosen solver.
+
+**Native solver scope, 25 December 2026.** Profile sides must follow the
+sketch X or Y axes. Both workplanes must have the same set of three axes,
+allowing axis swaps and reversals. They can rotate together. Holes with
+straight, axis-aligned sides and negative depths are supported. Unit labels
+must match. Two standalone profiles use the caller's common unit. Imported
+display meshes, curved walls and oblique cuts need a different solver.
+
+Coincident planes share one coordinate. Distinct planes separated by at most
+`1e-9` sketch units are ambiguous. The solver also rejects placements that
+lose too much precision when transformed back. It limits each axis to 4,096
+input planes before deduplication, the partition to 65,536 cells and the
+estimated number of profile edge tests to 16,777,216. A Boolean result keeps
+its partition in memory. It has no persistent feature history or face keys.
 
 ---
 

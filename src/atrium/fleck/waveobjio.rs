@@ -590,6 +590,34 @@ impl IGrammar< WaveObjParserCtx> for WaveObjGrammar
 }
 
 //---------------------------------------------------------------------------------------------------------------------------------
+/// Reads a Wavefront .obj stream in line-aligned 64 KiB batches, checking cancellation between reads.
+pub(crate) fn  ReadWaveObj(
+    reader: &mut impl std::io::BufRead,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result< WaveObjModel, String>
+{
+    const BATCH: usize = 64 * 1024;
+    let mut text = String::with_capacity( BATCH);
+    let mut ctx = WaveObjParserCtx::New( 1024);
+    loop {
+        if cancelled.load( std::sync::atomic::Ordering::Acquire) {
+            return Err( "Loading cancelled.".into());
+        }
+        let     end = reader.read_line( &mut text).map_err( |error| error.to_string())? == 0;
+        if !text.is_empty() && ( end || text.len() >= BATCH) {
+            let mut stream = FixedStream::from( text.as_str());
+            WaveObjGrammar.ParseStream( &mut stream, &mut ctx).map_err( |error| error.to_string())?;
+            text.clear();
+        }
+        if end {
+            break;
+        }
+    }
+    drop( text);
+    Ok( WaveObjModel::Create( ctx))
+}
+
+//---------------------------------------------------------------------------------------------------------------------------------
 /// Parses a Wavefront .obj file from a string slice.
 pub fn  ParseWaveObj( input: &str) -> Result< WaveObjModel, String>
 {

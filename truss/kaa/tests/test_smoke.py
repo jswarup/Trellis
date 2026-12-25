@@ -32,6 +32,24 @@ class TestTrellisPackage(unittest.TestCase):
         self.assertEqual(info.name, "Matrix_A")
         self.assertIn("Var(A[1,0])", info.selected_term)
 
+    def test_solid_operations(self):
+        import trellis
+
+        sketch = trellis.SketchDocument()
+        sketch.add_line(0, 0, 4, 0)
+        sketch.add_line(4, 0, 4, 3)
+        sketch.add_line(4, 3, 0, 3)
+        sketch.add_line(0, 3, 0, 0)
+        block = sketch.extrude(5)
+        cut = block.boolean(sketch.extrude(2), "difference")
+        self.assertIsInstance(cut, trellis.GeometryAsset)
+        self.assertEqual(cut.model_units, "mm")
+        self.assertAlmostEqual(cut.model_volume, 36)
+        self.assertAlmostEqual(block.model_volume, 60)
+        self.assertIsNone(cut.boolean(block, "difference"))
+        with self.assertRaises(ValueError):
+            block.boolean(block, "union", backend="unknown")
+
     def test_parse_obj(self):
         import trellis
 
@@ -43,6 +61,8 @@ class TestTrellisPackage(unittest.TestCase):
             "f 1 2 3\n"
         )
         asset = session.parse_obj(obj_data)
+        self.assertIsNone(asset.model_units)
+        self.assertIsNone(asset.model_volume)
         self.assertEqual(asset.vertex_count, 3)
         self.assertEqual(asset.face_count, 1)
         self.assertFalse(asset.is_point_cloud)

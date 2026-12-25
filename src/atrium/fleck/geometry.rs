@@ -7,6 +7,8 @@ use crate::silo::{Arr, Buff, IArr, IArrMut, USeg};
 
 // Validated geometry assets, normalized vertices, labels, samples, and conversion helpers.
 
+mod boundary;
+
 //-------------------------------------------------------------------------------------------------
 
 /// Position and display-color record for a normalized geometry vertex.
@@ -186,6 +188,7 @@ enum SolidModel
 {
     Extrusion( super::Extrusion),
     Boolean( super::CsgSolid),
+    Boundary( boundary::Boundary),
 }
 
 /// Owns validated geometry buffers and the metadata needed to inspect and render them.
@@ -243,6 +246,38 @@ impl GeometryAsset
     {
         let SolidModel::Boolean( model) = self._Solid.as_deref()? else { return None; };
         Some( model)
+    }
+
+    // Return the authoritative model measurement, including analytic curved faces.
+    pub fn  ModelVolume( &self) -> Option< f64>
+    {
+        Some( match self._Solid.as_deref()?
+        {
+            SolidModel::Extrusion( model) => model.Volume(),
+            SolidModel::Boolean( model) => model.Volume(),
+            SolidModel::Boundary( model) => model.Volume(),
+        })
+    }
+
+    pub fn  ModelUnits( &self) -> Option< &str>
+    {
+        Some( match self._Solid.as_deref()?
+        {
+            SolidModel::Extrusion( model) => model.Units(),
+            SolidModel::Boolean( model) => model.Units(),
+            SolidModel::Boundary( model) => model.Units(),
+        })
+    }
+
+    // Use the model's own coordinates when the display asset has solid provenance.
+    pub fn  ModelVertex( &self, index: u32) -> Option< crate::xeom::Point3>
+    {
+        match self._Solid.as_deref()?
+        {
+            SolidModel::Extrusion( model) => model.Vertex( index),
+            SolidModel::Boolean( model) => model.Vertices().Get( index).copied().map( Into::into),
+            SolidModel::Boundary( model) => model.Vertex( index),
+        }
     }
 
     /// Attaches an independent point stream in source units, with matching depth prefixes.
