@@ -24,6 +24,32 @@ pub enum CsgOp
     Intersection,
 }
 
+impl CsgOp
+{
+    // Stable operation names shared by Flux recordings and Python calls.
+    pub fn  Name( self) -> &'static str
+    {
+        match self
+        {
+            Self::Union => "union",
+            Self::Intersection => "intersection",
+            Self::Difference => "difference",
+        }
+    }
+
+    // Decode only the supported operations.
+    pub fn  FromName( name: &str) -> Option< Self>
+    {
+        match name
+        {
+            "union" => Some( Self::Union),
+            "intersection" => Some( Self::Intersection),
+            "difference" => Some( Self::Difference),
+            _ => None,
+        }
+    }
+}
+
 /// Failures are separate from a valid operation yielding no material.
 #[derive( Clone, Debug, PartialEq, Eq)]
 pub enum CsgError

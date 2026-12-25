@@ -144,6 +144,10 @@ returns `None`. A mesh or a native result has no Open CASCADE steps.
    triangles for display. Foreign shapes stay inside that call. Replay
    runs the full recipe and checks the previous volumes of unchanged
    steps to a relative tolerance of `1e-8`, even for an empty final result.
+   Each step also checks what its inputs can produce. A union must contain
+   at least the larger input volume. An intersection cannot exceed the
+   smaller one. A cut can remove at most the cutter's volume. These limits
+   catch impossible results. The probe in the example above checks placement.
 4. [Boundary checks](../../src/atrium/fleck/geometry/boundary.rs) reject
    invalid triangles, edges without exactly two opposite uses and vertices
    with disconnected groups of faces. The mesh must agree with the measured

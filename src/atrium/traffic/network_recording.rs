@@ -1,7 +1,8 @@
 // network_recording.rs ---------------------------------------------------------------------------
 //! Self-contained Flux recording for a multi-route road network and its verified trace.
 
-use super::network::{ RoadNetworkInput, RoadNetworkRun, RoadNode, SignalPhase, TurnLink };
+use super::network::{ RoadNetworkInput, RoadNetworkRun, RoadNode, SignalPhase, TurnLink, NetworkSample };
+use crate::atrium::recording::IRecordedSample;
 use crate::flux::{ FluxFile, FluxValue as V };
 use crate::silo::{ Buff, Stash };
 
@@ -9,26 +10,28 @@ const SCHEMA: &str = "trellis.road-network";
 
 //-------------------------------------------------------------------------------------------------
 
+impl IRecordedSample for NetworkSample
+{
+    // Preserve the version 1 field order.
+    fn  Row( &self) -> V
+    {
+        let     nodes = V::Array( Buff::FromDispenser( self.nodes.Size(), |j| {
+            let     n = self.nodes[j];
+            V::Array( crate::Buff![
+                V::U64( n.road_id.into()),
+                V::U64( n.outside.into()),
+                V::U64( n.on_road.into()),
+                V::U64( n.departed.into()),
+            ])
+        }));
+        V::Array( crate::Buff![V::U64( self.step.into()), V::U64( self.arrived), nodes])
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
 impl RoadNetworkRun
 {
-    fn  Rows( &self) -> V
-    {
-        let     samples = self.Samples();
-        V::Array( Buff::FromDispenser( samples.Size(), |i| {
-            let     s = &samples[i];
-            let     nodes = V::Array( Buff::FromDispenser( s.nodes.Size(), |j| {
-                let     n = s.nodes[j];
-                V::Array( crate::Buff![
-                    V::U64( n.road_id.into()),
-                    V::U64( n.outside.into()),
-                    V::U64( n.on_road.into()),
-                    V::U64( n.departed.into()),
-                ])
-            }));
-            V::Array( crate::Buff![V::U64( s.step.into()), V::U64( s.arrived), nodes])
-        }))
-    }
-
     /// Encode the complete network topology, signals, horizon, and trace into a Flux file.
     pub fn  File( &self) -> Result< FluxFile, String>
     {
@@ -69,7 +72,7 @@ impl RoadNetworkRun
             ( "Nodes", nodes),
             ( "Links", links),
             ( "Signals", signals),
-            ( "Rows", self.Rows()),
+            ( "Rows", NetworkSample::Rows( self.Samples())),
         ]);
         Ok( FluxFile::New( SCHEMA, 1, payload)?)
     }
@@ -150,10 +153,11 @@ impl RoadNetworkRun
             signals: signals.IntoBuff(),
             steps,
         })?;
-        if data.Get( "Initial")?.UInt()? != run.InitialVehicles() || data.Get( "Rows")? != &run.Rows()
+        if data.Get( "Initial")?.UInt()? != run.InitialVehicles()
         {
-            return Err( "Recorded network counts disagree with replay".into());
+            return Err( "Recorded initial vehicle count disagrees with replay".into());
         }
+        NetworkSample::VerifyRows( run.Samples(), data.Get( "Rows")?, SCHEMA)?;
         Ok( run)
     }
 }

@@ -1,7 +1,7 @@
 // network.rs -------------------------------------------------------------------------------------
 //! Order-independent discrete-step multi-route road network simulation with conservation checks.
 
-use crate::silo::{ Arr, Buff, Stash };
+use crate::silo::{ Arr, Buff, IArr, Stash };
 
 // Each vehicle traverses at most one directed link per step. Tie resolution uses explicit
 // priority followed by canonical road IDs, never the storage order of input records.
@@ -51,8 +51,8 @@ impl SignalPhase
         {
             return false;
         }
-        let     phase = ( step.saturating_sub( 1).wrapping_add( self.offset)) % self.period;
-        phase < self.green_steps
+        let     elapsed = u64::from( step.saturating_sub( 1)) + u64::from( self.offset);
+        elapsed % u64::from( self.period) < u64::from( self.green_steps)
     }
 }
 
@@ -96,23 +96,37 @@ pub struct RoadNetworkRun
 
 //-------------------------------------------------------------------------------------------------
 
-/// Working travel-time state for one road segment during simulation.
+/// State owned by one road. Deposits in _Due become eligible at the start of the indexed step.
 struct NodeState
 {
     _Node:      RoadNode,
     _Outside:   u32,
+    _OnRoad:    u32,
     _Ready:     u32,
-    _Delayed:   Buff< u32>,
+    _Due:       Buff< u32>,
     _Departed:  u32,
+    _Green:     bool,
+    _Free:      u32,
+    _Incoming:  u32,
 }
 
 impl NodeState
 {
-    fn  OnRoad( &self) -> u32
+    // A delay longer than the run cannot mature. Storage depends only on the simulated horizon.
+    fn  New( node: RoadNode, steps: u32) -> Self
     {
-        let mut total = self._Ready;
-        self._Delayed.Traverse( |&count| total = total.saturating_add( count));
-        total
+        let     slots = if node.travel_seconds > 0 && node.travel_seconds < steps { steps + 1 } else { 0 };
+        Self {
+            _Node:      node,
+            _Outside:   node.initial_outside,
+            _OnRoad:    node.initial_on_road,
+            _Ready:     node.initial_on_road,
+            _Due:       Buff::FromDispenser( slots, |_| 0),
+            _Departed:  0,
+            _Green:     true,
+            _Free:      0,
+            _Incoming:  0,
+        }
     }
 
     fn  Snapshot( &self) -> NodeSample
@@ -120,53 +134,70 @@ impl NodeState
         NodeSample {
             road_id:  self._Node.id,
             outside:  self._Outside,
-            on_road:  self.OnRoad(),
+            on_road:  self._OnRoad,
             departed: self._Departed,
         }
     }
 
-    // Add newly admitted vehicles into the travel pipeline.
-    fn  Enqueue( &mut self, count: u32)
+    // Count admitted vehicles immediately. Schedule eligibility only if it falls inside the run.
+    fn  Enqueue( &mut self, count: u32, firstStep: u32)
     {
-        if count == 0
-        {
-            return;
-        }
+        self._OnRoad += count;
         let     delay = self._Node.travel_seconds;
         if delay == 0
         {
-            self._Ready = self._Ready.saturating_add( count);
+            self._Ready += count;
         }
-        else
+        else if let Some( due) = firstStep.checked_add( delay)
+            && due < self._Due.Size()
         {
-            let     slot = delay - 1;
-            self._Delayed[slot] = self._Delayed[slot].saturating_add( count);
+            self._Due[due] += count;
         }
     }
 
-    // Advance delayed buckets by one second so matured vehicles become eligible next step.
-    fn  AdvanceDelay( &mut self)
+    // Admit outside arrivals before taking the downstream capacity snapshot.
+    fn  Admit( &mut self, step: u32) -> Result< (), String>
     {
-        let     len = self._Delayed.Size();
-        if len == 0
+        if step < self._Due.Size()
         {
-            return;
+            self._Ready += self._Due[step];
         }
-        self._Ready = self._Ready.saturating_add( self._Delayed[0]);
-        let mut i = 1u32;
-        while i < len
-        {
-            self._Delayed[i - 1] = self._Delayed[i];
-            i += 1;
-        }
-        self._Delayed[len - 1] = 0;
+        let     waiting = u64::from( self._Outside) + u64::from( self._Node.external_arrival_per_step);
+        let     available = self._Node.capacity - self._OnRoad;
+        let     admitted = waiting.min( u64::from( available)) as u32;
+        self._Outside = u32::try_from( waiting - u64::from( admitted))
+            .map_err( |_| format!( "Road {} outside count exceeds u32 at step {step}", self._Node.id))?;
+        self.Enqueue( admitted, step);
+        self._Free = available - admitted;
+        self._Incoming = 0;
+        self._Green = true;
+        Ok(())
+    }
+
+    // Serving a vehicle cannot free an admission slot until the next step.
+    fn  Serve( &mut self, capacity: u32) -> u32
+    {
+        let     count = if self._Green { self._Ready.min( capacity) } else { 0 };
+        self._Ready -= count;
+        self._OnRoad -= count;
+        count
     }
 }
 
-// Find a sorted node slot by `road_id`.
-fn  FindNode( states: Arr< '_, NodeState>, roadId: u32) -> Option< u32>
+/// Resolved road slots in the canonical state buffer, ordered by priority then road IDs.
+struct Turn
 {
-    states.USeg().BinarySearch( |i| states[i]._Node.id.cmp( &roadId)).ok()
+    _From:      u32,
+    _To:        u32,
+    _Capacity:  u32,
+    _Priority:  u32,
+}
+
+// Resolve references once. The saved input retains its original IDs and order.
+fn  Resolve( nodes: Arr< '_, RoadNode>, id: u32) -> Result< u32, String>
+{
+    nodes.USeg().BinarySearch( |i| nodes[i].id.cmp( &id))
+        .map_err( |_| format!( "Unknown road ID {id}"))
 }
 
 //-------------------------------------------------------------------------------------------------
@@ -212,140 +243,89 @@ impl RoadNetworkRun
             i += 1;
         }
 
-        // Canonicalize links by (priority, from_road, to_road).
-        let mut links = input.links.clone();
-        links.MutArr().QSort( |a, b| {
-            ( a.priority, a.from_road, a.to_road) < ( b.priority, b.from_road, b.to_road)
-        });
-        let mut states_stash = Stash::WithCapacity( nodes.Size());
-        let mut initial = 0u64;
-        nodes.Traverse( |node| {
-            initial += u64::from( node.initial_outside) + u64::from( node.initial_on_road);
-            states_stash.Push( NodeState {
-                _Node:     *node,
-                _Outside:  node.initial_outside,
-                _Ready:    node.initial_on_road,
-                _Delayed:  Buff::FromDispenser( node.travel_seconds, |_| 0),
-                _Departed: 0,
+        // Resolve all links and signals once, before allocating the trace.
+        let mut turns = Stash::WithCapacity( input.links.Size());
+        let mut i = 0;
+        while i < input.links.Size()
+        {
+            let     link = input.links[i];
+            turns.Push( Turn {
+                _From:      Resolve( nodes.Arr(), link.from_road)?,
+                _To:        Resolve( nodes.Arr(), link.to_road)?,
+                _Capacity:  link.capacity_per_step,
+                _Priority:  link.priority,
             });
+            i += 1;
+        }
+        turns.MutArr().QSort( |a, b| {
+            ( a._Priority, a._From, a._To) < ( b._Priority, b._From, b._To)
         });
-        let mut states = states_stash.IntoBuff();
-
-        // Validate links and signals against canonical road IDs.
-        let mut l = 0u32;
-        while l < links.Size()
+        let mut signals = Stash::WithCapacity( input.signals.Size());
+        let mut i = 0;
+        while i < input.signals.Size()
         {
-            let     link = links[l];
-            if FindNode( states.Arr(), link.from_road).is_none() || FindNode( states.Arr(), link.to_road).is_none()
+            let     phase = input.signals[i];
+            if phase.period == 0 || phase.green_steps > phase.period
             {
-                return Err( format!( "Link {} -> {} references unknown road", link.from_road, link.to_road));
+                return Err( format!( "Invalid signal on road {}", phase.road_id));
             }
-            l += 1;
-        }
-        let mut s = 0u32;
-        while s < input.signals.Size()
-        {
-            let     sig = input.signals[s];
-            if FindNode( states.Arr(), sig.road_id).is_none() || sig.period == 0 || sig.green_steps > sig.period
-            {
-                return Err( format!( "Invalid signal on road {}", sig.road_id));
-            }
-            s += 1;
+            signals.Push( ( Resolve( nodes.Arr(), phase.road_id)?, phase));
+            i += 1;
         }
 
+        let mut initial = 0u64;
+        let mut perStep = 0u64;
+        let mut states = Buff::FromDispenser( nodes.Size(), |i| {
+            let     node = nodes[i];
+            initial += u64::from( node.initial_outside) + u64::from( node.initial_on_road);
+            perStep += u64::from( node.external_arrival_per_step);
+            NodeState::New( node, input.steps)
+        });
         let mut samples = Stash::WithCapacity( input.steps + 1);
         samples.Push( NetworkSample {
             step:    0,
             arrived: 0,
             nodes:   Buff::FromDispenser( states.Size(), |k| states[k].Snapshot()),
         });
-        let mut arrived = 0u64;
-        let mut step = 1u32;
+        let mut step = 1;
         while step <= input.steps
         {
-            // 1. Add external arrivals and admit into available capacity.
-            let mut k = 0u32;
-            while k < states.Size()
+            let mut i = 0;
+            while i < states.Size()
             {
-                let     arr = states[k]._Node.external_arrival_per_step;
-                arrived += u64::from( arr);
-                states[k]._Outside = states[k]._Outside.saturating_add( arr);
-                let     free = states[k]._Node.capacity.saturating_sub( states[k].OnRoad());
-                let     admitted = states[k]._Outside.min( free);
-                states[k]._Outside -= admitted;
-                states[k].Enqueue( admitted);
-                k += 1;
+                states[i].Admit( step)?;
+                i += 1;
             }
+            signals.Arr().Traverse( |&( slot, phase)| states[slot]._Green &= phase.IsGreen( step));
 
-            // 2. Snapshot eligible vehicles and downstream free capacity so each vehicle moves at most once.
-            let mut avail_ready = Buff::FromDispenser( states.Size(), |idx| states[idx]._Ready);
-            let mut avail_free = Buff::FromDispenser( states.Size(), |idx| {
-                states[idx]._Node.capacity.saturating_sub( states[idx].OnRoad())
+            // Exits have priority. Each turn reserves space without making its arrivals eligible.
+            let mut i = 0;
+            while i < states.Size()
+            {
+                let     state = &mut states[i];
+                let     exited = state.Serve( state._Node.exit_capacity);
+                state._Departed = state._Departed.checked_add( exited)
+                    .ok_or_else( || format!( "Road {} departures exceed u32 at step {step}", state._Node.id))?;
+                i += 1;
+            }
+            turns.Arr().Traverse( |turn| {
+                let     allowed = states[turn._To]._Free.min( turn._Capacity);
+                let     moved = states[turn._From].Serve( allowed);
+                states[turn._To]._Free -= moved;
+                states[turn._To]._Incoming += moved;
             });
-            let     green = |roadId: u32| -> bool {
-                let mut ok = true;
-                input.signals.Traverse( |sig| {
-                    if sig.road_id == roadId && !sig.IsGreen( step)
-                    {
-                        ok = false;
-                    }
-                });
-                ok
-            };
 
-            // 3. Process external exits first (gated by signal and exit_capacity).
-            let mut e = 0u32;
-            while e < states.Size()
-            {
-                let     roadId = states[e]._Node.id;
-                let     exitCap = states[e]._Node.exit_capacity;
-                if exitCap > 0 && green( roadId)
-                {
-                    let     served = avail_ready[e].min( exitCap);
-                    avail_ready[e] -= served;
-                    states[e]._Ready -= served;
-                    states[e]._Departed = states[e]._Departed.saturating_add( served);
-                }
-                e += 1;
-            }
-
-            // 4. Resolve competing links in canonical (priority, from_road, to_road) order.
-            let mut incoming = Buff::FromDispenser( states.Size(), |_| 0u32);
-            let mut li = 0u32;
-            while li < links.Size()
-            {
-                let     link = links[li];
-                let     from = FindNode( states.Arr(), link.from_road).unwrap();
-                let     to = FindNode( states.Arr(), link.to_road).unwrap();
-                if green( link.from_road) && link.capacity_per_step > 0
-                {
-                    let     moved = avail_ready[from].min( avail_free[to]).min( link.capacity_per_step);
-                    avail_ready[from] -= moved;
-                    avail_free[to] -= moved;
-                    states[from]._Ready -= moved;
-                    incoming[to] = incoming[to].saturating_add( moved);
-                }
-                li += 1;
-            }
-
-            // 5. Advance travel delay pipelines and deposit transferred vehicles (eligible next step).
-            let mut d = 0u32;
-            while d < states.Size()
-            {
-                states[d].AdvanceDelay();
-                states[d].Enqueue( incoming[d]);
-                d += 1;
-            }
-
-            // 6. Verify strict global vehicle conservation and road capacity invariants.
-            let     snapshot = Buff::FromDispenser( states.Size(), |idx| states[idx].Snapshot());
+            // Transfers start their travel clock next second. Publish one checked row per step.
+            let     arrived = perStep * u64::from( step);
             let mut total = 0u64;
-            let     ok = snapshot.Span( |s| {
-                let     idx = FindNode( states.Arr(), s.road_id).unwrap();
-                total += u64::from( s.outside) + u64::from( s.on_road) + u64::from( s.departed);
-                s.on_road <= states[idx]._Node.capacity
+            let     snapshot = Buff::FromDispenser( states.Size(), |slot| {
+                let     state = &mut states[slot];
+                state.Enqueue( state._Incoming, step + 1);
+                let     row = state.Snapshot();
+                total += u64::from( row.outside) + u64::from( row.on_road) + u64::from( row.departed);
+                row
             });
-            if !ok || total != initial + arrived
+            if total != initial + arrived || !states.Span( |s| s._Ready <= s._OnRoad && s._OnRoad <= s._Node.capacity)
             {
                 return Err( format!( "Conservation or capacity check failed at step {step}"));
             }

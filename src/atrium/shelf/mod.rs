@@ -33,6 +33,15 @@ pub struct ShelfInput
     pub delivery_events:   Buff< u32>,
 }
 
+/// An uninterrupted interval of usable shelf, including any leftover width at the right.
+#[derive( Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShelfBay
+{
+    pub start_mm:  u32,
+    pub width_mm:  u32,
+    pub capacity:  u32,
+}
+
 /// Stock counts after one demand/delivery event pair.
 #[derive( Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShelfSample
@@ -50,6 +59,7 @@ pub struct ShelfSample
 pub struct ShelfRun
 {
     _Input:     ShelfInput,
+    _Bays:      Buff< ShelfBay>,
     _Capacity:  u32,
     _Samples:   Buff< ShelfSample>,
 }
@@ -58,92 +68,87 @@ impl ShelfRun
 {
     pub fn  Input( &self) -> &ShelfInput { &self._Input }
 
+    pub fn  Bays( &self) -> Arr< '_, ShelfBay> { self._Bays.Arr() }
+
     pub fn  Capacity( &self) -> u32 { self._Capacity }
 
     pub fn  Samples( &self) -> Arr< '_, ShelfSample> { self._Samples.Arr() }
 
-    // Validate reserved spans (no zero width, overflow, out-of-bounds, or overlap) and return usable width.
-    fn  UsableWidth( input: &ShelfInput) -> Result< u32, String>
+    // A product must fit entirely between reservations. Retain even the gaps too narrow to use.
+    fn  Layout( input: &ShelfInput) -> Result< ( Buff< ShelfBay>, u32), String>
     {
         if input.shelf_width_mm == 0 || input.product_width_mm == 0
         {
             return Err( "Shelf and product widths must be positive millimetres".into());
         }
         let mut spans = input.reserved.clone();
-        spans.MutArr().QSort( |a, b| ( a.start_mm, a.width_mm) < ( b.start_mm, b.width_mm));
-        let mut prev_end = 0u32;
-        let mut reserved_total = 0u32;
-        let mut i = 0u32;
+        spans.MutArr().QSort( |a, b| a.start_mm < b.start_mm);
+        let mut bays = Stash::WithCapacity( spans.Size().saturating_add( 1));
+        let mut capacity = 0;
+        let mut gap = |start: u32, end: u32| {
+            if start < end
+            {
+                let     width = end - start;
+                let     slots = width / input.product_width_mm;
+                bays.Push( ShelfBay { start_mm: start, width_mm: width, capacity: slots });
+                capacity += slots;
+            }
+        };
+        let mut cursor = 0;
+        let mut i = 0;
         while i < spans.Size()
         {
             let     span = spans[i];
-            if span.width_mm == 0
+            if span.width_mm == 0 || span.start_mm < cursor
             {
-                return Err( "Reserved shelf span width must be positive".into());
+                return Err( format!( "Invalid or overlapping reservation at {} mm", span.start_mm));
             }
             let     end = span.start_mm.checked_add( span.width_mm)
-                .ok_or_else( || String::from( "Reserved shelf span overflows shelf bounds"))?;
-            if end > input.shelf_width_mm
-            {
-                return Err( format!( "Reserved span ending at {end} mm exceeds shelf width {} mm", input.shelf_width_mm));
-            }
-            if i > 0 && span.start_mm < prev_end
-            {
-                return Err( "Reserved shelf spans overlap".into());
-            }
-            prev_end = end;
-            reserved_total += span.width_mm;
+                .filter( |&end| end <= input.shelf_width_mm)
+                .ok_or_else( || format!( "Reservation at {} mm exceeds shelf width", span.start_mm))?;
+            gap( cursor, span.start_mm);
+            cursor = end;
             i += 1;
         }
-        Ok( input.shelf_width_mm - reserved_total)
+        gap( cursor, input.shelf_width_mm);
+        Ok( ( bays.IntoBuff(), capacity))
     }
 
     /// Compute capacity, simulate starting full through demand and delivery events, and verify stock conservation.
     pub fn  Run( input: ShelfInput) -> Result< Self, String>
     {
-        let     usable = Self::UsableWidth( &input)?;
-        let     capacity = usable / input.product_width_mm;
+        let     ( bays, capacity) = Self::Layout( &input)?;
         let     steps = input.demand_events.Size().max( input.delivery_events.Size());
-        let mut remaining = capacity;
-        let mut sold_total = 0u32;
-        let mut missed_total = 0u32;
-        let mut accepted_total = 0u32;
-        let mut rejected_total = 0u32;
-
-        let mut samples = Stash::WithCapacity( steps + 1);
-        samples.Push( ShelfSample { step: 0, remaining, ..ShelfSample::default() });
-        let mut step = 1u32;
+        let     rows = steps.checked_add( 1).ok_or( "Too many shelf events")?;
+        let mut samples = Stash::WithCapacity( rows);
+        let mut state = ShelfSample { remaining: capacity, ..ShelfSample::default() };
+        samples.Push( state);
+        let mut step = 1;
         while step <= steps
         {
+            let     add = |total: u32, count: u32, field: &str| {
+                total.checked_add( count).ok_or_else( || format!( "Shelf {} {field} exceeds u32 at step {step}", input.shelf_id))
+            };
             let     demand = input.demand_events.Arr().Get( step - 1).copied().unwrap_or( 0);
-            let     sold_now = remaining.min( demand);
-            remaining -= sold_now;
-            sold_total = sold_total.saturating_add( sold_now);
-            missed_total = missed_total.saturating_add( demand - sold_now);
+            let     sold = state.remaining.min( demand);
+            state.remaining -= sold;
+            state.sold = add( state.sold, sold, "sales")?;
+            state.missed = add( state.missed, demand - sold, "missed demand")?;
 
             let     delivery = input.delivery_events.Arr().Get( step - 1).copied().unwrap_or( 0);
-            let     free = capacity - remaining;
-            let     accepted_now = delivery.min( free);
-            remaining += accepted_now;
-            accepted_total = accepted_total.saturating_add( accepted_now);
-            rejected_total = rejected_total.saturating_add( delivery - accepted_now);
-
-            // Conservation invariant: opening + accepted == sold + remaining.
-            if u64::from( capacity) + u64::from( accepted_total) != u64::from( sold_total) + u64::from( remaining)
+            let     accepted = delivery.min( capacity - state.remaining);
+            state.remaining += accepted;
+            state.accepted_deliveries = add( state.accepted_deliveries, accepted, "accepted deliveries")?;
+            state.rejected_deliveries = add( state.rejected_deliveries, delivery - accepted, "rejected deliveries")?;
+            if u64::from( capacity) + u64::from( state.accepted_deliveries) != u64::from( state.sold) + u64::from( state.remaining)
             {
                 return Err( format!( "Shelf stock conservation failed at step {step}"));
             }
-            samples.Push( ShelfSample {
-                step,
-                sold:                sold_total,
-                missed:              missed_total,
-                accepted_deliveries: accepted_total,
-                rejected_deliveries: rejected_total,
-                remaining,
-            });
+            state.step = step;
+            samples.Push( state);
             step += 1;
         }
-        Ok( Self { _Input: input, _Capacity: capacity, _Samples: samples.IntoBuff() })
+        Ok( Self { _Input: input, _Bays: bays, _Capacity: capacity, _Samples: samples.IntoBuff() })
     }
 
     /// Recompute from the immutable layout snapshot and verify every sample matches exactly.

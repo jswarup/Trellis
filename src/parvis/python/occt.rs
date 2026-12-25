@@ -97,17 +97,6 @@ fn  ReadArray< 'py, T: FromPyObject< 'py>>( list: &Bound< 'py, PyList>, limit: u
 
 //-------------------------------------------------------------------------------------------------
 
-// Use the same operation names for the Python adapter and the public diagnostic record.
-pub(super) fn  OperationName( op: CsgOp) -> &'static str
-{
-    match op
-    {
-        CsgOp::Union => "union",
-        CsgOp::Intersection => "intersection",
-        CsgOp::Difference => "difference",
-    }
-}
-
 impl OcctKernel
 {
     /// Evaluate a candidate in order, returning only measured steps and a validated final mesh.
@@ -125,7 +114,7 @@ impl OcctKernel
                         steps.append( ( "extrude", Operand( py, model).map_err( failure)?)).map_err( failure)?;
                     }
                     BooleanStep::Apply { op, left, right, .. } => {
-                        steps.append( ( OperationName( *op), *left, *right)).map_err( failure)?;
+                        steps.append( ( op.Name(), *left, *right)).map_err( failure)?;
                     }
                 }
                 i += 1;

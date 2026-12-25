@@ -33,6 +33,10 @@ impl CrankSlider
         {
             return Err( "Crank-slider requires finite positive lengths with rod longer than crank".into());
         }
+        if !( rodLength + crankRadius).is_finite() || rodLength + crankRadius == rodLength
+        {
+            return Err( "Crank travel cannot be resolved in model coordinates".into());
+        }
         Ok( Self { _CrankRadius: crankRadius, _RodLength: rodLength })
     }
 
@@ -46,12 +50,27 @@ impl CrankSlider
             return Err( "Crank angle must be finite".into());
         }
         let     ( sin, cos) = angleRad.sin_cos();
-        let     crank_pin_x = self._CrankRadius * cos;
-        let     crank_pin_y = self._CrankRadius * sin;
-        let     dx = ( self._RodLength * self._RodLength - crank_pin_y * crank_pin_y).sqrt();
-        let     piston_x = crank_pin_x + dx;
-        let     measured_rod = ( piston_x - crank_pin_x).hypot( crank_pin_y);
-        Ok( CrankSliderSample { angle_rad: angleRad, crank_pin_x, crank_pin_y, piston_x, rod_length: measured_rod })
+        let     x = self._CrankRadius * cos;
+        let     y = self._CrankRadius * sin;
+        // Factor the difference of squares and scale by the rod length before multiplying.
+        let     gap = ( self._RodLength - y.abs()) / self._RodLength;
+        let     dx = self._RodLength * ( gap * ( 1.0 + y.abs() / self._RodLength)).sqrt();
+        let     piston = if x < 0.0
+        {
+            // Rationalize the subtraction near the inner dead centre.
+            let     ratio = ( self._RodLength + self._CrankRadius) / ( dx - x);
+            ( self._RodLength - self._CrankRadius) * ratio
+        }
+        else
+        {
+            x + dx
+        };
+        let     measured = ( piston - x).hypot( y);
+        if !piston.is_finite() || !measured.is_finite()
+        {
+            return Err( "Crank position exceeds model coordinates".into());
+        }
+        Ok( CrankSliderSample { angle_rad: angleRad, crank_pin_x: x, crank_pin_y: y, piston_x: piston, rod_length: measured })
     }
 }
 

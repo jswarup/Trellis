@@ -1,7 +1,8 @@
 // recording.rs -----------------------------------------------------------------------------------
 //! Self-contained Flux recording for a road and its two gate traces.
 
-use super::{ GatePlan, RoadInput, RoadRun };
+use super::{ GatePlan, RoadInput, RoadRun, RoadSample };
+use crate::atrium::recording::IRecordedSample;
 use crate::fleck::{ LineSegment, SketchPoint };
 use crate::flux::{ FluxFile, FluxFileFormat, FluxReadLimits, FluxValue as V };
 use std::io::Write;
@@ -14,20 +15,22 @@ const SCHEMA: &str = "trellis.road-gate";
 
 //-------------------------------------------------------------------------------------------------
 
+impl IRecordedSample for RoadSample
+{
+    // Preserve the version 1 field order.
+    fn  Row( &self) -> V
+    {
+        let     [a, b] = self.gates;
+        let     row = [self.second, self.arrived, a.outside, a.on_road, a.departed,
+                       b.outside, b.on_road, b.departed];
+        V::Array( Buff::FromDispenser( 8, |j| V::U64( row[j as usize].into())))
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
 impl RoadRun
 {
-    // The row order is time, arrivals, then outside, on-road and departures for each gate.
-    fn  Rows( &self) -> V
-    {
-        V::Array( Buff::FromDispenser( self._Samples.Size(), |i| {
-            let     sample = self._Samples[i];
-            let     [a, b] = sample.gates;
-            let     row = [sample.second, sample.arrived, a.outside, a.on_road, a.departed,
-                           b.outside, b.on_road, b.departed];
-            V::Array( Buff::FromDispenser( 8, |j| V::U64( row[j as usize].into())))
-        }))
-    }
-
     // Capture the model coordinates, units and assumptions independently of any sketch file.
     pub fn  File( &self) -> Result< FluxFile, String>
     {
@@ -47,7 +50,7 @@ impl RoadRun
             ( "GateB", V::U64( plan.gates_per_second[1].into())),
             ( "MetresPerVehicle", V::F64( plan.metres_per_vehicle)),
             ( "Capacity", V::U64( self.Capacity().into())),
-            ( "Rows", self.Rows()),
+            ( "Rows", RoadSample::Rows( self.Samples())),
         ]);
         Ok( FluxFile::New( SCHEMA, 1, payload)?)
     }
@@ -99,9 +102,10 @@ impl RoadRun
                 metres_per_vehicle:  data.Get( "MetresPerVehicle")?.Real()?,
             },
         })?;
-        if count( "Capacity")? != run.Capacity() || data.Get( "Rows")? != &run.Rows() {
-            return Err( "Recorded road counts disagree with replay".into());
+        if count( "Capacity")? != run.Capacity() {
+            return Err( "Recorded road capacity disagrees with replay".into());
         }
+        RoadSample::VerifyRows( run.Samples(), data.Get( "Rows")?, SCHEMA)?;
         Ok( run)
     }
 }

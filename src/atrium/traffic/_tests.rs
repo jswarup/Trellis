@@ -239,6 +239,42 @@ jeeves_test!( Traffic, NetworkTravelTimeAndSignal, |ctx| {
     jeeves_assert!( ctx, run.Replay().is_ok());
 });
 
+jeeves_test!( Traffic, NetworkDelayAndCounterLimits, |ctx| {
+    let     road = RoadNode { id: 3, capacity: 10, travel_seconds: u32::MAX, external_arrival_per_step: 1,
+                              exit_capacity: 1, initial_on_road: 0, initial_outside: 0 };
+    let     single = |node| RoadNetworkRun::Run( RoadNetworkInput {
+        nodes: crate::Buff![node], links: Buff::New(), signals: Buff::New(), steps: 3,
+    });
+    let     run = single( road).unwrap();
+    jeeves_assert_eq!( ctx, run.Samples()[3].nodes[0].on_road, 3);
+    jeeves_assert_eq!( ctx, run.Samples()[3].nodes[0].departed, 0);
+    jeeves_assert_eq!( ctx, RoadNetworkRun::FromFile( &run.File().unwrap()).unwrap(), run);
+
+    let     phase = SignalPhase { road_id: 3, period: 3, green_steps: 1, offset: u32::MAX };
+    jeeves_assert!( ctx, phase.IsGreen( 1) && !phase.IsGreen( 2) && !phase.IsGreen( 3));
+    let     full = RoadNode { capacity: 0, initial_outside: u32::MAX, ..road };
+    jeeves_assert!( ctx, single( full).unwrap_err().contains( "outside count"));
+    let     fast = RoadNode { capacity: u32::MAX, exit_capacity: u32::MAX, travel_seconds: 0,
+                              external_arrival_per_step: u32::MAX, ..road };
+    jeeves_assert!( ctx, single( fast).unwrap_err().contains( "departures"));
+});
+
+jeeves_test!( Traffic, NetworkTransferDelayAndAdmission, |ctx| {
+    let     a = RoadNode { id: 1, capacity: 4, travel_seconds: 0, external_arrival_per_step: 0,
+                           exit_capacity: 0, initial_on_road: 1, initial_outside: 0 };
+    let     b = RoadNode { id: 2, travel_seconds: 2, exit_capacity: 2, initial_on_road: 0, ..a };
+    let     run = RoadNetworkRun::Run( RoadNetworkInput {
+        nodes:   crate::Buff![b, a],
+        links:   crate::Buff![TurnLink { from_road: 1, to_road: 2, capacity_per_step: 1, priority: 0 }],
+        signals: Buff::New(),
+        steps:   4,
+    }).unwrap();
+    // Transfer at the end of step one, two complete travel steps, then departure on step four.
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[1], 2).on_road, 1);
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[3], 2).departed, 0);
+    jeeves_assert_eq!( ctx, NodeOf( &run.Samples()[4], 2).departed, 1);
+});
+
 jeeves_test!( Traffic, NetworkRecordingRoundTrip, |ctx| {
     use crate::flux::{ FluxFile, FluxFileFormat, FluxValue };
 
@@ -261,11 +297,13 @@ jeeves_test!( Traffic, NetworkRecordingRoundTrip, |ctx| {
     fields.USeg().Traverse( |i| {
         if fields[i].0 == "Rows"
         {
-            fields[i].1 = FluxValue::Null;
+            let FluxValue::Array( rows) = &mut fields[i].1 else { unreachable!() };
+            rows[1] = FluxValue::Null;
+            rows[3] = FluxValue::Null;
         }
     });
     let     tampered = FluxFile::FromParts( file.Metadata().clone(), payload).unwrap();
-    jeeves_assert!( ctx, RoadNetworkRun::FromFile( &tampered).is_err());
+    jeeves_assert!( ctx, RoadNetworkRun::FromFile( &tampered).unwrap_err().contains( "step 1"));
 });
 
 //-------------------------------------------------------------------------------------------------

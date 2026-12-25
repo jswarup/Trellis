@@ -2875,6 +2875,16 @@ jeeves_test!( Fleck, CsgRecipePublication, |ctx| {
     jeeves_assert!( ctx, matches!( limit, Err( CsgError::WorkLimit)));
     let     wrong = BooleanRecipe::Replace( &part, 2, &cube);
     jeeves_assert!( ctx, matches!( wrong, Err( CsgError::InvalidSourceStep( 2))));
+    // New operations have no previous measurement, but their operands still bound the result.
+    let     emptyUnion = union( &cube, &cube).Finish( None, Arr::from( &[8.0, 8.0, 0.0]));
+    jeeves_assert_eq!( ctx, emptyUnion.unwrap_err(), CsgError::ReplayMismatch( 2));
+    let     small = CsgBox( [0.0; 3], 1.0, 1.0);
+    let     impossible = BooleanRecipe::Join( &cube, &small, CsgOp::Intersection).unwrap();
+    let     error = impossible.Finish( Some( boundary), Arr::from( &[8.0, 1.0, 8.0]));
+    jeeves_assert_eq!( ctx, error.unwrap_err(), CsgError::ReplayMismatch( 2));
+    let     missing = BooleanRecipe::Join( &cube, &small, CsgOp::Difference).unwrap();
+    let     error = missing.Finish( None, Arr::from( &[8.0, 1.0, 0.0]));
+    jeeves_assert_eq!( ctx, error.unwrap_err(), CsgError::ReplayMismatch( 2));
     let     empty = BooleanRecipe::Join( &cube, &cube, CsgOp::Difference).unwrap();
     jeeves_assert!( ctx, empty.Finish( None, Arr::from( &[8.0, 8.0, 0.0])).unwrap().is_none());
 });
@@ -2941,6 +2951,24 @@ jeeves_test!( Fleck, BoundaryFaceHistoryValidation, |ctx| {
         FaceHistoryEntry { face_id: 4, status: FaceHistoryStatus::Modified, parents: Buff::New() },
     ];
     jeeves_assert!( ctx, matches!( asset.WithFaceHistory( orphan), Err( CsgError::InvalidMesh( _))));
+});
+
+jeeves_test!( Fleck, CrankSliderScaleAndDeadCentre, |ctx| {
+    use crate::fleck::CrankSlider;
+    use std::f64::consts::{ FRAC_PI_2, PI };
+
+    let     check = |scale: f64| {
+        let     crank = CrankSlider::New( 3.0 * scale, 5.0 * scale).unwrap();
+        let     sample = crank.Eval( FRAC_PI_2).unwrap();
+        assert!( ( sample.piston_x / scale - 4.0).abs() < 1e-12);
+        assert!( ( sample.rod_length / scale - 5.0).abs() < 1e-12);
+    };
+    check( 1e200);
+    check( 1e-200);
+    let     short = CrankSlider::New( 1.0, 1.0 + f64::EPSILON).unwrap();
+    jeeves_assert_eq!( ctx, short.Eval( PI).unwrap().piston_x, f64::EPSILON);
+    jeeves_assert!( ctx, CrankSlider::New( f64::MAX / 2.0, f64::MAX).is_err());
+    jeeves_assert!( ctx, CrankSlider::New( 1.0, 1e30).is_err());
 });
 
 jeeves_test!( Fleck, CrankSliderFullTurnReference, |ctx| {

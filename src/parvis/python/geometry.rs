@@ -82,13 +82,8 @@ impl PyGeometryAsset
     pub fn  boolean( &self, py: Python< '_>, other: &PyGeometryAsset, operation: &str, backend: &str)
         -> PyResult< Option< PyGeometryAsset>>
     {
-        let     op = match operation
-        {
-            "union" => CsgOp::Union,
-            "difference" => CsgOp::Difference,
-            "intersection" => CsgOp::Intersection,
-            _ => return Err( PyValueError::new_err( "Expected union, difference or intersection")),
-        };
+        let     op = CsgOp::FromName( operation)
+            .ok_or_else( || PyValueError::new_err( "Expected union, difference or intersection"))?;
         let     run = |kernel: &dyn IBooleanKernel| kernel.Evaluate( &self.inner, &other.inner, op);
         let     result = match backend
         {
@@ -126,7 +121,7 @@ impl PyGeometryAsset
                     }
                 }
                 BooleanStep::Apply { op, left, right, .. } => {
-                    row.set_item( "operation", super::occt::OperationName( *op))?;
+                    row.set_item( "operation", op.Name())?;
                     row.set_item( "inputs", ( left, right))?;
                 }
             }

@@ -1,7 +1,8 @@
 // recording.rs -----------------------------------------------------------------------------------
 //! Self-contained Flux recording for a retail shelf layout and its verified trace.
 
-use super::{ ShelfInput, ShelfRun, ShelfSpan };
+use super::{ ShelfInput, ShelfRun, ShelfSpan, ShelfSample };
+use crate::atrium::recording::IRecordedSample;
 use crate::flux::{ FluxFile, FluxValue as V };
 use crate::silo::Buff;
 
@@ -9,17 +10,20 @@ const SCHEMA: &str = "trellis.shelf-space";
 
 //-------------------------------------------------------------------------------------------------
 
+impl IRecordedSample for ShelfSample
+{
+    // Preserve the version 1 field order.
+    fn  Row( &self) -> V
+    {
+        let     row = [self.step, self.sold, self.missed, self.accepted_deliveries, self.rejected_deliveries, self.remaining];
+        V::Array( Buff::FromDispenser( 6, |j| V::U64( row[j as usize].into())))
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
 impl ShelfRun
 {
-    fn  Rows( &self) -> V
-    {
-        V::Array( Buff::FromDispenser( self._Samples.Size(), |i| {
-            let     s = self._Samples[i];
-            let     row = [s.step, s.sold, s.missed, s.accepted_deliveries, s.rejected_deliveries, s.remaining];
-            V::Array( Buff::FromDispenser( 6, |j| V::U64( row[j as usize].into())))
-        }))
-    }
-
     /// Encode the shelf layout, demand/delivery events, capacity, and trace into a Flux file.
     pub fn  File( &self) -> Result< FluxFile, String>
     {
@@ -43,7 +47,7 @@ impl ShelfRun
             ( "Demand", demands),
             ( "Deliveries", deliveries),
             ( "Capacity", V::U64( self.Capacity().into())),
-            ( "Rows", self.Rows()),
+            ( "Rows", ShelfSample::Rows( self.Samples())),
         ]);
         Ok( FluxFile::New( SCHEMA, 1, payload)?)
     }
@@ -95,10 +99,11 @@ impl ShelfRun
             demand_events:    u32_list( "Demand")?,
             delivery_events:  u32_list( "Deliveries")?,
         })?;
-        if count( "Capacity")? != run.Capacity() || data.Get( "Rows")? != &run.Rows()
+        if count( "Capacity")? != run.Capacity()
         {
-            return Err( "Recorded shelf counts disagree with replay".into());
+            return Err( "Recorded shelf capacity disagrees with replay".into());
         }
+        ShelfSample::VerifyRows( run.Samples(), data.Get( "Rows")?, SCHEMA)?;
         Ok( run)
     }
 }

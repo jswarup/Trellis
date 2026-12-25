@@ -45,6 +45,41 @@ jeeves_test!( Shelf, ShelfLayoutDemandAndReplenishment, |ctx| {
     jeeves_assert!( ctx, signed.Replay().is_ok());
 });
 
+jeeves_test!( Shelf, ShelfSplitBaysAndCountLimits, |ctx| {
+    let     input = ShelfInput {
+        shelf_id:         5,
+        revision:         2,
+        shelf_width_mm:   1200,
+        product_width_mm: 100,
+        reserved:         crate::Buff![
+            ShelfSpan { start_mm: 650, width_mm: 100 },
+            ShelfSpan { start_mm: 550, width_mm: 100 },
+        ],
+        demand_events:    crate::Buff![11],
+        delivery_events:  crate::Buff![0, 10],
+    };
+    // The two 50 mm remainders cannot support a product across the sign.
+    let     run = ShelfRun::Run( input.clone()).unwrap();
+    jeeves_assert_eq!( ctx, run.Bays().Size(), 2);
+    jeeves_assert_eq!( ctx, run.Bays()[0], ShelfBay { start_mm: 0, width_mm: 550, capacity: 5 });
+    jeeves_assert_eq!( ctx, run.Bays()[1], ShelfBay { start_mm: 750, width_mm: 450, capacity: 4 });
+    jeeves_assert_eq!( ctx, run.Capacity(), 9);
+    jeeves_assert_eq!( ctx, run.Samples()[1].missed, 2);
+    jeeves_assert_eq!( ctx, run.Samples()[2].rejected_deliveries, 1);
+    jeeves_assert_eq!( ctx, ShelfRun::FromFile( &run.File().unwrap()).unwrap(), run);
+
+    let mut blocked = input.clone();
+    blocked.reserved = crate::Buff![ShelfSpan { start_mm: 0, width_mm: 1200 }];
+    jeeves_assert_eq!( ctx, ShelfRun::Run( blocked.clone()).unwrap().Capacity(), 0);
+    blocked.demand_events = crate::Buff![u32::MAX, 1];
+    let     err = ShelfRun::Run( blocked).unwrap_err();
+    jeeves_assert!( ctx, err.contains( "missed demand") && err.contains( "step 2"));
+    let mut full = input;
+    full.demand_events = Buff::New();
+    full.delivery_events = crate::Buff![u32::MAX, 1];
+    jeeves_assert!( ctx, ShelfRun::Run( full).unwrap_err().contains( "rejected deliveries"));
+});
+
 jeeves_test!( Shelf, ShelfRejectsInvalidLayouts, |ctx| {
     let     base = ShelfInput {
         shelf_id:         3,
@@ -93,11 +128,13 @@ jeeves_test!( Shelf, ShelfRecordingRoundTrip, |ctx| {
     fields.USeg().Traverse( |i| {
         if fields[i].0 == "Rows"
         {
-            fields[i].1 = FluxValue::Null;
+            let FluxValue::Array( rows) = &mut fields[i].1 else { unreachable!() };
+            let FluxValue::Array( counts) = &mut rows[2] else { unreachable!() };
+            counts[1] = FluxValue::U64( 0);
         }
     });
     let     tampered = FluxFile::FromParts( file.Metadata().clone(), payload).unwrap();
-    jeeves_assert!( ctx, ShelfRun::FromFile( &tampered).is_err());
+    jeeves_assert!( ctx, ShelfRun::FromFile( &tampered).unwrap_err().contains( "step 2"));
 });
 
 //-------------------------------------------------------------------------------------------------

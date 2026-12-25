@@ -29,15 +29,36 @@ impl SketchFlux
     }
 
     // Encode a sketch point record
-    fn Point(point: SketchPoint) -> V
+    pub(super) fn Point(point: SketchPoint) -> V
     {
         return V::Array(crate::Buff![V::F64(point._X), V::F64(point._Y)]);
     }
 
     // Construct a vector-shaped value
-    fn Vector(vector: [f64; 3]) -> V
+    pub(super) fn Vector(vector: [f64; 3]) -> V
     {
         return V::Array(Buff::FromDispenser(3, |i| V::F64(vector[i as usize])));
+    }
+
+    // Keep workplane records identical in sketches and solid recipes.
+    pub(super) fn  Plane( plane: &SketchPlane) -> V
+    {
+        V::Record( crate::Buff![
+            ( "Origin", Self::Vector( plane._Origin)),
+            ( "U", Self::Vector( plane._U)),
+            ( "V", Self::Vector( plane._V)),
+            ( "Normal", Self::Vector( plane._Normal)),
+        ])
+    }
+
+    // Decode the complete oriented basis before handing it to the geometry validator.
+    pub(super) fn  ReadPlane( plane: &V) -> Result< SketchPlane, String>
+    {
+        Self::Fields( plane, &["Origin", "U", "V", "Normal"])?;
+        Ok( SketchPlane::New( Self::ReadVector( plane.Get( "Origin")?)?,
+                              Self::ReadVector( plane.Get( "U")?)?,
+                              Self::ReadVector( plane.Get( "V")?)?,
+                              Self::ReadVector( plane.Get( "Normal")?)?))
     }
 
     // Build the sketch payload
@@ -137,13 +158,7 @@ impl SketchFlux
             ])
         }));
         let mut payload = V::Record(crate::Buff![("Units", V::String(doc.Units().into())),
-                                      ("Plane",
-                                       V::Record(crate::Buff![("Origin",
-                                                               Self::Vector(plane._Origin)),
-                                                              ("U", Self::Vector(plane._U)),
-                                                              ("V", Self::Vector(plane._V)),
-                                                              ("Normal",
-                                                               Self::Vector(plane._Normal)),])),
+                                      ("Plane", Self::Plane(plane)),
                                       ("Layers", layers),
                                       ("Groups", groups),
                                       ("Entities", entities),
@@ -228,7 +243,7 @@ impl SketchFlux
     }
 
     // Read point
-    fn ReadPoint(value: &V) -> Result<SketchPoint, String>
+    pub(super) fn ReadPoint(value: &V) -> Result<SketchPoint, String>
     {
         let points = value.Items()?;
         if points.Size() != 2 {
@@ -242,7 +257,7 @@ impl SketchFlux
     }
 
     // Read vector
-    fn ReadVector(value: &V) -> Result<[f64; 3], String>
+    pub(super) fn ReadVector(value: &V) -> Result<[f64; 3], String>
     {
         let values = value.Items()?;
         if values.Size() != 3 {
@@ -261,12 +276,7 @@ impl SketchFlux
         }
         let root = file.Payload();
         Self::Fields(root, &["Units", "Plane", "Layers", "Groups", "Entities", "Dimensions", "Constraints"])?;
-        let plane = root.Get("Plane")?;
-        Self::Fields(plane, &["Origin", "U", "V", "Normal"])?;
-        let plane = SketchPlane::New(Self::ReadVector(plane.Get("Origin")?)?,
-                                     Self::ReadVector(plane.Get("U")?)?,
-                                     Self::ReadVector(plane.Get("V")?)?,
-                                     Self::ReadVector(plane.Get("Normal")?)?);
+        let plane = Self::ReadPlane(root.Get("Plane")?)?;
         let mut layers = Stash::New();
         let values = root.Get("Layers")?.Items()?;
         let mut i = 0;

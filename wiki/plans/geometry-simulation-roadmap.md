@@ -190,6 +190,25 @@ Review one complete comparison at the end of each phase. Track time to a correct
 
 ## Implemented reference modules (25 December 2026)
 
+The [simulation review](implementation-review.md#can-the-same-sign-cost-an-extra-sale)
+works through two shelf layouts and explains how to locate the first
+difference in a saved trace. All three recording types retain their own
+fields and use the same [row comparison](../../src/atrium/recording.rs).
+
+**Reading a traffic trace.** Step zero shows the initial state. Vehicles
+already on a road start ready to leave. At the start of each second,
+outside arrivals may enter available spaces. Traffic lights govern both
+exits and turns. Exits take priority. A turn can use only a space that
+was free immediately after outside admission. A departure frees a space
+for the next second.
+
+An outside arrival admitted in step 1 with a two-second travel time may
+leave in step 3. A vehicle transferred from another road at the end of
+step 1 starts travel in step 2 and may leave in step 4. The network
+supports up to 64 roads and 600 seconds. Longer travel times keep cars
+on the road until the end of the recording without allocating a longer
+schedule. See the [travel tests](../../src/atrium/traffic/_tests.rs).
+
 | Phase | Module & recording | Headless host | Tests |
 | --- | --- | --- | --- |
 | Phase 1 · Single-road gate | [traffic/mod.rs](../../src/atrium/traffic/mod.rs), [recording.rs](../../src/atrium/traffic/recording.rs) (`trellis.road-gate`), [road-20m.tflx](../examples/road-20m.tflx), [road-25m.tflx](../examples/road-25m.tflx) | `HostRequest::RunRoad` | `RoadFlowReference`, `RoadFlowLimits`, `RoadFlowRecording`, `RoadFlowDiscard`, `RoadFlowViewerAndHost` |

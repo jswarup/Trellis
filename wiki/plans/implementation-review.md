@@ -332,6 +332,51 @@ share 4,000 mm³. At offsets of 20 and 40 mm the intersection is empty.
 also covers union and difference. Clients can use `SketchCsg::Evaluate` to
 distinguish empty results from rejected inputs.
 
+### Can the same sign cost an extra sale?
+
+**Review on 25 December 2026.** On a 1,200 mm shelf, each item needs
+100 mm of uninterrupted space. A 200 mm sign leaves 1,000 mm. Its position
+determines how many items actually fit. Assume the shelf starts full,
+eleven customers each want one item and ten replacements arrive afterwards.
+
+| Sign position | Free widths | Items that fit | Sold | Missed | Deliveries rejected |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 500 to 700 mm | 500 and 500 mm | 5 + 5 = 10 | 10 | 1 | 0 |
+| 550 to 750 mm | 550 and 450 mm | 5 + 4 = 9 | 9 | 2 | 1 |
+
+Previously the calculation pooled the two 50 mm remainders in the second
+layout and reported a tenth item. [ShelfRun::Bays](../../src/atrium/shelf/mod.rs)
+now reports each free interval, its width and its whole-item capacity.
+Adjacent reservations have the same effect as one continuous sign.
+The [shelf tests](../../src/atrium/shelf/_tests.rs) check both layouts,
+a completely blocked shelf and inventory totals that exceed the count limit.
+
+### What happens when replay differs?
+
+The [shared recording trait](../../src/atrium/recording.rs) lets a gate,
+network or shelf define its own row fields. When a recording opens,
+Trellis runs the saved inputs and compares one row at a time. A count
+mismatch identifies the schema and the first differing step. Step zero
+is the opening state. A different row count has its own error.
+
+The version 1 file layout is unchanged. An older recording that counted
+a product across a divider can now fail the capacity check. Keep the
+original for comparison and recompute with the corrected layout.
+Outside queues, departures and shelf totals still use 32-bit unsigned
+counts. If a result would exceed 4,294,967,295, the run now identifies
+the affected count and step instead of publishing a clipped value.
+
+### Where else can a plausible result be wrong?
+
+| Component | Finding and change | Evidence |
+| --- | --- | --- |
+| [Road network](../../src/atrium/traffic/network.rs) | A long travel delay allocated a slot for every second and shifted the slots on every step. The schedule now stores arrivals due during the run. Links and signals resolve to road positions once. Signal offsets use wider arithmetic. | [Network tests](../../src/atrium/traffic/_tests.rs) include a three-step run with a delay of 4,294,967,295 seconds and a transfer with two full seconds of travel. |
+| [Boolean operations](../../src/atrium/fleck/geometry/recipe.rs) | A new operation had no earlier measurement to compare. Each step now checks its volume against the possible range for its two inputs. | [CsgRecipePublication](../../src/atrium/fleck/_tests.rs) rejects an empty union, an oversized intersection and a cutter too small to remove the whole body. |
+| [Crank and piston](../../src/atrium/fleck/crank_slider.rs) | Squaring the lengths could overflow or underflow. The new calculation uses length ratios and avoids subtracting nearly equal lengths at the inner end of the stroke. | [CrankSliderScaleAndDeadCentre](../../src/atrium/fleck/_tests.rs) checks a 3–4–5 triangle at very large and small scales and a rod barely longer than the crank. |
+
+These tests check the model rules. Predictions for a real junction or
+store still require comparison with observed traffic or sales.
+
 ## Remaining findings in priority order
 
 | Priority and location | What can go wrong | Proposed fix and proof |
@@ -351,25 +396,31 @@ Each phase ends with a demonstration and a failure case. The order keeps a plaus
 2. **Establish model geometry and topology.** [Planar extrusion results](#phase-2-results-for-planar-extrusions) cover Xeom placement and tolerances, Fleck topology, a plate, a cut and undo. The source face key survives translation, tessellation changes and rebuilding a saved sketch. Persist the feature settings and selected key together to restore the complete working view on reopen.
 3. **Make diagnostics usable in the viewer and by a model.** [Phase 3 wall diagnostics](#phase-3-wall-diagnostics) cover the circular bore example. The viewer and host identify the same two faces. Stale edits fail before staging a candidate. Extend this contract as new geometric checks become available.
 4. **Verify a proposed edit.** [Phase 4 bore approval and undo](#phase-4-bore-approval-and-undo) covers fixed-centre circular openings. Preview, explicit approval and undo restore the original diameter and wall diagnosis. Broader edits still need persistent geometric constraints and checks for dependent parts.
-5. **Apply the same workflow to flow simulation.** [Phase 5 results](#phase-5-results-for-road-flow) cover one approach road, two alternative gate settings, conservation checks, replay and display independence. Reopen the [20 m](../examples/road-20m.tflx) and [25 m](../examples/road-25m.tflx) recordings to compare spillover at second four. A junction with competing approaches will need explicit admission and priority rules.
+5. **Apply the same workflow to flow simulation.** [Phase 5 results](#phase-5-results-for-road-flow) cover one approach road, two alternative gate settings, conservation checks, replay and display independence. Reopen the [20 m](../examples/road-20m.tflx) and [25 m](../examples/road-25m.tflx) recordings to compare spillover at second four. The [network implementation](geometry-simulation-roadmap.md#implemented-reference-modules-25-december-2026) now defines competing approaches, turn priorities and admission timing.
 
 For later domains, keep each solver responsible for its own equations, units and validation. Reuse the job, revision, diagnostic and display contracts. Add another trait when two real callers share a rule that can be tested independently.
 
 ## Verification guide
 
 **Verified locally on 25 December 2026.** The non-incremental build passed
-665 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`, including
-the translation sweep and solid boundary checks. The all-target build check
-and Clippy with warnings denied passed. A separate Python-enabled run passed
-33 focused tests with the [Open CASCADE comparison](../modules/solid-kernels.md)
-enabled. The Python build also passed Clippy and all 10 package smoke tests,
-including the two-hole edit and material check.
-Both road recordings matched replay in fresh processes.
+680 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`. The
+all-target build check and Clippy with warnings denied passed. The focused
+headless run passed 20 tests. A separate Python-enabled run passed 52
+focused tests with the [Open CASCADE comparison](../modules/solid-kernels.md)
+enabled. The preceding two-hole review also passed all 10 package smoke
+tests, including the material check.
+Both road recordings matched replay in fresh processes. A separate local
+comparison varied arrivals and exit capacity from zero to five vehicles per
+second and road capacity from zero to seven vehicles. For each recording,
+all 288 cases matched the single-road solver at every step over 60 seconds.
+The network contained one road with zero travel delay and no signal. This
+checks agreement of the two implementations under their common assumptions.
 
 From the Trellis repository root with the pinned Rust toolchain and project dependencies installed, run the following commands. The first selects focused regression tests. The remaining commands check the broader build, lint rules and integration suites. Look for zero failed tests and a successful exit for each command.
 
 ```powershell
 cargo test -p trellis --lib -- Csg Extrusion Constraint HostProtects HostExpires TiltedBore RoadFlow
+cargo test -p trellis --lib --no-default-features --features tests -- Network Shelf RoadFlow CrankSlider CsgRecipe
 cargo test -p trellis --lib -- SortedPairs CastTraits ViewportResolves Sketch3dViewport SketchPreview SketchAsync SketchSave
 cargo check --all-targets
 cargo clippy --all-targets -- -D warnings

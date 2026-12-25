@@ -8,6 +8,7 @@ pub mod fresco;
 pub mod karst;
 pub mod labyrinth;
 pub mod metron;
+mod recording;
 pub mod rube;
 pub mod shelf;
 pub mod traffic;

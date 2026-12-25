@@ -1,11 +1,13 @@
 // recipe.rs --------------------------------------------------------------------------------------
-//! Bounded, in-memory recipes for replaying Boolean edits from physical geometry.
+//! Bounded recipes for replaying Boolean edits from physical geometry.
 
 use super::GeometryAsset;
 use crate::fleck::{ CsgError, CsgOp, Extrusion };
 use crate::silo::{ Arr, Buff, IArr, Stash };
 
 // Steps are stored in evaluation order. Both inputs of an operation precede it in the same buffer.
+
+mod recording;
 
 const MAX_STEPS: u32 = 63;
 const MAX_POINTS: u32 = 16_384;
@@ -36,8 +38,9 @@ impl BooleanStep
 /// A private candidate for a new boundary. Only a successful replay publishes the steps.
 pub struct BooleanRecipe
 {
-    _Steps:     Buff< BooleanStep>,
-    _Curved:    bool,
+    _Steps:             Buff< BooleanStep>,
+    _Curved:            bool,
+    _ExpectedBounds:    Option< ( [f64; 3], [f64; 3])>,
 }
 
 impl BooleanRecipe
@@ -85,7 +88,7 @@ impl BooleanRecipe
         {
             return Err( CsgError::WorkLimit);
         }
-        Ok( Self { _Steps: steps, _Curved: curved })
+        Ok( Self { _Steps: steps, _Curved: curved, _ExpectedBounds: None })
     }
 
     // Copy an owned branch into its new position, rebasing references to its earlier steps.
@@ -169,6 +172,20 @@ impl BooleanRecipe
         Self::Checked( steps)
     }
 
+    // Even an edited step must respect the possible range of its two measured inputs.
+    fn  Possible( op: CsgOp, a: f64, b: f64, value: f64) -> bool
+    {
+        const TOLERANCE: f64 = 1e-8;
+        let     ( low, high) = match op
+        {
+            CsgOp::Union => ( a.max( b) * ( 1.0 - TOLERANCE), a + b),
+            // Scale the tolerance before subtraction when the two volumes are nearly equal.
+            CsgOp::Difference => ( a * ( 1.0 - TOLERANCE) - b, a),
+            CsgOp::Intersection => ( 0.0, a.min( b)),
+        };
+        value >= low && value <= high * ( 1.0 + TOLERANCE)
+    }
+
     /// Match replay measurements to the snapshot and the validated boundary before publication.
     pub fn  Finish( mut self, asset: Option< GeometryAsset>, volumes: Arr< '_, f64>)
         -> Result< Option< GeometryAsset>, CsgError>
@@ -177,6 +194,14 @@ impl BooleanRecipe
         if volumes.Size() != self._Steps.Size()
         {
             return Err( CsgError::InvalidMesh( "Missing or extra recipe measurements".into()));
+        }
+        if let Some( bounds) = self._ExpectedBounds
+        {
+            let     actual = asset.as_ref().and_then( GeometryAsset::WorldBounds);
+            if !actual.is_some_and( |pair| recording::BoundsAgree( bounds, pair))
+            {
+                return Err( CsgError::ReplayMismatch( last));
+            }
         }
         let     agrees = match &asset
         {
@@ -188,18 +213,21 @@ impl BooleanRecipe
             return Err( CsgError::InvalidMesh( "Recipe and boundary measurements disagree".into()));
         }
         let mut i = 0;
-        let     count = if asset.is_some() { volumes.Size() } else { last };
-        while i < count
+        while i < volumes.Size()
         {
             let     measured = volumes[i];
             let     step = &mut self._Steps[i];
-            if !measured.is_finite() || measured <= 0.0
+            if !measured.is_finite() || ( measured <= 0.0 && ( i != last || asset.is_some()))
                 || step.Volume().is_some_and( |v| ( measured - v).abs() > 1e-8 * v)
             {
                 return Err( CsgError::ReplayMismatch( i));
             }
-            if let BooleanStep::Apply { volume, .. } = step
+            if let BooleanStep::Apply { op, left, right, volume } = step
             {
+                if !Self::Possible( *op, volumes[*left], volumes[*right], measured)
+                {
+                    return Err( CsgError::ReplayMismatch( i));
+                }
                 *volume = Some( measured);
             }
             i += 1;
