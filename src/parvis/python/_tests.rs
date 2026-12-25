@@ -102,8 +102,12 @@ jeeves_test!( Python, OcctKernelComparison, |ctx| {
     jeeves_assert_eq!( ctx, cut.ModelUnits(), Some( "mm"));
     let     empty = kernel.Evaluate( &drilled, &bore, CsgOp::Intersection).unwrap();
     jeeves_assert!( ctx, empty.is_none());
-    let     chained = kernel.Evaluate( &cut, &bore, CsgOp::Difference);
-    jeeves_assert_eq!( ctx, chained.unwrap_err(), CsgError::MissingModel);
+    let     chained = kernel.Evaluate( &cut, &bore, CsgOp::Difference).unwrap().unwrap();
+    jeeves_assert!( ctx, ( chained.ModelVolume().unwrap() - cut.ModelVolume().unwrap()).abs() < 1e-7);
+    jeeves_assert!( ctx, kernel.Evaluate( &cut, &bore, CsgOp::Intersection).unwrap().is_none());
+    let     restored = kernel.Evaluate( &plate, &cut, CsgOp::Difference).unwrap().unwrap();
+    jeeves_assert!( ctx, ( restored.ModelVolume().unwrap() - bore.ModelVolume().unwrap()).abs() < 1e-7);
+    jeeves_assert_eq!( ctx, SketchCsg::Evaluate( &cut, &bore, CsgOp::Union).unwrap_err(), CsgError::MissingModel);
     let     bad = kernel.Evaluate( &plate, &a, CsgOp::Union);
     jeeves_assert_eq!( ctx, bad.unwrap_err(), CsgError::UnitMismatch);
 
@@ -119,9 +123,67 @@ jeeves_test!( Python, OcctKernelComparison, |ctx| {
         jeeves_assert!( ctx, ( volume - cut.ModelVolume().unwrap()).abs() < 1e-7);
         jeeves_assert_eq!( ctx, result.getattr( "model_units").unwrap().extract::< String>().unwrap(), "mm");
         jeeves_assert!( ctx, base.call_method1( py, "boolean", ( &cutter, "difference")).is_err());
+        let     steps = result.call_method0( "boolean_steps").unwrap();
+        jeeves_assert_eq!( ctx, steps.len().unwrap(), 3);
+        let     radius = steps.get_item( 1).unwrap().get_item( "radius").unwrap().extract::< f64>().unwrap();
+        jeeves_assert_eq!( ctx, radius, 6.0);
+        let     replace = result.call_method1( "replace_boolean_source", ( 1, &base)).unwrap();
+        jeeves_assert!( ctx, replace.is_none());
+        jeeves_assert!( ctx, result.call_method1( "replace_boolean_source", ( 2, &cutter)).is_err());
         let     same = base.call_method1( py, "boolean", ( &base, "difference")).unwrap();
         jeeves_assert!( ctx, same.is_none( py));
     });
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Python, OcctRecipeEdit, |ctx| {
+    use crate::fleck::geometry::{ BooleanRecipe, BooleanStep };
+    use crate::fleck::{ CsgError, CsgOp, IBooleanKernel, SketchDocument, SketchExtrude, SketchPoint as P };
+    use crate::silo::Arr;
+
+    if std::env::var( "TRELLIS_OCCT_TEST").as_deref() != Ok( "1")
+    {
+        println!( "Set TRELLIS_OCCT_TEST=1 to require Open CASCADE edit replay.");
+        return;
+    }
+    let     kernel = with_python( crate::python::OcctKernel::New).unwrap();
+    let     bore = |x, radius| {
+        let mut sketch = SketchDocument::New();
+        sketch.AddCircle( P::New( x, 20.0), radius).unwrap();
+        SketchExtrude::ExtrudeDocument( &sketch, 8.0).unwrap()
+    };
+    let     part = {
+        let mut sketch = SketchDocument::New();
+        let     outline = [P::ORIGIN, P::New( 60.0, 0.0), P::New( 60.0, 40.0), P::New( 0.0, 40.0)];
+        sketch.AddPolyline( Arr::from( &outline), true).unwrap();
+        let     plate = SketchExtrude::ExtrudeDocument( &sketch, 8.0).unwrap();
+        let     left = kernel.Evaluate( &plate, &bore( 8.0, 5.0), CsgOp::Difference).unwrap().unwrap();
+        let     right = kernel.Evaluate( &plate, &bore( 45.0, 4.0), CsgOp::Difference).unwrap().unwrap();
+        kernel.Evaluate( &left, &right, CsgOp::Intersection).unwrap().unwrap()
+    };
+
+    // The initial assets have been dropped. Both operation inputs now belong to the result.
+    let     expected = |r: f64| ( 2400.0 - std::f64::consts::PI * ( r * r + 16.0)) * 8.0;
+    let     original = part.ModelVolume().unwrap();
+    jeeves_assert!( ctx, ( original - expected( 5.0)).abs() < 1e-7);
+    let     candidate = BooleanRecipe::Replace( &part, 1, &bore( 9.0, 6.0)).unwrap();
+    let     steps = candidate.Steps();
+    jeeves_assert_eq!( ctx, steps.Size(), 7);
+    jeeves_assert!( ctx, steps[2].Volume().is_none() && steps[6].Volume().is_none());
+    jeeves_assert_eq!( ctx, steps[5].Volume(), part.BooleanSteps()[5].Volume());
+    jeeves_assert!( ctx, matches!( steps[5], BooleanStep::Apply { left: 3, right: 4, .. }));
+    let     edited = kernel.Replay( candidate).unwrap().unwrap();
+    jeeves_assert!( ctx, ( edited.ModelVolume().unwrap() - expected( 6.0)).abs() < 1e-7);
+    jeeves_assert_eq!( ctx, part.ModelVolume(), Some( original));
+    let     lost = kernel.Evaluate( &edited, &bore( 45.0, 4.0), CsgOp::Intersection).unwrap();
+    jeeves_assert!( ctx, lost.is_none());
+
+    // A replacement that removes the entire first branch must identify the failing step.
+    let     covers = BooleanRecipe::Replace( &part, 1, &bore( 30.0, 50.0)).unwrap();
+    let     error = kernel.Replay( covers).unwrap_err();
+    jeeves_assert!( ctx, matches!( error, CsgError::KernelFailure( ref message) if message.contains( "step 2")));
+    jeeves_assert_eq!( ctx, part.ModelVolume(), Some( original));
 });
 
 //-------------------------------------------------------------------------------------------------

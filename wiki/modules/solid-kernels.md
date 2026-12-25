@@ -10,7 +10,7 @@ calculates which material remains. The operation here is called a
 | What you want to do | What to use |
 | --- | --- |
 | Combine boxes, including the result of an earlier native operation | The [native solver](fleck.md#42-combining-orthogonal-solids) is the default. It works with straight edges aligned to a shared set of axes. |
-| Cut a round bore or combine extrusions on differently tilted planes | Choose the experimental Open CASCADE backend with `backend="occt"`. It needs the Python feature and a local copy of the OCP bindings. |
+| Cut a round bore, combine tilted extrusions or change an earlier cutter | Choose the experimental Open CASCADE backend with `backend="occt"`. It accepts original extrusions and earlier results from this backend. It needs the Python feature and a local copy of the OCP bindings. |
 | Combine imported display meshes, or edit a face from an Open CASCADE result | These operations remain unsupported. Keep the original sketches so you can rebuild the part. |
 
 Both solvers require matching units. A successful operation returns a
@@ -33,12 +33,12 @@ python -m pip --isolated install --disable-pip-version-check --no-user --only-bi
 $env:PYTHONPATH = (Resolve-Path target/ocp-evaluation).Path
 $env:PYO3_PYTHON = "python"
 $env:TRELLIS_OCCT_TEST = "1"
-cargo test -p trellis --lib --no-default-features --features tests,python -- OcctKernelComparison --nocapture
+cargo test -p trellis --lib --no-default-features --features tests,python -- Occt --test-threads=1 --nocapture
 ```
 
 The test switch requires the comparison to run. Without it, the test prints
 a skip message and returns. Look for the startup time, mean intersection
-times and a passing test. The install lives under `target` and a full
+times and two passing tests. The install lives under `target` and a full
 `cargo clean` removes it. Ordinary native builds need no Python package.
 
 In a [Python-enabled Trellis session](python.md#41-in-process-repl--console-host-pythonconsoleengine)
@@ -66,6 +66,66 @@ Expect `18295.221 mm³`. Subtract the area of the circle from the area of
 the rectangle, then multiply by the depth. The same call with the default
 solver rejects the circular tool.
 
+## Change one of two holes
+
+Suppose the left wall must be at least 3 mm thick and the first hole may
+move. Its centre is 8 mm from the edge, so a 6 mm radius leaves just 2 mm.
+Can you move that hole 1 mm right while keeping a second hole in place?
+
+Continue in the same Python session. The following example makes a new
+candidate called `trial` and keeps the original two-hole plate in `pair`.
+
+```python
+def cylinder(x, radius):
+    sketch = trellis.SketchDocument()
+    sketch.add_circle(x, 20, radius)
+    return sketch.extrude(8)
+
+second = cylinder(45, 4)
+pair = part.boolean(second, "difference", backend="occt")
+assert pair is not None
+steps = pair.boolean_steps()
+print(steps[1], steps[4]["inputs"])
+
+trial = pair.replace_boolean_source(1, cylinder(9, 6))
+assert trial is not None
+print(round(trial.model_volume, 3))
+assert trial.boolean(second, "intersection", backend="occt") is None
+
+probe = cylinder(2.5, 0.25)
+assert pair.boolean(probe, "intersection", backend="occt") is None
+inside = trial.boolean(probe, "intersection", backend="occt")
+assert inside is not None
+assert abs(inside.model_volume - probe.model_volume) < 1e-7
+```
+
+Read `pair.boolean_steps()` from top to bottom. Each row gives a zero-based
+step number, operation, volume and length unit. Extrusions include depth and
+sketch revision. A single circular profile also reports its world centre
+and radius. Operations list the two steps they consume, in order.
+
+| Step | What the example records |
+| --- | --- |
+| 0 | Plate extruded to 8 mm |
+| 1 | First cutter at x = 8 mm, radius 6 mm |
+| 2 | Subtract step 1 from step 0 |
+| 3 | Second cutter at x = 45 mm, radius 4 mm |
+| 4 | Subtract step 3 from step 2 |
+
+The left wall in `trial` is now 9 − 6 = 3 mm. Both versions have the same
+volume of 17,893.097 mm³ to three decimal places. To check the location,
+the script tests a thin cylinder at x = 2.5 mm. It fits inside the old hole
+and lies entirely in material after the edit. The second cutter still finds
+an empty hole. The original remains available for comparison. The
+[package test](../../truss/kaa/tests/test_smoke.py) repeats these checks
+when `TRELLIS_OCCT_TEST=1`.
+
+Step numbers belong to one result. Read them again after combining two
+recipes because the second branch receives new numbers. Replacing a step
+requires an extrusion and matching units. If an intermediate cut removes
+all material, the error identifies the failing step. An empty final operation
+returns `None`. A mesh or a native result has no Open CASCADE steps.
+
 ## How Trellis checks a result
 
 1. [Fleck](../../src/atrium/fleck/sketch_csg.rs) defines `IBooleanKernel`.
@@ -73,12 +133,17 @@ solver rejects the circular tool.
    an owned asset or an empty result. A failure returns a `CsgError`.
 2. The [Rust adapter](../../src/parvis/python/occt.rs) reads the original
    extrusions in world coordinates, including each circle's centre and
-   radius. It accepts at most 128 contours and 16,384 section points across
-   both inputs. Sampled arcs and ellipses are unsupported.
+   radius. The [recipe](../../src/atrium/fleck/geometry/recipe.rs) owns
+   the input snapshots. A recipe can contain up to 63 steps, including
+   at most 31 combinations, 128 contours and 16,384 section points in total.
+   Reusing one branch twice counts twice. Sampled arcs and ellipses are
+   unsupported.
 3. The [Python adapter](../../src/parvis/python/occt.py) rebuilds each solid,
    checks its volume against the source, applies the operation and checks
    validity and shell closure. It measures the solid before creating the
-   triangles for display. Foreign shapes stay inside that call.
+   triangles for display. Foreign shapes stay inside that call. Replay
+   runs the full recipe and checks the previous volumes of unchanged
+   steps to a relative tolerance of `1e-8`, even for an empty final result.
 4. [Boundary checks](../../src/atrium/fleck/geometry/boundary.rs) reject
    invalid triangles, edges without exactly two opposite uses and vertices
    with disconnected groups of faces. The mesh must agree with the measured
@@ -108,7 +173,7 @@ the following independent expectations.
 | Cube minus a tilted 4 × 4 × 4 cavity | 7,936 |
 | Plate minus a cylindrical tool | 18,295.221 rounded |
 
-Across three unoptimized Windows runs, initializing the adapter took
+In three unoptimized Windows runs before recipe support, initializing the adapter took
 0.57 to 1.70 seconds. Each run averaged ten warm intersections of overlapping
 cubes, reusing the Rust kernel instances. Run averages ranged from 17 to
 26 microseconds for the native solver and 7.5 to 12.7 milliseconds for
@@ -117,8 +182,14 @@ Machine load and Python startup affect the results. The OCP
 wheel download was about 46 MB and the isolated installation used about
 152 MB of disk space.
 
+With recipes enabled, a subsequent unoptimized run of the same cube test
+averaged 31 microseconds for the native solver and 15.6 milliseconds for
+Open CASCADE. The full test suite was running at the same time. A controlled
+comparison would be needed to isolate the cost of retaining the inputs.
+
 Keep this backend opt-in. Execution is synchronous and the output caps do
-not bound memory inside Open CASCADE. The returned boundary has no editable
-recipe, persistent face keys or support for further Boolean operations.
-Production use still needs cancellation, peak memory measurements,
+not bound memory inside Open CASCADE. Recipes live in memory. Saving and
+reopening a sketch does not restore these operations. The adapter has no
+persistent mapping from returned triangles to source faces. Production use
+still needs cancellation during kernel work, peak memory measurements,
 reference tracking and a distribution review.

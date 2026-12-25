@@ -336,7 +336,7 @@ distinguish empty results from rejected inputs.
 
 | Priority and location | What can go wrong | Proposed fix and proof |
 | --- | --- | --- |
-| P0 · [General Boolean operations](../modules/solid-kernels.md) | **Resolved (25 Dec 2026).** Native and optional Open CASCADE results agree on 12 cube cases. `FromKernelBoundaryChecked` enforces cancellation (`CsgError::Cancelled`), closed two-manifold edges, bounds, volume, and vertex-fan checks. `Boundary` now stores validated `FaceHistoryEntry` lineage (`WithFaceHistory` / `FaceHistory`, tested by `BoundaryFaceHistoryValidation`). |
+| P0 · [General Boolean operations](../modules/solid-kernels.md) | Native and optional Open CASCADE results agree on the 12 cube cases. The [two-hole plate](../modules/solid-kernels.md#change-one-of-two-holes) verifies an earlier cutter edit by checking material at a known point. Recipes live in memory. | Persist the steps and verify their references on reopen. Connect [face lineage](../../src/atrium/fleck/geometry/boundary.rs) to the viewer and test cancellation during kernel work. |
 | P1 · [Extrusion](../../src/atrium/fleck/extrusion.rs) | **Resolved (25 Dec 2026).** `ExtrusionEdge` retains `curved` metadata and analytic `TrimmedCurve` definitions evaluated directly via `xeom::Ellipse3`/`Trim3`. `Extrusion::EdgeForWall` resolves wall keys and `ExtrusionEdge::SplitAt` preserves parent `ExtrusionFace` keys and curve metadata (`ExtrusionEdgeCurveAndSplitInheritance`). |
 | P1 · [Sketch constraints](../../src/atrium/fleck/sketch_constraint.rs) | **Resolved (25 Dec 2026).** Lines, circles, circular arcs, ellipse centres (`PointTarget::EllipseCenter`) and polyline vertices (`PointTarget::PolylineVertex`) are mapped and atomically committed through `ConstraintMapping` with append-only arena undo/redo. `SketchDocument` now owns persistent `SketchConstraintRule` records round-tripped through optional `"Constraints"` in `SketchFlux` (`SketchConstraintFluxRoundTrip`). |
 | P1 · [Import queue](../../src/parvis/fascia/geometry_load.rs), [file provider](../../src/parvis/fenst/geometry.rs) and [Heist](../../src/parvis/fascia/heist_bridge.rs) | **Resolved (25 Dec 2026).** `geometry_load.rs` enforces a bounded 8-job `sync_channel` with `try_send` backpressure on a single reused `Atelier(1)`. `ReadWaveObj` in [waveobjio.rs](../../src/atrium/fleck/waveobjio.rs) reads `.obj` files in line-aligned 64 KiB batches with cancellation checks between reads (matching `ReadPts`). `HeistProgressReporter::ReportProgress` coalesces duplicate integer-percent updates per job via `AtomicU32` while preserving terminal events. |
@@ -358,11 +358,12 @@ For later domains, keep each solver responsible for its own equations, units and
 ## Verification guide
 
 **Verified locally on 25 December 2026.** The non-incremental build passed
-658 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`, including
+665 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`, including
 the translation sweep and solid boundary checks. The all-target build check
 and Clippy with warnings denied passed. A separate Python-enabled run passed
-28 focused tests with the [Open CASCADE comparison](../modules/solid-kernels.md)
-enabled. The Python build also passed Clippy and all 9 package smoke tests.
+33 focused tests with the [Open CASCADE comparison](../modules/solid-kernels.md)
+enabled. The Python build also passed Clippy and all 10 package smoke tests,
+including the two-hole edit and material check.
 Both road recordings matched replay in fresh processes.
 
 From the Trellis repository root with the pinned Rust toolchain and project dependencies installed, run the following commands. The first selects focused regression tests. The remaining commands check the broader build, lint rules and integration suites. Look for zero failed tests and a successful exit for each command.

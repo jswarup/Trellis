@@ -1,7 +1,7 @@
 // boundary.rs ------------------------------------------------------------------------------------
 //! Check a solid kernel's tessellation before publishing its measurement and display asset.
 
-use super::{ GeometryAsset, SolidModel };
+use super::{ BooleanStep, GeometryAsset, SolidModel };
 use crate::fleck::{ CsgError, SketchExtrude };
 use crate::silo::{ Arr, Buff, USeg };
 use crate::xeom::{ ICrossProduct, IInnerProductSpace, Point3 };
@@ -37,6 +37,7 @@ pub(super) struct Boundary
     _Volume:    f64,
     _Points:    Buff< [f64; 3]>,
     _History:   Buff< FaceHistoryEntry>,
+    _Steps:     Buff< BooleanStep>,
 }
 
 impl Boundary
@@ -188,9 +189,35 @@ impl GeometryAsset
         let     colors = Buff::FromDispenser( vertices.Size(), |_| [0.76, 0.81, 0.89, 1.0]);
         let mut asset = Self::FromMeshF64( vertices.Arr(), colors.Arr(), faces, edges, Buff::New(), bounds)
             .map_err( CsgError::InvalidMesh)?;
-        let     model = Boundary { _Units: units.into(), _Volume: volume, _Points: vertices, _History: Buff::New() };
+        let     model = Boundary {
+            _Units:     units.into(),
+            _Volume:    volume,
+            _Points:    vertices,
+            _History:   Buff::New(),
+            _Steps:     Buff::New(),
+        };
         asset._Solid = Some( Box::new( SolidModel::Boundary( model)));
         Ok( asset)
+    }
+
+    /// Borrow the recorded steps in execution order. An ordinary display mesh has no recipe.
+    pub fn  BooleanSteps( &self) -> Arr< '_, BooleanStep>
+    {
+        match self._Solid.as_deref()
+        {
+            Some( SolidModel::Boundary( boundary)) => boundary._Steps.Arr(),
+            _ => Arr::Empty(),
+        }
+    }
+
+    // Only a completed recipe may publish the source snapshots with a validated boundary.
+    pub(super) fn  WithBooleanSteps( mut self, steps: Buff< BooleanStep>) -> Result< Self, CsgError>
+    {
+        let Some( SolidModel::Boundary( boundary)) = self._Solid.as_deref_mut() else {
+            return Err( CsgError::MissingModel);
+        };
+        boundary._Steps = steps;
+        Ok( self)
     }
 
     /// Attach validated face lineage entries onto a boundary solid asset.

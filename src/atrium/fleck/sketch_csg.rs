@@ -38,6 +38,8 @@ pub enum CsgError
     InvalidMesh( String),
     KernelUnavailable( String),
     KernelFailure( String),
+    InvalidSourceStep( u32),
+    ReplayMismatch( u32),
     Cancelled,
 }
 

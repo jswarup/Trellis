@@ -2846,6 +2846,39 @@ jeeves_test!( Fleck, SketchCsgTranslationSweep, |ctx| {
 
 //-------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fleck, CsgRecipePublication, |ctx| {
+    use crate::fleck::geometry::BooleanRecipe;
+    use crate::fleck::CsgError;
+    use crate::silo::Arr;
+
+    // Use a known native cube as an independent boundary fixture without requiring Python.
+    let     cube = CsgBox( [0.0; 3], 2.0, 2.0);
+    let     solid = SketchCsg::Evaluate( &cube, &cube, CsgOp::Union).unwrap().unwrap();
+    let     model = solid.Csg().unwrap();
+    let     boundary = GeometryAsset::FromKernelBoundary( model.Units(), 8.0, solid.WorldBounds().unwrap(),
+        Buff::FromArr( model.Vertices()), Buff::FromArr( solid.Triangles()), false).unwrap();
+    jeeves_assert!( ctx, BooleanRecipe::Join( &boundary, &cube, CsgOp::Union).is_err());
+    let     union = |a: &GeometryAsset, b: &GeometryAsset| BooleanRecipe::Join( a, b, CsgOp::Union).unwrap();
+    let     bad = union( &cube, &cube).Finish( Some( boundary.clone()), Arr::from( &[9.0, 8.0, 8.0]));
+    jeeves_assert_eq!( ctx, bad.unwrap_err(), CsgError::ReplayMismatch( 0));
+    jeeves_assert!( ctx, union( &cube, &cube).Finish( None, Arr::Empty()).is_err());
+
+    let mut part = cube.clone();
+    while part.BooleanSteps().Size() < 63
+    {
+        let     recipe = union( &part, &part);
+        let     volumes = Buff::FromDispenser( recipe.Steps().Size(), |_| 8.0);
+        part = recipe.Finish( Some( boundary.clone()), volumes.Arr()).unwrap().unwrap();
+    }
+    jeeves_assert_eq!( ctx, part.BooleanSteps().Size(), 63);
+    let     limit = BooleanRecipe::Join( &part, &cube, CsgOp::Difference);
+    jeeves_assert!( ctx, matches!( limit, Err( CsgError::WorkLimit)));
+    let     wrong = BooleanRecipe::Replace( &part, 2, &cube);
+    jeeves_assert!( ctx, matches!( wrong, Err( CsgError::InvalidSourceStep( 2))));
+    let     empty = BooleanRecipe::Join( &cube, &cube, CsgOp::Difference).unwrap();
+    jeeves_assert!( ctx, empty.Finish( None, Arr::from( &[8.0, 8.0, 0.0])).unwrap().is_none());
+});
+
 jeeves_test!( Fleck, CsgKernelBoundaryValidation, |ctx| {
     use crate::fleck::CsgError;
 

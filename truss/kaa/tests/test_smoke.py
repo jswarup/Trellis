@@ -2,6 +2,7 @@
 
 """Smoke tests for the installed `trellis` Python package."""
 
+import os
 import unittest
 
 
@@ -49,6 +50,35 @@ class TestTrellisPackage(unittest.TestCase):
         self.assertIsNone(cut.boolean(block, "difference"))
         with self.assertRaises(ValueError):
             block.boolean(block, "union", backend="unknown")
+
+    @unittest.skipUnless(os.getenv("TRELLIS_OCCT_TEST") == "1", "needs the optional OCP package")
+    def test_moving_a_bore_preserves_volume_and_changes_material(self):
+        import trellis
+
+        def cylinder(x, radius):
+            sketch = trellis.SketchDocument()
+            sketch.add_circle(x, 20, radius)
+            return sketch.extrude(8)
+
+        plate = trellis.SketchDocument()
+        plate.add_line(0, 0, 60, 0)
+        plate.add_line(60, 0, 60, 40)
+        plate.add_line(60, 40, 0, 40)
+        plate.add_line(0, 40, 0, 0)
+        part = plate.extrude(8).boolean(cylinder(8, 6), "difference", backend="occt")
+        second = cylinder(45, 4)
+        pair = part.boolean(second, "difference", backend="occt")
+        trial = pair.replace_boolean_source(1, cylinder(9, 6))
+
+        self.assertEqual(pair.boolean_steps()[1]["center"][0], 8)
+        self.assertEqual(trial.boolean_steps()[1]["center"][0], 9)
+        self.assertEqual(trial.boolean_steps()[4]["inputs"], (2, 3))
+        self.assertAlmostEqual(pair.model_volume, trial.model_volume)
+        self.assertIsNone(trial.boolean(second, "intersection", backend="occt"))
+        probe = cylinder(2.5, 0.25)
+        self.assertIsNone(pair.boolean(probe, "intersection", backend="occt"))
+        inside = trial.boolean(probe, "intersection", backend="occt")
+        self.assertAlmostEqual(inside.model_volume, probe.model_volume)
 
     def test_parse_obj(self):
         import trellis

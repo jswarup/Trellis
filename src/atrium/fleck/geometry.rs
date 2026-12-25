@@ -8,7 +8,9 @@ use crate::silo::{Arr, Buff, IArr, IArrMut, USeg};
 // Validated geometry assets, normalized vertices, labels, samples, and conversion helpers.
 
 mod boundary;
+mod recipe;
 pub use boundary::{ FaceHistoryEntry, FaceHistoryStatus };
+pub use recipe::{ BooleanRecipe, BooleanStep };
 
 //-------------------------------------------------------------------------------------------------
 

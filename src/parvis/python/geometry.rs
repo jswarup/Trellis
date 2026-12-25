@@ -8,7 +8,7 @@
 use std::path::Path;
 use pyo3::prelude::*;
 use pyo3::exceptions::{PyFileNotFoundError, PyValueError};
-use crate::fleck::geometry::{FleckGeometryAssetExt, GeometryAsset};
+use crate::fleck::geometry::{ BooleanRecipe, BooleanStep, FleckGeometryAssetExt, GeometryAsset };
 use crate::fleck::{ CsgOp, IBooleanKernel, ParsePts, ParseWaveObj, SketchCsg };
 use crate::silo::IArr;
 
@@ -98,6 +98,52 @@ impl PyGeometryAsset
         };
         result.map( |asset| asset.map( Self::new))
             .map_err( |e| PyValueError::new_err( format!( "{backend} {operation} failed ({e:?})")))
+    }
+
+    /// Inspect the local step IDs, inputs and physical measurements of an Open CASCADE result.
+    pub fn  boolean_steps< 'py>( &self, py: Python< 'py>) -> PyResult< Bound< 'py, pyo3::types::PyList>>
+    {
+        let     result = pyo3::types::PyList::empty( py);
+        let     steps = self.inner.BooleanSteps();
+        let mut i = 0;
+        while i < steps.Size()
+        {
+            let     row = pyo3::types::PyDict::new( py);
+            row.set_item( "step", i)?;
+            row.set_item( "model_volume", steps[i].Volume())?;
+            row.set_item( "model_units", self.inner.ModelUnits())?;
+            match &steps[i]
+            {
+                BooleanStep::Source( model) => {
+                    row.set_item( "operation", "extrude")?;
+                    row.set_item( "depth", model.Depth())?;
+                    row.set_item( "revision", model.Revision())?;
+                    if model.Loops().Size() == 1 && let Some( circle) = model.Loops()[0].circle
+                    {
+                        let     centre = crate::xeom::Point3::New( circle._Center._X, circle._Center._Y, 0.0);
+                        row.set_item( "center", <[f64; 3]>::from( model.Frame().ToWorld( centre)))?;
+                        row.set_item( "radius", circle._Radius)?;
+                    }
+                }
+                BooleanStep::Apply { op, left, right, .. } => {
+                    row.set_item( "operation", super::occt::OperationName( *op))?;
+                    row.set_item( "inputs", ( left, right))?;
+                }
+            }
+            result.append( row)?;
+            i += 1;
+        }
+        Ok( result)
+    }
+
+    /// Replay an Open CASCADE result with one replacement extrusion. The original stays intact.
+    pub fn  replace_boolean_source( &self, py: Python< '_>, step: u32, source: &PyGeometryAsset)
+        -> PyResult< Option< PyGeometryAsset>>
+    {
+        BooleanRecipe::Replace( &self.inner, step, &source.inner)
+            .and_then( |recipe| super::OcctKernel::New( py)?.Replay( recipe))
+            .map( |asset| asset.map( Self::new))
+            .map_err( |e| PyValueError::new_err( format!( "occt replacement at step {step} failed ({e:?})")))
     }
 
     /// Returns a list of vertex 3D positions in local normalized coordinates [-1.0, 1.0].

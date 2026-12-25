@@ -56,8 +56,16 @@ large translations, small gaps, thin walls and invalid contacts.
 The [G0 kernel comparison](../modules/solid-kernels.md) checks the same
 12 cube results with Open CASCADE and adds a rotated diamond, a tilted
 cavity and a round bore. Keep the native solver as the default. Use the
-optional backend for experiments with oblique and circular cuts from two
-original extrusions. Both distinguish an empty result from an error.
+optional backend for experiments with oblique and circular cuts. Both
+distinguish an empty result from an error.
+
+The [two-hole example](../modules/solid-kernels.md#change-one-of-two-holes)
+adds a headless editing exercise. An assistant can read the measured steps,
+identify a circular cutter, propose a replacement and compare a new solid
+with the original. Moving the hole leaves the volume unchanged, so the
+example checks material at a known location too. The step numbers are
+local to one result. Linking them to a saved revision, viewer selections
+and the approval workflow remains a separate integration task.
 
 ## How the components fit
 

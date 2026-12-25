@@ -1,8 +1,9 @@
 // occt.rs ----------------------------------------------------------------------------------------
 //! Optional Open CASCADE backend. Loading the Python module is an explicit caller decision.
 
+use crate::fleck::geometry::{ BooleanRecipe, BooleanStep };
 use crate::fleck::{ CsgError, CsgOp, Extrusion, ExtrusionLoop, GeometryAsset, IBooleanKernel };
-use crate::silo::{ Buff, IArr, Stash };
+use crate::silo::{ Buff, Stash };
 use crate::xeom::Point3;
 use pyo3::prelude::*;
 use pyo3::ffi::c_str;
@@ -96,51 +97,71 @@ fn  ReadArray< 'py, T: FromPyObject< 'py>>( list: &Bound< 'py, PyList>, limit: u
 
 //-------------------------------------------------------------------------------------------------
 
+// Use the same operation names for the Python adapter and the public diagnostic record.
+pub(super) fn  OperationName( op: CsgOp) -> &'static str
+{
+    match op
+    {
+        CsgOp::Union => "union",
+        CsgOp::Intersection => "intersection",
+        CsgOp::Difference => "difference",
+    }
+}
+
+impl OcctKernel
+{
+    /// Evaluate a candidate in order, returning only measured steps and a validated final mesh.
+    pub fn  Replay( &self, recipe: BooleanRecipe) -> Result< Option< GeometryAsset>, CsgError>
+    {
+        let     failure = |e: PyErr| CsgError::KernelFailure( e.to_string());
+        let     ( volumes, mesh) = Python::with_gil( |py| {
+            let     steps = PyList::empty( py);
+            let mut i = 0;
+            while i < recipe.Steps().Size()
+            {
+                match &recipe.Steps()[i]
+                {
+                    BooleanStep::Source( model) => {
+                        steps.append( ( "extrude", Operand( py, model).map_err( failure)?)).map_err( failure)?;
+                    }
+                    BooleanStep::Apply { op, left, right, .. } => {
+                        steps.append( ( OperationName( *op), *left, *right)).map_err( failure)?;
+                    }
+                }
+                i += 1;
+            }
+            let     result = self._Evaluate.bind( py).call1( ( steps,)).map_err( failure)?;
+            let     ( values, boundary): ( Bound< '_, PyList>, Option< Bound< '_, PyAny>>) =
+                result.extract().map_err( failure)?;
+            let     volumes = ReadArray::< f64>( &values, recipe.Steps().Size())?;
+            let Some( boundary) = boundary else {
+                return Ok::< _, CsgError>( ( volumes, None));
+            };
+            let     ( bounds, points, faces): ( _, Bound< '_, PyList>, Bound< '_, PyList>) =
+                boundary.extract().map_err( failure)?;
+            Ok( ( volumes, Some( ( bounds, ReadArray( &points, 600_000)?, ReadArray( &faces, 200_000)?))))
+        })?;
+        let     asset = if let Some( ( bounds, points, faces)) = mesh
+        {
+            let     last = recipe.Steps().Size() - 1;
+            let     volume = *volumes.Arr().Get( last).ok_or( CsgError::ReplayMismatch( last))?;
+            Some( GeometryAsset::FromKernelBoundary( recipe.Units(), volume, bounds, points, faces, recipe.Curved())?)
+        }
+        else
+        {
+            None
+        };
+        recipe.Finish( asset, volumes.Arr())
+    }
+}
+
 impl IBooleanKernel for OcctKernel
 {
-    // Use physical extrusions only. Display meshes and sampled curves cannot define a precise operand.
+    // Rebuild both branches from their model snapshots, including any previous Boolean operations.
     fn  Evaluate( &self, a: &GeometryAsset, b: &GeometryAsset, op: CsgOp)
         -> Result< Option< GeometryAsset>, CsgError>
     {
-        let     a = a.Extrusion().ok_or( CsgError::MissingModel)?;
-        let     b = b.Extrusion().ok_or( CsgError::MissingModel)?;
-        if a.Units() != b.Units()
-        {
-            return Err( CsgError::UnitMismatch);
-        }
-        if a.IsFaceted() || b.IsFaceted()
-        {
-            return Err( CsgError::UnsupportedProfile);
-        }
-        if a.Section().Size().saturating_add( b.Section().Size()) > 16_384
-            || a.Loops().Size().saturating_add( b.Loops().Size()) > 128
-        {
-            return Err( CsgError::WorkLimit);
-        }
-        let     curved = a.Loops().Any( |ring| ring.circle.is_some()) || b.Loops().Any( |ring| ring.circle.is_some());
-        let     operation = match op
-        {
-            CsgOp::Union => "union",
-            CsgOp::Intersection => "intersection",
-            CsgOp::Difference => "difference",
-        };
-        let     failure = |e: PyErr| CsgError::KernelFailure( e.to_string());
-        let     result = Python::with_gil( |py| {
-            let     first = Operand( py, a).map_err( failure)?;
-            let     second = Operand( py, b).map_err( failure)?;
-            let     result = self._Evaluate.bind( py).call1( ( first, second, operation)).map_err( failure)?;
-            if result.is_none()
-            {
-                return Ok( None);
-            }
-            let     ( volume, bounds, points, faces): ( f64, _, Bound< '_, PyList>, Bound< '_, PyList>) =
-                result.extract().map_err( failure)?;
-            Ok( Some( ( volume, bounds, ReadArray( &points, 600_000)?, ReadArray( &faces, 200_000)?)))
-        })?;
-        let Some( ( volume, bounds, points, faces)) = result else {
-            return Ok( None);
-        };
-        GeometryAsset::FromKernelBoundary( a.Units(), volume, bounds, points, faces, curved).map( Some)
+        self.Replay( BooleanRecipe::Join( a, b, op)?)
     }
 }
 

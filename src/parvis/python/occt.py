@@ -77,18 +77,41 @@ def operand(spec):
         while (hole := next(cuts, None)) is not None:
             body = combine(BRepAlgoAPI_Cut, body, prism(vector, hole))
         result = body if result is None else combine(BRepAlgoAPI_Fuse, result, body)
-    if abs(volume(result) - expected) > 1e-8 * expected:
+    measured = volume(result)
+    if abs(measured - expected) > 1e-8 * expected:
         raise ValueError("Rebuilt volume disagrees with the source extrusion")
-    return result
+    return result, measured
 
 
-def evaluate(left, right, operation):
-    tool = {"union": BRepAlgoAPI_Fuse, "intersection": BRepAlgoAPI_Common,
-            "difference": BRepAlgoAPI_Cut}[operation]
-    shape = combine(tool, operand(left), operand(right))
-    measured = volume(shape)
-    if next(parts(shape, TopAbs_SOLID), None) is None:
-        return None
+def evaluate(steps):
+    tools = {"union": BRepAlgoAPI_Fuse, "intersection": BRepAlgoAPI_Common,
+             "difference": BRepAlgoAPI_Cut}
+    shapes, volumes = [], []
+    cursor = iter(steps)
+    while (step := next(cursor, None)) is not None:
+        index = len(volumes)
+        try:
+            if step[0] == "extrude":
+                shape, measured = operand(step[1])
+            else:
+                operation, left, right = step
+                shape = combine(tools[operation], shapes[left], shapes[right])
+                # Each branch has exactly one consumer in the flattened recipe.
+                shapes[left] = shapes[right] = None
+                measured = volume(shape)
+                if next(parts(shape, TopAbs_SOLID), None) is None:
+                    if index + 1 != len(steps):
+                        raise ValueError("No material remains for the next operation")
+                    volumes.append(0.0)
+                    return volumes, None
+            shapes.append(shape)
+            volumes.append(measured)
+        except Exception as error:
+            raise ValueError(f"step {index} ({step[0]}) failed ({error})") from error
+    return volumes, tessellate(shapes[-1])
+
+
+def tessellate(shape):
     bounds = Bnd_Box()
     BRepBndLib.AddOptimal_s(shape, bounds, False, False)
     x, y, z, xx, yy, zz = bounds.Get()
@@ -128,4 +151,4 @@ def evaluate(left, right, operation):
             if face.Orientation() == TopAbs_REVERSED:
                 b, c = c, b
             faces.append((index[a], index[b], index[c]))
-    return measured, ((x, y, z), (xx, yy, zz)), vertices, faces
+    return ((x, y, z), (xx, yy, zz)), vertices, faces

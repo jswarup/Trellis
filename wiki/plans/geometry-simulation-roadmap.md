@@ -14,6 +14,20 @@ Ask Trellis to enlarge a hole in a plate while preserving a minimum wall thickne
 
 The two tracks can progress independently after agreeing on document identity, units, edits, diagnostics and results. A traffic study can use a line. A clearance study requires validated solids. Never force a simulation through a 3D mesh when a simpler input fully defines it.
 
+### Worked example on 25 December 2026
+
+The [two-hole plate](../modules/solid-kernels.md#change-one-of-two-holes)
+shows why a frontier model needs access to the inputs behind a result.
+Moving a bore by 1 mm changes the minimum wall while leaving the volume
+unchanged. A script can now identify the cutter, rebuild a separate
+candidate and test both locations. The user keeps the original.
+A workbench and an assistant should ultimately share that evidence,
+including the document revision and the relevant face in the viewer.
+
+The same question arises in traffic. A road can hold more vehicles while
+the bottleneck still limits departures. Compare the values that matter
+for the decision and keep enough input history to repeat the test.
+
 ## Would a longer approach road clear more cars?
 
 Imagine drawing a 20 metre line before a gate. Ask an AI assistant to compare it with a 25 metre line. Two cars arrive each second and the gate lets one through. Does the extension help?
