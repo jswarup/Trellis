@@ -403,6 +403,10 @@ fn render_contextual_strip<'a, Message: 'static + Clone>(state: &'a SketchViewer
             extrude_btn,
         ].spacing(6).align_y(Alignment::Center);
 
+        if matches!( entity.Primitive(), SketchPrimitive::Line( _)) {
+            row = row.push( button( text( "Road flow").size( 11)).padding( [2, 6])
+                .on_press( map_action( SketchViewAction::Road( RoadAction::Run))));
+        }
         if matches!(entity.Primitive(),
                     SketchPrimitive::Circle(_)
                     | SketchPrimitive::Arc(_)
@@ -653,6 +657,9 @@ pub fn view_sketch_tab<'a, Message: 'static + Clone>(_tab_id: TabId, state: &'a 
     .height(Length::Fill);
 
     let mut canvas_stack = iced::widget::stack![canvas];
+    if let Some( layer) = road::Overlay( state, palette) {
+        canvas_stack = canvas_stack.push( layer);
+    }
     if state.doc.EntityCount() == 0 && state.tool_ctrl.DraftGeometry().is_none() {
         canvas_stack = canvas_stack.push(
             container(column![
@@ -721,6 +728,9 @@ pub fn view_sketch_tab<'a, Message: 'static + Clone>(_tab_id: TabId, state: &'a 
     }
 
     editor = editor.push(main_area);
+    if let Some( panel) = &state._Road {
+        editor = editor.push( panel.View( state, palette, move |action| map_action( SketchViewAction::Road( action))));
+    }
     if let Some(message) = &state.status_message {
         editor = editor.push(
             container(text(message).size(12).color(palette.text_primary))

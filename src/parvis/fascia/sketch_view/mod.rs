@@ -24,6 +24,8 @@ use std::sync::Arc;
 
 // Owned sketch-tab state, drafting-event dispatch, saves, and job completion.
 
+mod road;
+pub use road::RoadAction;
 pub mod view;
 pub use view::view_sketch_tab;
 
@@ -34,6 +36,7 @@ pub use view::view_sketch_tab;
 pub enum SketchViewAction
 {
     SetTool(SketchToolKind),
+    Road( RoadAction),
     Undo,
     Redo,
     Save,
@@ -105,6 +108,7 @@ pub struct SketchViewerState
     pub(super) _ConfirmRestore:      bool,
     pub(super) _ArcStart:            String,
     pub(super) _ArcSweep:            String,
+    _Road:                           Option< Box< road::RoadPanel>>,
 }
 
 impl ISketchGeometry for SketchViewerState
@@ -159,6 +163,7 @@ impl SketchViewerState
                _FileMetadata: None,
                _OverwritePath: None,
                _ConfirmRestore: false,
+               _Road: None,
                _ArcStart: "0".into(),
                _ArcSweep: "90".into() }
     }
@@ -235,16 +240,43 @@ impl SketchViewerState
 
     pub fn IsDirty(&self) -> bool { self.history.IsDirty(self.doc.Revision()) }
 
+    // Apply the exact reviewed patch through the source document's normal undo stack.
+    pub(super) fn  ApproveBore( &mut self, review: &super::sketch_job::BoreReview) -> Result< (), String>
+    {
+        use crate::silo::Arr;
+
+        // A restore can reuse a revision number. Compare the geometry and dependencies as well.
+        fn  Same< T: PartialEq>( a: Arr< '_, T>, b: Arr< '_, T>) -> bool
+        {
+            a.Size() == b.Size() && a.USeg().Span( |i| a[i] == b[i])
+        }
+        let     source = &review.source;
+        if self.doc.Revision() != source.Revision() || self.doc.Plane() != source.Plane()
+            || !Same( self.doc.Entities(), source.Entities()) || !Same( self.doc.PointArena(), source.PointArena())
+            || !Same( self.doc.Layers(), source.Layers()) || !Same( self.doc.Groups(), source.Groups())
+            || !Same( self.doc.Dimensions(), source.Dimensions()) {
+            return Err( "The sketch changed. Create a new bore preview.".into());
+        }
+        review.proposal.Apply( &mut self.doc, &mut self.history)?;
+        self.RefreshAfterEdit();
+        Ok(())
+    }
+
+    // Invalidate cached drawing and inspection data after a reversible edit.
+    fn  RefreshAfterEdit( &mut self)
+    {
+        self.canvas_state.InvalidateGeometry();
+        self.tool_ctrl.ResetDraft();
+        self.ReconcileSelection();
+        self.inspector.ResetSync();
+        self.inspector.SyncFromDocument( &self.doc, self.tool_ctrl.SelectedEntityId());
+    }
+
     // Apply the previous reversible sketch edit
     pub fn Undo(&mut self)
     {
         if let Ok(Some(_)) = self.history.Undo(&mut self.doc) {
-            self.canvas_state.InvalidateGeometry();
-            self.tool_ctrl.ResetDraft();
-            self.ReconcileSelection();
-            self.inspector.ResetSync();
-            self.inspector
-                .SyncFromDocument(&self.doc, self.tool_ctrl.SelectedEntityId());
+            self.RefreshAfterEdit();
         }
     }
 
@@ -252,12 +284,7 @@ impl SketchViewerState
     pub fn Redo(&mut self)
     {
         if let Ok(Some(_)) = self.history.Redo(&mut self.doc) {
-            self.canvas_state.InvalidateGeometry();
-            self.tool_ctrl.ResetDraft();
-            self.ReconcileSelection();
-            self.inspector.ResetSync();
-            self.inspector
-                .SyncFromDocument(&self.doc, self.tool_ctrl.SelectedEntityId());
+            self.RefreshAfterEdit();
         }
     }
 
@@ -336,6 +363,7 @@ impl SketchViewerState
     pub fn ProcessAction(&mut self, action: SketchViewAction)
     {
         match action {
+            SketchViewAction::Road( action) => return self.UpdateRoad( action),
             SketchViewAction::PathChanged(path) => {
                 self._PathInput = path;
                 self._OverwritePath = None;

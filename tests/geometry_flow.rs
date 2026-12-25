@@ -185,6 +185,11 @@ fn  Trial( input: Case< '_>, iteration: u32, gpu: &mut Option< UploadProbe>)
     let     view = app.Geometry( app.tab_manager.active_tab().unwrap().id).unwrap();
     assert!( std::ptr::eq( view.Asset().unwrap(), asset.as_ref()));
     assert!( diagnostic >= timing.queue + timing.compute);
+    match input {
+        Case::Rectangle => assert_eq!( asset.Extrusion().unwrap().Volume(), 4000.0),
+        Case::Nested => assert_eq!( asset.Extrusion().unwrap().Volume(), 3000.0),
+        Case::Points( ..) => assert!( asset.Extrusion().is_none()),
+    }
     let     upload = gpu.as_mut().map( |probe| probe.Upload( &asset, view.Mode()));
     let     peak = PEAK.load( Ordering::Relaxed).saturating_sub( baseline);
     let     cancelled = match input {

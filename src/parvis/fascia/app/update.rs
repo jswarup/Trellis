@@ -862,7 +862,13 @@ impl AppState
                 }
             }
             AppMessage::Geometry(id, action) => {
-                if matches!(action, GeometryAction::Refresh) {
+                if let GeometryAction::PreviewBore( face) = action {
+                    if let Err( reason) = self.PreviewBore( id, face) {
+                        self.status_info.message = reason;
+                    }
+                } else if matches!( action, GeometryAction::ApplyBore) {
+                    self.status_info.message = self.ApplyBore( id).unwrap_or_else( |reason| reason);
+                } else if matches!(action, GeometryAction::Refresh) {
                     let mut request = None;
                     self.tab_manager.tabs().Traverse(|tab| {
                                                if tab.id == id {

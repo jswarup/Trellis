@@ -1,9 +1,13 @@
 // geometry_view.rs -------------------------------------------------------------------------------
 //! Shared geometry document state, controls and Iced GPU viewport adapter.
 use crate::fascia::camera::ViewCamera;
+use crate::fascia::sketch_job::{ BoreReview, SketchJobKind };
 use crate::fascia::geometry_nav::Navigation;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::geometry::GeometryAsset;
+use crate::fleck::{ ExtrusionFace, WallCheck, WallReport };
+use crate::silo::IArr;
+use crate::fascia::geometry_wall::{ GapOverlay, WallControls };
 use crate::swarm::viewport::{RenderMode, ViewFrame, ViewportRenderer};
 use iced::widget::{
     Space, button, checkbox, column, container, pick_list, row, scrollable, shader, slider, text,
@@ -24,6 +28,11 @@ pub enum GeometryAction
     Pan( f32, f32),
     Zoom( f32),
     ZoomAt( f32, f32, f32),
+    PickFace( f32, f32),
+    WallMinimum( String),
+    FocusWall( ExtrusionFace),
+    PreviewBore( ExtrusionFace),
+    ApplyBore,
     Fit,
     Reset,
     Projection,
@@ -86,6 +95,7 @@ impl std::fmt::Display for PointColor {
 /// Provenance retained by the preview after the source sketch changes or closes.
 pub(super) struct SketchPreview
 {
+    pub model_id:  u64,
     pub source:    String,
     pub revision:  u64,
     pub operation: &'static str,
@@ -95,9 +105,9 @@ pub(super) struct SketchPreview
 impl SketchPreview
 {
     // Capture display information without retaining the source document
-    pub fn  New( source: &str, revision: u64, operation: &'static str, detail: String) -> Self
+    pub fn  New( modelId: u64, source: &str, revision: u64, operation: &'static str, detail: String) -> Self
     {
-        Self { source: source.into(), revision, operation, detail }
+        Self { model_id: modelId, source: source.into(), revision, operation, detail }
     }
 }
 
@@ -108,6 +118,10 @@ pub struct GeometryViewerState
     _Loading:       bool,
     _Asset:         Option< Arc< GeometryAsset>>,
     _Preview:       Option< SketchPreview>,
+    _Selection:     Option< ExtrusionFace>,
+    _Minimum:       String,
+    _Walls:         Option< WallReport>,
+    _Review:        Option< Arc< BoreReview>>,
     _Error:         Option< String>,
     _ReloadError:   Option< String>,
     _Cancelled:     Arc< AtomicBool>,
@@ -132,6 +146,10 @@ impl Default for GeometryViewerState
             _Loading:       true,
             _Asset:         None,
             _Preview:       None,
+            _Selection:     None,
+            _Minimum:       String::new(),
+            _Walls:         None,
+            _Review:        None,
             _Error:         None,
             _ReloadError:   None,
             _Cancelled:     Arc::new( AtomicBool::new( false)),
@@ -162,12 +180,124 @@ impl GeometryViewerState
     pub(super) fn  FromPreview( asset: Arc< GeometryAsset>, preview: SketchPreview) -> Self
     {
         let mut view = Self::default();
-        view.Complete( Ok( asset));
         view._Preview = Some( preview);
+        view.Complete( Ok( asset));
         view
     }
 
     pub(super) fn  Preview( &self) -> Option< &SketchPreview> { self._Preview.as_ref() }
+
+    pub(super) fn  Review( &self) -> Option< &Arc< BoreReview>> { self._Review.as_ref() }
+
+    // Bind the proposed radius to the exact wall rule displayed in this preview.
+    pub(super) fn  BoreJob( &self, face: ExtrusionFace) -> Option< SketchJobKind>
+    {
+        if self._Review.is_some() {
+            return None;
+        }
+        let     report = self.Walls()?;
+        let     check = report.ForFace( face)?;
+        let     ExtrusionFace::Wall { source, .. } = check.bore else { return None; };
+        Some( SketchJobKind::PreviewBore {
+            base: self._Asset.as_ref()?.clone(), model_id: report.model_id, bore: source,
+            radius: check.radius_limit?, minimum: report.minimum,
+        })
+    }
+
+    // Keep the rule read-only while the user is deciding on this specific proposal.
+    pub(super) fn  FromReview( review: Arc< BoreReview>, preview: SketchPreview) -> Self
+    {
+        let mut view = Self::FromPreview( review.asset.clone(), preview);
+        view._Minimum = review.proposal.After().minimum.to_string();
+        view._Walls = Some( review.proposal.After().clone());
+        view._Selection = Some( review.proposal.Proposed().bore);
+        view._Review = Some( review);
+        view
+    }
+
+    // Turn the checked mesh into an ordinary read-only snapshot of the accepted revision.
+    pub(super) fn  MarkApplied( &mut self, revision: u64)
+    {
+        self._Review = None;
+        if let Some( preview) = &mut self._Preview {
+            preview.operation = "Bore applied";
+            preview.revision = revision;
+        }
+    }
+
+    pub fn  SelectedFace( &self) -> Option< ExtrusionFace> { self._Selection }
+
+    pub fn  Walls( &self) -> Option< &WallReport> { self._Walls.as_ref() }
+
+    // A selection on either face links back to the same measurement.
+    pub fn  SelectedWall( &self) -> Option< WallCheck>
+    {
+        self.Walls()?.ForFace( self._Selection?)
+    }
+
+    // Compute a new report only when the rule or the published geometry changes.
+    fn  CheckWalls( &mut self)
+    {
+        let     id = self.Preview().map_or( 0, |p| p.model_id);
+        self._Walls = self.Asset().and_then( GeometryAsset::Extrusion).and_then( |model| {
+            model.CheckWalls( id, self._Minimum.trim().parse().ok()?).ok()
+        });
+    }
+
+    // Centre the view on the selected wall measurement without changing the sketch.
+    fn  FocusWall( &mut self, face: ExtrusionFace, aspect: f32)
+    {
+        let Some( check) = self.Walls().and_then( |r| r.ForFace( face)) else { return; };
+        let Some( asset) = self.Asset() else { return; };
+        let Some( model) = asset.Extrusion() else { return; };
+        let Some( a) = asset.DisplayPosition( check.wall_point) else { return; };
+        let Some( b) = asset.DisplayPosition( check.bore_point) else { return; };
+        self._Camera.FocusGap( model.Frame(), a.into(), b.into(), aspect);
+        self._Selection = Some( face);
+        self._Mode = RenderMode::ShadedWire;
+    }
+
+    // Cast a segment from the near plane to the far plane in normalized display coordinates.
+    // Only the source face survives the pick. Its triangle ordinals can change on the next build.
+    fn  PickFace( &self, x: f32, y: f32) -> Option< ExtrusionFace>
+    {
+        use glam::{ DVec3, Mat4 };
+
+        let     asset = self.Asset()?;
+        let     model = asset.Extrusion()?;
+        let     [w, h] = self._Size;
+        if w <= 0.0 || h <= 0.0 || !matches!( self.Mode(), RenderMode::Solid | RenderMode::ShadedWire) {
+            return None;
+        }
+        let     inverse = Mat4::from_cols_array( &self._Camera.Matrix( w / h)).as_dmat4().inverse();
+        let     unproject = |z| inverse.project_point3( DVec3::new( ( 2.0 * x / w - 1.0) as f64,
+                                                                    ( 1.0 - 2.0 * y / h) as f64, z));
+        let     eye = unproject( 0.0);
+        let     ray = unproject( 1.0) - eye;
+        let     vertices = asset.Vertices();
+        let     triangles = asset.Triangles();
+        let mut closest = 1.0;
+        let mut face = None;
+        triangles.USeg().Traverse( |i| {
+            let     [a, b, c] = triangles[i].map( |v| DVec3::from_array( vertices[v].Position().map( f64::from)));
+            let     ( u, v) = ( b - a, c - a);
+            let     p = ray.cross( v);
+            let     det = u.dot( p);
+            if det == 0.0 {
+                return;
+            }
+            let     offset = eye - a;
+            let     q = offset.cross( u);
+            let     s = offset.dot( p) / det;
+            let     t = ray.dot( q) / det;
+            let     depth = v.dot( q) / det;
+            if s >= 0.0 && t >= 0.0 && s + t <= 1.0 && depth >= 0.0 && depth < closest {
+                face = model.Face( i);
+                closest = depth;
+            }
+        });
+        face
+    }
 
     // A depth change can alter which drawing primitives are available
     pub fn  Mode( &self) -> RenderMode
@@ -247,7 +377,15 @@ impl GeometryViewerState
                 if first && asset.IsPointCloud() {
                     self._Mode = RenderMode::Points;
                 }
+                self._Selection = self._Selection.filter( |&face| {
+                    asset.Extrusion().is_some_and( |model| model.TraverseFace( face, |_| {}) > 0)
+                });
+                let     units = asset.Extrusion().map( |model| model.Units());
+                if first || units != self.Asset().and_then( GeometryAsset::Extrusion).map( |m| m.Units()) {
+                    self._Minimum = if units == Some( "mm") { "3".into() } else { String::new() };
+                }
                 self._Asset = Some( asset);
+                self.CheckWalls();
                 if first && self._Size[0] > 0.0 {
                     self._Camera.Fit( self._Size[0] / self._Size[1].max( 1.0));
                 }
@@ -276,6 +414,15 @@ impl GeometryViewerState
             GeometryAction::Pan( dx, dy) => self._Camera.Pan( dx, dy, self._Size[1]),
             GeometryAction::Zoom( steps) => self._Camera.Zoom( steps),
             GeometryAction::ZoomAt( steps, x, y) => self._Camera.ZoomAt( steps, x, y, self._Size[1]),
+            GeometryAction::PickFace( x, y) => self._Selection = self.PickFace( x, y),
+            GeometryAction::PreviewBore( _) | GeometryAction::ApplyBore => {},
+            GeometryAction::WallMinimum( input) => {
+                if self._Review.is_none() {
+                    self._Minimum = input;
+                    self.CheckWalls();
+                }
+            }
+            GeometryAction::FocusWall( face) => self.FocusWall( face, aspect),
             GeometryAction::Fit => self._Camera.Fit( aspect),
             GeometryAction::Reset => self._Camera.Reset( aspect),
             GeometryAction::Projection => self._Camera.ToggleProjection(),
@@ -358,6 +505,11 @@ pub fn ViewGeometry<'a, Message: Clone + 'static>( id: u64, state: &'a GeometryV
     })
     .width( Length::Fill)
     .height( Length::Fill);
+    let mut viewport = iced::widget::stack![viewport].width( Length::Fill).height( Length::Fill);
+    if let Some( check) = state.SelectedWall()
+        && let Some( overlay) = GapOverlay::New( asset, check, state._Camera, palette) {
+        viewport = viewport.push( iced::widget::canvas( overlay).width( Length::Fill).height( Length::Fill));
+    }
     let     [vertices, triangles, edges] = asset.DrawCounts( state._MaxDepth);
     let     counts = match state.Mode() {
         RenderMode::Points => format!( "{} points", asset.PointDrawCount( state._MaxDepth)),
@@ -469,6 +621,38 @@ fn ViewInspector<'a, Message: Clone + 'static>( state: &'a GeometryViewerState,
         inspector = inspector
             .push( text( format!( "{} · {}", preview.operation, preview.detail)).size( 14).color( palette.accent))
             .push( text( format!( "{} · revision {}", preview.source, preview.revision)).size( 12));
+    }
+    if let Some( model) = state.Asset().and_then( GeometryAsset::Extrusion) {
+        let     units = model.Units();
+        let     approx = if model.IsFaceted() { "≈ " } else { "" };
+        inspector = inspector.push( text( format!( "Volume {approx}{:.3} {units}³", model.Volume())).size( 13));
+        if let Some( review) = state.Review() {
+            let     proposal = &review.proposal;
+            let     before = proposal.Original();
+            let     after = proposal.Proposed();
+            let     minimum = proposal.After().minimum;
+            inspector = inspector
+                .push( text( "Proposed change · fixed centre").size( 13))
+                .push( text( format!( "Radius {} → {} {units}", before.radius, after.radius)).size( 12))
+                .push( text( format!( "Wall {} → {} {units}", before.measured, after.measured)).size( 12))
+                .push( text( format!( "Required minimum {minimum} {units}")).size( 12))
+                .push( button( "Focus on gap").on_press( map( GeometryAction::FocusWall( after.bore))));
+            if proposal.CanApply() {
+                inspector = inspector.push( button( "Apply to sketch").on_press( map( GeometryAction::ApplyBore)));
+            } else {
+                inspector = inspector.push( text( "The wall check did not pass.").size( 12));
+            }
+            inspector = inspector.push( text( "Close this tab to discard the proposal.").size( 12));
+        } else if model.Loops().Any( |boundary| boundary.evidence.is_some()) {
+            inspector = inspector.push( WallControls( model, &state._Minimum, state.Walls(), state.SelectedWall(), map));
+        }
+        let     label = match state.SelectedFace() {
+            Some( ExtrusionFace::Start( id)) => format!( "Start cap · contour #{id}"),
+            Some( ExtrusionFace::End( id)) => format!( "End cap · contour #{id}"),
+            Some( ExtrusionFace::Wall { source, edge }) => format!( "Wall · entity #{source} · edge {}", edge + 1),
+            None => "Ctrl+click a solid face to inspect it".into(),
+        };
+        inspector = inspector.push( text( label).size( 12).color( palette.accent));
     }
     inspector = inspector.push( Navigation( state._Camera, state._Tool, palette, map));
     let     surfaces = matches!( state.Mode(), RenderMode::Solid | RenderMode::ShadedWire);
@@ -586,6 +770,11 @@ impl<Message, F: Fn( GeometryAction) -> Message> shader::Program<Message> for Ge
                 state._Modifiers = *modifiers
             }
             Event::Mouse( mouse::Event::ButtonPressed( button)) if cursor.is_over( bounds) => {
+                if *button == mouse::Button::Left && state._Modifiers.control()
+                    && self._View.Asset().and_then( GeometryAsset::Extrusion).is_some()
+                    && let Some( p) = cursor.position_in( bounds) {
+                    return publish( GeometryAction::PickFace( p.x, p.y));
+                }
                 if state._Drag.is_none()
                     && let Some( tool) = self._View._Tool.Resolve( *button, state._Modifiers.shift())
                 {

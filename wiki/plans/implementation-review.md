@@ -45,7 +45,7 @@ Once all 80 events are published, a reader that last received event 4 asks for `
 
 ### Measurements on one machine
 
-The [geometry flow test](../../tests/geometry_flow.rs) sends a square and a nested pair of squares through Heist and sends a generated PTS point cloud through the [import queue](../../src/parvis/fascia/geometry_load.rs). The square measures 20 × 20. The nested case adds a 10 × 10 inner loop. Both use depth 10. These are timing fixtures. The **nested case still fills the inner loop** and cannot certify a hole.
+The [geometry flow test](../../tests/geometry_flow.rs) sends a square and a nested pair of squares through Heist and sends a generated PTS point cloud through the [import queue](../../src/parvis/fascia/geometry_load.rs). The square measures 20 × 20. The nested case adds a 10 × 10 inner loop. Both use depth 10. These Phase 1 timings predate the hole fix. At the time, both loops were filled. The test now checks both volumes.
 
 Each column is the median of five trials after one warm-up on the same Windows machine with Intel Iris Xe graphics and Vulkan. Both runs used the unoptimized Rust test profile with debug information disabled. The reference was `35f2432`. The second run used the batched PTS reader. Times are in microseconds. One millisecond is 1,000 microseconds.
 
@@ -76,12 +76,207 @@ $env:TRELLIS_GPU_TEST = '1'
 cargo test -p trellis --test geometry_flow -- --nocapture
 ```
 
+## Phase 2 results for planar extrusions
+
+**24 December 2026.** [Try the plate and bore](../geometry-viewer.md#inspect-a-plate-with-a-hole).
+Start with a 60 × 40 × 8 mm plate. A circular hole of radius 5 mm centred
+8 mm from the nearest edge leaves 3 mm of material. Increasing the radius to
+6 mm leaves 2 mm. Undo restores 3 mm.
+
+| What to verify | Evidence |
+| --- | --- |
+| Nested contours cut material | [Geometry flow](../../tests/geometry_flow.rs) checks 4,000 and 3,000 cubic units after the worker publishes the square and nested square. |
+| The surface closes | [Fleck tests](../../src/atrium/fleck/_tests.rs) count two opposite uses of each mesh edge and sum signed volumes from the triangles. They exercise both depth signs, loop order, winding, islands, multiple openings and invalid boundaries. |
+| Measurements survive an edit | `ExtrusionBoreIdentityAndHistory` changes drawing detail, edits the radius, undoes and redoes it, moves the plate by a billion units and reopens the binary sketch. The same bore key finds all its new wall triangles. |
+| A user can identify a face | [ExtrusionFacePicking](../../src/parvis/fascia/_tests.rs) selects the near cap, tests a miss through a hole and identifies a curved wall. |
+
+The [geometry flow benchmark](../../tests/geometry_flow.rs) ran again on
+24 December with the volume assertions enabled. The table uses the same
+[measurement procedure](#measurements-on-one-machine) as Phase 1, with a
+non-incremental test build and Intel Iris Xe graphics over Vulkan. Times are
+medians in microseconds over five trials after one warm-up. The first result
+excludes graphics preparation and frame presentation.
+
+| Input | First result | Queue | Compute | GPU preparation | Peak extra Rust heap, bytes | Cancellations confirmed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Square | 218 | 92 | 75 | 894 | 9,097 | 5/5 |
+| Square with an opening | 228 | 116 | 77 | 744 | 10,193 | 5/5 |
+
+The opening took 162 to 252 microseconds to reach the workbench. These small
+examples establish a baseline for the corrected geometry. More complex
+sketches need their own measurements.
+
+The [model](../../src/atrium/fleck/extrusion.rs) covers planar sections extruded
+straight through a signed depth. A circular opening comes from a nested sketch
+contour. Reopening currently requires regenerating the preview at the same depth.
+The source sketch stores entity IDs. Preview selection and extrusion settings
+are transient. Broader solid editing still needs persistent operations, references
+that survive topology changes and reliable intersections between separate solids.
+
+## Phase 3 wall diagnostics
+
+**24 December 2026.** With the radius set to 6 mm, the [plate example](../geometry-viewer.md#find-the-thin-wall)
+leaves 2 mm at the left wall. Select the warning in the inspector or request
+the report in code. Both paths use [Fleck's wall check](../../src/atrium/fleck/wall_check.rs).
+The report identifies the sketch, its revision, the rule in sketch units and
+one result per circular through-hole. A result identifies the two faces and
+the closest points in world coordinates. In the original XY plane the points
+are (0, 20, 4) and (2, 20, 4) mm. A different workplane moves the points with
+the plate.
+
+| Stable code from `check.status.Code()` | How to use the result |
+| --- | --- |
+| `wall.too_thin` | Read the shortfall and the optional radius limit at the existing centre. Check other holes and design constraints separately. |
+| `wall.meets_minimum` | This enclosing wall meets the requested value. Equality passes. |
+| `wall.sampled` | An arc or ellipse in the enclosing contour makes the result approximate. Withhold a compliance decision. |
+
+### Inspect from a Rust client
+
+The [in-process host](../../src/parvis/fenst/host.rs) holds one validated
+extrusion. Give it the sketch and a session-unique model ID. The workbench
+uses the source tab ID. Use the same ID, sketch revision and depth when
+comparing the reports. If only the depth changes, use a fresh model ID in
+the host. Replacing the same ID requires a newer sketch revision. This
+example assumes `doc` is the plate sketch and `bore` is the entity ID
+returned when adding its circle.
+
+```rust
+use trellislib::fenst::host::{ HeadlessHost, HostRequest, HostResponse, WallRule };
+
+let mut host = HeadlessHost::New();
+let rule = WallRule {
+    model_id: 3, revision: doc.Revision(), units: "mm".into(), minimum: 3.0,
+};
+host.OpenExtrusion( rule.model_id, doc, 8.0).unwrap();
+let HostResponse::Walls( report) = host.Handle( HostRequest::InspectWalls( rule.clone()))
+    else { panic!( "Expected a wall report"); };
+assert_eq!( report.checks[0].status.Code(), "wall.too_thin");
+let preview = host.Handle( HostRequest::PreviewBoreRadius { rule: rule.clone(), bore, radius: 5.0 });
+assert!( matches!( preview, HostResponse::BorePreview { .. }));
+```
+
+An empty report means there were no circular holes. A wrong model or
+revision returns `StaleModel`. Invalid units, an impossible extrusion or a
+locked layer reject the request. A radius preview rebuilds a private sketch
+copy and reports its candidate measurements with the base revision. Reading
+the published model again still returns the original 2 mm gap. The host
+keeps its last valid asset if a replacement fails.
+
+The [viewer and host test](../../src/parvis/fascia/_tests.rs) compares the
+reports from a real sketch job and a headless call. The [host tests](../../src/parvis/fenst/_tests.rs)
+exercise stale requests and isolated previews. These requests are Rust
+calls within one process. The [approval step](#phase-4-bore-approval-and-undo)
+uses the preview ID to identify the exact proposal being accepted.
+
+To run the two geometry and host checks without a desktop or graphics card,
+open a terminal in the repository root with the pinned Rust toolchain installed.
+Run the command below and look for `2 passed` and `0 failed`. For the third
+test, which draws the inspector and overlay, omit `--no-default-features`.
+
+```powershell
+cargo test -p trellis --lib --no-default-features --features tests -- ExtrusionWall
+```
+
+## Phase 4 bore approval and undo
+
+**24 December 2026.** [Try the review in the workbench](../geometry-viewer.md#review-a-smaller-bore-and-undo-the-change).
+The selected 6 mm bore leaves 2 mm of wall. For the 3 mm rule the suggested
+radius is 5 mm. Previewing the change leaves the live sketch untouched.
+
+The [proposal builder](../../src/atrium/fleck/bore_edit.rs) keeps the centre fixed
+and replaces only the selected circle. It rejects a missing or locked layer,
+an unchanged or invalid radius and unsupported dimensions linked to the bore.
+The [sketch history](../../src/atrium/fleck/sketch_edit.rs) updates linked radius
+and diameter annotations as part of the same reversible patch. These annotations
+describe geometry. The sketch has no stored set of solver constraints to verify.
+Mating-part requirements and hole-to-hole spacing need separate checks.
+
+The builder extrudes the draft at the original signed depth, checks that each
+contour has the same parent and material role and recomputes wall measurements.
+The selected bore must still face the same wall. Only a verified passing result
+for that bore enables approval. An estimate or remaining shortfall blocks it.
+Read the other results in the report for other holes.
+
+The [workbench](../../src/parvis/fascia/app/sketch_jobs.rs) uses a background
+job for the rebuild. A review tab owns the proposal and source snapshot.
+Approval rechecks the live sketch against that snapshot, including its layers,
+workplane, dimensions and geometry. The source tab owns undo and redo. An
+older preview remains a snapshot of its own revision.
+
+### Approve a specific host preview
+
+Continue the [Rust example](#inspect-from-a-rust-client) only after the user
+has reviewed the before and after measurements and approved that preview.
+The host retains one pending proposal. A newer preview supersedes its ID.
+Approval requires the same model, revision, units and minimum. Success consumes
+the ID. A failed or repeated approval never adds a history entry.
+
+```rust
+let HostResponse::BorePreview { preview_id, before, candidate, can_apply: true, .. } = preview
+    else { panic!( "No passing preview"); };
+let approved = host.Handle( HostRequest::ApplyBore { rule: rule.clone(), preview_id });
+assert_eq!( approved, HostResponse::Walls( candidate.clone() ));
+```
+
+For a separate undo request, use the new revision from the accepted report.
+The previous measurements return with a fresh revision number.
+
+```rust
+let current = WallRule { revision: candidate.revision, ..rule };
+let HostResponse::Walls( restored) = host.Handle( HostRequest::UndoBore( current ))
+    else { panic!( "Undo failed"); };
+assert_eq!( restored.checks, before.checks );
+assert!( restored.revision > candidate.revision );
+```
+
+To verify the full example, use the pinned Rust toolchain in the repository
+root and run `cargo test -p trellis --lib -- BoreApproval`. Look for three
+passing cases across [Fleck](../../src/atrium/fleck/_tests.rs),
+[Fenst](../../src/parvis/fenst/_tests.rs) and [Fascia](../../src/parvis/fascia/_tests.rs).
+The CPU-only command above also works with `BoreApproval` in place of
+`ExtrusionWall` and runs the two cases without a desktop.
+
+## Phase 5 results for road flow
+
+**25 December 2026.** [Try the road gate comparison](../geometry-viewer.md#run-a-road-gate-comparison).
+A 20 m line with 5 m per vehicle holds 4 vehicles. Two vehicles arrive each
+second for 4 seconds. Gate A serves 1/s and Gate B serves 2/s. At second 4,
+Gate A has 3 on the road, 1 outside and 4 through. Gate B has 0 waiting and
+all 8 through. A 25 m line holds 5 vehicles and moves that 1 waiting vehicle
+inside the road while keeping departures at 4.
+
+The [traffic model](../../src/atrium/traffic/mod.rs) captures a `RoadInput`
+snapshot from the sketch (entity ID, revision, units, line endpoints and
+`GatePlan`). It advances one second per published row through
+[Rube's `CycleRunner`](../../src/atrium/rube/cycle.rs) and updates the two
+independent gate alternatives through disjoint
+[`CpuOutputPartition`](../../src/skene/flock/kernel.rs) slots. Before
+publishing each second, it checks that occupancy stays within road capacity
+and that cumulative arrivals equal outside plus on-road plus departed vehicles.
+A failed or discarded candidate never enters the published trace.
+
+The [recording](../../src/atrium/traffic/recording.rs) saves the inputs,
+revision, timestep and rows in a versioned `trellis.road-gate` Flux file.
+`FromFile` decodes the bounded inputs and accepts the trace only after exact
+replay reproduces every count. In the workbench, the
+[road panel](../../src/parvis/fascia/sketch_view/road.rs) owns the controls,
+time cursor and last completed `RoadRun`. Scrubbing, camera changes and
+overlay rendering only borrow the trace.
+
+| What to verify | Evidence |
+| --- | --- |
+| Reference counts, units and conservation | `RoadFlowReference` in [Traffic tests](../../src/atrium/traffic/_tests.rs) checks 20 m, 25 m and 20,000 mm against the hand-worked table and replays both runs. |
+| Invalid inputs and limits | `RoadFlowLimits` checks 0 capacity, `MAX_SECONDS`, duration/arrival overflow, `NaN`, unknown units, non-lines and deleted entities. |
+| Exact replay from saved files | `RoadFlowRecording` round-trips binary and text Flux recordings and rejects tampered rows. |
+| Staged discard | `RoadFlowDiscard` checks that discarding a polled Rube step prevents publication without affecting prior rows. |
+| Viewer, host and display independence | `RoadFlowViewerAndHost` in [Fascia tests](../../src/parvis/fascia/_tests.rs) compares the panel output against `HeadlessHost::Handle( HostRequest::RunRoad( ...))`, scrubs the cursor, pans and zooms, renders via `tiny-skia`, replays, rejects invalid spacing without altering the run or revision, and tests a closed gate and removed entity. |
+
 ## Remaining findings in priority order
 
 | Priority and location | What can go wrong | Proposed fix and proof |
 | --- | --- | --- |
 | P0 · [Mesh operations](../../src/atrium/fleck/sketch_csg.rs) and [asset construction](../../src/atrium/fleck/geometry.rs) | Each asset can be centred and scaled independently for display. The Boolean code compares those vertices and classifies whole triangles by their centres. Translated parts can coincide and crossing faces cannot be split correctly. | Keep model coordinates in double precision with units and transforms. Gate mesh Booleans as experimental. Repeat the [two-cube case](solid-modeling-and-diagnosis.md) and check disjoint, touching and overlapping volumes before allowing downstream measurements. |
-| P0 · [Extrusion](../../src/atrium/fleck/sketch_extrude.rs) | Each closed loop is extruded separately. An inner loop intended as a hole can add material. | Classify nested regions, reject ambiguous intersections and triangulate holes. Hand calculation for a 20 × 20 plate, 10 × 10 opening and depth 10 gives (400 − 100) × 10 = 3,000 cubic units. Two filled profiles would sum to 5,000. Test both loop orders and reversed winding. |
+| P1 · [Extrusion](../../src/atrium/fleck/extrusion.rs) | Arcs and ellipses still use samples. A polyline edge number can change when vertices are inserted. | Retain trimmed curves, define how split edges inherit references and test reopen after inserting a vertex. |
 | P0 · [Xeom clearance](../../src/atrium/xeom/diagnosis.rs) and [projection](../../src/atrium/xeom/curve.rs) | Wall clearance samples the cylinder at axial coordinate zero. A tilted bore can get closer elsewhere. An exact zero test for azimuth can give a spurious direction after a rotated coordinate transform. | Require the wall to be parallel to the axis or supply a bounded axial interval and check its extrema. Establish a scale-aware ambiguity tolerance. Test translated and oblique axes, near-axis points and both ends of a tilted bore. |
 | P0 · [Sketch constraints](../../src/atrium/fleck/sketch_constraint.rs) and [Python entry](../../src/parvis/python/sketch.rs) | Extracting control points alone can leave zero constraints. Solve then reports convergence in zero iterations. Applying a mapping touches the document even when nothing moved. | Report unconstrained, unsupported and converged separately. Stage changes, check residuals, map all supported targets and publish one undoable edit only when values changed. A no-op must preserve the revision. |
 | P1 · [Headless host](../../src/parvis/fenst/host.rs) | Replay is bounded per job. The host still retains job records and retry IDs for its lifetime. | Specify retention, expiry and recovery for long-running sessions. Verify expired handles cannot resolve to a different job. |
@@ -94,10 +289,10 @@ cargo test -p trellis --test geometry_flow -- --nocapture
 Each phase ends with a demonstration and a failure case. The order keeps a plausible rendering from becoming evidence for an invalid engineering result.
 
 1. **Measure and stabilize the current path.** Completed for the sketch preview, file import and host replay scenarios in [Phase 1 results](#phase-1-results). Keep the timing fixtures and terminal-state checks as regression tests.
-2. **Establish model geometry and topology.** Let Xeom own analytical coordinates and tolerances. Add a separate topology owner for vertices, edges, loops, faces and shells. Preserve a mapping from display triangles to persistent feature IDs. First demonstrate one planar plate, then a cut and one undo. Exit when volume, wall gap and selection survive translation, tessellation changes and reopening.
-3. **Make diagnostics usable in the viewer and by a model.** Return a stable issue code, model and revision, feature IDs, measured value, units, limit, location and available edits. Select an issue to focus its faces and show the measurement. Combine labels and line patterns with colour. Keep the last valid view during recomputation. Exit when a user and a headless client identify the same wall and a stale edit fails without changing the model.
-4. **Verify a proposed edit.** Hand-worked example for a parallel wall 8 mm from a bore axis and a 6 mm radius gives 2 mm clearance. A 3 mm minimum permits a radius of at most 5 mm with the axis fixed. Preview the smaller bore, rerun clearance and topology checks, show the before and after dimensions and commit only the accepted revision. Exit when undo restores both the geometry and the original diagnosis.
-5. **Apply the same workflow to flow simulation.** Start with a road junction whose incoming rate exceeds its outgoing capacity. Use Rube's staged steps for ordered updates and Flock partitions for independent output ranges. Record model revision, timestep, inputs and results. Show queue growth on the selected road alongside a time plot. Exit when replay reproduces counts, arrivals equal departures plus the change in queue length and changing the display leaves the simulation unchanged.
+2. **Establish model geometry and topology.** [Planar extrusion results](#phase-2-results-for-planar-extrusions) cover Xeom placement and tolerances, Fleck topology, a plate, a cut and undo. The source face key survives translation, tessellation changes and rebuilding a saved sketch. Persist the feature settings and selected key together to restore the complete working view on reopen.
+3. **Make diagnostics usable in the viewer and by a model.** [Phase 3 wall diagnostics](#phase-3-wall-diagnostics) cover the circular bore example. The viewer and host identify the same two faces. Stale edits fail before staging a candidate. Extend this contract as new geometric checks become available.
+4. **Verify a proposed edit.** [Phase 4 bore approval and undo](#phase-4-bore-approval-and-undo) covers fixed-centre circular openings. Preview, explicit approval and undo restore the original diameter and wall diagnosis. Broader edits still need persistent geometric constraints and checks for dependent parts.
+5. **Apply the same workflow to flow simulation.** [Phase 5 results for road flow](#phase-5-results-for-road-flow) cover the one-road gate junction using Rube staged steps, Flock partitions, versioned Flux recordings, the sketch road panel and overlay, and display-independence checks. Multi-route merges and external evidence remain future roadmap items.
 
 For later domains, keep each solver responsible for its own equations, units and validation. Reuse the job, revision, diagnostic and display contracts. Add another trait when two real callers share a rule that can be tested independently.
 

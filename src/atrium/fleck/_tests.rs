@@ -1730,6 +1730,259 @@ jeeves_test!(Fleck, Sketch3dProjectionWireframeAsset, |_ctx| {
 });
 
 //-------------------------------------------------------------------------------------------------
+// Check the boundary independently of the profile-area calculation.
+fn  MeshVolume( asset: &GeometryAsset) -> f64
+{
+    use crate::silo::{ IArr, ISortedPairs, Stash, USeg };
+
+    let     model = asset.Extrusion().unwrap();
+    let     origin = model.Vertex( 0).unwrap();
+    let mut volume = 0.0;
+    let mut edges = Stash::New();
+    let     triangles = asset.Triangles();
+    triangles.USeg().Traverse( |i| {
+        let     tri = triangles[i];
+        assert!( model.Face( i).is_some());
+        let     p = tri.map( |index| model.Vertex( index).unwrap() - origin);
+        volume += Dot( &p[0], &Cross( &p[1], &p[2])) / 6.0;
+        USeg::FromLen( 3).Traverse( |k| {
+            let     a = tri[k as usize];
+            let     b = tri[( ( k + 1) % 3) as usize];
+            assert_ne!( a, b);
+            let     key = ( a.min( b), a.max( b));
+            let     direction = if a < b { 1_i32 } else { -1 };
+            let     ( count, sum) = edges.Value( &key).copied().unwrap_or( ( 0, 0));
+            edges.InsertKey( key, ( count + 1, sum + direction));
+        });
+    });
+    assert!( edges.Arr().Span( |( _, counts)| *counts == ( 2, 0)), "Open or inconsistently wound boundary");
+    assert!( model.Face( triangles.Size()).is_none());
+    volume
+}
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, ExtrusionNestedProfiles, |ctx| {
+    use crate::fleck::sketch::{ SketchDocument, SketchPlane, SketchPoint as P };
+    use crate::silo::{ Arr, USeg };
+
+    let     outside = [P::New( 0.0, 0.0), P::New( 20.0, 0.0), P::New( 20.0, 20.0), P::New( 0.0, 20.0)];
+    let     inside = [P::New( 5.0, 5.0), P::New( 15.0, 5.0), P::New( 15.0, 15.0), P::New( 5.0, 15.0)];
+    USeg::FromLen( 8).Traverse( |case| {
+        let mut doc = SketchDocument::New();
+        let mut plane = SketchPlane::Xz();
+        plane._Origin = [1.0e9, -1.0e9, 88.0];
+        doc.SetPlane( plane);
+        let mut hole = inside;
+        if case & 1 != 0 {
+            hole.reverse();
+        }
+        let     ( first, second) = if case & 2 == 0 { ( outside, hole) } else { ( hole, outside) };
+        doc.AddPolyline( Arr::from( &first), true).unwrap();
+        doc.AddPolyline( Arr::from( &second), true).unwrap();
+        let     depth = if case & 4 == 0 { 10.0 } else { -10.0 };
+        let     asset = SketchExtrude::ExtrudeDocument( &doc, depth).unwrap();
+        let     model = asset.Extrusion().unwrap();
+        jeeves_assert_eq!( ctx, model.Volume(), 3000.0);
+        jeeves_assert_eq!( ctx, model.Loops().Size(), 2);
+        jeeves_assert!( ctx, ( MeshVolume( &asset) - 3000.0).abs() < 1e-8);
+        jeeves_assert_eq!( ctx, model.Loops()[0].hole, case & 2 != 0);
+    });
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, ExtrusionBoreIdentityAndHistory, |ctx| {
+    use crate::fleck::{ ExtrusionFace, SketchHistory, SketchPatchBuilder };
+    use crate::fleck::sketch::{ Circle, SketchDocument, SketchPlane, SketchPoint as P, SketchPrimitive };
+    use crate::flux::{ FluxFile, FluxFileFormat };
+    use crate::silo::Arr;
+
+    let mut doc = SketchDocument::New();
+    doc.SetUnits( "mm");
+    let     corners = [P::New( 0.0, 0.0), P::New( 60.0, 0.0), P::New( 60.0, 40.0), P::New( 0.0, 40.0)];
+    doc.AddPolyline( Arr::from( &corners), true).unwrap();
+    let     plate = SketchExtrude::ExtrudeDocument( &doc, 8.0).unwrap();
+    jeeves_assert_eq!( ctx, MeshVolume( &plate), 19200.0);
+    let     center = P::New( 8.0, 20.0);
+    let     bore = doc.AddCircle( center, 5.0).unwrap();
+    let     wall = ExtrusionFace::Wall { source: bore, edge: 0 };
+    let     build = |doc: &SketchDocument, radius: f64, deviation: f64| {
+        let     asset = SketchExtrude::ExtrudeWithTolerance( doc, 8.0, deviation).unwrap();
+        let     model = asset.Extrusion().unwrap();
+        let     expected = ( 2400.0 - std::f64::consts::PI * radius * radius) * 8.0;
+        assert!( ( model.Volume() - expected).abs() < 1e-8);
+        assert_eq!( model.Units(), "mm");
+        assert_eq!( model.Revision(), doc.Revision());
+        assert_eq!( model.Loops()[1].wall_gap, Some( 8.0 - radius));
+        assert_eq!( model.Loops()[1].source, bore);
+        assert_eq!( model.Loops()[1].shell, 0);
+        assert_eq!( model.Edges().Size(), 5);
+        let     edge = model.Edges()[model.Loops()[1].edges.First()];
+        assert_eq!( edge.wall, wall);
+        assert_eq!( edge.samples.First(), edge.end);
+        let     matched = model.TraverseFace( wall, |i| assert_eq!( model.Face( i), Some( wall)));
+        assert_eq!( matched, 2 * model.Loops()[1].count);
+        let     mesh = MeshVolume( &asset);
+        assert!( mesh >= expected && mesh < 19200.0);
+        asset
+    };
+    let     coarse = build( &doc, 5.0, 0.25);
+    let     fine = build( &doc, 5.0, 0.01);
+    jeeves_assert!( ctx, fine.FaceCount() > coarse.FaceCount());
+    jeeves_assert!( ctx, MeshVolume( &fine) < MeshVolume( &coarse));
+
+    let mut history = SketchHistory::New( 4);
+    let mut change = SketchPatchBuilder::New();
+    let     before = doc.FindEntity( bore).unwrap().clone();
+    let mut after = before.clone();
+    after.SetPrimitive( SketchPrimitive::Circle( Circle::New( center, 6.0)));
+    change.ReplaceEntity( before, after);
+    history.CommitPatch( &mut doc, change.Build()).unwrap();
+    build( &doc, 6.0, 0.25);
+    history.Undo( &mut doc).unwrap();
+    build( &doc, 5.0, 0.25);
+    history.Redo( &mut doc).unwrap();
+    let mut plane = SketchPlane::Xy();
+    plane._Origin = [1.0e9, -1.0e9, 88.0];
+    doc.SetPlane( plane);
+    let     file = SketchFlux::File( &doc, None).unwrap();
+    let     bytes = file.Encode( FluxFileFormat::Binary).unwrap();
+    let     restored = SketchFlux::Document( &FluxFile::Decode( bytes.Arr()).unwrap()).unwrap();
+    let     reopened = build( &restored, 6.0, 0.01);
+    let     first = reopened.Extrusion().unwrap().Vertex( 0).unwrap();
+    jeeves_assert_eq!( ctx, <[f64; 3]>::from( first), plane._Origin);
+    jeeves_assert_eq!( ctx, coarse.Extrusion().unwrap().Loops()[1].wall_gap, Some( 3.0));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, BoreApprovalChecksDependencies, |ctx| {
+    use crate::fleck::{ BoreProposal, DimensionKind, SketchDimension, SketchDocument, SketchPoint as P };
+
+    let mut doc = SketchDocument::New();
+    doc.AddCircle( P::ORIGIN, 20.0).unwrap();
+    let     bore = doc.AddCircle( P::ORIGIN, 10.0).unwrap();
+    // This island would become a second hole if the new bore no longer enclosed it.
+    doc.AddCircle( P::New( 7.0, 0.0), 1.0).unwrap();
+    let     preview = |doc: &SketchDocument, radius| {
+        let     asset = SketchExtrude::ExtrudeDocument( doc, 8.0).unwrap();
+        BoreProposal::Prepare( doc, asset.Extrusion().unwrap(), 7, 11.0, bore, radius)
+    };
+    jeeves_assert!( ctx, preview( &doc, 9.0).unwrap().0.CanApply());
+    jeeves_assert!( ctx, preview( &doc, 10.0).is_err());
+    jeeves_assert!( ctx, preview( &doc, 5.0).unwrap_err().contains( "nesting"));
+    jeeves_assert!( ctx, preview( &doc, 7.0).is_err());
+    doc.FindLayerMut( 0).unwrap().SetLocked( true);
+    jeeves_assert!( ctx, preview( &doc, 9.0).unwrap_err().contains( "locked"));
+    doc.FindLayerMut( 0).unwrap().SetLocked( false);
+    doc.AddDimension( SketchDimension::New( 0, DimensionKind::LinearAligned, P::ORIGIN,
+                                           P::New( 10.0, 0.0), 1.0, bore));
+    jeeves_assert!( ctx, preview( &doc, 9.0).unwrap_err().contains( "unsupported dimension"));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, ExtrusionWallEvidence, |ctx| {
+    use crate::fleck::{ ExtrusionFace, SketchDocument, SketchPoint as P, WallStatus };
+
+    let mut doc = SketchDocument::New();
+    let     outer = doc.AddCircle( P::ORIGIN, 10.0).unwrap();
+    let     bore = doc.AddCircle( P::New( 4.0, 0.0), 4.0).unwrap();
+    let     inspect = |detail| {
+        let     asset = SketchExtrude::ExtrudeWithTolerance( &doc, -8.0, detail).unwrap();
+        asset.Extrusion().unwrap().CheckWalls( 8, 3.0).unwrap()
+    };
+    let     coarse = inspect( 0.25);
+    jeeves_assert_eq!( ctx, coarse, inspect( 0.005));
+    let     check = coarse.checks[0];
+    jeeves_assert_eq!( ctx, check.wall, ExtrusionFace::Wall { source: outer, edge: 0 });
+    jeeves_assert_eq!( ctx, check.bore, ExtrusionFace::Wall { source: bore, edge: 0 });
+    jeeves_assert_eq!( ctx, check.wall_point.x, 10.0);
+    jeeves_assert_eq!( ctx, check.bore_point.x, 8.0);
+    jeeves_assert_eq!( ctx, check.bore_point.z, -4.0);
+    jeeves_assert_eq!( ctx, check.radius_limit, Some( 3.0));
+
+    let mut curved = SketchDocument::New();
+    curved.AddEllipse( P::ORIGIN, 20.0, 10.0, 0.0).unwrap();
+    curved.AddCircle( P::ORIGIN, 4.0).unwrap();
+    let     asset = SketchExtrude::ExtrudeDocument( &curved, 8.0).unwrap();
+    let     model = asset.Extrusion().unwrap();
+    let     estimate = model.CheckWalls( 9, 7.0).unwrap();
+    jeeves_assert_eq!( ctx, estimate.checks[0].status, WallStatus::Sampled);
+    jeeves_assert_eq!( ctx, estimate.checks[0].radius_limit, None);
+    jeeves_assert!( ctx, model.CheckWalls( 9, -1.0).is_err());
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, ExtrusionProfileTolerance, |ctx| {
+    use crate::fleck::sketch::{ SketchDocument, SketchPoint as P };
+
+    let mut doc = SketchDocument::New();
+    doc.AddLine( P::New( 0.0, 0.0), P::New( 3.0, 0.0)).unwrap();
+    doc.AddLine( P::New( 3.0, 0.0), P::New( 3.0, 4.0)).unwrap();
+    doc.AddLine( P::New( 3.0, 4.0), P::New( 0.0, 0.0001)).unwrap();
+    jeeves_assert_eq!( ctx, SketchExtrude::ExtractClosedProfiles( &doc).Size(), 1);
+    jeeves_assert!( ctx, SketchExtrude::ExtrudeDocument( &doc, 2.0).is_err());
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, ExtrusionCurveSources, |ctx| {
+    use crate::fleck::ExtrusionFace;
+    use crate::fleck::sketch::{ SketchDocument, SketchPoint as P };
+
+    let mut doc = SketchDocument::New();
+    let     line = doc.AddLine( P::New( 5.0, 0.0), P::New( -5.0, 0.0)).unwrap();
+    let     arc = doc.AddArc( P::New( 0.0, 0.0), 5.0, 0.0, std::f64::consts::PI).unwrap();
+    let     asset = SketchExtrude::ExtrudeDocument( &doc, 2.0).unwrap();
+    let     model = asset.Extrusion().unwrap();
+    jeeves_assert!( ctx, model.IsFaceted());
+    jeeves_assert_eq!( ctx, model.Edges().Size(), 2);
+    jeeves_assert_eq!( ctx, model.Edges()[0].wall, ExtrusionFace::Wall { source: line, edge: 0 });
+    jeeves_assert_eq!( ctx, model.Edges()[1].wall, ExtrusionFace::Wall { source: arc, edge: 0 });
+    jeeves_assert!( ctx, ( MeshVolume( &asset) - model.Volume()).abs() < 1e-8);
+    jeeves_assert!( ctx, SketchExtrude::ExtrudeWithTolerance( &doc, 2.0, f64::NAN).is_err());
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fleck, ExtrusionChecksBoundariesAndIslands, |ctx| {
+    use crate::fleck::sketch::{ SketchDocument, SketchPoint as P };
+    use crate::silo::Arr;
+
+    let mut doc = SketchDocument::New();
+    let     square = |doc: &mut SketchDocument, x: f64, y: f64, size: f64| {
+        doc.AddPolyline( Arr::from( &[P::New( x, y), P::New( x + size, y),
+                                     P::New( x + size, y + size), P::New( x, y + size)]), true).unwrap();
+    };
+    square( &mut doc, 0.0, 0.0, 20.0);
+    square( &mut doc, 2.0, 2.0, 6.0);
+    square( &mut doc, 3.0, 3.0, 2.0);
+    square( &mut doc, 12.0, 12.0, 4.0);
+    square( &mut doc, 25.0, 5.0, 3.0);
+    let     asset = SketchExtrude::ExtrudeDocument( &doc, 2.0).unwrap();
+    jeeves_assert!( ctx, ( MeshVolume( &asset) - 722.0).abs() < 1e-8);
+    let     loops = asset.Extrusion().unwrap().Loops();
+    jeeves_assert_eq!( ctx, loops[1].shell, 0);
+    jeeves_assert_eq!( ctx, loops[2].shell, 2);
+    jeeves_assert_eq!( ctx, loops[2].parent, 1);
+    jeeves_assert_eq!( ctx, loops[4].shell, 4);
+    square( &mut doc, 20.0, 2.0, 3.0);
+    jeeves_assert!( ctx, SketchExtrude::ExtrudeDocument( &doc, 2.0).is_err());
+
+    let mut crossing = SketchDocument::New();
+    crossing.AddPolyline( Arr::from( &[P::New( 0.0, 0.0), P::New( 4.0, 4.0),
+                                      P::New( 0.0, 4.0), P::New( 4.0, 0.0)]), true).unwrap();
+    jeeves_assert!( ctx, SketchExtrude::ExtrudeDocument( &crossing, 2.0).is_err());
+    let mut tangent = SketchDocument::New();
+    square( &mut tangent, 0.0, 0.0, 20.0);
+    tangent.AddCircle( P::New( 3.0, 10.0), 3.0).unwrap();
+    jeeves_assert!( ctx, SketchExtrude::ExtrudeDocument( &tangent, 2.0).is_err());
+});
+
+//-------------------------------------------------------------------------------------------------
 // 3D Solid Extrude Engine with Ear-Clipping Triangulation
 jeeves_test!(Fleck, Sketch3dSolidExtrudeWatertightAsset, |_ctx| {
     use crate::fleck::sketch::{SketchDocument, SketchPoint};

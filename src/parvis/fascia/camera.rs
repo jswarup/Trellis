@@ -86,6 +86,17 @@ impl ViewCamera {
         self._Target = Vec3::ZERO;
     }
 
+    // Look along the extrusion axis so both ends of the measured gap remain visible.
+    pub(super) fn  FocusGap( &mut self, plane: crate::xeom::Frame3, a: Vec3, b: Vec3, aspect: f32)
+    {
+        let     axis = |v: crate::xeom::Vector3| Vec3::new( v.X() as f32, v.Y() as f32, v.Z() as f32);
+        let     axes = glam::Mat3::from_cols( axis( plane.X()), axis( plane.Y()), axis( plane.Z()));
+        self._Orientation = Quat::from_mat3( &axes).normalize();
+        self._Target = ( a + b) * 0.5;
+        self._Orthographic = true;
+        self._Distance = ( ( a - b).length() * 5.0).max( 0.55) / aspect.clamp( 0.01, 1.0);
+    }
+
     // Reset the working state
     pub fn Reset(&mut self, aspect: f32) {
         *self = Self::default();

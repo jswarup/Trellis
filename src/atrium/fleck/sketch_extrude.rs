@@ -2,13 +2,17 @@
 //! Solid 3D extrusion engine converting planar 2D sketch profiles into watertight 3D boundary representation meshes.
 
 use crate::fleck::geometry::GeometryAsset;
+use crate::fleck::extrusion::{ Extrusion, Profile };
 use crate::fleck::sketch::{
     LineSegment, SketchDocument, SketchPlane, SketchPoint, SketchPrimitive,
 };
 use crate::fleck::sketch_tessellate::SketchTessellate;
-use crate::silo::{Arr, Buff, IArr, Stash};
+use crate::silo::{ Arr, Buff, IArr, IArrMut, Stash, USeg };
 
 // Solid mesh generation by extruding closed sketch profiles along the workplane normal.
+
+const JOIN: f64 = crate::xeom::Tolerance::SKETCH.Linear();
+const JOIN_SQ: f64 = JOIN * JOIN;
 
 //-------------------------------------------------------------------------------------------------
 
@@ -17,360 +21,154 @@ pub struct SketchExtrude;
 
 impl SketchExtrude
 {
-    /// Extrudes all closed profiles in the sketch document along the workplane normal by `depth`.
-    pub fn ExtrudeDocument(doc: &SketchDocument, depth: f64) -> Result<GeometryAsset, String>
+    /// Build solid regions from visible closed contours using even-odd nesting.
+    pub fn  ExtrudeDocument( doc: &SketchDocument, depth: f64) -> Result< GeometryAsset, String>
     {
-        if !depth.is_finite() || depth.abs() < 1e-6 {
-            return Err("Extrusion depth must be a non-zero finite number.".into());
-        }
-
-        let plane = *doc.Plane();
-        let profiles = Self::ExtractClosedProfiles(doc);
-        if profiles.IsEmpty() {
-            return Err("No closed profile loops found in sketch to extrude.".into());
-        }
-
-        let mut all_positions: Stash<[f64; 3]> = Stash::New();
-        let mut all_colors: Stash<[f32; 4]> = Stash::New();
-        let mut all_triangles: Stash<[u32; 3]> = Stash::New();
-        let mut all_edges: Stash<[u32; 2]> = Stash::New();
-
-        profiles.Arr().Traverse(|profile| {
-                          Self::ExtrudeSingleProfile(profile.Arr(),
-                                                     &plane,
-                                                     depth,
-                                                     &mut all_positions,
-                                                     &mut all_colors,
-                                                     &mut all_triangles,
-                                                     &mut all_edges);
-                      });
-
-        if all_positions.IsEmpty() {
-            return Err("Failed to generate solid geometry from sketch profiles.".into());
-        }
-
-        let bounds = Self::ComputeBoundsF64(all_positions.Arr());
-
-        GeometryAsset::FromMeshF64(all_positions.Arr(),
-                                   all_colors.Arr(),
-                                   all_triangles.IntoBuff(),
-                                   all_edges.IntoBuff(),
-                                   Buff::New(),
-                                   bounds)
+        Self::ExtrudeWithTolerance( doc, depth, 0.25)
     }
 
-    /// Extrudes a single closed polygon profile along the workplane normal.
-    pub fn ExtrudeProfile(profile: Arr<'_, SketchPoint>, plane: &SketchPlane, depth: f64)
-                          -> Result<GeometryAsset, String>
+    /// Control chord deviation in sketch units. Analytic circle measurements keep their radii.
+    pub fn  ExtrudeWithTolerance( doc: &SketchDocument, depth: f64, deviation: f64) -> Result< GeometryAsset, String>
     {
-        if !depth.is_finite() || depth.abs() < 1e-6 {
-            return Err("Extrusion depth must be a non-zero finite number.".into());
+        if !deviation.is_finite() || deviation <= 0.0 {
+            return Err( "Expected a positive finite chord deviation".into());
         }
-        if profile.Len() < 3 {
-            return Err("Extrusion profile requires at least 3 distinct vertices.".into());
-        }
-
-        let mut positions: Stash<[f64; 3]> = Stash::New();
-        let mut colors: Stash<[f32; 4]> = Stash::New();
-        let mut triangles: Stash<[u32; 3]> = Stash::New();
-        let mut edges: Stash<[u32; 2]> = Stash::New();
-
-        Self::ExtrudeSingleProfile(profile,
-                                   plane,
-                                   depth,
-                                   &mut positions,
-                                   &mut colors,
-                                   &mut triangles,
-                                   &mut edges);
-
-        let bounds = Self::ComputeBoundsF64(positions.Arr());
-
-        GeometryAsset::FromMeshF64(positions.Arr(),
-                                   colors.Arr(),
-                                   triangles.IntoBuff(),
-                                   edges.IntoBuff(),
-                                   Buff::New(),
-                                   bounds)
+        let     profiles = Self::Profiles( doc, deviation, JOIN_SQ, JOIN_SQ);
+        Extrusion::Build( profiles.Arr(), doc.Plane(), depth, doc.Units(), doc.Revision())
     }
 
-    // Build the extrusion mesh for one closed profile
-    fn ExtrudeSingleProfile(raw_pts: Arr<'_, SketchPoint>, plane: &SketchPlane, depth: f64,
-                            positions: &mut Stash<[f64; 3]>, colors: &mut Stash<[f32; 4]>,
-                            triangles: &mut Stash<[u32; 3]>, edges: &mut Stash<[u32; 2]>)
+    /// A standalone polygon has no backing sketch. Its source and revision are both zero.
+    pub fn  ExtrudeProfile( profile: Arr< '_, SketchPoint>, plane: &SketchPlane, depth: f64)
+        -> Result< GeometryAsset, String>
     {
-        let pts = Self::NormalizeWinding(raw_pts);
-        let n = pts.Size();
-        if n < 3 {
-            return;
-        }
+        let     profile = Profile::New( 0, Self::CleanLoop( profile, JOIN_SQ));
+        Extrusion::Build( Arr::from( &[profile]), plane, depth, "", 0)
+    }
 
-        let base_idx = positions.Size();
-        let bottom_color = [0.70, 0.74, 0.82, 1.0];
-        let top_color = [0.82, 0.86, 0.92, 1.0];
+    /// Preserve the point-only interface used by sweep and revolve.
+    pub fn  ExtractClosedProfiles( doc: &SketchDocument) -> Stash< Buff< SketchPoint>>
+    {
+        // Retain the existing squared endpoint and closing thresholds for sweep and revolve.
+        let mut contours = Self::Profiles( doc, 0.25, 1e-6, 1e-9);
+        let mut result = Stash::WithCapacity( contours.Size());
+        contours.MutArr().TraverseMut( |profile| result.Push( std::mem::take( &mut profile.points)));
+        result
+    }
 
-        let norm_offset = [plane._Normal[0] * depth,
-                           plane._Normal[1] * depth,
-                           plane._Normal[2] * depth];
-
-        // 1. Add Bottom Vertices (0..N-1)
-        let mut i = 0u32;
-        while i < n {
-            let p2d = *pts.Arr().Get(i).unwrap();
-            let p3d = plane.ProjectTo3d(p2d);
-            positions.Push(p3d);
-            colors.Push(bottom_color);
-            i += 1;
-        }
-
-        // 2. Add Top Vertices (N..2N-1)
-        let mut j = 0u32;
-        while j < n {
-            let p2d = *pts.Arr().Get(j).unwrap();
-            let p3d = plane.ProjectTo3d(p2d);
-            let top_pos = [p3d[0] + norm_offset[0],
-                           p3d[1] + norm_offset[1],
-                           p3d[2] + norm_offset[2]];
-            positions.Push(top_pos);
-            colors.Push(top_color);
-            j += 1;
-        }
-
-        // 3. Triangulate planar cap (Ear clipping)
-        let cap_tris = Self::TriangulatePolygon(pts.Arr());
-
-        // Bottom Cap (Reversed winding for outward normal pointing -N if depth > 0)
-        let reverse_bottom = depth > 0.0;
-        cap_tris.Arr().Traverse(|tri| {
-                          if reverse_bottom {
-                              triangles.Push([base_idx + tri[2],
-                                              base_idx + tri[1],
-                                              base_idx + tri[0]]);
-                          } else {
-                              triangles.Push([base_idx + tri[0],
-                                              base_idx + tri[1],
-                                              base_idx + tri[2]]);
-                          }
-                      });
-
-        // Top Cap (Direct winding for outward normal pointing +N if depth > 0)
-        cap_tris.Arr().Traverse(|tri| {
-                          if reverse_bottom {
-                              triangles.Push([base_idx + n + tri[0],
-                                              base_idx + n + tri[1],
-                                              base_idx + n + tri[2]]);
-                          } else {
-                              triangles.Push([base_idx + n + tri[2],
-                                              base_idx + n + tri[1],
-                                              base_idx + n + tri[0]]);
-                          }
-                      });
-
-        // 4. Side Walls & Feature Edges
-        let mut k = 0u32;
-        while k < n {
-            let next = (k + 1) % n;
-            let b0 = base_idx + k;
-            let b1 = base_idx + next;
-            let t0 = base_idx + n + k;
-            let t1 = base_idx + n + next;
-
-            // Two triangles per side quad
-            if depth > 0.0 {
-                triangles.Push([b0, b1, t1]);
-                triangles.Push([b0, t1, t0]);
-            } else {
-                triangles.Push([b0, t1, b1]);
-                triangles.Push([b0, t0, t1]);
+    // Preserve entity IDs alongside sampled curves until the topology builder takes over
+    fn  Profiles( doc: &SketchDocument, deviation: f64, joinSq: f64, closeSq: f64) -> Stash< Profile>
+    {
+        let mut profiles = Stash::New();
+        let mut segments = Stash::New();
+        let     zoom = ( 0.25 / deviation).clamp( 1e-6, 1e6);
+        doc.Entities().Traverse( |entity| {
+            if !doc.IsExportable( entity) {
+                return;
             }
-
-            // Edges: bottom, top, and vertical upright
-            edges.Push([b0, b1]);
-            edges.Push([t0, t1]);
-            edges.Push([b0, t0]);
-
-            k += 1;
-        }
-    }
-
-    /// Extracts all closed profiles from circles, closed ellipses, closed polylines, and connected lines/arcs.
-    pub fn ExtractClosedProfiles(doc: &SketchDocument) -> Stash<Buff<SketchPoint>>
-    {
-        let mut profiles: Stash<Buff<SketchPoint>> = Stash::New();
-        let mut segments: Stash<LineSegment> = Stash::New();
-
-        doc.Entities().Traverse(|entity| {
-                          if !doc.IsExportable(entity) {
-                              return;
-                          }
-                          match entity.Primitive() {
-                              SketchPrimitive::Circle(c) => {
-                                  let pts = SketchTessellate::TessellateCircle(c, 0.25, 1.0);
-                                  profiles.Push(Self::CleanLoop(pts.Arr()));
-                              }
-                              SketchPrimitive::Ellipse(e) => {
-                                  if e.IsClosed() {
-                                      let pts = SketchTessellate::TessellateEllipse(e, 0.25, 1.0);
-                                      profiles.Push(Self::CleanLoop(pts.Arr()));
-                                  }
-                              }
-                              SketchPrimitive::Polyline(p) => {
-                                  if p._IsClosed && p._PointCount >= 3 {
-                                      let pts = doc.PolylinePoints(p._PointOffset, p._PointCount);
-                                      profiles.Push(Self::CleanLoop(pts.Arr()));
-                                  }
-                              }
-                              SketchPrimitive::Line(l) => {
-                                  segments.Push(*l);
-                              }
-                              SketchPrimitive::Arc(a) => {
-                                  let pts = SketchTessellate::TessellateArc(a, 0.25, 1.0);
-                                  let mut i = 0u32;
-                                  while i + 1 < pts.Size() {
-                                      let p0 = *pts.Arr().Get(i).unwrap();
-                                      let p1 = *pts.Arr().Get(i + 1).unwrap();
-                                      segments.Push(LineSegment::New(p0, p1));
-                                      i += 1;
-                                  }
-                              }
-                          }
-                      });
-
-        // Trace connected cycles from linear segments
-        if segments.Size() >= 3 {
-            let cycles = Self::TraceCyclesFromSegments(segments.Arr());
-            cycles.Arr().Traverse(|cycle| profiles.Push(cycle.clone()));
-        }
-
+            let     id = entity.Id();
+            match entity.Primitive() {
+                SketchPrimitive::Circle( circle) => {
+                    let     pts = SketchTessellate::TessellateCircle( circle, 0.25, zoom);
+                    let mut profile = Profile::New( id, Self::CleanLoop( pts.Arr(), closeSq));
+                    profile.circle = Some( *circle);
+                    profiles.Push( profile);
+                }
+                SketchPrimitive::Ellipse( ellipse) if ellipse.IsClosed() => {
+                    let     pts = SketchTessellate::TessellateEllipse( ellipse, 0.25, zoom);
+                    let mut profile = Profile::New( id, Self::CleanLoop( pts.Arr(), closeSq));
+                    profile.faceted = true;
+                    profiles.Push( profile);
+                }
+                SketchPrimitive::Polyline( p) if p._IsClosed && p._PointCount >= 3 => {
+                    let     points = doc.PolylinePoints( p._PointOffset, p._PointCount);
+                    profiles.Push( Profile::New( id, Self::CleanLoop( points.Arr(), closeSq)));
+                }
+                SketchPrimitive::Line( line) => segments.Push( ( id, *line, false)),
+                SketchPrimitive::Arc( arc) => {
+                    let     pts = SketchTessellate::TessellateArc( arc, 0.25, zoom);
+                    USeg::FromLen( pts.Size().saturating_sub( 1)).Traverse( |i| {
+                        segments.Push( ( id, LineSegment::New( pts[i], pts[i + 1]), true));
+                    });
+                }
+                _ => {}
+            }
+        });
+        Self::TraceCyclesFromSegments( segments.Arr(), joinSq, &mut profiles);
         profiles
     }
 
-    // Clean loop
-    fn CleanLoop(pts: Arr<'_, SketchPoint>) -> Buff<SketchPoint>
+    // Remove only an explicit closing vertex
+    fn  CleanLoop( pts: Arr< '_, SketchPoint>, closeSq: f64) -> Buff< SketchPoint>
     {
-        let len = pts.Len();
-        if len < 3 {
-            let mut s = Stash::New();
-            pts.Traverse(|p| s.Push(*p));
-            return s.IntoBuff();
-        }
-        let first = pts.Get(0).unwrap();
-        let last = pts.Get(len - 1).unwrap();
-        let count = if first.DistanceSqTo(*last) < 1e-9 {
-            len - 1
-        } else {
-            len
-        };
-        let mut s = Stash::WithCapacity(count);
-        let mut i = 0u32;
-        while i < count {
-            s.Push(*pts.Get(i).unwrap());
-            i += 1;
-        }
-        s.IntoBuff()
+        let     n = pts.Size();
+        let     closed = n > 1 && pts[0].DistanceSqTo( pts[n - 1]) < closeSq;
+        Buff::FromArr( pts.Slice( 0, n - u32::from( closed)))
     }
 
-    // Trace cycles from segments
-    fn TraceCyclesFromSegments(segs: Arr<'_, LineSegment>) -> Stash<Buff<SketchPoint>>
+    // Follow endpoint matches in either direction. Keep the source of each oriented edge.
+    fn  TraceCyclesFromSegments( segments: Arr< '_, ( u32, LineSegment, bool)>, joinSq: f64,
+                                 profiles: &mut Stash< Profile>)
     {
-        let mut cycles = Stash::New();
-        let mut visited = Stash::WithCapacity(segs.Len());
-        let mut i = 0u32;
-        while i < segs.Len() {
-            visited.Push(false);
-            i += 1;
-        }
-
-        let mut start_idx = 0u32;
-        while start_idx < segs.Len() {
-            if *visited.Arr().Get(start_idx).unwrap() {
-                start_idx += 1;
-                continue;
+        let mut used = Buff::FromDispenser( segments.Size(), |_| false);
+        segments.USeg().Traverse( |start| {
+            if used[start] {
+                return;
             }
-
-            let first_seg = segs.Get(start_idx).unwrap();
-            let mut chain = Stash::New();
-            chain.Push(first_seg._Start);
-            let mut current_tip = first_seg._End;
-            visited[start_idx] = true;
-
-            let mut closed = false;
-            let mut advanced = true;
-
-            while advanced && !closed {
-                advanced = false;
-                let mut candidate = 0u32;
-                while candidate < segs.Len() {
-                    if !*visited.Arr().Get(candidate).unwrap() {
-                        let seg = segs.Get(candidate).unwrap();
-                        if seg._Start.DistanceSqTo(current_tip) < 1e-6 {
-                            chain.Push(current_tip);
-                            current_tip = seg._End;
-                            visited[candidate] = true;
-                            advanced = true;
-                            break;
-                        } else if seg._End.DistanceSqTo(current_tip) < 1e-6 {
-                            chain.Push(current_tip);
-                            current_tip = seg._Start;
-                            visited[candidate] = true;
-                            advanced = true;
-                            break;
-                        }
+            let     ( id, line, arc) = segments[start];
+            let mut points = Stash::New();
+            let mut sources = Stash::New();
+            let mut key = id;
+            let mut faceted = arc;
+            let mut tip = line._End;
+            points.Push( line._Start);
+            sources.Push( id);
+            used[start] = true;
+            while tip.DistanceSqTo( line._Start) >= joinSq {
+                let     exhausted = segments.USeg().Span( |i| {
+                    if used[i] {
+                        return true;
                     }
-                    candidate += 1;
-                }
-
-                if current_tip.DistanceSqTo(first_seg._Start) < 1e-6 && chain.Size() >= 2 {
-                    closed = true;
+                    let     ( source, segment, sampled) = segments[i];
+                    let     next = if segment._Start.DistanceSqTo( tip) < joinSq {
+                        segment._End
+                    } else if segment._End.DistanceSqTo( tip) < joinSq {
+                        segment._Start
+                    } else {
+                        return true;
+                    };
+                    used[i] = true;
+                    key = key.min( source);
+                    faceted |= sampled;
+                    points.Push( tip);
+                    sources.Push( source);
+                    tip = next;
+                    false
+                });
+                if exhausted {
+                    return;
                 }
             }
-
-            if closed && chain.Size() >= 3 {
-                cycles.Push(chain.IntoBuff());
+            if points.Size() >= 3 {
+                profiles.Push( Profile { source: key, points: points.IntoBuff(), circle: None,
+                                         segments: sources.IntoBuff(), faceted });
             }
-
-            start_idx += 1;
-        }
-
-        cycles
+        });
     }
 
-    // Signed area
-    pub fn SignedArea(pts: Arr<'_, SketchPoint>) -> f64
+    // Subtract a common origin before the cross products to retain small translated areas
+    pub fn  SignedArea( pts: Arr< '_, SketchPoint>) -> f64
     {
-        let len = pts.Len();
-        if len < 3 {
+        if pts.Size() < 3 {
             return 0.0;
         }
-        let mut sum = 0.0;
-        let mut i = 0u32;
-        while i < len {
-            let next = (i + 1) % len;
-            let p1 = pts.Get(i).unwrap();
-            let p2 = pts.Get(next).unwrap();
-            sum += p1._X * p2._Y - p2._X * p1._Y;
-            i += 1;
-        }
-        sum * 0.5
-    }
-
-    // Normalize winding
-    fn NormalizeWinding(pts: Arr<'_, SketchPoint>) -> Stash<SketchPoint>
-    {
-        let area = Self::SignedArea(pts);
-        let len = pts.Len();
-        let mut out = Stash::WithCapacity(len);
-        if area >= 0.0 {
-            // Already CCW
-            pts.Traverse(|p| out.Push(*p));
-        } else {
-            // CW -> reverse to CCW
-            let mut i = len;
-            while i > 0 {
-                out.Push(*pts.Get(i - 1).unwrap());
-                i -= 1;
-            }
-        }
-        out
+        let     origin = pts[0];
+        let mut twice = 0.0;
+        USeg::WithLen( 1, pts.Size() - 2).Traverse( |i| {
+            let     a = pts[i];
+            let     b = pts[i + 1];
+            twice += ( a._X - origin._X) * ( b._Y - origin._Y) - ( a._Y - origin._Y) * ( b._X - origin._X);
+        });
+        twice * 0.5
     }
 
     // Triangulate polygon
@@ -398,12 +196,11 @@ impl SketchExtrude
 
         let mut triangles: Stash<[u32; 3]> = Stash::WithCapacity(n - 2);
         let mut count = n;
-        let mut guard = 0u32;
-        let max_guard = n * n * 2;
+        let mut misses = 0;
         let mut curr = 0u32;
 
-        while count > 3 && guard < max_guard {
-            guard += 1;
+        // A full circuit without a clip cannot make further progress.
+        while count > 3 && misses < count {
             let prev = *prev_list.Arr().Get(curr).unwrap();
             let next = *next_list.Arr().Get(curr).unwrap();
 
@@ -412,10 +209,11 @@ impl SketchExtrude
                 prev_list[next] = prev;
                 next_list[prev] = next;
                 count -= 1;
-                curr = next;
+                misses = 0;
             } else {
-                curr = next;
+                misses += 1;
             }
+            curr = next;
         }
 
         if count == 3 {
@@ -455,7 +253,8 @@ impl SketchExtrude
         while checked + 3 < count {
             if p_idx != i && p_idx != prev && p_idx != next {
                 let p = *pts.Get(p_idx).unwrap();
-                if Self::PointInTriangle(p, a, b, c) {
+                // A bridge visits each endpoint twice and both visits share the same vertex.
+                if p != a && p != b && p != c && Self::PointInTriangle( p, a, b, c) {
                     return false;
                 }
             }
@@ -477,7 +276,7 @@ impl SketchExtrude
     }
 
     // Compute bounds f64
-    fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
+    pub(super) fn ComputeBoundsF64(positions: Arr<'_, [f64; 3]>) -> ([f64; 3], [f64; 3])
     {
         let mut min = [f64::INFINITY; 3];
         let mut max = [f64::NEG_INFINITY; 3];

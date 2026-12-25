@@ -194,6 +194,7 @@ pub struct GeometryAsset
     _PointCloud:  bool,
     _Levels:      Buff<[u32; 3]>,
     _WorldBounds: Option<([f64; 3], [f64; 3])>,
+    _Extrusion:   Option< Box< super::Extrusion>>,
 }
 
 impl std::fmt::Debug for GeometryAsset
@@ -210,6 +211,15 @@ impl std::fmt::Debug for GeometryAsset
 
 impl GeometryAsset
 {
+    // Attach model-space provenance only after the mesh has passed validation
+    pub(super) fn  WithExtrusion( mut self, model: super::Extrusion) -> Self
+    {
+        self._Extrusion = Some( Box::new( model));
+        self
+    }
+
+    pub fn  Extrusion( &self) -> Option< &super::Extrusion> { self._Extrusion.as_deref() }
+
     /// Attaches an independent point stream in source units, with matching depth prefixes.
     pub fn WithSamples(
         mut self,
@@ -348,6 +358,7 @@ impl GeometryAsset
             _PointCloud:  false,
             _Levels:      levels,
             _WorldBounds: None,
+            _Extrusion:   None,
         })
     }
 
@@ -370,10 +381,7 @@ impl GeometryAsset
         if count == 0 {
             return Err("Geometry must have at least one vertex.".into());
         }
-        let center: [f64; 3] = std::array::from_fn(|i| (bounds.0[i] + bounds.1[i]) * 0.5);
-        let extent: [f64; 3] = std::array::from_fn(|i| bounds.1[i] - bounds.0[i]);
-        let radius = (extent[0] * extent[0] + extent[1] * extent[1] + extent[2] * extent[2]).sqrt() * 0.5;
-        let scale = if radius > 0.0 { 1.0 / radius } else { 1.0 };
+        let     ( center, scale) = Self::DisplayTransform( bounds);
 
         let vertices = Buff::FromDispenser(count, |i| {
             let p = *positions.Get(i).unwrap();
@@ -431,6 +439,7 @@ impl GeometryAsset
             _PointCloud:  false,
             _Levels:      levels,
             _WorldBounds: Some(bounds),
+            _Extrusion:   None,
         })
     }
 
@@ -451,7 +460,25 @@ impl GeometryAsset
             _PointCloud:  true,
             _Levels:      Buff::New(),
             _WorldBounds: None,
+            _Extrusion:   None,
         }
+    }
+
+    // Apply exactly the normalization used to upload model-space vertices.
+    pub fn  DisplayPosition( &self, point: crate::xeom::Point3) -> Option< [f32; 3]>
+    {
+        let     ( center, scale) = Self::DisplayTransform( self._WorldBounds?);
+        let     p = <[f64; 3]>::from( point);
+        Some( std::array::from_fn( |i| ( ( p[i] - center[i]) * scale) as f32))
+    }
+
+    // Compute the common model-to-display transform for the mesh and its annotations.
+    fn  DisplayTransform( bounds: ( [f64; 3], [f64; 3])) -> ( [f64; 3], f64)
+    {
+        let     center = std::array::from_fn( |i| ( bounds.0[i] + bounds.1[i]) * 0.5);
+        let     [x, y, z] = std::array::from_fn( |i| bounds.1[i] - bounds.0[i]);
+        let     radius = ( x * x + y * y + z * z).sqrt() * 0.5;
+        ( center, if radius > 0.0 { 1.0 / radius } else { 1.0 })
     }
 
     /// Normalizes bounding box to a center point and scale factor.

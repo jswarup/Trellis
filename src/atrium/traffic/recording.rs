@@ -1,0 +1,88 @@
+// recording.rs -----------------------------------------------------------------------------------
+//! Self-contained Flux recording for a road and its two gate traces.
+
+use super::{ GatePlan, RoadInput, RoadRun };
+use crate::fleck::{ LineSegment, SketchPoint };
+use crate::flux::{ FluxFile, FluxValue as V };
+use crate::silo::Buff;
+
+// The schema fixes the initial condition and the order of admission and service.
+
+const SCHEMA: &str = "trellis.road-gate";
+
+//-------------------------------------------------------------------------------------------------
+
+impl RoadRun
+{
+    // The row order is time, arrivals, then outside, on-road and departures for each gate.
+    fn  Rows( &self) -> V
+    {
+        V::Array( Buff::FromDispenser( self._Samples.Size(), |i| {
+            let     sample = self._Samples[i];
+            let     [a, b] = sample.gates;
+            let     row = [sample.second, sample.arrived, a.outside, a.on_road, a.departed,
+                           b.outside, b.on_road, b.departed];
+            V::Array( Buff::FromDispenser( 8, |j| V::U64( row[j as usize].into())))
+        }))
+    }
+
+    // Capture the model coordinates, units and assumptions independently of any sketch file.
+    pub fn  File( &self) -> Result< FluxFile, String>
+    {
+        let     input = self.Input();
+        let     plan = input.plan;
+        let     line = input.line;
+        let     payload = V::Record( crate::Buff![
+            ( "Road", V::U64( input.road_id.into())),
+            ( "Revision", V::U64( input.revision)),
+            ( "Units", V::String( input.units.clone())),
+            ( "StartX", V::F64( line._Start._X)), ( "StartY", V::F64( line._Start._Y)),
+            ( "EndX", V::F64( line._End._X)), ( "EndY", V::F64( line._End._Y)),
+            ( "StepSeconds", V::U64( Self::STEP_SECONDS.into())),
+            ( "Seconds", V::U64( plan.seconds.into())),
+            ( "ArrivalsPerSecond", V::U64( plan.arrivals_per_second.into())),
+            ( "GateA", V::U64( plan.gates_per_second[0].into())),
+            ( "GateB", V::U64( plan.gates_per_second[1].into())),
+            ( "MetresPerVehicle", V::F64( plan.metres_per_vehicle)),
+            ( "Capacity", V::U64( self.Capacity().into())),
+            ( "Rows", self.Rows()),
+        ]);
+        Ok( FluxFile::New( SCHEMA, 1, payload)?)
+    }
+
+    // Decode bounded input first. A trace is accepted only after exact replay.
+    pub fn  FromFile( file: &FluxFile) -> Result< Self, String>
+    {
+        let     metadata = file.Metadata();
+        if metadata.Get( "Schema")?.Text()? != SCHEMA || metadata.Get( "SchemaVersion")?.UInt()? != 1 {
+            return Err( "Expected a trellis.road-gate version 1 recording".into());
+        }
+        let     data = file.Payload();
+        let     count = |key| -> Result< u32, String> {
+            u32::try_from( data.Get( key)?.UInt()?).map_err( |_| format!( "Invalid road field {key}"))
+        };
+        if count( "StepSeconds")? != Self::STEP_SECONDS {
+            return Err( "Expected one-second road steps".into());
+        }
+        let     run = Self::Run( RoadInput {
+            road_id:    count( "Road")?,
+            revision:   data.Get( "Revision")?.UInt()?,
+            units:      data.Get( "Units")?.Text()?.into(),
+            line:       LineSegment::New(
+                SketchPoint::New( data.Get( "StartX")?.Real()?, data.Get( "StartY")?.Real()?),
+                SketchPoint::New( data.Get( "EndX")?.Real()?, data.Get( "EndY")?.Real()?)),
+            plan:       GatePlan {
+                seconds:             count( "Seconds")?,
+                arrivals_per_second: count( "ArrivalsPerSecond")?,
+                gates_per_second:    [count( "GateA")?, count( "GateB")?],
+                metres_per_vehicle:  data.Get( "MetresPerVehicle")?.Real()?,
+            },
+        })?;
+        if count( "Capacity")? != run.Capacity() || data.Get( "Rows")? != &run.Rows() {
+            return Err( "Recorded road counts disagree with replay".into());
+        }
+        Ok( run)
+    }
+}
+
+//-------------------------------------------------------------------------------------------------

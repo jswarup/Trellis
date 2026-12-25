@@ -79,12 +79,30 @@ impl ISketchGeometry for SketchDocumentSnapshot
 }
 
 //-------------------------------------------------------------------------------------------------
+/// The immutable source and checked result travel together until the user accepts or closes the review.
+#[derive( Debug)]
+pub struct BoreReview
+{
+    pub source:     Arc< SketchDocument>,
+    pub proposal:   crate::fleck::BoreProposal,
+    pub asset:      Arc< GeometryAsset>,
+}
+
+//-------------------------------------------------------------------------------------------------
+
 /// Kind of background job to execute.
 #[derive(Clone, Debug)]
 pub enum SketchJobKind
 {
     Wireframe,
     Extrude(f64),
+    PreviewBore {
+        base:       Arc< GeometryAsset>,
+        model_id:   u64,
+        bore:       u32,
+        radius:     f64,
+        minimum:    f64,
+    },
     Revolve
     {
         axis:      crate::fleck::RevolveAxis,
@@ -104,6 +122,7 @@ impl SketchJobKind
         let     operation = match self {
             Self::Wireframe => "Wireframe",
             Self::Extrude( _) => "Extrude",
+            Self::PreviewBore { .. } => "Review bore",
             Self::Revolve { .. } => "Revolve",
             Self::ExportSvg( _) => "Export SVG",
             Self::Save( _) => "Save sketch",
@@ -118,6 +137,7 @@ impl SketchJobKind
 pub enum SketchJobOutcome
 {
     Wireframe(Result<Arc<GeometryAsset>, String>),
+    Bore( Result< Arc< BoreReview>, String>),
     Extrude
     {
         depth: f64,
@@ -232,6 +252,15 @@ fn RunJobInternal(
 
     match kind {
         SketchJobKind::Wireframe => SketchJobOutcome::Wireframe( snapshot.Wireframe().map( Arc::new)),
+        SketchJobKind::PreviewBore { base, model_id, bore, radius, minimum } => {
+            let     result = base.Extrusion().ok_or_else( || "Missing source extrusion".to_string())
+                .and_then( |model| crate::fleck::BoreProposal::Prepare(
+                    &snapshot.doc, model, model_id, minimum, bore, radius))
+                .map( |( proposal, asset)| Arc::new( BoreReview {
+                    source: snapshot.doc.clone(), proposal, asset: Arc::new( asset),
+                }));
+            SketchJobOutcome::Bore( result)
+        }
         SketchJobKind::Extrude( depth) => SketchJobOutcome::Extrude {
             depth,
             asset: snapshot.Extrude( depth).map( Arc::new),

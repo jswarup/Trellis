@@ -85,7 +85,8 @@ flowchart TD
 | `sketch_sweep.rs` | `SketchSweep` | 3D solid sweep extruding 2D profiles along a 3D guide path using normal-reorthogonalized frames (`SweepDocument`, `SweepSingleProfile`). |
 | `sketch_loft.rs` | `LoftSection`, `SketchLoft` | 3D solid lofting across cross-sections using uniform arc-length resampling and linear quad skinning. |
 | `sketch_csg.rs` | `CsgOp`, `SketchCsg` | Mesh Boolean operations (`Union`, `Difference`, `Intersection`) filtering input triangles by centroid parity ray-casting. |
-| `sketch_extrude.rs` | `SketchExtrude` | Linear prism solid extrusion with signed-area closed profile extraction and ear-clipping caps. |
+| `sketch_extrude.rs` | `SketchExtrude` | Extracts closed contours with source IDs and triangulates caps. |
+| `extrusion.rs` | `Extrusion` | Owns the section, workplane, loop nesting, edge ranges, measurements and triangle-to-face mapping. |
 | `sketch_revolve.rs` | `RevolveAxis`, `SketchRevolveOptions`, `SketchRevolve` | Rotational solid revolution around workplane `X` or `Y` axis with end-cap triangulation. |
 | `sketch_tessellate.rs`| `SketchTessellate` | Adaptive polyline discretization of circles, arcs, and ellipses under pixel sagitta tolerance. |
 | `sketch_mesh.rs` | `Sketch3dProjectionOptions`, `Sketch3dProjection` | Projects 2D sketch entities plus optional workplane grid and triad onto a 3D wireframe `GeometryAsset`. |
@@ -125,6 +126,42 @@ Constructed via `GeometryAsset::FromMesh`, `GeometryAsset::FromMeshF64`, `Geomet
 2. `SketchRevolve::RevolveDocument` rotates profiles around `RevolveAxis::X` or `RevolveAxis::Y` with cap triangulation on partial sweeps.
 3. `SketchSweep::SweepDocument` extrudes closed profiles along a 3D guide polyline with re-orthogonalized local cross-section frames.
 4. `SketchLoft::LoftSections` resamples sections to uniform arc length and skins consecutive rings linearly.
+
+#### How a hole stays open
+
+Draw a 20 × 20 square and another 10 × 10 square inside it. Extrude both by 10.
+The outer square contributes 4,000 cubic units and the inner one removes 1,000.
+A third contour inside the opening would add a separate island of material.
+The order and direction of the contours do not decide what gets filled.
+
+[SketchExtrude](../../src/atrium/fleck/sketch_extrude.rs) gathers closed contours
+from exportable entities. Joined lines and arcs must meet within
+`Tolerance::SKETCH` (10⁻⁹ sketch units). Open chains are ignored. Touching,
+crossing and self-intersecting contours fail validation. The [extrusion builder](../../src/atrium/fleck/extrusion.rs)
+uses temporary connections to triangulate around holes. Only real boundaries
+get side walls. A failed cap prevents publication of the entire asset.
+
+Call `GeometryAsset::Extrusion()` on a generated extrusion. The returned model
+retains the sketch units, revision, signed depth and a [Xeom](xeom.md) frame.
+`Vertex` returns a double-precision model position. The first ring lies in the
+sketch plane and the second is offset along its normal. Each loop points to its
+enclosing loop and its shell, the outside loop of one connected piece.
+`Edges` groups the sampled segments of one source curve into a single wall.
+
+`Face` maps a display triangle number to a cap or wall. `TraverseFace` finds
+the triangles for the same key after rebuilding. Cap keys use the smallest
+entity ID on the outer contour. A line, arc or circle wall uses its entity ID.
+A polyline wall also needs its edge number, so reordering the polyline can
+change what that key denotes. Keys are local to the source sketch.
+
+`ExtrudeWithTolerance` sets the target deviation between a curve and the
+straight segments used to draw it. The circle sampler uses 16 to 2,048
+segments. A circular cut keeps its analytic radius for volume and for the
+shortest gap to its enclosing boundary. A separate nearby hole can be closer.
+Arcs and ellipses use sampled measurements. Save the sketch and supply the
+depth again to rebuild it. The [Fleck tests](../../src/atrium/fleck/_tests.rs)
+check binary sketch reopening, measurements, undo and the direction of each
+shared triangle edge.
 
 ### 4.2 Centroid-Parity CSG (`sketch_csg.rs`)
 `SketchCsg::Apply(mesh_a, mesh_b, op)` computes `CsgOp::Union`, `CsgOp::Difference`, or `CsgOp::Intersection` by classifying each existing input triangle's centroid with ray-casting parity against the partner mesh without splitting faces.

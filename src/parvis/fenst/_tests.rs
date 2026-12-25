@@ -8,6 +8,96 @@ use crate::{jeeves_assert, jeeves_assert_eq, jeeves_test};
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
+jeeves_test!( Fenst, BoreApprovalAndUndo, |ctx| {
+    use crate::fenst::host::{ HeadlessHost, HostRequest, HostResponse, WallRule };
+    use crate::fleck::{ DimensionKind, SketchDimension, SketchDocument, SketchPoint as P, WallStatus };
+
+    let mut host = HeadlessHost::New();
+    let mut doc = SketchDocument::New();
+    doc.AddCircle( P::ORIGIN, 10.0).unwrap();
+    let     bore = doc.AddCircle( P::ORIGIN, 8.0).unwrap();
+    doc.AddDimension( SketchDimension::New( 0, DimensionKind::Diametral, P::ORIGIN, P::New( 8.0, 0.0), 2.0, bore));
+    let     rule = WallRule { model_id: 4, revision: doc.Revision(), minimum: 3.0, units: "mm".into() };
+    host.OpenExtrusion( 4, doc, 8.0).unwrap();
+    let     preview = |radius| HostRequest::PreviewBoreRadius { rule: rule.clone(), bore, radius };
+    let     apply = |preview_id| HostRequest::ApplyBore { rule: rule.clone(), preview_id };
+    let     HostResponse::BorePreview { preview_id: bad, can_apply: false, .. } = host.Handle( preview( 7.5))
+        else { panic!( "A remaining shortfall must block approval"); };
+    jeeves_assert!( ctx, matches!( host.Handle( apply( bad)), HostResponse::Rejected { .. }));
+    let     HostResponse::BorePreview { preview_id: old, .. } = host.Handle( preview( 6.0))
+        else { panic!( "Expected an initial preview"); };
+    let     HostResponse::BorePreview { preview_id, before, candidate, can_apply: true, .. } = host.Handle( preview( 7.0))
+        else { panic!( "Expected a verified preview"); };
+    jeeves_assert!( ctx, matches!( host.Handle( apply( old)), HostResponse::Rejected { .. }));
+    let     wrong = WallRule { minimum: 1.0, ..rule.clone() };
+    jeeves_assert!( ctx, matches!( host.Handle( HostRequest::ApplyBore { rule: wrong, preview_id }),
+                                   HostResponse::Rejected { .. }));
+    jeeves_assert_eq!( ctx, host.Handle( HostRequest::InspectWalls( rule.clone())), HostResponse::Walls( before.clone()));
+    jeeves_assert_eq!( ctx, host.Handle( apply( preview_id)), HostResponse::Walls( candidate.clone()));
+    jeeves_assert!( ctx, matches!( host.Handle( apply( preview_id)), HostResponse::StaleModel { .. }));
+    let     live = WallRule { revision: candidate.revision, ..rule.clone() };
+    jeeves_assert_eq!( ctx, host.Handle( HostRequest::InspectWalls( live.clone())), HostResponse::Walls( candidate.clone()));
+    jeeves_assert_eq!( ctx, candidate.checks[0].status, WallStatus::MeetsMinimum);
+    jeeves_assert!( ctx, matches!( host.Handle( HostRequest::UndoBore( rule.clone())), HostResponse::StaleModel { .. }));
+    let     HostResponse::Walls( restored) = host.Handle( HostRequest::UndoBore( live))
+        else { panic!( "Expected the original diagnosis"); };
+    jeeves_assert_eq!( ctx, restored.checks, before.checks);
+    jeeves_assert!( ctx, restored.revision > candidate.revision);
+    let     current = WallRule { revision: restored.revision, ..rule };
+    jeeves_assert_eq!( ctx, host.Handle( HostRequest::InspectWalls( current.clone())), HostResponse::Walls( restored));
+    jeeves_assert!( ctx, matches!( host.Handle( HostRequest::UndoBore( current)), HostResponse::Rejected { .. }));
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fenst, ExtrusionWallPreviewIsIsolated, |ctx| {
+    use crate::fenst::host::{ HeadlessHost, HostRequest, HostResponse, WallRule };
+    use crate::fleck::{ SketchDocument, SketchPlane, SketchPoint as P, WallStatus };
+
+    let mut host = HeadlessHost::New();
+    let mut doc = SketchDocument::New();
+    let mut frame = SketchPlane::Xz();
+    frame._Origin = [1e9, 40.0, -1e9];
+    doc.SetPlane( frame);
+    let     outer = doc.AddCircle( P::ORIGIN, 10.0).unwrap();
+    let     bore = doc.AddCircle( P::ORIGIN, 8.0).unwrap();
+    let     rule = WallRule { model_id: 9, revision: doc.Revision(), units: "mm".into(), minimum: 3.0 };
+    let     read = HostRequest::InspectWalls( rule.clone());
+    let     edit = |rule, radius| HostRequest::PreviewBoreRadius { rule, bore, radius };
+    jeeves_assert!( ctx, matches!( host.Handle( read.clone()), HostResponse::Rejected { .. }));
+    host.OpenExtrusion( 9, doc.clone(), -8.0).unwrap();
+    let     original = host.Handle( read.clone());
+    let     HostResponse::Walls( report) = &original else { panic!( "Expected a wall report"); };
+    let     check = report.checks[0];
+    jeeves_assert_eq!( ctx, check.status, WallStatus::Thin);
+    jeeves_assert_eq!( ctx, check.wall_point.Distance( check.bore_point), 2.0);
+    let     stale = WallRule { revision: rule.revision - 1, ..rule.clone() };
+    jeeves_assert!( ctx, matches!( host.Handle( edit( stale, 7.0)), HostResponse::StaleModel { .. }));
+    let     other = WallRule { model_id: 10, ..rule.clone() };
+    jeeves_assert!( ctx, matches!( host.Handle( edit( other, 7.0)), HostResponse::StaleModel { .. }));
+    let     wrong = WallRule { units: "cm".into(), ..rule.clone() };
+    jeeves_assert!( ctx, matches!( host.Handle( edit( wrong, 7.0)), HostResponse::Rejected { .. }));
+    let     invalid = WallRule { minimum: f64::INFINITY, ..rule.clone() };
+    jeeves_assert!( ctx, matches!( host.Handle( HostRequest::InspectWalls( invalid)), HostResponse::Rejected { .. }));
+    let     wrongFace = HostRequest::PreviewBoreRadius { rule: rule.clone(), bore: outer, radius: 7.0 };
+    jeeves_assert!( ctx, matches!( host.Handle( wrongFace), HostResponse::Rejected { .. }));
+    jeeves_assert!( ctx, matches!( host.Handle( edit( rule.clone(), 10.0)), HostResponse::Rejected { .. }));
+    jeeves_assert!( ctx, matches!( host.Handle( edit( rule.clone(), 12.0)), HostResponse::Rejected { .. }));
+    let     HostResponse::BorePreview { base_revision, candidate, .. } = host.Handle( edit( rule.clone(), 7.0))
+        else { panic!( "Expected a private candidate"); };
+    jeeves_assert_eq!( ctx, base_revision, rule.revision);
+    jeeves_assert_eq!( ctx, candidate.checks[0].status, WallStatus::MeetsMinimum);
+    jeeves_assert_eq!( ctx, candidate.checks[0].measured, 3.0);
+    jeeves_assert_eq!( ctx, candidate.checks[0].bore, check.bore);
+    doc.Touch();
+    jeeves_assert!( ctx, host.OpenExtrusion( 9, doc.clone(), 0.0).is_err());
+    jeeves_assert_eq!( ctx, host.Handle( read.clone()), original);
+    host.OpenExtrusion( 9, doc, -8.0).unwrap();
+    jeeves_assert!( ctx, matches!( host.Handle( read), HostResponse::StaleModel { .. }));
+});
+
+//-------------------------------------------------------------------------------------------------
+
 jeeves_test!(Fenst, DaddaRecordingChecksInputBudgetAndCancellation, |ctx| {
     use crate::fenst::rube_resource::{DADDA_SETTLE_CYCLES, DaddaRunError, RecordDadda};
 

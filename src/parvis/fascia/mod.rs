@@ -29,6 +29,7 @@ pub mod examples_workspace;
 pub mod explorer;
 mod geometry_load;
 mod geometry_nav;
+mod geometry_wall;
 pub mod geometry_view;
 pub mod heist_bridge;
 pub mod icons;

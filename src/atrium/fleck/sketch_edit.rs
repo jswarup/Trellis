@@ -503,6 +503,18 @@ impl SketchHistory
         Ok(change_set)
     }
 
+    // Rebuild a prospective undo without consuming the history entry on a failed validation.
+    pub(crate) fn  PreviewUndo( &self, doc: &SketchDocument) -> Result< SketchDocument, String>
+    {
+        let     count = self._UndoStack.Size();
+        if count == 0 {
+            return Err( "No approved bore edit to undo".into());
+        }
+        let mut draft = doc.clone();
+        Self::ApplyPatchInternal( &mut draft, &self._UndoStack[count - 1].Invert())?;
+        Ok( draft)
+    }
+
     /// Undoes the most recent patch and pushes its inverse onto the redo stack.
     pub fn Undo(&mut self, doc: &mut SketchDocument) -> Result<Option<SketchChangeSet>, String>
     {

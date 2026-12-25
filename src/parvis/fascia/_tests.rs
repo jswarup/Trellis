@@ -2218,6 +2218,243 @@ jeeves_test!(Fascia,
                                    .is_some());
              });
 
+jeeves_test!( Fascia, RoadFlowViewerAndHost, |ctx| {
+    use crate::fascia::sketch_view::{ RoadAction, SketchViewAction, SketchViewerState, view_sketch_tab };
+    use crate::fascia::tabs::TabId;
+    use crate::fenst::host::{ HeadlessHost, HostRequest, HostResponse };
+    use crate::fleck::SketchPoint as P;
+    use crate::traffic::{ GatePlan, RoadInput };
+    use iced::advanced::renderer::{ Headless, Renderer };
+    use iced::advanced::{ layout, widget::Tree };
+
+    let     palette = crate::fascia::theme::FasciaTheme::WindowsDark.palette();
+    let mut view = SketchViewerState::New( None, "Gate".into(), palette);
+    let     id = view.doc.AddLine( P::ORIGIN, P::New( 20_000.0, 0.0)).unwrap();
+    view.tool_ctrl.SetSelectedEntityId( id);
+    view.FitAll();
+    let     input = RoadInput::FromSketch( &view.doc, id, GatePlan::default()).unwrap();
+    let     revision = input.revision;
+    let mut host = HeadlessHost::New();
+    let     HostResponse::Road( reference) = host.Handle( HostRequest::RunRoad( input)) else {
+        panic!( "Expected a headless road trace");
+    };
+    let     send = |view: &mut SketchViewerState, a| view.ProcessAction( SketchViewAction::Road( a));
+    send( &mut view, RoadAction::Run);
+    jeeves_assert_eq!( ctx, view.RoadResult(), Some( &reference));
+    send( &mut view, RoadAction::Second( 2));
+    view.ProcessAction( SketchViewAction::Zoom( 1.2, None));
+    view.ProcessAction( SketchViewAction::Pan( 4.0, 2.0));
+    {
+        let     size = iced::Size::new( 1100.0, 760.0);
+        let mut renderer = iced::futures::executor::block_on(
+            iced::Renderer::new( iced::Font::DEFAULT, iced::Pixels( 14.0), Some( "tiny-skia"))).unwrap();
+        let mut editor = view_sketch_tab( TabId( 1), &view, palette, |a| a);
+        let mut tree = Tree::new( editor.as_widget());
+        let     node = editor.as_widget_mut().layout( &mut tree, &renderer,
+                                                      &layout::Limits::new( iced::Size::ZERO, size));
+        let     bounds = iced::Rectangle::with_size( size);
+        renderer.reset( bounds);
+        editor.as_widget().draw( &tree, &mut renderer, &iced::Theme::Dark,
+            &iced::advanced::renderer::Style { text_color: palette.text_primary },
+            iced::advanced::Layout::new( &node), iced::mouse::Cursor::Unavailable, &bounds);
+        jeeves_assert_eq!( ctx, node.bounds().size(), size);
+    }
+    send( &mut view, RoadAction::Replay);
+    send( &mut view, RoadAction::Space( "0".into()));
+    send( &mut view, RoadAction::Run);
+    jeeves_assert_eq!( ctx, view.RoadResult(), Some( &reference));
+    jeeves_assert_eq!( ctx, view.doc.Revision(), revision);
+    jeeves_assert!( ctx, !view.CanUndo());
+    send( &mut view, RoadAction::Space( "5".into()));
+    send( &mut view, RoadAction::GateA( "0".into()));
+    send( &mut view, RoadAction::Run);
+    jeeves_assert_eq!( ctx, view.RoadResult().unwrap().Samples()[4].gates[0].outside, 4);
+    view.doc.RemoveEntity( id).unwrap();
+    send( &mut view, RoadAction::Run);
+    jeeves_assert_eq!( ctx, view.RoadResult().unwrap().Input().revision, revision);
+    send( &mut view, RoadAction::Close);
+    jeeves_assert!( ctx, view.RoadResult().is_none());
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fascia, BoreApprovalInWorkbench, |ctx| {
+    use crate::fascia::app::{ AppMessage, AppState };
+    use crate::fascia::geometry_view::{ GeometryAction, ViewGeometry };
+    use crate::fascia::sketch_view::SketchViewAction;
+    use crate::fleck::{ DimensionKind, SketchDimension, SketchPoint as P, WallStatus };
+    use crate::silo::Arr;
+
+    let mut app = AppState::default();
+    let _ = app.update( AppMessage::NewSketch);
+    let     tab = app.tab_manager.active_tab().unwrap().id;
+    let     viewer = app.SketchMut( tab).unwrap();
+    let     outline = [P::ORIGIN, P::New( 60.0, 0.0), P::New( 60.0, 40.0), P::New( 0.0, 40.0)];
+    viewer.doc.AddPolyline( Arr::from( &outline), true).unwrap();
+    let     center = P::New( 8.0, 20.0);
+    let     bore = viewer.doc.AddCircle( center, 6.0).unwrap();
+    let     diameter = viewer.doc.AddDimension( SketchDimension::New(
+        0, DimensionKind::Diametral, center, P::New( 14.0, 20.0), 2.0, bore));
+    let     base = viewer.doc.Revision();
+    viewer.history.MarkSaved( base);
+
+    let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::Extrude3d( 8.0)));
+    let     job = app.output.ActiveJob().unwrap().id;
+    DrainHeistJob( &mut app, job);
+    let     original = app.tab_manager.active_tab().unwrap().id;
+    let     before = app.Geometry( original).unwrap().Walls().unwrap().checks[0];
+    let     request = |app: &mut AppState| {
+        let _ = app.update( AppMessage::Geometry( original, GeometryAction::PreviewBore( before.bore)));
+        let     job = app.output.ActiveJob().unwrap().id;
+        DrainHeistJob( app, job);
+        app.tab_manager.active_tab().unwrap().id
+    };
+    let     first = request( &mut app);
+    let     id = request( &mut app);
+    let     review = app.Geometry( id).unwrap();
+    let     candidate = review.Review().unwrap().proposal.After().clone();
+    jeeves_assert_eq!( ctx, candidate.checks[0].measured, 3.0);
+    jeeves_assert_eq!( ctx, candidate.checks[0].radius, 5.0);
+    jeeves_assert_eq!( ctx, candidate.checks[0].status, WallStatus::MeetsMinimum);
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().doc.Revision(), base);
+    jeeves_assert!( ctx, !app.Sketch( tab).unwrap().CanUndo());
+    let     palette = crate::fascia::theme::FasciaTheme::WindowsDark.palette();
+    drop( ViewGeometry( id.0, review, palette, |_| ()));
+
+    // A layer edit through the mutable layer API can leave the revision unchanged.
+    app.SketchMut( tab).unwrap().doc.FindLayerMut( 0).unwrap().SetLocked( true);
+    let _ = app.update( AppMessage::Geometry( id, GeometryAction::ApplyBore));
+    jeeves_assert!( ctx, !app.Sketch( tab).unwrap().CanUndo());
+    app.SketchMut( tab).unwrap().doc.FindLayerMut( 0).unwrap().SetLocked( false);
+    let _ = app.update( AppMessage::Geometry( id, GeometryAction::ApplyBore));
+    let     sketch = app.Sketch( tab).unwrap();
+    jeeves_assert_eq!( ctx, sketch.doc.Revision(), candidate.revision);
+    jeeves_assert_eq!( ctx, sketch.doc.FindDimension( diameter).unwrap().Value(), 10.0);
+    jeeves_assert!( ctx, sketch.IsDirty());
+    jeeves_assert!( ctx, app.Geometry( id).unwrap().Review().is_none());
+    jeeves_assert_eq!( ctx, app.Geometry( original).unwrap().Walls().unwrap().checks[0], before);
+    let _ = app.update( AppMessage::Geometry( first, GeometryAction::ApplyBore));
+    let _ = app.update( AppMessage::Geometry( id, GeometryAction::ApplyBore));
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().history.UndoCount(), 1);
+
+    let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::Undo));
+    let     sketch = app.Sketch( tab).unwrap();
+    jeeves_assert!( ctx, !sketch.IsDirty());
+    jeeves_assert_eq!( ctx, sketch.doc.FindDimension( diameter).unwrap().Value(), 12.0);
+    let     restored = sketch.Generate3dExtrude( 8.0).unwrap();
+    let     report = restored.Extrusion().unwrap().CheckWalls( tab.0, 3.0).unwrap();
+    jeeves_assert_eq!( ctx, report.checks[0], before);
+    let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::Redo));
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().doc.FindDimension( diameter).unwrap().Value(), 10.0);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fascia, ExtrusionWallViewerAndHost, |ctx| {
+    use crate::fascia::app::{ AppMessage, AppState };
+    use crate::fascia::geometry_view::{ GeometryAction, ViewGeometry };
+    use crate::fascia::sketch_view::SketchViewAction;
+    use crate::fenst::host::{ HeadlessHost, HostRequest, HostResponse, WallRule };
+    use crate::fleck::{ ExtrusionFace, SketchPoint as P, WallStatus };
+    use crate::silo::Arr;
+    use crate::xeom::Point3;
+
+    let mut app = AppState::default();
+    let _ = app.update( AppMessage::NewSketch);
+    let     tab = app.tab_manager.active_tab().unwrap().id;
+    let     doc = &mut app.SketchMut( tab).unwrap().doc;
+    let     outline = [P::ORIGIN, P::New( 60.0, 0.0), P::New( 60.0, 40.0), P::New( 0.0, 40.0)];
+    let     plate = doc.AddPolyline( Arr::from( &outline), true).unwrap();
+    let     bore = doc.AddCircle( P::New( 8.0, 20.0), 6.0).unwrap();
+    let     rule = WallRule { model_id: tab.0, revision: doc.Revision(), units: "mm".into(), minimum: 3.0 };
+    let mut host = HeadlessHost::New();
+    host.OpenExtrusion( tab.0, doc.clone(), 8.0).unwrap();
+    let _ = app.update( AppMessage::Sketch( tab, SketchViewAction::Extrude3d( 8.0)));
+    let     job = app.output.ActiveJob().unwrap().id;
+    DrainHeistJob( &mut app, job);
+    let     preview = app.tab_manager.active_tab().unwrap().id;
+    let     report = app.Geometry( preview).unwrap().Walls().unwrap().clone();
+    let     check = report.checks[0];
+    jeeves_assert_eq!( ctx, host.Handle( HostRequest::InspectWalls( rule.clone())), HostResponse::Walls( report.clone()));
+    jeeves_assert_eq!( ctx, check.status.Code(), "wall.too_thin");
+    jeeves_assert_eq!( ctx, check.wall, ExtrusionFace::Wall { source: plate, edge: 3 });
+    jeeves_assert_eq!( ctx, check.bore, ExtrusionFace::Wall { source: bore, edge: 0 });
+    jeeves_assert_eq!( ctx, check.wall_point, Point3::New( 0.0, 20.0, 4.0));
+    jeeves_assert_eq!( ctx, check.bore_point, Point3::New( 2.0, 20.0, 4.0));
+    jeeves_assert_eq!( ctx, check.measured, 2.0);
+    jeeves_assert_eq!( ctx, check.shortfall, 1.0);
+    jeeves_assert_eq!( ctx, check.radius_limit, Some( 5.0));
+
+    let _ = app.update( AppMessage::Geometry( preview, GeometryAction::Resize( 800.0, 600.0)));
+    let _ = app.update( AppMessage::Geometry( preview, GeometryAction::FocusWall( check.bore)));
+    let     view = app.Geometry( preview).unwrap();
+    jeeves_assert_eq!( ctx, view.SelectedWall(), Some( check));
+    let     display = view.Asset().unwrap();
+    let     matrix = glam::Mat4::from_cols_array( &view.CameraMatrix());
+    let     project = |p| matrix.project_point3( display.DisplayPosition( p).unwrap().into());
+    let     a = project( check.wall_point);
+    let     b = project( check.bore_point);
+    jeeves_assert!( ctx, ( a.x + b.x).abs() < 1e-5 && a.x < 0.0 && b.x > 0.0 && b.x < 1.0);
+    let     palette = crate::fascia::theme::FasciaTheme::WindowsDark.palette();
+    {
+        use iced::advanced::renderer::{ Headless, Renderer };
+        use iced::advanced::{ layout, widget::Tree };
+
+        let     size = iced::Size::new( 1100.0, 760.0);
+        let mut renderer = iced::futures::executor::block_on(
+            iced::Renderer::new( iced::Font::DEFAULT, iced::Pixels( 14.0), Some( "tiny-skia"))).unwrap();
+        let mut geometry = ViewGeometry( preview.0, view, palette, |_| ());
+        let mut tree = Tree::new( geometry.as_widget());
+        let     node = geometry.as_widget_mut().layout( &mut tree, &renderer,
+                                                        &layout::Limits::new( iced::Size::ZERO, size));
+        let     bounds = iced::Rectangle::with_size( size);
+        renderer.reset( bounds);
+        geometry.as_widget().draw( &tree, &mut renderer, &iced::Theme::Dark,
+            &iced::advanced::renderer::Style { text_color: palette.text_primary },
+            iced::advanced::Layout::new( &node), iced::mouse::Cursor::Unavailable, &bounds);
+        jeeves_assert_eq!( ctx, node.bounds().size(), size);
+    }
+    let _ = app.update( AppMessage::Geometry( preview, GeometryAction::WallMinimum( "2".into())));
+    let     view = app.Geometry( preview).unwrap();
+    jeeves_assert_eq!( ctx, view.SelectedWall().unwrap().status, WallStatus::MeetsMinimum);
+    jeeves_assert_eq!( ctx, view.Asset().unwrap().Extrusion().unwrap().Revision(), rule.revision);
+    let _ = app.update( AppMessage::Geometry( preview, GeometryAction::WallMinimum( "NaN".into())));
+    jeeves_assert!( ctx, app.Geometry( preview).unwrap().Walls().is_none());
+    jeeves_assert_eq!( ctx, app.Sketch( tab).unwrap().doc.Revision(), rule.revision);
+});
+
+//-------------------------------------------------------------------------------------------------
+
+jeeves_test!( Fascia, ExtrusionFacePicking, |ctx| {
+    use crate::fascia::geometry_view::{ GeometryAction, GeometryViewerState, ViewGeometry };
+    use crate::fleck::{ ExtrusionFace, SketchExtrude };
+    use crate::fenst::sketch::{ SketchDocument, SketchPoint };
+    use std::sync::Arc;
+
+    let mut doc = SketchDocument::New();
+    let     outer = doc.AddCircle( SketchPoint::New( 0.0, 0.0), 10.0).unwrap();
+    let     build = |doc: &SketchDocument, deviation| {
+        Arc::new( SketchExtrude::ExtrudeWithTolerance( doc, 4.0, deviation).unwrap())
+    };
+    let mut view = GeometryViewerState::default();
+    view.Update( GeometryAction::Resize( 800.0, 600.0));
+    view.Update( GeometryAction::Axis( 0));
+    view.Complete( Ok( build( &doc, 0.25)));
+    view.Update( GeometryAction::PickFace( 400.0, 300.0));
+    jeeves_assert_eq!( ctx, view.SelectedFace(), Some( ExtrusionFace::End( outer)));
+    doc.AddCircle( SketchPoint::New( 0.0, 0.0), 4.0).unwrap();
+    view.Complete( Ok( build( &doc, 0.01)));
+    jeeves_assert_eq!( ctx, view.SelectedFace(), Some( ExtrusionFace::End( outer)));
+    view.Update( GeometryAction::PickFace( 400.0, 300.0));
+    jeeves_assert_eq!( ctx, view.SelectedFace(), None);
+    view.Update( GeometryAction::Projection);
+    view.Update( GeometryAction::Axis( 1));
+    view.Update( GeometryAction::PickFace( 400.0, 300.0));
+    jeeves_assert_eq!( ctx, view.SelectedFace(), Some( ExtrusionFace::Wall { source: outer, edge: 0 }));
+    let     palette = crate::fascia::theme::FasciaTheme::WindowsDark.palette();
+    drop( ViewGeometry( 1, &view, palette, |_| ()));
+});
+
 jeeves_test!(Fascia, Sketch3dViewportAndExtrusionIntegration, |ctx| {
     use crate::fascia::app::{AppState, AppMessage};
     use crate::fascia::sketch_inspector::SketchInspectorAction;

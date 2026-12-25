@@ -61,6 +61,91 @@ units. Return to the sketch to request a new preview after an edit. A generated
 tab has no backing file to refresh. If an edit arrives before the worker finishes,
 the [workbench](../src/parvis/fascia/app/sketch_jobs.rs) skips the older preview.
 
+### Inspect a plate with a hole
+
+In a sketch in millimetres, draw a closed rectangle from (0, 0) to (60, 40).
+Add a circle at (8, 20) with radius 5. Extrude the sketch by 8. The circle
+cuts through the plate. In the inspector, the volume should be about
+18,571.681 mm³ and the outer wall should measure 3 mm. The centre is 8 mm
+from the left edge and the hole uses 5 mm of that space.
+
+Choose **Solid** or **Solid + edges**. Hold **Ctrl** and click the plate to see
+which sketch contour made the cap. Orbit until you can see inside the hole,
+then Ctrl+click its wall. The entity number should match the bore number in
+the inspector. Clicking empty space with Ctrl clears the selection. The
+[viewer](../src/parvis/fascia/geometry_view.rs) checks the nearest triangle,
+even on a transparent surface. The inspector identifies the face by text.
+Each preview has its own selection.
+
+### Find the thin wall
+
+Increase the radius to 6 mm and request another preview. In the inspector,
+**Minimum outer wall** starts at 3 for sketches in millimetres. This is an
+editable example value. Set it to the requirement for your part. For other
+units enter a minimum in the displayed units.
+
+Select **Thin wall** for the bore. The camera faces the sketch plane and
+centres the 2 mm gap. The highlighted lines follow the bore and its nearest
+outer wall at half the extrusion depth. The dashed line connects the two
+points used for the measurement. The inspector shows a shortfall of 1 mm.
+With the centre fixed, the largest radius that leaves 3 mm at this wall
+is 5 mm. **Fit** brings the whole part back into view.
+
+Change the minimum to 2. The same measurement now meets the limit. Changing
+this field only updates the check. It leaves the sketch, the preview mesh
+and the sketch revision intact. A blank or invalid minimum clears the result.
+An estimate for a sampled enclosing curve cannot verify compliance. If
+several bores share a wall, select the specific bore to see its measurement.
+The [headless example](plans/implementation-review.md#phase-3-wall-diagnostics)
+shows how to request the same evidence in code.
+
+### Review a smaller bore and undo the change
+
+Return the minimum to 3 mm and select the 2 mm warning. Choose **Preview
+smaller bore**. Trellis keeps the original preview visible while it rebuilds
+a copy of the sketch. In the new **Bore review** tab, compare the radius
+(6 → 5 mm) and wall (2 → 3 mm). Use **Focus on gap** to inspect the changed
+geometry. The centre stays at (8, 20). Closing this tab discards the proposal.
+
+Choose **Apply to sketch** to accept the change. The source sketch now has
+a radius of 5 mm. A linked diameter annotation changes from 12 to 10 mm.
+The original preview still shows its earlier revision. Switch to the source
+sketch and choose **Undo** once to restore the geometry and annotation.
+Extrude again at depth 8 to see the original 2 mm warning. **Redo** in the
+sketch reapplies the change.
+
+If the source has changed, regenerate its extrusion before reviewing another
+change. The check covers the selected outer wall. Check mating parts, other
+openings and any required fit separately. See the [approval checks](plans/implementation-review.md#phase-4-bore-approval-and-undo).
+
+## Run a road gate comparison
+
+In a sketch in metres, draw a straight line from (−20, 0) to (0, 0). The
+downstream end is the gate. Select the line and choose **Road flow** in the
+contextual strip. The panel starts with the hand-worked defaults: 2 vehicles
+arriving per second, Gate A serving 1/s, Gate B serving 2/s, 5 m per vehicle
+and 4 seconds.
+
+With 20 m of road and 5 m per vehicle, the road holds 4 vehicles. At second 4:
+
+- **Total arrived:** 8 vehicles.
+- **Gate A (1/s):** 3 on road, 1 outside, 4 through.
+- **Gate B (2/s):** 0 on road, 0 outside, 8 through.
+
+Drag the second slider to inspect each earlier state. The overlay draws Gate
+A's occupied fraction back from the gate while the time plot compares total
+waiting vehicles for both gates. Choosing **Replay** recomputes the run from
+its saved snapshot and checks every count. Panning, zooming, fitting the camera
+or moving the slider only changes the display; the recorded run stays intact.
+If you edit the sketch or change an input field, the panel marks the trace as
+a **Previous run** and hides the overlay until you run again. See the
+[Phase 5 results](plans/implementation-review.md#phase-5-results-for-road-flow)
+for the conservation checks and recording format.
+
+The outer wall measurement covers the enclosing contour. Check spacing to
+other holes separately. The ≈ sign warns that the sketch includes an arc
+or ellipse measured using straight segments. See [how extrusion works](modules/fleck.md#how-a-hole-stays-open).
+
 ## Implementation boundaries
 
 - `fleck::geometry`: validates parsed data and creates immutable, contiguous

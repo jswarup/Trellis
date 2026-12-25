@@ -2,7 +2,9 @@
 //! In-process CPU-headless host service and versioned request/response transport for Fresco
 //! inspection and Rube/Karst/Labyrinth job execution with bounded event replay and deduplication.
 
+use crate::fleck::{ BoreProposal, GeometryAsset, SketchDocument, SketchExtrude, SketchHistory, WallReport };
 use crate::fresco::{EvalWorkspace, ExprRepos};
+use crate::traffic::{ RoadInput, RoadRun };
 use crate::rube::{AndGate, Layout, ModuleId, SimEngine};
 use crate::silo::{ Arr, ISortedPairs, Stash, USeg };
 use std::collections::VecDeque;
@@ -14,12 +16,27 @@ const K_MAX_FRAME_PAYLOAD: usize = 4 * 1024 * 1024;
 
 //-------------------------------------------------------------------------------------------------
 
+/// Match the document, units and revision before reading a measurement or staging a change.
+#[derive( Clone, Debug, PartialEq)]
+pub struct WallRule
+{
+    pub model_id:   u64,
+    pub revision:   u64,
+    pub minimum:    f64,
+    pub units:      String,
+}
+
 /// Typed request sent to the CPU-headless Trellis host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HostRequest
 {
     Ping,
     InspectFresco { formula: String, x: f64 },
+    InspectWalls( WallRule),
+    PreviewBoreRadius { rule: WallRule, bore: u32, radius: f64 },
+    ApplyBore { rule: WallRule, preview_id: u64 },
+    UndoBore( WallRule),
+    RunRoad( RoadInput),
     RunRubeCycle { request_id: u64, cycles: u32 },
     PollJob { job_id: u64, since_seq: u64 },
     CancelJob { job_id: u64 },
@@ -41,6 +58,16 @@ pub enum HostResponse
 {
     Pong { protocol_version: u16 },
     FrescoValue(f64),
+    Walls( WallReport),
+    Road( RoadRun),
+    BorePreview {
+        preview_id:     u64,
+        base_revision:  u64,
+        before:         WallReport,
+        candidate:      WallReport,
+        can_apply:      bool,
+    },
+    StaleModel { model_id: u64, revision: u64 },
     JobAccepted { job_id: u64, deduplicated: bool },
     JobSnapshot
     {
@@ -117,10 +144,75 @@ struct CycleRequest
     jobId:      u64,
 }
 
-/// In-process CPU-headless host coordinating Fresco evaluation and async Rube jobs.
+/// Only the most recent preview can be approved. The reports sent to clients are copies.
+struct PendingBore
+{
+    _Id:        u64,
+    _Proposal:  BoreProposal,
+    _Asset:     GeometryAsset,
+}
+
+/// The host keeps one validated model with the exact sketch used to generate it.
+struct HostExtrusion
+{
+    _Id:        u64,
+    _Sketch:    SketchDocument,
+    _Asset:     GeometryAsset,
+    _History:   SketchHistory,
+    _Pending:   Option< PendingBore>,
+}
+
+impl HostExtrusion
+{
+    // Rebuild privately and bind the returned handle to the exact mesh and patch.
+    fn  Preview( &mut self, minimum: f64, bore: u32, radius: f64, id: u64) -> Result< HostResponse, String>
+    {
+        self._Pending = None;
+        let     model = self._Asset.Extrusion().unwrap();
+        let     ( proposal, asset) = BoreProposal::Prepare( &self._Sketch, model, self._Id, minimum, bore, radius)?;
+        let     response = HostResponse::BorePreview {
+            preview_id: id, base_revision: model.Revision(), before: proposal.Before().clone(),
+            candidate: proposal.After().clone(), can_apply: proposal.CanApply(),
+        };
+        self._Pending = Some( PendingBore { _Id: id, _Proposal: proposal, _Asset: asset });
+        Ok( response)
+    }
+
+    // A successful approval publishes the checked asset and consumes its handle once.
+    fn  Apply( &mut self, minimum: f64, id: u64) -> Result< HostResponse, String>
+    {
+        let     pending = self._Pending.as_ref().ok_or( "No bore preview is pending")?;
+        if pending._Id != id || pending._Proposal.Before().minimum != minimum {
+            return Err( "The preview or its wall rule changed".into());
+        }
+        pending._Proposal.Apply( &mut self._Sketch, &mut self._History)?;
+        let     approved = self._Pending.take().unwrap();
+        self._Asset = approved._Asset;
+        Ok( HostResponse::Walls( approved._Proposal.After().clone()))
+    }
+
+    // Validate the inverse before consuming the history entry or replacing the published model.
+    fn  Undo( &mut self, minimum: f64) -> Result< HostResponse, String>
+    {
+        let     draft = self._History.PreviewUndo( &self._Sketch)?;
+        let     depth = self._Asset.Extrusion().unwrap().Depth();
+        let     asset = SketchExtrude::ExtrudeDocument( &draft, depth)?;
+        let     report = asset.Extrusion().unwrap().CheckWalls( self._Id, minimum)?;
+        self._History.Undo( &mut self._Sketch)?;
+        self._Pending = None;
+        self._Asset = asset;
+        Ok( HostResponse::Walls( report))
+    }
+}
+
+//-------------------------------------------------------------------------------------------------
+
+/// In-process CPU-headless host coordinating geometry, Fresco evaluation and async Rube jobs.
 pub struct HeadlessHost
 {
     _NextJobId:    u64,
+    _Model:        Option< Box< HostExtrusion>>,
+    _NextPreview:  u64,
     _DedupByReqId: Stash< ( u64, CycleRequest)>,
     _Jobs:         Stash< ( u64, Arc< Mutex< HostJobShared>>)>,
 }
@@ -137,9 +229,25 @@ impl HeadlessHost
     {
         return Self {
             _NextJobId:    1,
+            _Model:        None,
+            _NextPreview:  1,
             _DedupByReqId: Stash::New(),
             _Jobs:         Stash::New(),
         };
+    }
+
+    // The caller supplies a session-unique model ID, such as the workbench sketch tab ID.
+    // Keep the previous asset available until the replacement has passed extrusion checks.
+    pub fn  OpenExtrusion( &mut self, modelId: u64, doc: SketchDocument, depth: f64) -> Result< (), String>
+    {
+        if self._Model.as_ref().is_some_and( |m| m._Id == modelId && doc.Revision() <= m._Sketch.Revision()) {
+            return Err( "Expected a newer revision of the loaded model".into());
+        }
+        let     asset = SketchExtrude::ExtrudeDocument( &doc, depth)?;
+        self._Model = Some( Box::new( HostExtrusion {
+            _Id: modelId, _Sketch: doc, _Asset: asset, _History: SketchHistory::default(), _Pending: None,
+        }));
+        Ok(())
     }
 
     // Handle one typed host request
@@ -149,6 +257,19 @@ impl HeadlessHost
             HostRequest::Ping => {
                 return HostResponse::Pong { protocol_version: K_HOST_PROTOCOL_VERSION };
             }
+            HostRequest::InspectWalls( rule) => self.WithModel( rule, |m, minimum| {
+                m._Asset.Extrusion().unwrap().CheckWalls( m._Id, minimum).map( HostResponse::Walls)
+            }),
+            HostRequest::PreviewBoreRadius { rule, bore, radius } => {
+                let     id = self._NextPreview;
+                self._NextPreview += 1;
+                self.WithModel( rule, |m, minimum| m.Preview( minimum, bore, radius, id))
+            }
+            HostRequest::ApplyBore { rule, preview_id } =>
+                self.WithModel( rule, |m, minimum| m.Apply( minimum, preview_id)),
+            HostRequest::UndoBore( rule) => self.WithModel( rule, HostExtrusion::Undo),
+            HostRequest::RunRoad( input) => RoadRun::Run( input).map( HostResponse::Road)
+                .unwrap_or_else( |reason| HostResponse::Rejected { reason }),
             HostRequest::InspectFresco { formula, x } => {
                 let mut repos = ExprRepos::New();
                 let x_id = repos.VarCreate("x".into(), true);
@@ -172,6 +293,23 @@ impl HeadlessHost
                 self.WithJob( job_id, |job| HostResponse::Cancelled { job_id, acknowledged: job.Cancel() })
             }
         }
+    }
+
+    // Reads, approvals and undo must address the same published revision and units.
+    fn  WithModel( &mut self, rule: WallRule,
+                   action: impl FnOnce( &mut HostExtrusion, f64) -> Result< HostResponse, String>) -> HostResponse
+    {
+        let Some( model) = self._Model.as_mut() else {
+            return HostResponse::Rejected { reason: "No extrusion is open".into() };
+        };
+        let     revision = model._Sketch.Revision();
+        if model._Id != rule.model_id || revision != rule.revision {
+            return HostResponse::StaleModel { model_id: model._Id, revision };
+        }
+        if model._Sketch.Units() != rule.units {
+            return HostResponse::Rejected { reason: format!( "Expected wall minimum in {}", model._Sketch.Units()) };
+        }
+        action( model, rule.minimum).unwrap_or_else( |reason| HostResponse::Rejected { reason })
     }
 
     // Polling and cancellation see one consistent state and event window

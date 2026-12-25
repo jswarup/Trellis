@@ -51,6 +51,9 @@ pub struct Tolerance
 
 impl Tolerance
 {
+    /// Endpoint coincidence for sketch geometry, independent of display chord deviation.
+    pub const SKETCH: Self = Self { _Linear: 1e-9, _AngularSin: 1e-12 };
+
     // Check the two independent thresholds. Zero requests an exact comparison.
     pub fn  New( linear: f64, angularSin: f64) -> Result< Self, GeomError>
     {
@@ -60,7 +63,7 @@ impl Tolerance
         return Ok( Self { _Linear: linear, _AngularSin: angularSin });
     }
 
-    pub fn  Linear( self) -> f64 { self._Linear }
+    pub const fn  Linear( self) -> f64 { self._Linear }
 
     pub fn  AngularSin( self) -> f64 { self._AngularSin }
 }
