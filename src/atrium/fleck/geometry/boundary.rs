@@ -105,6 +105,20 @@ impl GeometryAsset
                                 vertices: Buff< [f64; 3]>, faces: Buff< [u32; 3]>, curved: bool)
         -> Result< Self, CsgError>
     {
+        let     active = std::sync::atomic::AtomicBool::new( false);
+        Self::FromKernelBoundaryChecked( units, volume, bounds, vertices, faces, curved, &active)
+    }
+
+    /// Cancellable variant of `FromKernelBoundary` for background solid-kernel imports.
+    pub fn  FromKernelBoundaryChecked( units: &str, volume: f64, bounds: ( [f64; 3], [f64; 3]),
+                                       vertices: Buff< [f64; 3]>, faces: Buff< [u32; 3]>, curved: bool,
+                                       cancelled: &std::sync::atomic::AtomicBool)
+        -> Result< Self, CsgError>
+    {
+        if cancelled.load( std::sync::atomic::Ordering::Acquire)
+        {
+            return Err( CsgError::Cancelled);
+        }
         if faces.Size() > 200_000 || vertices.Size() > 600_000
         {
             return Err( CsgError::WorkLimit);

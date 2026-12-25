@@ -38,6 +38,7 @@ pub enum CsgError
     InvalidMesh( String),
     KernelUnavailable( String),
     KernelFailure( String),
+    Cancelled,
 }
 
 /// A reusable solid in the first operand's frame, with lengths in the original sketch units.

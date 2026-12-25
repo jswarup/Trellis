@@ -1488,6 +1488,25 @@ jeeves_test!( Fleck, ConstraintPolylineVertexMappingAndUndo, |ctx| {
     jeeves_assert_eq!( ctx, restored[1], P::New( 10.0, 3.0));
 });
 
+jeeves_test!( Fleck, SketchConstraintFluxRoundTrip, |ctx| {
+    use crate::fleck::sketch::{ SketchConstraintRule, SketchDocument, SketchPoint as P, StoredConstraintKind };
+    use crate::fleck::SketchFlux;
+
+    let mut doc = SketchDocument::New();
+    let     line = doc.AddLine( P::New( 0.0, 0.0), P::New( 10.0, 2.0)).unwrap();
+    let     id = doc.AddConstraintRule( SketchConstraintRule {
+        _Id: 0, _Kind: StoredConstraintKind::Length( 10.0),
+        _EntityA: line, _IndexA: 0, _EntityB: line, _IndexB: 1,
+    });
+    jeeves_assert_eq!( ctx, id, 1);
+    let     file = SketchFlux::File( &doc, None).unwrap();
+    let     reopened = SketchFlux::Document( &file).unwrap();
+    jeeves_assert_eq!( ctx, reopened.ConstraintCount(), 1);
+    jeeves_assert_eq!( ctx, reopened.Constraints()[0]._Kind, StoredConstraintKind::Length( 10.0));
+    jeeves_assert_eq!( ctx, reopened.Constraints()[0]._EntityA, line);
+    jeeves_assert_eq!( ctx, reopened.Constraints()[0]._IndexB, 1);
+});
+
 jeeves_test!( Fleck, ConstraintResidualChecks, |ctx| {
     use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, SketchPoint as P, SolverStatus };
 
@@ -2822,6 +2841,9 @@ jeeves_test!( Fleck, CsgKernelBoundaryValidation, |ctx| {
     let     both = Buff![faces[0], faces[1], faces[2], faces[3], [0, 4, 5], [0, 6, 4], [0, 5, 6], [4, 6, 5]];
     let     pinched = GeometryAsset::FromKernelBoundary( "mm", size * 2.0, ( [-1.0; 3], [1.0; 3]), pair, both, false);
     jeeves_assert_eq!( ctx, pinched.unwrap_err(), CsgError::NonManifoldContact);
+    let     stop = std::sync::atomic::AtomicBool::new( true);
+    let     cancelled = GeometryAsset::FromKernelBoundaryChecked( "mm", size, ( [0.0; 3], [1.0; 3]), points, faces, false, &stop);
+    jeeves_assert_eq!( ctx, cancelled.unwrap_err(), CsgError::Cancelled);
 });
 
 //-------------------------------------------------------------------------------------------------

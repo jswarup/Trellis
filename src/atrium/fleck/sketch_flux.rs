@@ -136,7 +136,7 @@ impl SketchFlux
                 ("Target", if dim._TargetEntityId == u32::MAX { V::Null } else { V::U64(u64::from(dim._TargetEntityId)) }),
             ])
         }));
-        return V::Record(crate::Buff![("Units", V::String(doc.Units().into())),
+        let mut payload = V::Record(crate::Buff![("Units", V::String(doc.Units().into())),
                                       ("Plane",
                                        V::Record(crate::Buff![("Origin",
                                                                Self::Vector(plane._Origin)),
@@ -148,6 +148,33 @@ impl SketchFlux
                                       ("Groups", groups),
                                       ("Entities", entities),
                                       ("Dimensions", dimensions),]);
+        if doc.ConstraintCount() > 0 {
+            let constraints = V::Array(Buff::FromDispenser(doc.ConstraintCount(), |i| {
+                let rule = &doc.Constraints()[i];
+                let (kind, value) = match rule._Kind {
+                    crate::fleck::sketch::StoredConstraintKind::Coincident => ("Coincident", V::Null),
+                    crate::fleck::sketch::StoredConstraintKind::Horizontal => ("Horizontal", V::Null),
+                    crate::fleck::sketch::StoredConstraintKind::Vertical => ("Vertical", V::Null),
+                    crate::fleck::sketch::StoredConstraintKind::Concentric => ("Concentric", V::Null),
+                    crate::fleck::sketch::StoredConstraintKind::Distance(v) => ("Distance", V::F64(v)),
+                    crate::fleck::sketch::StoredConstraintKind::Length(v) => ("Length", V::F64(v)),
+                };
+                V::Record(crate::Buff![("Id", V::U64(rule._Id.into())),
+                                       ("Kind", V::String(kind.into())),
+                                       ("EntityA", V::U64(rule._EntityA.into())),
+                                       ("IndexA", V::U64(rule._IndexA.into())),
+                                       ("EntityB", V::U64(rule._EntityB.into())),
+                                       ("IndexB", V::U64(rule._IndexB.into())),
+                                       ("Value", value),])
+            }));
+            if let V::Object(ref mut fields) = payload {
+                let mut grown = crate::silo::Stash::WithCapacity(fields.Size() + 1);
+                fields.Traverse(|entry| grown.Push(entry.clone()));
+                grown.Push(("Constraints".into(), constraints));
+                *fields = grown.IntoBuff();
+            }
+        }
+        payload
     }
 
     // Build the native sketch file
@@ -233,7 +260,7 @@ impl SketchFlux
             return Err("This file is not a supported trellis.sketch document (version 1)".into());
         }
         let root = file.Payload();
-        Self::Fields(root, &["Units", "Plane", "Layers", "Groups", "Entities", "Dimensions"])?;
+        Self::Fields(root, &["Units", "Plane", "Layers", "Groups", "Entities", "Dimensions", "Constraints"])?;
         let plane = root.Get("Plane")?;
         Self::Fields(plane, &["Origin", "U", "V", "Normal"])?;
         let plane = SketchPlane::New(Self::ReadVector(plane.Get("Origin")?)?,
@@ -420,6 +447,58 @@ impl SketchFlux
                 );
                 doc.InsertDimension(dim);
                 d += 1;
+            }
+        }
+        if let Ok(constraint_val) = root.Get("Constraints") {
+            let items = constraint_val.Items()
+                .map_err(|_| String::from("Invalid Constraints collection payload"))?;
+            let mut c = 0;
+            let mut seen_ids = std::collections::BTreeSet::new();
+            while c < items.Size() {
+                let cv = &items[c];
+                let id = Self::Id(cv.Get("Id")?)?;
+                if !seen_ids.insert(id) {
+                    return Err(format!("Duplicate constraint ID: {}", id));
+                }
+                let entity_a = Self::Id(cv.Get("EntityA")?)?;
+                let entity_b = Self::Id(cv.Get("EntityB")?)?;
+                if doc.FindEntity(entity_a).is_none() || doc.FindEntity(entity_b).is_none() {
+                    return Err(format!("Dangling constraint entity reference in rule {}", id));
+                }
+                let index_a = u32::try_from(cv.Get("IndexA")?.UInt()?)
+                    .map_err(|_| String::from("Invalid constraint IndexA"))?;
+                let index_b = u32::try_from(cv.Get("IndexB")?.UInt()?)
+                    .map_err(|_| String::from("Invalid constraint IndexB"))?;
+                let kind = match cv.Get("Kind")?.Text()? {
+                    "Coincident" => crate::fleck::sketch::StoredConstraintKind::Coincident,
+                    "Horizontal" => crate::fleck::sketch::StoredConstraintKind::Horizontal,
+                    "Vertical" => crate::fleck::sketch::StoredConstraintKind::Vertical,
+                    "Concentric" => crate::fleck::sketch::StoredConstraintKind::Concentric,
+                    "Distance" => {
+                        let v = cv.Get("Value")?.Real()?;
+                        if !v.is_finite() || v < 0.0 {
+                            return Err("Invalid constraint Distance value".into());
+                        }
+                        crate::fleck::sketch::StoredConstraintKind::Distance(v)
+                    }
+                    "Length" => {
+                        let v = cv.Get("Value")?.Real()?;
+                        if !v.is_finite() || v < 0.0 {
+                            return Err("Invalid constraint Length value".into());
+                        }
+                        crate::fleck::sketch::StoredConstraintKind::Length(v)
+                    }
+                    other => return Err(format!("Unknown constraint kind: {}", other)),
+                };
+                doc.InsertConstraintRule(crate::fleck::sketch::SketchConstraintRule {
+                    _Id:      id,
+                    _Kind:    kind,
+                    _EntityA: entity_a,
+                    _IndexA:  index_a,
+                    _EntityB: entity_b,
+                    _IndexB:  index_b,
+                });
+                c += 1;
             }
         }
         doc.RestoreSettings(root.Get("Units")?.Text()?,

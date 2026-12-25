@@ -879,20 +879,46 @@ struct SketchIdSlot
 // Sketch Document (Non-Record, Single Owner of Geometry & History State)
 
 /// Document root owning all entities, point pools, layers, groups, and committed revision state.
+/// Serializable geometric constraint rule referencing stable sketch entity IDs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StoredConstraintKind
+{
+    Coincident,
+    Horizontal,
+    Vertical,
+    Concentric,
+    Distance(f64),
+    Length(f64),
+}
+
+/// Persistent constraint record stored inside `SketchDocument`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SketchConstraintRule
+{
+    pub _Id:      u32,
+    pub _Kind:    StoredConstraintKind,
+    pub _EntityA: u32,
+    pub _IndexA:  u32,
+    pub _EntityB: u32,
+    pub _IndexB:  u32,
+}
+
 #[derive(Clone)]
 pub struct SketchDocument
 {
-    _Entities:        Stash<SketchEntity>,
-    _PointArena:      Stash<SketchPoint>,
-    _IdSlots:         Stash<SketchIdSlot>,
-    _Layers:          Stash<SketchLayer>,
-    _Groups:          Stash<SketchGroup>,
-    _Dimensions:      Stash<crate::fleck::sketch_dimension::SketchDimension>,
-    _NextEntityId:    u32,
-    _NextDimensionId: u32,
-    _Revision:        u64,
-    _Units:           String,
-    _Plane:           SketchPlane,
+    _Entities:         Stash<SketchEntity>,
+    _PointArena:       Stash<SketchPoint>,
+    _IdSlots:          Stash<SketchIdSlot>,
+    _Layers:           Stash<SketchLayer>,
+    _Groups:           Stash<SketchGroup>,
+    _Dimensions:       Stash<crate::fleck::sketch_dimension::SketchDimension>,
+    _Constraints:      Stash<SketchConstraintRule>,
+    _NextEntityId:     u32,
+    _NextDimensionId:  u32,
+    _NextConstraintId: u32,
+    _Revision:         u64,
+    _Units:            String,
+    _Plane:            SketchPlane,
 }
 
 impl std::fmt::Debug for SketchDocument
@@ -927,10 +953,12 @@ impl SketchDocument
                _IdSlots:         Stash::New(),
                _Layers:          layers,
                _Groups:          Stash::New(),
-               _Dimensions:      Stash::New(),
-               _NextEntityId:    1,
-               _NextDimensionId: 1,
-               _Revision:        0,
+               _Dimensions:       Stash::New(),
+               _Constraints:      Stash::New(),
+               _NextEntityId:     1,
+               _NextDimensionId:  1,
+               _NextConstraintId: 1,
+               _Revision:         0,
                _Units:           "mm".to_string(),
                _Plane:           SketchPlane::Xy(), }
     }
@@ -945,6 +973,30 @@ impl SketchDocument
     }
 
     pub fn DimensionCount(&self) -> u32 { self._Dimensions.Size() }
+
+    pub fn Constraints(&self) -> Arr<'_, SketchConstraintRule> { self._Constraints.Arr() }
+
+    pub fn ConstraintCount(&self) -> u32 { self._Constraints.Size() }
+
+    /// Append a persistent constraint rule and advance the document revision.
+    pub fn AddConstraintRule(&mut self, mut rule: SketchConstraintRule) -> u32
+    {
+        let id = self._NextConstraintId;
+        self._NextConstraintId += 1;
+        rule._Id = id;
+        self._Constraints.Push(rule);
+        self._Revision += 1;
+        id
+    }
+
+    /// Insert a constraint rule with its saved ID during deserialization.
+    pub fn InsertConstraintRule(&mut self, rule: SketchConstraintRule)
+    {
+        if rule._Id >= self._NextConstraintId {
+            self._NextConstraintId = rule._Id + 1;
+        }
+        self._Constraints.Push(rule);
+    }
 
     // Find dimension
     pub fn FindDimension(&self, id: u32)
