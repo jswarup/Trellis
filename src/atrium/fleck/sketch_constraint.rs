@@ -5,7 +5,7 @@
 
 use crate::fleck::sketch::{SketchDocument, SketchPoint, SketchPrimitive};
 use crate::heist::CancellationToken;
-use crate::silo::{ Arr, Buff, IArr, MutArr, Stash };
+use crate::silo::{ Arr, Buff, IArr, MutArr, Stash, USeg };
 use crate::fleck::{ SketchHistory, SketchPatchBuilder };
 use crate::rube::{ IStagedWork, PollStatus };
 
@@ -24,6 +24,7 @@ pub enum PointTarget
     ArcStart(u32),
     ArcEnd(u32),
     ArcCenter(u32),
+    PolylineVertex { entity: u32, index: u32 },
     FreePoint(u32),
 }
 
@@ -502,12 +503,17 @@ impl ConstraintSolver
                 SketchPrimitive::Ellipse( ellipse) => {
                     solver.AddPoint( ellipse._Center, locked);
                 }
+                SketchPrimitive::Polyline( poly) => {
+                    let     pts = doc.PolylinePoints( poly._PointOffset, poly._PointCount);
+                    USeg::FromLen( poly._PointCount).Traverse( |i| {
+                        solver.AddPoint( pts[i], locked);
+                    });
+                }
                 SketchPrimitive::Arc( arc) => {
                     solver.AddPoint( arc._Center, locked);
                     solver.AddPoint( arc.StartPoint(), locked);
                     solver.AddPoint( arc.EndPoint(), locked);
                 }
-                _ => return,
             }
             sources.Push( ( entity.Id(), first, *entity.Primitive()));
         });
@@ -536,15 +542,21 @@ impl ConstraintSolver
             return Err( "The sketch or its control points changed since extraction".into());
         }
         let mut patch = SketchPatchBuilder::New();
+        let     baseOffset = doc.PointArena().Size();
+        let mut pendingPoints = Stash::New();
         let mut error = None;
         mapping._Sources.Span( |&( id, first, source)| {
-            let     result = self.StageEntity( doc, &mut patch, id, first, source);
+            let     result = self.StageEntity( doc, &mut patch, baseOffset, &mut pendingPoints, id, first, source);
             error = result.err();
             error.is_none()
         });
         if let Some( reason) = error
         {
             return Err( reason);
+        }
+        if !pendingPoints.IsEmpty()
+        {
+            patch.AppendPoints( baseOffset, pendingPoints.Arr());
         }
         let     patch = patch.Build();
         if patch.IsEmpty()
@@ -556,7 +568,9 @@ impl ConstraintSolver
     }
 
     // Each source contributes a complete primitive or rejects the entire candidate.
-    fn  StageEntity( &self, doc: &SketchDocument, patch: &mut SketchPatchBuilder, id: u32, first: u32,
+    #[allow(clippy::too_many_arguments)]
+    fn  StageEntity( &self, doc: &SketchDocument, patch: &mut SketchPatchBuilder, baseOffset: u32,
+                     pendingPoints: &mut Stash< SketchPoint>, id: u32, first: u32,
                      source: SketchPrimitive) -> Result< (), String>
     {
         let     old = doc.FindEntity( id).filter( |e| *e.Primitive() == source)
@@ -575,6 +589,28 @@ impl ConstraintSolver
             }
             SketchPrimitive::Circle( circle) => circle._Center = point( 0),
             SketchPrimitive::Ellipse( ellipse) => ellipse._Center = point( 0),
+            SketchPrimitive::Polyline( poly) => {
+                let     original = doc.PolylinePoints( poly._PointOffset, poly._PointCount);
+                let     changed = USeg::FromLen( poly._PointCount).Span( |i| original[i] == point( i));
+                if !changed
+                {
+                    if doc.FindLayer( old.LayerId()).is_some_and( |layer| layer.IsLocked())
+                    {
+                        return Err( format!( "Sketch entity #{id} is locked"));
+                    }
+                    let     newOffset = baseOffset + pendingPoints.Size();
+                    let     finite = USeg::FromLen( poly._PointCount).Span( |i| {
+                        let     p = point( i);
+                        p._X.is_finite() && p._Y.is_finite()
+                    });
+                    if !finite
+                    {
+                        return Err( format!( "Non-finite vertex in polyline #{id}"));
+                    }
+                    USeg::FromLen( poly._PointCount).Traverse( |i| pendingPoints.Push( point( i)));
+                    poly._PointOffset = newOffset;
+                }
+            }
             SketchPrimitive::Arc( arc) => {
                 let     start = point( 1);
                 let     end = point( 2);
@@ -599,7 +635,6 @@ impl ConstraintSolver
                     }
                 }
             }
-            _ => return Err( format!( "Unsupported constraint target #{id}")),
         }
         if candidate != source
         {
@@ -640,6 +675,8 @@ impl ConstraintMapping
                 ( PointTarget::LineEnd( key), SketchPrimitive::Line( _))
                 | ( PointTarget::ArcStart( key), SketchPrimitive::Arc( _)) if key == id => first + 1,
                 ( PointTarget::ArcEnd( key), SketchPrimitive::Arc( _)) if key == id => first + 2,
+                ( PointTarget::PolylineVertex { entity, index }, SketchPrimitive::Polyline( poly))
+                    if entity == id && index < poly._PointCount => first + index,
                 _ => u32::MAX,
             };
             result == u32::MAX

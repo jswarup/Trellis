@@ -1456,6 +1456,38 @@ jeeves_test!( Fleck, ConstraintEllipseCenterMapping, |ctx| {
     jeeves_assert!( ctx, !third.CommitToDocument( &mut doc, &map3, &mut history).unwrap());
 });
 
+jeeves_test!( Fleck, ConstraintPolylineVertexMappingAndUndo, |ctx| {
+    use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, PointTarget, SketchDocument,
+                       SketchHistory, SketchPoint as P, SketchPrimitive };
+    use crate::silo::Arr;
+
+    let mut doc = SketchDocument::New();
+    let     pts = [P::New( 0.0, 0.0), P::New( 10.0, 3.0), P::New( 10.0, 10.0)];
+    let     poly = doc.AddPolyline( Arr::from( &pts), false).unwrap();
+    let     ( mut solver, mapping) = ConstraintSolver::ExtractFromDocument( &doc);
+    let     p0 = mapping.PointId( PointTarget::PolylineVertex { entity: poly, index: 0 });
+    let     p1 = mapping.PointId( PointTarget::PolylineVertex { entity: poly, index: 1 });
+    jeeves_assert!( ctx, p0 != u32::MAX && p1 != u32::MAX);
+    jeeves_assert_eq!( ctx, mapping.PointId( PointTarget::PolylineVertex { entity: poly, index: 3 }), u32::MAX);
+    solver.AddConstraint( Rule::Horizontal { _PtA: p0, _PtB: p1 });
+    solver.AddConstraint( Rule::Fixed { _Pt: p0, _Position: P::New( 0.0, 0.0) });
+    jeeves_assert!( ctx, solver.Solve( 60, 1e-8)._Converged);
+    let mut history = SketchHistory::New( 2);
+    jeeves_assert!( ctx, solver.CommitToDocument( &mut doc, &mapping, &mut history).unwrap());
+    let     SketchPrimitive::Polyline( header) = *doc.FindEntity( poly).unwrap().Primitive() else {
+        panic!( "Expected polyline");
+    };
+    let     moved = doc.PolylinePoints( header._PointOffset, header._PointCount);
+    jeeves_assert!( ctx, moved[1]._Y.abs() < 1e-7);
+    // Undo restores the original polyline slice in the append-only arena.
+    history.Undo( &mut doc).unwrap();
+    let     SketchPrimitive::Polyline( orig) = *doc.FindEntity( poly).unwrap().Primitive() else {
+        panic!( "Expected polyline");
+    };
+    let     restored = doc.PolylinePoints( orig._PointOffset, orig._PointCount);
+    jeeves_assert_eq!( ctx, restored[1], P::New( 10.0, 3.0));
+});
+
 jeeves_test!( Fleck, ConstraintResidualChecks, |ctx| {
     use crate::fleck::{ ConstraintSolver, GeometricConstraintKind as Rule, SketchPoint as P, SolverStatus };
 
