@@ -2989,6 +2989,46 @@ jeeves_test!( Fleck, CrankSliderFullTurnReference, |ctx| {
     });
 });
 
+jeeves_test!( Fleck, TrajectoryPairDistanceReference, |ctx| {
+    use crate::fleck::{ AtomCoord, Trajectory, TrajectoryFrame };
+
+    let     f0 = TrajectoryFrame {
+        frame_index: 0,
+        time_ps:     0.0,
+        atoms:       Buff![
+            AtomCoord { atom_id: 1, position: [0.0, 0.0, 0.0] },
+            AtomCoord { atom_id: 2, position: [3.0, 4.0, 0.0] },
+        ],
+    };
+    let     f1 = TrajectoryFrame {
+        frame_index: 1,
+        time_ps:     1.5,
+        atoms:       Buff![
+            AtomCoord { atom_id: 1, position: [1.0, 0.0, 0.0] },
+            AtomCoord { atom_id: 2, position: [1.0, 2.0, 0.0] },
+        ],
+    };
+    let     traj = Trajectory::New( "nm", Buff![f0.clone(), f1]).unwrap();
+    let     series = traj.PairDistanceSeries( 1, 2).unwrap();
+    jeeves_assert_eq!( ctx, series.Size(), 2);
+    jeeves_assert!( ctx, ( series[0].0 - 0.0).abs() < 1e-12 && ( series[0].1 - 5.0).abs() < 1e-12);
+    jeeves_assert!( ctx, ( series[1].0 - 1.5).abs() < 1e-12 && ( series[1].1 - 2.0).abs() < 1e-12);
+    jeeves_assert!( ctx, traj.PairDistanceSeries( 1, 99).is_err());
+
+    // Reject non-increasing timestamps and mismatched atom IDs.
+    let     bad_time = TrajectoryFrame { frame_index: 2, time_ps: 0.0, atoms: f0.atoms.clone() };
+    jeeves_assert!( ctx, Trajectory::New( "nm", Buff![f0.clone(), bad_time]).is_err());
+    let     bad_atom = TrajectoryFrame {
+        frame_index: 1,
+        time_ps:     1.0,
+        atoms:       Buff![
+            AtomCoord { atom_id: 1, position: [0.0; 3] },
+            AtomCoord { atom_id: 3, position: [1.0, 0.0, 0.0] },
+        ],
+    };
+    jeeves_assert!( ctx, Trajectory::New( "nm", Buff![f0, bad_atom]).is_err());
+});
+
 //-------------------------------------------------------------------------------------------------
 
 jeeves_test!( Fleck, SketchCsgWorkLimit, |ctx| {

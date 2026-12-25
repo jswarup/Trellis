@@ -10,6 +10,7 @@ pub mod labyrinth;
 pub mod metron;
 mod recording;
 pub mod rube;
+pub mod series;
 pub mod shelf;
 pub mod traffic;
 pub mod xeom;

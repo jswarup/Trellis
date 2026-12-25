@@ -5,6 +5,8 @@ pub mod geometry;
 pub mod hinge;
 mod crank_slider;
 pub use crank_slider::{ CrankSlider, CrankSliderSample };
+mod trajectory;
+pub use trajectory::{ AtomCoord, Trajectory, TrajectoryFrame };
 pub use hinge::{ CoupledLinkage, HingeError, HingeLink, HingePose, LinkSpec };
 pub mod point;
 pub mod sketch;

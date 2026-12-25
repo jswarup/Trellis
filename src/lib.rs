@@ -30,6 +30,7 @@ pub use atrium::karst;
 pub use atrium::labyrinth;
 pub use atrium::metron;
 pub use atrium::rube;
+pub use atrium::series;
 pub use atrium::shelf;
 pub use atrium::traffic;
 pub use atrium::xeom;
