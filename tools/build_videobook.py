@@ -167,26 +167,35 @@ def synthesize_tts(text: str, txt_path: Path, wav_path: Path, voice: str, model:
         ])
         return
     import base64
+    import time
     from google import genai
 
-    client = genai.Client(http_options={"api_version": "v1beta"})
-    interaction = client.interactions.create(
-        model=model,
-        input=text,
-        response_modalities=["audio"],
-        generation_config={
-            "speech_config": [
-                {"voice": voice},
-            ]
-        },
-        store=False,
-    )
-    if interaction.output_audio and interaction.output_audio.data:
-        raw = interaction.output_audio.data
-        data = base64.b64decode(raw) if isinstance(raw, str) else raw
-        wav_path.write_bytes(data)
-        return
-    raise RuntimeError(f"Gemini TTS returned no audio for {txt_path.name}")
+    client = genai.Client(http_options={"api_version": "v1beta", "timeout": 120000})
+    last_err: Exception | None = None
+    for attempt in range(1, 4):
+        try:
+            interaction = client.interactions.create(
+                model=model,
+                input=text,
+                response_modalities=["audio"],
+                generation_config={
+                    "speech_config": [
+                        {"voice": voice},
+                    ]
+                },
+                store=False,
+            )
+            if interaction.output_audio and interaction.output_audio.data:
+                raw = interaction.output_audio.data
+                data = base64.b64decode(raw) if isinstance(raw, str) else raw
+                wav_path.write_bytes(data)
+                return
+            last_err = RuntimeError(f"Gemini TTS returned no audio for {txt_path.name}")
+        except Exception as exc:  # retry transient timeouts / 429s
+            last_err = exc
+            print(f"    retry {attempt}/3 for {txt_path.name}: {exc}", flush=True)
+            time.sleep(2 * attempt)
+    raise RuntimeError(f"Gemini TTS failed for {txt_path.name}: {last_err}")
 
 
 def build_chapter(
@@ -218,16 +227,18 @@ def build_chapter(
         txt.write_text(s.narration, encoding="utf-8")
 
         if not wav.exists():
+            print(f"  TTS scene {s.index}/{len(scenes)}: {s.heading}", flush=True)
             synthesize_tts(s.narration, txt, wav, voice, model)
-        assert ffmpeg_bin is not None
-        run_cmd([
-            ffmpeg_bin, "-y",
-            "-loop", "1", "-i", str(png),
-            "-i", str(wav),
-            "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-shortest",
-            str(mp4),
-        ])
+        if not mp4.exists():
+            assert ffmpeg_bin is not None
+            run_cmd([
+                ffmpeg_bin, "-y", "-loglevel", "error",
+                "-loop", "1", "-i", str(png),
+                "-i", str(wav),
+                "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-shortest",
+                str(mp4),
+            ])
         segments.append(mp4)
 
     concat_list = work / "concat.txt"
@@ -237,7 +248,7 @@ def build_chapter(
     )
     out_mp4 = out_dir / f"{path.stem}.mp4"
     run_cmd([
-        ffmpeg_bin, "-y",
+        ffmpeg_bin, "-y", "-loglevel", "error",
         "-f", "concat", "-safe", "0", "-i", str(concat_list),
         "-c", "copy",
         str(out_mp4),
