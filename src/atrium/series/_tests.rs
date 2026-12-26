@@ -33,6 +33,11 @@ jeeves_test!( Series, AggregateSeriesUncertaintyAndCalibration, |ctx| {
     jeeves_assert!( ctx, AggregateSeries::New( "id", "q", "s", "u", bad).is_err());
     let     missing_t = [( 9.0, 10.0)];
     jeeves_assert!( ctx, series.Coverage( Arr::from( &missing_t)).is_err());
+
+    let     file = series.File().unwrap();
+    let     bytes = file.Encode( crate::flux::FluxFileFormat::Binary).unwrap();
+    let     decoded = crate::flux::FluxFile::Decode( bytes.Arr()).unwrap();
+    jeeves_assert_eq!( ctx, AggregateSeries::FromFile( &decoded).unwrap(), series);
 });
 
 //-------------------------------------------------------------------------------------------------

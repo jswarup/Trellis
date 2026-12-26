@@ -2,8 +2,12 @@
 //! In-process CPU-headless host service and versioned request/response transport for Fresco
 //! inspection and Rube/Karst/Labyrinth job execution with bounded event replay and deduplication.
 
-use crate::fleck::{ BoreProposal, GeometryAsset, SketchDocument, SketchExtrude, SketchHistory, WallReport };
+use crate::fleck::{
+    BoreProposal, CrankSlider, CrankSliderSample, GeometryAsset, SketchDocument, SketchExtrude,
+    SketchHistory, Trajectory, WallReport,
+};
 use crate::fresco::{EvalWorkspace, ExprRepos};
+use crate::series::AggregateSeries;
 use crate::shelf::{ ShelfInput, ShelfRun };
 use crate::traffic::{ RoadInput, RoadNetworkInput, RoadNetworkRun, RoadRun };
 use crate::rube::{AndGate, Layout, ModuleId, SimEngine};
@@ -43,6 +47,9 @@ pub enum HostRequest
     RunRoad( RoadInput),
     RunRoadNetwork( RoadNetworkInput),
     RunShelf( ShelfInput),
+    EvalCrankSlider { crank_radius: f64, rod_length: f64, angle_rad: f64 },
+    PairDistances { trajectory: Trajectory, atom_a: u32, atom_b: u32 },
+    SeriesCoverage { series: AggregateSeries, observed: Vec< ( f64, f64)> },
     RunRubeCycle { request_id: u64, cycles: u32 },
     PollJob { job_id: u64, since_seq: u64 },
     CancelJob { job_id: u64 },
@@ -68,6 +75,9 @@ pub enum HostResponse
     Road( RoadRun),
     RoadNetwork( RoadNetworkRun),
     Shelf( ShelfRun),
+    CrankSlider( CrankSliderSample),
+    PairDistances( crate::silo::Buff< ( f64, f64)>),
+    SeriesCoverage( f64),
     BorePreview {
         preview_id:     u64,
         base_revision:  u64,
@@ -293,6 +303,22 @@ impl HeadlessHost
                 .unwrap_or_else( |reason| HostResponse::Rejected { reason }),
             HostRequest::RunShelf( input) => ShelfRun::Run( input).map( HostResponse::Shelf)
                 .unwrap_or_else( |reason| HostResponse::Rejected { reason }),
+            HostRequest::EvalCrankSlider { crank_radius, rod_length, angle_rad } => {
+                CrankSlider::New( crank_radius, rod_length)
+                    .and_then( |m| m.Eval( angle_rad))
+                    .map( HostResponse::CrankSlider)
+                    .unwrap_or_else( |reason| HostResponse::Rejected { reason })
+            }
+            HostRequest::PairDistances { trajectory, atom_a, atom_b } => {
+                trajectory.PairDistanceSeries( atom_a, atom_b)
+                    .map( HostResponse::PairDistances)
+                    .unwrap_or_else( |reason| HostResponse::Rejected { reason })
+            }
+            HostRequest::SeriesCoverage { series, observed } => {
+                series.Coverage( Arr::from( observed.as_slice()))
+                    .map( HostResponse::SeriesCoverage)
+                    .unwrap_or_else( |reason| HostResponse::Rejected { reason })
+            }
             HostRequest::InspectFresco { formula, x } => {
                 let mut repos = ExprRepos::New();
                 let x_id = repos.VarCreate("x".into(), true);

@@ -58,4 +58,41 @@ jeeves_test!( Fenst, HostRunsRoadNetworkAndShelf, |ctx| {
     jeeves_assert_eq!( ctx, shelf_run.Samples()[1].sold, 11);
 });
 
+jeeves_test!( Fenst, HostRunsPhase6Modules, |ctx| {
+    use crate::fleck::{ AtomCoord, Trajectory, TrajectoryFrame };
+    use crate::series::{ AggregateSeries, SeriesBand };
+
+    let mut host = HeadlessHost::New();
+    let     HostResponse::CrankSlider( cs) = host.Handle( HostRequest::EvalCrankSlider {
+        crank_radius: 30.0, rod_length: 100.0, angle_rad: 0.0,
+    }) else { panic!( "Expected CrankSlider response"); };
+    jeeves_assert!( ctx, ( cs.piston_x - 130.0).abs() < 1e-12);
+    jeeves_assert!( ctx, matches!(
+        host.Handle( HostRequest::EvalCrankSlider { crank_radius: 30.0, rod_length: 20.0, angle_rad: 0.0 }),
+        HostResponse::Rejected { .. },
+    ));
+
+    let     traj = Trajectory::New( "nm", crate::Buff![TrajectoryFrame {
+        frame_index: 0,
+        time_ps:     0.0,
+        atoms:       crate::Buff![
+            AtomCoord { atom_id: 1, position: [0.0, 0.0, 0.0] },
+            AtomCoord { atom_id: 2, position: [3.0, 4.0, 0.0] },
+        ],
+    }]).unwrap();
+    let     HostResponse::PairDistances( dists) = host.Handle( HostRequest::PairDistances {
+        trajectory: traj, atom_a: 1, atom_b: 2,
+    }) else { panic!( "Expected PairDistances response"); };
+    jeeves_assert!( ctx, ( dists[0].1 - 5.0).abs() < 1e-12);
+
+    let     series = AggregateSeries::New(
+        "s1", "q", "src", "u",
+        crate::Buff![SeriesBand { time: 0.0, mean: 10.0, low: 8.0, high: 12.0 }],
+    ).unwrap();
+    let     HostResponse::SeriesCoverage( cov) = host.Handle( HostRequest::SeriesCoverage {
+        series, observed: vec![( 0.0, 11.0)],
+    }) else { panic!( "Expected SeriesCoverage response"); };
+    jeeves_assert!( ctx, ( cov - 1.0).abs() < 1e-12);
+});
+
 //-------------------------------------------------------------------------------------------------

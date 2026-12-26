@@ -3026,7 +3026,13 @@ jeeves_test!( Fleck, TrajectoryPairDistanceReference, |ctx| {
             AtomCoord { atom_id: 3, position: [1.0, 0.0, 0.0] },
         ],
     };
-    jeeves_assert!( ctx, Trajectory::New( "nm", Buff![f0, bad_atom]).is_err());
+    jeeves_assert!( ctx, Trajectory::New( "nm", Buff![f0.clone(), bad_atom]).is_err());
+
+    let     file = traj.File().unwrap();
+    let     bytes = file.Encode( crate::flux::FluxFileFormat::Binary).unwrap();
+    let     decoded = crate::flux::FluxFile::Decode( bytes.Arr()).unwrap();
+    jeeves_assert_eq!( ctx, Trajectory::FromFile( &decoded).unwrap(), traj);
+    jeeves_assert!( ctx, Trajectory::New( "", Buff![f0]).is_err());
 });
 
 //-------------------------------------------------------------------------------------------------

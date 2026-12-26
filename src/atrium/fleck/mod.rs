@@ -6,6 +6,7 @@ pub mod hinge;
 mod crank_slider;
 pub use crank_slider::{ CrankSlider, CrankSliderSample };
 mod trajectory;
+mod trajectory_recording;
 pub use trajectory::{ AtomCoord, Trajectory, TrajectoryFrame };
 pub use hinge::{ CoupledLinkage, HingeError, HingeLink, HingePose, LinkSpec };
 pub mod point;
