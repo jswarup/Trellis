@@ -6059,32 +6059,41 @@ jeeves_test!(Fascia, ResponsiveLayoutRenderMatrix, |ctx| {
     )
     .unwrap();
 
-    for theme in [FasciaTheme::WindowsLight, FasciaTheme::WindowsDark] {
+    for theme in [
+        FasciaTheme::WindowsLight,
+        FasciaTheme::WindowsDark,
+        FasciaTheme::LinuxLight,
+        FasciaTheme::LinuxDark,
+        FasciaTheme::VsCodeDark,
+    ] {
         app.theme = theme;
         let palette = theme.palette();
-        for (w, h) in [(1280.0_f32, 800.0_f32), (900.0_f32, 600.0_f32)] {
-            let size = iced::Size::new(w, h);
-            let mut view = app.view();
-            let mut tree = Tree::new(view.as_widget());
-            let node = view.as_widget_mut().layout(
-                &mut tree,
-                &renderer,
-                &layout::Limits::new(iced::Size::ZERO, size),
-            );
-            let bounds = node.bounds();
-            jeeves_assert!(ctx, bounds.width > 0.0 && bounds.width <= w + 1.0);
-            jeeves_assert!(ctx, bounds.height > 0.0 && bounds.height <= h + 1.0);
-            let viewport = iced::Rectangle::with_size(size);
-            renderer.reset(viewport);
-            view.as_widget().draw(
-                &tree,
-                &mut renderer,
-                &app.theme(),
-                &iced::advanced::renderer::Style { text_color: palette.text_primary },
-                iced::advanced::Layout::new(&node),
-                iced::mouse::Cursor::Unavailable,
-                &viewport,
-            );
+        for show_sidebar in [true, false] {
+            app.show_sidebar = show_sidebar;
+            for (w, h) in [(1280.0_f32, 800.0_f32), (900.0_f32, 600.0_f32)] {
+                let size = iced::Size::new(w, h);
+                let mut view = app.view();
+                let mut tree = Tree::new(view.as_widget());
+                let node = view.as_widget_mut().layout(
+                    &mut tree,
+                    &renderer,
+                    &layout::Limits::new(iced::Size::ZERO, size),
+                );
+                let bounds = node.bounds();
+                jeeves_assert!(ctx, bounds.width > 0.0 && bounds.width <= w + 1.0);
+                jeeves_assert!(ctx, bounds.height > 0.0 && bounds.height <= h + 1.0);
+                let viewport = iced::Rectangle::with_size(size);
+                renderer.reset(viewport);
+                view.as_widget().draw(
+                    &tree,
+                    &mut renderer,
+                    &app.theme(),
+                    &iced::advanced::renderer::Style { text_color: palette.text_primary },
+                    iced::advanced::Layout::new(&node),
+                    iced::mouse::Cursor::Unavailable,
+                    &viewport,
+                );
+            }
         }
     }
 });
