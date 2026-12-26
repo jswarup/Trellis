@@ -5,6 +5,7 @@ use crate::fascia::sketch_job::{ BoreReview, SketchJobKind };
 use crate::fascia::geometry_nav::Navigation;
 use crate::fascia::theme::{FasciaStyle, ThemePalette};
 use crate::fenst::geometry::GeometryAsset;
+use crate::fleck::geometry::FaceHistoryEntry;
 use crate::fleck::{ ExtrusionFace, WallCheck, WallReport };
 use crate::silo::IArr;
 use crate::fascia::geometry_wall::{ GapOverlay, WallControls };
@@ -119,6 +120,7 @@ pub struct GeometryViewerState
     _Asset:         Option< Arc< GeometryAsset>>,
     _Preview:       Option< SketchPreview>,
     _Selection:     Option< ExtrusionFace>,
+    _BoundaryFace:  Option< u32>,
     _Minimum:       String,
     _Walls:         Option< WallReport>,
     _Review:        Option< Arc< BoreReview>>,
@@ -147,6 +149,7 @@ impl Default for GeometryViewerState
             _Asset:         None,
             _Preview:       None,
             _Selection:     None,
+            _BoundaryFace:  None,
             _Minimum:       String::new(),
             _Walls:         None,
             _Review:        None,
@@ -227,6 +230,23 @@ impl GeometryViewerState
 
     pub fn  SelectedFace( &self) -> Option< ExtrusionFace> { self._Selection }
 
+    pub fn  SelectedBoundaryFace( &self) -> Option< u32> { self._BoundaryFace }
+
+    pub fn  SelectedBoundaryHistory( &self) -> Option< &FaceHistoryEntry>
+    {
+        self.Asset()?.FaceHistoryFor( self._BoundaryFace?)
+    }
+
+    /// Replace the displayed asset with a rebuilt boundary solid and remap the selected face ID.
+    pub fn  RebindBoundarySelection( &mut self, rebuilt: Arc< GeometryAsset>) -> Option< u32>
+    {
+        let     resolved = self._BoundaryFace.and_then( |id| rebuilt.ResolveFaceAfterRebuild( id));
+        self._Selection = None;
+        self._BoundaryFace = resolved;
+        self.Complete( Ok( rebuilt));
+        resolved
+    }
+
     pub fn  Walls( &self) -> Option< &WallReport> { self._Walls.as_ref() }
 
     // A selection on either face links back to the same measurement.
@@ -259,15 +279,15 @@ impl GeometryViewerState
 
     // Cast a segment from the near plane to the far plane in normalized display coordinates.
     // Only the source face survives the pick. Its triangle ordinals can change on the next build.
-    fn  PickFace( &self, x: f32, y: f32) -> Option< ExtrusionFace>
+    fn  PickFace( &self, x: f32, y: f32) -> ( Option< ExtrusionFace>, Option< u32>)
     {
         use glam::{ DVec3, Mat4 };
 
-        let     asset = self.Asset()?;
-        let     model = asset.Extrusion()?;
+        let     Some( asset) = self.Asset() else { return ( None, None); };
+        let     model = asset.Extrusion();
         let     [w, h] = self._Size;
         if w <= 0.0 || h <= 0.0 || !matches!( self.Mode(), RenderMode::Solid | RenderMode::ShadedWire) {
-            return None;
+            return ( None, None);
         }
         let     inverse = Mat4::from_cols_array( &self._Camera.Matrix( w / h)).as_dmat4().inverse();
         let     unproject = |z| inverse.project_point3( DVec3::new( ( 2.0 * x / w - 1.0) as f64,
@@ -278,6 +298,7 @@ impl GeometryViewerState
         let     triangles = asset.Triangles();
         let mut closest = 1.0;
         let mut face = None;
+        let mut boundaryFace = None;
         triangles.USeg().Traverse( |i| {
             let     [a, b, c] = triangles[i].map( |v| DVec3::from_array( vertices[v].Position().map( f64::from)));
             let     ( u, v) = ( b - a, c - a);
@@ -292,11 +313,20 @@ impl GeometryViewerState
             let     t = ray.dot( q) / det;
             let     depth = v.dot( q) / det;
             if s >= 0.0 && t >= 0.0 && s + t <= 1.0 && depth >= 0.0 && depth < closest {
-                face = model.Face( i);
+                if let Some( extrusion) = model
+                {
+                    face = extrusion.Face( i);
+                    boundaryFace = None;
+                }
+                else
+                {
+                    face = None;
+                    boundaryFace = asset.BoundaryFaceForTriangle( i);
+                }
                 closest = depth;
             }
         });
-        face
+        ( face, boundaryFace)
     }
 
     // A depth change can alter which drawing primitives are available
@@ -414,7 +444,11 @@ impl GeometryViewerState
             GeometryAction::Pan( dx, dy) => self._Camera.Pan( dx, dy, self._Size[1]),
             GeometryAction::Zoom( steps) => self._Camera.Zoom( steps),
             GeometryAction::ZoomAt( steps, x, y) => self._Camera.ZoomAt( steps, x, y, self._Size[1]),
-            GeometryAction::PickFace( x, y) => self._Selection = self.PickFace( x, y),
+            GeometryAction::PickFace( x, y) => {
+                let     ( face, boundary) = self.PickFace( x, y);
+                self._Selection = face;
+                self._BoundaryFace = boundary;
+            }
             GeometryAction::PreviewBore( _) | GeometryAction::ApplyBore => {},
             GeometryAction::WallMinimum( input) => {
                 if self._Review.is_none() {

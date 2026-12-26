@@ -306,13 +306,20 @@ impl Extrusion
     pub(super) fn  Build( profiles: Arr< '_, Profile>, plane: &SketchPlane, depth: f64, units: &str,
                           revision: u64) -> Result< GeometryAsset, String>
     {
+        let     frame = Frame3::try_from( *plane).map_err( |e| format!( "Invalid extrusion plane: {e:?}"))?;
+        Self::BuildInFrame( profiles, frame, depth, units, revision)
+    }
+
+    // Fresh sketches and restored recipes share all contour, volume and mesh checks.
+    pub(super) fn  BuildInFrame( profiles: Arr< '_, Profile>, frame: Frame3, depth: f64, units: &str,
+                                 revision: u64) -> Result< GeometryAsset, String>
+    {
         if !depth.is_finite() || depth.abs() < 1e-6 {
             return Err( "Extrusion depth must be a non-zero finite number.".into());
         }
         if profiles.IsEmpty() {
             return Err( "No closed profile loops found in sketch to extrude.".into());
         }
-        let     frame = Frame3::try_from( *plane).map_err( |e| format!( "Invalid extrusion plane: {e:?}"))?;
         let mut points = Stash::New();
         let mut loops = Stash::New();
         let mut edges = Stash::New();

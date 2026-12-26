@@ -51,7 +51,7 @@ pub enum HostRequest
     RunShelf( ShelfInput),
     EvalCrankSlider { crank_radius: f64, rod_length: f64, angle_rad: f64 },
     PairDistances { trajectory: Trajectory, atom_a: u32, atom_b: u32 },
-    SeriesCoverage { series: AggregateSeries, observed: Vec< ( f64, f64)> },
+    SeriesCoverage { series: AggregateSeries, observed: crate::silo::Buff< ( f64, f64)> },
     RunRubeCycle { request_id: u64, cycles: u32 },
     PollJob { job_id: u64, since_seq: u64 },
     CancelJob { job_id: u64 },
@@ -317,7 +317,7 @@ impl HeadlessHost
                     .unwrap_or_else( |reason| HostResponse::Rejected { reason })
             }
             HostRequest::SeriesCoverage { series, observed } => {
-                series.Coverage( Arr::from( observed.as_slice()))
+                series.Coverage( observed.Arr())
                     .map( HostResponse::SeriesCoverage)
                     .unwrap_or_else( |reason| HostResponse::Rejected { reason })
             }

@@ -95,6 +95,26 @@ impl PyGeometryAsset
             .map_err( |e| PyValueError::new_err( format!( "{backend} {operation} failed ({e:?})")))
     }
 
+    /// Save the completed physical recipe and its measurements to a binary or text Flux file.
+    pub fn  save_boolean( &self, py: Python< '_>, path: &str) -> PyResult< ()>
+    {
+        py.allow_threads( || {
+            let     file = self.inner.BooleanFile().map_err( PyValueError::new_err)?;
+            file.Save( Path::new( path)).map_err( |error| PyValueError::new_err( error.to_string()))
+        })
+    }
+
+    /// Rebuild a saved recipe through Open CASCADE and publish only a matching solid.
+    #[staticmethod]
+    pub fn  open_boolean( py: Python< '_>, path: &str) -> PyResult< Self>
+    {
+        let     recipe = py.allow_threads( || BooleanRecipe::Open( Path::new( path)))
+            .map_err( PyValueError::new_err)?;
+        let     asset = super::OcctKernel::New( py).and_then( |kernel| kernel.Replay( recipe))
+            .map_err( |e| PyValueError::new_err( format!( "Boolean replay failed ({e:?})")))?;
+        asset.map( Self::new).ok_or_else( || PyValueError::new_err( "Saved solid replayed as empty"))
+    }
+
     /// Inspect the local step IDs, inputs and physical measurements of an Open CASCADE result.
     pub fn  boolean_steps< 'py>( &self, py: Python< 'py>) -> PyResult< Bound< 'py, pyo3::types::PyList>>
     {

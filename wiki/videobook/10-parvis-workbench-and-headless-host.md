@@ -136,3 +136,4 @@ flowchart LR
     Host --> Atrium["atrium solvers (xeom, fleck, rube, fresco, traffic, shelf, series)"]
     Host --> Replay["64-event replay / 64-job FIFO retention"]
 ```
+

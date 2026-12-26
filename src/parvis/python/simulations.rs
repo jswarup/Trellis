@@ -4,10 +4,25 @@
 use crate::fleck::{ AtomCoord, CrankSlider, Trajectory, TrajectoryFrame };
 use crate::series::{ AggregateSeries, SeriesBand };
 use crate::shelf::{ ShelfInput, ShelfRun, ShelfSpan };
-use crate::silo::{ Arr, Buff };
+use crate::silo::{ Buff, Stash };
 use crate::traffic::{ RoadNetworkInput, RoadNetworkRun, RoadNode, SignalPhase, TurnLink };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::PySequence;
+
+// Convert Python rows directly into the owned model buffer without an intermediate vector.
+fn  ReadRows< 'py, T: FromPyObject< 'py>, U>( rows: &Bound< 'py, PySequence>,
+                                              mut convert: impl FnMut( T) -> PyResult< U>) -> PyResult< Buff< U>>
+{
+    let     count = u32::try_from( rows.len()?).map_err( |_| PyValueError::new_err( "Too many simulation rows"))?;
+    let mut result = Stash::WithCapacity( count);
+    while result.Size() < count
+    {
+        let     value = rows.get_item( result.Size() as usize)?.extract()?;
+        result.Push( convert( value)?);
+    }
+    Ok( result.IntoBuff())
+}
 
 //-------------------------------------------------------------------------------------------------
 
@@ -57,9 +72,9 @@ impl PyShelfRun
     pub fn  run(
         shelf_width_mm: u32,
         product_width_mm: u32,
-        reserved: Vec< ( u32, u32)>,
-        demand_events: Vec< u32>,
-        delivery_events: Vec< u32>,
+        reserved: &Bound< '_, PySequence>,
+        demand_events: &Bound< '_, PySequence>,
+        delivery_events: &Bound< '_, PySequence>,
         shelf_id: u32,
         revision: u64,
     ) -> PyResult< Self>
@@ -69,12 +84,9 @@ impl PyShelfRun
             revision,
             shelf_width_mm,
             product_width_mm,
-            reserved:        Buff::FromDispenser( reserved.len() as u32, |i| {
-                let     ( start_mm, width_mm) = reserved[i as usize];
-                ShelfSpan { start_mm, width_mm }
-            }),
-            demand_events:   Buff::FromDispenser( demand_events.len() as u32, |i| demand_events[i as usize]),
-            delivery_events: Buff::FromDispenser( delivery_events.len() as u32, |i| delivery_events[i as usize]),
+            reserved:        ReadRows( reserved, |( start_mm, width_mm)| Ok( ShelfSpan { start_mm, width_mm }))?,
+            demand_events:   ReadRows( demand_events, Ok)?,
+            delivery_events: ReadRows( delivery_events, Ok)?,
         };
         Ok( Self { _Inner: ShelfRun::Run( input).map_err( PyValueError::new_err)? })
     }
@@ -82,6 +94,18 @@ impl PyShelfRun
     pub fn  capacity( &self) -> u32
     {
         self._Inner.Capacity()
+    }
+
+    /// Report the start, uninterrupted width and whole-product capacity of each free interval.
+    pub fn  bays( &self) -> Vec< ( u32, u32, u32)>
+    {
+        let     bays = self._Inner.Bays();
+        let mut result = Vec::with_capacity( bays.Size() as usize);
+        bays.USeg().Traverse( |i| {
+            let     bay = bays[i];
+            result.push( ( bay.start_mm, bay.width_mm, bay.capacity));
+        });
+        result
     }
 
     /// Return rows as `(step, sold, missed, accepted_deliveries, rejected_deliveries, remaining)`.
@@ -111,29 +135,26 @@ impl PyShelfRun
 #[pyfunction]
 #[allow( clippy::type_complexity)]
 pub fn  run_road_network(
-    nodes: Vec< ( u32, u32, u32, u32, u32, u32, u32)>,
-    links: Vec< ( u32, u32, u32, u32)>,
-    signals: Vec< ( u32, u32, u32, u32)>,
+    nodes: &Bound< '_, PySequence>,
+    links: &Bound< '_, PySequence>,
+    signals: &Bound< '_, PySequence>,
     steps: u32,
 ) -> PyResult< Vec< ( u32, u64, Vec< ( u32, u32, u32, u32)>)>>
 {
     let     input = RoadNetworkInput {
-        nodes:   Buff::FromDispenser( nodes.len() as u32, |i| {
-            let     ( id, capacity, travel_seconds, external_arrival_per_step,
-                      exit_capacity, initial_on_road, initial_outside) = nodes[i as usize];
-            RoadNode {
+        nodes: ReadRows( nodes, |( id, capacity, travel_seconds, external_arrival_per_step,
+                                    exit_capacity, initial_on_road, initial_outside)| {
+            Ok( RoadNode {
                 id, capacity, travel_seconds, external_arrival_per_step,
                 exit_capacity, initial_on_road, initial_outside,
-            }
-        }),
-        links:   Buff::FromDispenser( links.len() as u32, |i| {
-            let     ( from_road, to_road, capacity_per_step, priority) = links[i as usize];
-            TurnLink { from_road, to_road, capacity_per_step, priority }
-        }),
-        signals: Buff::FromDispenser( signals.len() as u32, |i| {
-            let     ( road_id, period, green_steps, offset) = signals[i as usize];
-            SignalPhase { road_id, period, green_steps, offset }
-        }),
+            })
+        })?,
+        links: ReadRows( links, |( from_road, to_road, capacity_per_step, priority)| {
+            Ok( TurnLink { from_road, to_road, capacity_per_step, priority })
+        })?,
+        signals: ReadRows( signals, |( road_id, period, green_steps, offset)| {
+            Ok( SignalPhase { road_id, period, green_steps, offset })
+        })?,
         steps,
     };
     let     run = RoadNetworkRun::Run( input).map_err( PyValueError::new_err)?;
@@ -150,25 +171,20 @@ pub fn  run_road_network(
 
 /// Compute `(time_ps, distance)` between two stable atom IDs across validated trajectory frames.
 #[pyfunction]
-#[allow( clippy::type_complexity)]
 pub fn  trajectory_pair_distances(
     units: String,
-    frames: Vec< ( u32, f64, Vec< ( u32, f64, f64, f64)>)>,
+    frames: &Bound< '_, PySequence>,
     atom_a: u32,
     atom_b: u32,
 ) -> PyResult< Vec< ( f64, f64)>>
 {
-    let     buf = Buff::FromDispenser( frames.len() as u32, |i| {
-        let     ( frame_index, time_ps, ref atoms) = frames[i as usize];
-        TrajectoryFrame {
+    let     buf = ReadRows( frames, |( frame_index, time_ps, atoms): ( u32, f64, Bound< '_, PySequence>)| {
+        Ok( TrajectoryFrame {
             frame_index,
             time_ps,
-            atoms: Buff::FromDispenser( atoms.len() as u32, |j| {
-                let     ( atom_id, x, y, z) = atoms[j as usize];
-                AtomCoord { atom_id, position: [x, y, z] }
-            }),
-        }
-    });
+            atoms: ReadRows( &atoms, |( atom_id, x, y, z)| Ok( AtomCoord { atom_id, position: [x, y, z] }))?,
+        })
+    })?;
     let     traj = Trajectory::New( units, buf).map_err( PyValueError::new_err)?;
     let     pairs = traj.PairDistanceSeries( atom_a, atom_b).map_err( PyValueError::new_err)?;
     let mut out = Vec::with_capacity( pairs.Size() as usize);
@@ -183,16 +199,14 @@ pub fn  series_coverage(
     question: String,
     source: String,
     units: String,
-    points: Vec< ( f64, f64, f64, f64)>,
-    observed: Vec< ( f64, f64)>,
+    points: &Bound< '_, PySequence>,
+    observed: &Bound< '_, PySequence>,
 ) -> PyResult< f64>
 {
-    let     buf = Buff::FromDispenser( points.len() as u32, |i| {
-        let     ( time, mean, low, high) = points[i as usize];
-        SeriesBand { time, mean, low, high }
-    });
+    let     buf = ReadRows( points, |( time, mean, low, high)| Ok( SeriesBand { time, mean, low, high }))?;
+    let     observed = ReadRows( observed, Ok)?;
     let     series = AggregateSeries::New( id, question, source, units, buf).map_err( PyValueError::new_err)?;
-    series.Coverage( Arr::from( observed.as_slice())).map_err( PyValueError::new_err)
+    series.Coverage( observed.Arr()).map_err( PyValueError::new_err)
 }
 
 //-------------------------------------------------------------------------------------------------

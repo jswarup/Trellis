@@ -3,6 +3,9 @@
 """Smoke tests for the installed `trellis` Python package."""
 
 import os
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -33,6 +36,40 @@ class TestTrellisPackage(unittest.TestCase):
         self.assertEqual(info.name, "Matrix_A")
         self.assertIn("Var(A[1,0])", info.selected_term)
 
+    def test_shelf_and_network(self):
+        import trellis
+
+        shelf = trellis.ShelfRun.run(1200, 100, [(550, 200)], [11], (0, 10))
+        self.assertEqual(shelf.bays(), [(0, 550, 5), (750, 450, 4)])
+        self.assertEqual(shelf.capacity(), 9)
+        self.assertEqual(shelf.rows()[-1], (2, 9, 2, 9, 1, 9))
+        shelf.replay()
+        with self.assertRaises(ValueError):
+            trellis.ShelfRun.run(1200, 100, [(200, 200), (300, 100)], [], [])
+
+        nodes = [(9, 1, 0, 0, 1, 0, 0), (3, 2, 0, 1, 0, 0, 0)]
+        trace = trellis.run_road_network(nodes, [(3, 9, 1, 0)], [(9, 2, 1, 1)], 2)
+        self.assertEqual(trace[2], (2, 2, [(3, 0, 1, 0), (9, 0, 0, 1)]))
+        with self.assertRaises(ValueError):
+            trellis.run_road_network(nodes, [(3, 99, 1, 0)], [], 2)
+
+    def test_motion_and_series(self):
+        import trellis
+
+        crank = trellis.CrankSlider(30, 100)
+        self.assertEqual(crank.stroke(), 60)
+        self.assertEqual(crank.eval(0), (30, 0, 130, 100))
+        frames = [(1, 0, [(2, 0, 0, 0), (8, 3e200, 4e200, 0)])]
+        distance = trellis.trajectory_pair_distances("nm", frames, 2, 8)
+        self.assertAlmostEqual(distance[0][1] / 1e200, 5)
+        with self.assertRaises(ValueError):
+            trellis.trajectory_pair_distances("nm", frames, 2, 99)
+        bands = [(0, 1, 0, 2), (1, 5, 4, 6)]
+        coverage = trellis.series_coverage("s", "count", "fixture", "units", bands, [(-0.0, 2), (1, 7)])
+        self.assertEqual(coverage, 0.5)
+        with self.assertRaises(ValueError):
+            trellis.series_coverage("s", "count", "fixture", "units", bands, [(3, 1)])
+
     def test_solid_operations(self):
         import trellis
 
@@ -50,6 +87,11 @@ class TestTrellisPackage(unittest.TestCase):
         self.assertIsNone(cut.boolean(block, "difference"))
         with self.assertRaises(ValueError):
             block.boolean(block, "union", backend="unknown")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "native.flx")
+            with self.assertRaises(ValueError):
+                cut.save_boolean(path)
+            self.assertFalse(os.path.exists(path))
 
     @unittest.skipUnless(os.getenv("TRELLIS_OCCT_TEST") == "1", "needs the optional OCP package")
     def test_moving_a_bore_preserves_volume_and_changes_material(self):
@@ -68,7 +110,22 @@ class TestTrellisPackage(unittest.TestCase):
         part = plate.extrude(8).boolean(cylinder(8, 6), "difference", backend="occt")
         second = cylinder(45, 4)
         pair = part.boolean(second, "difference", backend="occt")
-        trial = pair.replace_boolean_source(1, cylinder(9, 6))
+        with tempfile.TemporaryDirectory() as folder:
+            binary = os.path.join(folder, "pair.flx")
+            text = os.path.join(folder, "trial.tflx")
+            pair.save_boolean(binary)
+            # Reopen and change the cutter in a fresh interpreter without the original sketches.
+            script = """
+import sys
+import trellis
+pair = trellis.GeometryAsset.open_boolean(sys.argv[1])
+tool = trellis.SketchDocument()
+tool.add_circle(9, 20, 6)
+pair.replace_boolean_source(1, tool.extrude(8)).save_boolean(sys.argv[2])
+"""
+            subprocess.run([sys.executable, "-c", script, binary, text], check=True)
+            trial = trellis.GeometryAsset.open_boolean(text)
+            self.assertEqual(trellis.GeometryAsset.open_boolean(binary).boolean_steps(), pair.boolean_steps())
 
         self.assertEqual(pair.boolean_steps()[1]["center"][0], 8)
         self.assertEqual(trial.boolean_steps()[1]["center"][0], 9)

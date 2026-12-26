@@ -2889,6 +2889,84 @@ jeeves_test!( Fleck, CsgRecipePublication, |ctx| {
     jeeves_assert!( ctx, empty.Finish( None, Arr::from( &[8.0, 8.0, 0.0])).unwrap().is_none());
 });
 
+jeeves_test!( Fleck, CsgRecipeRecording, |ctx| {
+    use crate::fleck::geometry::{ BooleanRecipe, BooleanStep };
+    use crate::fleck::{ CsgError, SketchDocument, SketchPlane, SketchPoint as P };
+    use crate::flux::{ FluxFile, FluxFileFormat, FluxValue as V };
+    use crate::silo::Arr;
+
+    // Use a tilted workplane and separate line IDs to check more than volume alone.
+    let mut doc = SketchDocument::New();
+    doc.SetUnits( "cm");
+    doc.SetPlane( SketchPlane::New( [8.0, 4.0, -5.0], [0.8, 0.0, -0.6], [0.0, 1.0, 0.0], [0.6, 0.0, 0.8]));
+    let     corners = [P::ORIGIN, P::New( 2.0, 0.0), P::New( 2.0, 2.0), P::New( 0.0, 2.0)];
+    crate::silo::USeg::FromLen( 4).Traverse( |i| {
+        doc.AddLine( corners[i as usize], corners[( ( i + 1) % 4) as usize]).unwrap();
+    });
+    let     cube = SketchExtrude::ExtrudeDocument( &doc, -2.0).unwrap();
+    jeeves_assert!( ctx, cube.BooleanFile().is_err());
+    let     solid = SketchCsg::Evaluate( &cube, &cube, CsgOp::Union).unwrap().unwrap();
+    let     points = solid.Csg().unwrap().Vertices();
+    let     boundary = GeometryAsset::FromKernelBoundary( "cm", 8.0, solid.WorldBounds().unwrap(),
+        Buff::FromArr( points), Buff::FromArr( solid.Triangles()), false).unwrap();
+    let     volumes = [8.0, 8.0, 8.0];
+    let     recipe = BooleanRecipe::Join( &cube, &cube, CsgOp::Union).unwrap();
+    let     saved = recipe.Finish( Some( boundary.clone()), Arr::from( &volumes)).unwrap().unwrap();
+    let     file = saved.BooleanFile().unwrap();
+    let     check = |format| {
+        let     bytes = file.Encode( format).unwrap();
+        let     decoded = FluxFile::Decode( bytes.Arr()).unwrap();
+        let     restored = BooleanRecipe::FromFile( &decoded).unwrap();
+        let     BooleanStep::Source( model) = &restored.Steps()[0] else { panic!( "Missing source") };
+        assert_eq!( model.Units(), "cm");
+        assert_eq!( model.Depth(), -2.0);
+        assert_eq!( model.Revision(), doc.Revision());
+        assert_eq!( model.Frame(), cube.Extrusion().unwrap().Frame());
+        model.Edges().USeg().Traverse( |i| assert_eq!( model.Edges()[i].wall, cube.Extrusion().unwrap().Edges()[i].wall));
+        let     result = restored.Finish( Some( boundary.clone()), Arr::from( &volumes)).unwrap().unwrap();
+        assert_eq!( result.BooleanSteps().Size(), 3);
+    };
+    check( FluxFileFormat::Binary);
+    check( FluxFileFormat::Text);
+
+    // Damage a single step without changing the rest of the file.
+    let     corrupt = |step: u32, key: &str, value: V| {
+        let mut data = file.Payload().clone();
+        let V::Object( fields) = &mut data else { unreachable!() };
+        fields.USeg().Traverse( |i| {
+            if fields[i].0 == "Steps"
+            {
+                let V::Array( rows) = &mut fields[i].1 else { unreachable!() };
+                let V::Object( items) = &mut rows[step] else { unreachable!() };
+                items.USeg().Traverse( |j| {
+                    if items[j].0 == key
+                    {
+                        items[j].1 = value.clone();
+                    }
+                });
+            }
+        });
+        let     damaged = FluxFile::FromParts( file.Metadata().clone(), data).unwrap();
+        let     error = BooleanRecipe::FromFile( &damaged).err().expect( "Corrupt recipe was accepted");
+        assert!( error.contains( &format!( "step {step}")));
+    };
+    corrupt( 0, "Depth", V::F64( -3.0));
+    corrupt( 1, "Plane", V::Null);
+    corrupt( 2, "Left", V::U64( 1));
+    corrupt( 2, "Right", V::U64( 2));
+    corrupt( 2, "Volume", V::F64( 99.0));
+    let     restored = BooleanRecipe::FromFile( &file).unwrap();
+    let     moved = Buff::FromDispenser( points.Size(), |i| {
+        let mut p = points[i];
+        p[0] += 20.0;
+        p
+    });
+    let     bounds = SketchExtrude::ComputeBoundsF64( moved.Arr());
+    let     other = GeometryAsset::FromKernelBoundary( "cm", 8.0, bounds, moved, Buff::FromArr( solid.Triangles()), false).unwrap();
+    let     mismatch = restored.Finish( Some( other), Arr::from( &volumes));
+    jeeves_assert_eq!( ctx, mismatch.unwrap_err(), CsgError::ReplayMismatch( 2));
+});
+
 jeeves_test!( Fleck, CsgKernelBoundaryValidation, |ctx| {
     use crate::fleck::CsgError;
 
@@ -2950,7 +3028,35 @@ jeeves_test!( Fleck, BoundaryFaceHistoryValidation, |ctx| {
     let     orphan = Buff![
         FaceHistoryEntry { face_id: 4, status: FaceHistoryStatus::Modified, parents: Buff::New() },
     ];
-    jeeves_assert!( ctx, matches!( asset.WithFaceHistory( orphan), Err( CsgError::InvalidMesh( _))));
+    jeeves_assert!( ctx, matches!( asset.clone().WithFaceHistory( orphan), Err( CsgError::InvalidMesh( _))));
+
+    // Per-triangle face ID mapping and rebuild resolution.
+    let     triFaces = Buff![1, 2, 3, 2];
+    let     mapped = tracked.WithTriangleFaces( triFaces).unwrap();
+    jeeves_assert_eq!( ctx, mapped.BoundaryFaceForTriangle( 0), Some( 1));
+    jeeves_assert_eq!( ctx, mapped.BoundaryFaceForTriangle( 1), Some( 2));
+    jeeves_assert_eq!( ctx, mapped.BoundaryFaceForTriangle( 9), None);
+    jeeves_assert_eq!( ctx, mapped.FaceHistoryFor( 2).unwrap().status, FaceHistoryStatus::Modified);
+    jeeves_assert_eq!( ctx, mapped.ResolveFaceAfterRebuild( 1), Some( 1));
+    jeeves_assert_eq!( ctx, mapped.ResolveFaceAfterRebuild( 5), Some( 2));
+    jeeves_assert_eq!( ctx, mapped.ResolveFaceAfterRebuild( 99), None);
+    jeeves_assert!( ctx, matches!( mapped.clone().WithTriangleFaces( Buff![1, 2]), Err( CsgError::InvalidMesh( _))));
+    jeeves_assert!( ctx, matches!( mapped.WithTriangleFaces( Buff![1, 2, 3, 99]), Err( CsgError::InvalidMesh( _))));
+});
+
+jeeves_test!( Fleck, SketchCsgEvaluateCheckedCancelled, |ctx| {
+    use crate::fleck::{ CsgError, SketchDocument, SketchPoint as P };
+    use std::sync::atomic::AtomicBool;
+
+    let mut doc = SketchDocument::New();
+    let     c = [P::ORIGIN, P::New( 2.0, 0.0), P::New( 2.0, 2.0), P::New( 0.0, 2.0)];
+    crate::silo::USeg::FromLen( 4).Traverse( |i| {
+        doc.AddLine( c[i as usize], c[( ( i + 1) % 4) as usize]).unwrap();
+    });
+    let     cube = SketchExtrude::ExtrudeDocument( &doc, 2.0).unwrap();
+    let     stop = AtomicBool::new( true);
+    let     cancelled = SketchCsg::EvaluateChecked( &cube, &cube, CsgOp::Union, &stop);
+    jeeves_assert_eq!( ctx, cancelled.unwrap_err(), CsgError::Cancelled);
 });
 
 jeeves_test!( Fleck, CrankSliderScaleAndDeadCentre, |ctx| {
@@ -2987,6 +3093,25 @@ jeeves_test!( Fleck, CrankSliderFullTurnReference, |ctx| {
         let     sample = mech.Eval( angle).unwrap();
         jeeves_assert!( ctx, ( sample.rod_length - 100.0).abs() < 1e-12);
     });
+});
+
+jeeves_test!( Fleck, TrajectoryDistanceScales, |ctx| {
+    use crate::fleck::{ AtomCoord, Trajectory, TrajectoryFrame };
+
+    let     frame = |index, x, y| TrajectoryFrame {
+        frame_index: index,
+        time_ps: f64::from( index),
+        atoms: Buff![
+            AtomCoord { atom_id: 3, position: [0.0; 3] },
+            AtomCoord { atom_id: 8, position: [x, y, 0.0] },
+        ],
+    };
+    let     trajectory = Trajectory::New( "nm", Buff![frame( 1, 3e200, 4e200), frame( 2, 3e-200, 4e-200)]).unwrap();
+    let     pairs = trajectory.PairDistanceSeries( 3, 8).unwrap();
+    jeeves_assert!( ctx, ( pairs[0].1 / 1e200 - 5.0).abs() < 1e-12);
+    jeeves_assert!( ctx, ( pairs[1].1 / 1e-200 - 5.0).abs() < 1e-12);
+    let     overflow = Trajectory::New( "nm", Buff![frame( 7, f64::MAX, f64::MAX)]).unwrap();
+    jeeves_assert!( ctx, overflow.PairDistanceSeries( 3, 8).unwrap_err().contains( "frame 7"));
 });
 
 jeeves_test!( Fleck, TrajectoryPairDistanceReference, |ctx| {

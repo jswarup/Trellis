@@ -3,9 +3,10 @@
 
 use super::{ BooleanRecipe, BooleanStep, MAX_LOOPS, MAX_POINTS, MAX_STEPS };
 use crate::fleck::extrusion::Profile;
+use crate::fleck::geometry::SolidModel;
 use crate::fleck::{ Circle, CsgOp, Extrusion, ExtrusionFace, ExtrusionLoop, GeometryAsset, SketchFlux };
 use crate::flux::{ FluxFile, FluxReadLimits, FluxValue as V };
-use crate::silo::{ Buff, Stash, USeg };
+use crate::silo::{ Buff, IArr, Stash, USeg };
 use std::path::Path;
 
 // Only original model-space inputs cross the file boundary. The kernel regenerates the display mesh.
@@ -161,10 +162,38 @@ impl Budget
         }
     }
 
+    // A line chain names each wall individually. Its contour key is the least of those IDs.
+    fn  CheckSources( profiles: &Stash< Profile>) -> Result< (), String>
+    {
+        let mut ids = Stash::New();
+        let     valid = profiles.Arr().Span( |profile| {
+            if profile.segments.IsEmpty()
+            {
+                ids.Push( profile.source);
+                return true;
+            }
+            let mut first = u32::MAX;
+            profile.segments.Traverse( |&id| {
+                first = first.min( id);
+                ids.Push( id);
+            });
+            first == profile.source
+        });
+        ids.MutArr().QSort( |a, b| a < b);
+        if !valid || !ids.Arr().USeg().Span( |i| i == 0 || ids[i - 1] != ids[i])
+        {
+            return Err( "Invalid or duplicate source entity in extrusion".into());
+        }
+        Ok(())
+    }
+
     // Use the normal extrusion checks to classify nesting and validate the full workplane.
     fn  ReadSource( &mut self, row: &V, units: &str, volume: f64) -> Result< BooleanStep, String>
     {
         let     plane = SketchFlux::ReadPlane( row.Get( "Plane")?)?;
+        let     frame = crate::xeom::Frame3::Restore( plane._Origin.into(), plane._U.into(), plane._V.into(),
+                                                    plane._Normal.into())
+            .map_err( |e| format!( "Invalid recorded workplane ({e:?})"))?;
         let     depth = row.Get( "Depth")?.Real()?;
         let     revision = row.Get( "Revision")?.UInt()?;
         let     rings = row.Get( "Contours")?.Items()?;
@@ -180,13 +209,46 @@ impl Budget
             profiles.Push( self.ReadContour( &rings[i])?);
             i += 1;
         }
-        let     asset = Extrusion::Build( profiles.Arr(), &plane, depth, units, revision)?;
-        let     model = asset.Extrusion().ok_or( "Missing rebuilt extrusion")?;
+        Self::CheckSources( &profiles)?;
+        let     asset = Extrusion::BuildInFrame( profiles.Arr(), frame, depth, units, revision)?;
+        let SolidModel::Extrusion( model) = *asset._Solid.ok_or( "Missing rebuilt extrusion")? else {
+            return Err( "Expected a rebuilt extrusion".into());
+        };
         if ( model.Volume() - volume).abs() > 1e-8 * volume
         {
             return Err( "Saved volume disagrees with extrusion geometry".into());
         }
-        Ok( BooleanStep::Source( Box::new( model.clone())))
+        Ok( BooleanStep::Source( Box::new( model)))
+    }
+
+    // Pop exactly the two branch roots consumed by this operation. No dangling or reused inputs.
+    fn  ReadStep( &mut self, row: &V, units: &str, roots: &mut Stash< ( u32, f64)>)
+        -> Result< BooleanStep, String>
+    {
+        let     name = row.Get( "Operation")?.Text()?;
+        let     volume = row.Get( "Volume")?.Real()?;
+        if !volume.is_finite() || volume <= 0.0
+        {
+            return Err( "Invalid volume".into());
+        }
+        if name == "extrude"
+        {
+            return self.ReadSource( row, units, volume);
+        }
+        let     op = CsgOp::FromName( name).ok_or( "Unknown operation")?;
+        let     left = Index( row.Get( "Left")?)?;
+        let     right = Index( row.Get( "Right")?)?;
+        let     ( b, volumeB) = roots.Pop().ok_or( "Missing right input")?;
+        let     ( a, volumeA) = roots.Pop().ok_or( "Missing left input")?;
+        if ( left, right) != ( a, b)
+        {
+            return Err( format!( "Expected inputs {a} and {b}, found {left} and {right}"));
+        }
+        if !BooleanRecipe::Possible( op, volumeA, volumeB, volume)
+        {
+            return Err( format!( "Impossible {name} volume {volume} for inputs {volumeA} and {volumeB}"));
+        }
+        Ok( BooleanStep::Apply { op, left, right, volume: Some( volume) })
     }
 }
 
@@ -231,30 +293,10 @@ impl BooleanRecipe
         let mut i = 0;
         while i < rows.Size()
         {
-            let     row = &rows[i];
-            let     name = row.Get( "Operation")?.Text()?;
-            let     volume = row.Get( "Volume")?.Real()?;
-            if !volume.is_finite() || volume <= 0.0
-            {
-                return Err( format!( "Invalid volume at step {i}"));
-            }
-            let     step = if name == "extrude"
-            {
-                budget.ReadSource( row, units, volume).map_err( |e| format!( "Invalid source at step {i} ({e})"))?
-            }
-            else
-            {
-                let     op = CsgOp::FromName( name).ok_or_else( || format!( "Unknown operation at step {i}"))?;
-                let     left = Index( row.Get( "Left")?)?;
-                let     right = Index( row.Get( "Right")?)?;
-                if roots.Pop() != Some( right) || roots.Pop() != Some( left)
-                {
-                    return Err( format!( "Invalid Boolean inputs at step {i}"));
-                }
-                BooleanStep::Apply { op, left, right, volume: Some( volume) }
-            };
+            let     step = budget.ReadStep( &rows[i], units, &mut roots)
+                .map_err( |e| format!( "Invalid Boolean step {i} ({e})"))?;
+            roots.Push( ( i, step.Volume().ok_or( "Missing recorded measurement")?));
             steps.Push( step);
-            roots.Push( i);
             i += 1;
         }
         if roots.Size() != 1

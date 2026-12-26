@@ -33,11 +33,12 @@ pub struct FaceHistoryEntry
 #[derive( Clone)]
 pub(super) struct Boundary
 {
-    _Units:     String,
-    _Volume:    f64,
-    _Points:    Buff< [f64; 3]>,
-    _History:   Buff< FaceHistoryEntry>,
-    _Steps:     Buff< BooleanStep>,
+    _Units:         String,
+    _Volume:        f64,
+    _Points:        Buff< [f64; 3]>,
+    _History:       Buff< FaceHistoryEntry>,
+    _TriangleFaces: Buff< u32>,
+    _Steps:         Buff< BooleanStep>,
 }
 
 impl Boundary
@@ -47,6 +48,11 @@ impl Boundary
     pub(super) fn  Units( &self) -> &str { &self._Units }
 
     pub(super) fn  History( &self) -> Arr< '_, FaceHistoryEntry> { self._History.Arr() }
+
+    pub(super) fn  TriangleFace( &self, triangle: u32) -> Option< u32>
+    {
+        self._TriangleFaces.Arr().Get( triangle).copied()
+    }
 
     pub(super) fn  Vertex( &self, i: u32) -> Option< Point3>
     {
@@ -190,11 +196,12 @@ impl GeometryAsset
         let mut asset = Self::FromMeshF64( vertices.Arr(), colors.Arr(), faces, edges, Buff::New(), bounds)
             .map_err( CsgError::InvalidMesh)?;
         let     model = Boundary {
-            _Units:     units.into(),
-            _Volume:    volume,
-            _Points:    vertices,
-            _History:   Buff::New(),
-            _Steps:     Buff::New(),
+            _Units:         units.into(),
+            _Volume:        volume,
+            _Points:        vertices,
+            _History:       Buff::New(),
+            _TriangleFaces: Buff::New(),
+            _Steps:         Buff::New(),
         };
         asset._Solid = Some( Box::new( SolidModel::Boundary( model)));
         Ok( asset)
@@ -256,6 +263,91 @@ impl GeometryAsset
             Some( SolidModel::Boundary( boundary)) => boundary.History(),
             _ => Arr::Empty(),
         }
+    }
+
+    /// Map each display triangle to a persistent boundary face ID.
+    /// Rejects length mismatches and (when face history is attached) unknown face IDs.
+    pub fn  WithTriangleFaces( mut self, faceIds: Buff< u32>) -> Result< Self, CsgError>
+    {
+        let     expected = self.Triangles().Size();
+        let Some( SolidModel::Boundary( boundary)) = self._Solid.as_deref_mut() else {
+            return Err( CsgError::MissingModel);
+        };
+        if faceIds.Size() != expected
+        {
+            return Err( CsgError::InvalidMesh( "Triangle face ID count disagrees with mesh".into()));
+        }
+        if !boundary._History.IsEmpty()
+        {
+            let mut known = Buff::FromDispenser( boundary._History.Size(), |i| boundary._History[i].face_id);
+            known.MutArr().QSort( |a, b| a < b);
+            let     allKnown = faceIds.Span( |id| known.USeg().BinarySearch( |i| known[i].cmp( id)).is_ok());
+            if !allKnown
+            {
+                return Err( CsgError::InvalidMesh( "Triangle references unknown boundary face ID".into()));
+            }
+        }
+        boundary._TriangleFaces = faceIds;
+        Ok( self)
+    }
+
+    /// Look up the boundary face ID owning the given display triangle.
+    pub fn  BoundaryFaceForTriangle( &self, triangle: u32) -> Option< u32>
+    {
+        match self._Solid.as_deref()
+        {
+            Some( SolidModel::Boundary( boundary)) => boundary.TriangleFace( triangle),
+            _ => None,
+        }
+    }
+
+    /// Find the lineage entry for a boundary face ID, if recorded.
+    pub fn  FaceHistoryFor( &self, faceId: u32) -> Option< &FaceHistoryEntry>
+    {
+        let     history = self.FaceHistory();
+        let mut found = None;
+        history.USeg().Span( |i| {
+            if history[i].face_id == faceId
+            {
+                found = Some( i);
+                return false;
+            }
+            true
+        });
+        match self._Solid.as_deref()
+        {
+            Some( SolidModel::Boundary( boundary)) => boundary._History.Arr().Get( found?),
+            _ => None,
+        }
+    }
+
+    /// Resolve a previously selected boundary face ID across a rebuild using `FaceHistory`.
+    /// Prefers a `Preserved` descendant over a `Modified` descendant; returns `None` if deleted.
+    pub fn  ResolveFaceAfterRebuild( &self, previousFaceId: u32) -> Option< u32>
+    {
+        let     history = self.FaceHistory();
+        let mut modified = None;
+        let mut preserved = None;
+        history.USeg().Span( |i| {
+            let     entry = &history[i];
+            let     matchesParent = !entry.parents.Span( |&p| p != previousFaceId);
+            if matchesParent
+            {
+                match entry.status
+                {
+                    FaceHistoryStatus::Preserved => {
+                        preserved = Some( entry.face_id);
+                        return false;
+                    }
+                    FaceHistoryStatus::Modified if modified.is_none() => {
+                        modified = Some( entry.face_id);
+                    }
+                    _ => {}
+                }
+            }
+            true
+        });
+        preserved.or( modified)
     }
 }
 

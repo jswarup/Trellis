@@ -305,6 +305,18 @@ pub trait IBooleanKernel
 {
     fn  Evaluate( &self, a: &GeometryAsset, b: &GeometryAsset, op: CsgOp)
         -> Result< Option< GeometryAsset>, CsgError>;
+
+    /// Cancellable evaluation; checks the flag before starting work.
+    fn  EvaluateChecked( &self, a: &GeometryAsset, b: &GeometryAsset, op: CsgOp,
+                         cancelled: &std::sync::atomic::AtomicBool)
+        -> Result< Option< GeometryAsset>, CsgError>
+    {
+        if cancelled.load( std::sync::atomic::Ordering::Acquire)
+        {
+            return Err( CsgError::Cancelled);
+        }
+        self.Evaluate( a, b, op)
+    }
 }
 
 /// Experimental orthogonal Boolean operations. Empty intersections have no display asset.
@@ -317,6 +329,14 @@ impl IBooleanKernel for SketchCsg
         -> Result< Option< GeometryAsset>, CsgError>
     {
         Self::Evaluate( a, b, op)
+    }
+
+    // Check cooperative cancellation before and during cell classification.
+    fn  EvaluateChecked( &self, a: &GeometryAsset, b: &GeometryAsset, op: CsgOp,
+                         cancelled: &std::sync::atomic::AtomicBool)
+        -> Result< Option< GeometryAsset>, CsgError>
+    {
+        Self::EvaluateChecked( a, b, op, cancelled)
     }
 }
 
@@ -332,6 +352,20 @@ impl SketchCsg
     /// Return Ok(None) for a valid empty result. Never classify normalized display vertices.
     pub fn  Evaluate( a: &GeometryAsset, b: &GeometryAsset, op: CsgOp) -> Result< Option< GeometryAsset>, CsgError>
     {
+        let     active = std::sync::atomic::AtomicBool::new( false);
+        Self::EvaluateChecked( a, b, op, &active)
+    }
+
+    /// Cancellable variant of `Evaluate`. Stops promptly before classification or meshing.
+    pub fn  EvaluateChecked( a: &GeometryAsset, b: &GeometryAsset, op: CsgOp,
+                             cancelled: &std::sync::atomic::AtomicBool)
+        -> Result< Option< GeometryAsset>, CsgError>
+    {
+        use std::sync::atomic::Ordering;
+        if cancelled.load( Ordering::Acquire)
+        {
+            return Err( CsgError::Cancelled);
+        }
         let     a = Operand( a)?;
         let     b = Operand( b)?;
         if a.LengthUnit() != b.LengthUnit()
@@ -364,7 +398,13 @@ impl SketchCsg
         }
 
         let mut volume = 0.0;
+        let mut aborted = false;
         let     inside = Buff::FromDispenser( count, |index| {
+            if aborted || ( index & 255 == 0 && cancelled.load( Ordering::Acquire))
+            {
+                aborted = true;
+                return false;
+            }
             let     cell = Coordinates( index, size);
             let     lo: [f64; 3] = std::array::from_fn( |i| cuts[i][cell[i]]);
             let     span: [f64; 3] = std::array::from_fn( |i| cuts[i][cell[i] + 1] - lo[i]);
@@ -383,6 +423,10 @@ impl SketchCsg
             }
             keep
         });
+        if aborted || cancelled.load( Ordering::Acquire)
+        {
+            return Err( CsgError::Cancelled);
+        }
         if volume == 0.0
         {
             return Ok( None);

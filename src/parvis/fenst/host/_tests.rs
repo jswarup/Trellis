@@ -90,7 +90,7 @@ jeeves_test!( Fenst, HostRunsPhase6Modules, |ctx| {
         crate::Buff![SeriesBand { time: 0.0, mean: 10.0, low: 8.0, high: 12.0 }],
     ).unwrap();
     let     HostResponse::SeriesCoverage( cov) = host.Handle( HostRequest::SeriesCoverage {
-        series, observed: vec![( 0.0, 11.0)],
+        series, observed: crate::Buff![( 0.0, 11.0)],
     }) else { panic!( "Expected SeriesCoverage response"); };
     jeeves_assert!( ctx, ( cov - 1.0).abs() < 1e-12);
 });

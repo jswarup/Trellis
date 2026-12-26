@@ -141,6 +141,7 @@ pub struct PyGeometryAsset {
 - Read `model_volume` and `model_units` for a solid. A plain display mesh returns `None` for both.
 - Use `a.boolean(b, "difference")` to subtract one solid from another. The [solid kernel guide](solid-kernels.md) covers union, intersection and the optional Open CASCADE backend.
 - For an Open CASCADE result, inspect `part.boolean_steps()` and try `part.replace_boolean_source(step, extrusion)` to create a separate candidate. Follow the [two-hole example](solid-kernels.md#change-one-of-two-holes) to verify an edit that leaves the volume unchanged.
+- Use `part.save_boolean("plate.flx")` and `trellis.GeometryAsset.open_boolean("plate.flx")` to [rebuild the solid in a new session](solid-kernels.md#save-and-reopen-the-two-hole-plate).
 - `vertex_positions()`, `vertex_colors()`, `faces()`: Return vertex coordinates, RGBA colors, and triangle indices.
 
 ---
@@ -192,6 +193,38 @@ print(f"Generated a mesh with {mesh.vertex_count} vertices")
 ```
 
 ---
+
+### 4.4 Review a simulation from Python
+
+A 200 mm sign splits a shelf into two spaces. Check which products fit
+on each side before trusting the sales estimate.
+
+```python
+import trellis
+
+shelf = trellis.ShelfRun.run(1200, 100, [(550, 200)], [11], [0, 10])
+print(shelf.bays())       # [(0, 550, 5), (750, 450, 4)]
+print(shelf.rows()[-1])   # (2, 9, 2, 9, 1, 9)
+shelf.replay()
+```
+
+Each bay lists its start, width in millimetres and capacity. At step two,
+nine items have sold, two requests went unfilled, nine replacements fit,
+one was rejected and nine items remain. The two leftover 50 mm gaps sit on
+opposite sides of the sign.
+
+The other [simulation bindings](../../src/parvis/python/simulations.rs)
+use the same model calculations as the headless host.
+
+| Python call | What to inspect |
+| --- | --- |
+| `trellis.CrankSlider(30, 100).eval(0)` | Crankpin x and y, piston position and measured rod length in mm. The input angle is in radians. |
+| `trellis.run_road_network(nodes, links, signals, steps)` | Each step gives total arrivals and rows ordered by road ID. Each road row gives ID, outside, on-road and cumulative departures. |
+| `trellis.trajectory_pair_distances(units, frames, atom_a, atom_b)` | Time in picoseconds and separation in the supplied length unit. Each frame must contain the same ordered IDs. |
+| `trellis.series_coverage(id, question, source, units, points, observed)` | Fraction of observations inside their inclusive bands. Every observed time needs a matching point. |
+
+The [package tests](../../truss/kaa/tests/test_smoke.py) show complete input
+tuples and examples of rejected data.
 
 ## 5. Integration Boundaries
 

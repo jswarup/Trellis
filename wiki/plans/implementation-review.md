@@ -381,7 +381,7 @@ store still require comparison with observed traffic or sales.
 
 | Priority and location | What can go wrong | Proposed fix and proof |
 | --- | --- | --- |
-| P0 · [General Boolean operations](../modules/solid-kernels.md) | Native and optional Open CASCADE results agree on the 12 cube cases. The [two-hole plate](../modules/solid-kernels.md#change-one-of-two-holes) verifies an earlier cutter edit by checking material at a known point. Recipes live in memory. | Persist the steps and verify their references on reopen. Connect [face lineage](../../src/atrium/fleck/geometry/boundary.rs) to the viewer and test cancellation during kernel work. |
+| P0 · [General Boolean operations](../modules/solid-kernels.md) | The [two-hole recipe](../examples/plate-two-holes.tflx) can be reopened and edited in a fresh Python process. Step numbers refer to one saved expression. They can change when combining branches. | Connect [face lineage](../../src/atrium/fleck/geometry/boundary.rs) to viewer selections, verify those selections after a rebuild and test cancellation during kernel work. |
 | P1 · [Extrusion](../../src/atrium/fleck/extrusion.rs) | **Resolved (25 Dec 2026).** `ExtrusionEdge` retains `curved` metadata and analytic `TrimmedCurve` definitions evaluated directly via `xeom::Ellipse3`/`Trim3`. `Extrusion::EdgeForWall` resolves wall keys and `ExtrusionEdge::SplitAt` preserves parent `ExtrusionFace` keys and curve metadata (`ExtrusionEdgeCurveAndSplitInheritance`). |
 | P1 · [Sketch constraints](../../src/atrium/fleck/sketch_constraint.rs) | **Resolved (25 Dec 2026).** Lines, circles, circular arcs, ellipse centres (`PointTarget::EllipseCenter`) and polyline vertices (`PointTarget::PolylineVertex`) are mapped and atomically committed through `ConstraintMapping` with append-only arena undo/redo. `SketchDocument` now owns persistent `SketchConstraintRule` records round-tripped through optional `"Constraints"` in `SketchFlux` (`SketchConstraintFluxRoundTrip`). |
 | P1 · [Import queue](../../src/parvis/fascia/geometry_load.rs), [file provider](../../src/parvis/fenst/geometry.rs) and [Heist](../../src/parvis/fascia/heist_bridge.rs) | **Resolved (25 Dec 2026).** `geometry_load.rs` enforces a bounded 8-job `sync_channel` with `try_send` backpressure on a single reused `Atelier(1)`. `ReadWaveObj` in [waveobjio.rs](../../src/atrium/fleck/waveobjio.rs) reads `.obj` files in line-aligned 64 KiB batches with cancellation checks between reads (matching `ReadPts`). `HeistProgressReporter::ReportProgress` coalesces duplicate integer-percent updates per job via `AtomicU32` while preserving terminal events. |
@@ -400,16 +400,38 @@ Each phase ends with a demonstration and a failure case. The order keeps a plaus
 
 For later domains, keep each solver responsible for its own equations, units and validation. Reuse the job, revision, diagnostic and display contracts. Add another trait when two real callers share a rule that can be tested independently.
 
+### What survives a restart?
+
+**Review on 26 December 2026.** The [reopen test](../../truss/kaa/tests/test_smoke.py)
+saves a plate, opens it in a new interpreter and moves one hole. The first
+file still has the original cutter. The second file retains the edit.
+The [Flux tests](../../src/atrium/fleck/_tests.rs) check exact workplane
+axes, edge identities, negative depth, bad branch references, inconsistent
+measurements and a same-volume result displaced by 20 cm.
+
+The [20 host cases](../../src/parvis/fenst/host/_eval_tests.rs) now report
+individual assertion failures. A preview must leave the original 2 mm wall
+unchanged. Approval must publish the same report that showed 3 mm in the
+preview. The cases exercise the local host. Evaluating a live assistant
+on the same tasks remains a separate experiment.
+
+For the [simulation bindings](../modules/python.md#44-review-a-simulation-from-python),
+Python sequences are converted directly to Trellis buffers. Rust callers
+constructing `HostRequest::SeriesCoverage` now supply `Buff<(f64, f64)>`
+for observations. The Python call still accepts sequences of pairs.
+
 ## Verification guide
 
-**Verified locally on 25 December 2026.** The non-incremental build passed
-680 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`. The
+**Verified locally on 26 December 2026.** The non-incremental build passed
+686 library tests and 8 integration tests with `TRELLIS_GPU_TEST=1`. The
 all-target build check and Clippy with warnings denied passed. The focused
-headless run passed 20 tests. A separate Python-enabled run passed 52
-focused tests with the [Open CASCADE comparison](../modules/solid-kernels.md)
-enabled. The preceding two-hole review also passed all 10 package smoke
-tests, including the material check.
-Both road recordings matched replay in fresh processes. A separate local
+headless run passed 31 tests. With the [Open CASCADE comparison](../modules/solid-kernels.md)
+enabled, 58 Python-enabled Rust tests and all 12 Python package tests passed.
+With the optional backend disabled, the other 11 package tests passed
+and the two-hole test was skipped.
+
+**Traffic comparison on 25 December 2026.** Both road recordings matched
+replay in fresh processes. A separate local
 comparison varied arrivals and exit capacity from zero to five vehicles per
 second and road capacity from zero to seven vehicles. For each recording,
 all 288 cases matched the single-road solver at every step over 60 seconds.
@@ -420,7 +442,7 @@ From the Trellis repository root with the pinned Rust toolchain and project depe
 
 ```powershell
 cargo test -p trellis --lib -- Csg Extrusion Constraint HostProtects HostExpires TiltedBore RoadFlow
-cargo test -p trellis --lib --no-default-features --features tests -- Network Shelf RoadFlow CrankSlider CsgRecipe
+cargo test -p trellis --lib --no-default-features --features tests -- CsgRecipe Extrusion Xeom Trajectory AggregateSeries Shelf Network CrankSlider AssistantEval Phase6 SketchConstraintFlux
 cargo test -p trellis --lib -- SortedPairs CastTraits ViewportResolves Sketch3dViewport SketchPreview SketchAsync SketchSave
 cargo check --all-targets
 cargo clippy --all-targets -- -D warnings

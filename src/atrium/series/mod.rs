@@ -104,7 +104,8 @@ impl AggregateSeries
             {
                 return Err( format!( "Non-finite observed sample at index {i}"));
             }
-            let     idx = self._Points.USeg().BinarySearch( |j| self._Points[j].time.total_cmp( &t))
+            // Match the finite numeric ordering used at construction, including -0.0 == 0.0.
+            let     idx = self._Points.USeg().BinarySearch( |j| self._Points[j].time.partial_cmp( &t).expect( "finite times"))
                 .map_err( |_| format!( "Observed timestamp {t} not present in series '{}'", self._Id))?;
             let     band = self._Points[idx];
             if y >= band.low && y <= band.high

@@ -126,6 +126,65 @@ requires an extrusion and matching units. If an intermediate cut removes
 all material, the error identifies the failing step. An empty final operation
 returns `None`. A mesh or a native result has no Open CASCADE steps.
 
+## Save and reopen the two-hole plate
+
+To try a ready-made example from the repository root, open the
+[saved plate](../examples/plate-two-holes.tflx) with the optional backend.
+
+```python
+import trellis
+
+pair = trellis.GeometryAsset.open_boolean("wiki/examples/plate-two-holes.tflx")
+print(round(pair.model_volume, 3), len(pair.boolean_steps()))  # 17893.097 5
+```
+
+In the same Python session, save the original plate in a writable folder.
+Choose a new name if you want to keep an existing file. Flux uses `.flx`
+for binary files and `.tflx` for readable text.
+
+```python
+pair.save_boolean("plate.flx")
+```
+
+You can close Python now. In a fresh Trellis session with the [optional
+backend](#try-the-optional-backend) available, use the same folder. Check
+the cutter position before choosing a step to replace.
+
+```python
+import trellis
+
+original = trellis.GeometryAsset.open_boolean("plate.flx")
+first = original.boolean_steps()[1]
+assert first["center"] == [8, 20, 0] and first["radius"] == 6
+
+tool = trellis.SketchDocument()
+tool.add_circle(9, 20, 6)
+trial = original.replace_boolean_source(1, tool.extrude(8))
+assert trial is not None
+trial.save_boolean("trial.tflx")
+restored = trellis.GeometryAsset.open_boolean("trial.tflx")
+print(restored.boolean_steps()[1]["center"])
+```
+
+Expect `[9.0, 20.0, 0.0]`. The first file still contains the original
+8 mm location. The [package test](../../truss/kaa/tests/test_smoke.py)
+runs this edit across two Python processes and checks the material at
+the old edge of the hole.
+
+The [Flux recipe reader](../../src/atrium/fleck/geometry/recipe/recording.rs)
+uses schema `trellis.boolean-recipe` version 1. It restores the extrusion
+profiles, source entity numbers, revisions, workplanes, depths, units and
+ordered operations. Each operation must consume the correct two earlier
+branches. On replay, Trellis checks the measured volumes and final world
+bounds. If a step fails, compare the step number in the error with the
+original `boolean_steps()` list. Matching volumes and bounds alone cannot
+prove the position of an internal hole.
+
+A recipe saves a snapshot of the inputs used to construct one solid.
+Save the sketch separately to keep its constraints, dimensions and layers.
+A native Boolean result or a plain mesh has no Open CASCADE recipe and
+`save_boolean` rejects it before writing the file.
+
 ## How Trellis checks a result
 
 1. [Fleck](../../src/atrium/fleck/sketch_csg.rs) defines `IBooleanKernel`.
@@ -192,8 +251,7 @@ Open CASCADE. The full test suite was running at the same time. A controlled
 comparison would be needed to isolate the cost of retaining the inputs.
 
 Keep this backend opt-in. Execution is synchronous and the output caps do
-not bound memory inside Open CASCADE. Recipes live in memory. Saving and
-reopening a sketch does not restore these operations. The adapter has no
+not bound memory inside Open CASCADE. The adapter has no
 persistent mapping from returned triangles to source faces. Production use
 still needs cancellation during kernel work, peak memory measurements,
 reference tracking and a distribution review.

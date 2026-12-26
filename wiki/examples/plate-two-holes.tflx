@@ -1,0 +1,85 @@
+TFLX 1.0
+Features u64(0);
+Metadata {
+  "Schema": "trellis.boolean-recipe",
+  "SchemaVersion": u64(1),
+  "DocumentId": "c84d445ca716f3ea2ec2cfa71d983d1e",
+  "DocumentRevision": u64(0),
+  "CreatedUtc": null,
+  "ModifiedUtc": null,
+  "Producer": {
+    "Name": "Trellis",
+    "Version": "0.1.0"
+  }
+};
+Data {
+  "Units": "mm",
+  "Min": [f64(0.0), f64(0.0), f64(0.0)],
+  "Max": [f64(60.0), f64(40.0), f64(8.0)],
+  "Steps": [{
+      "Operation": "extrude",
+      "Volume": f64(19200.0),
+      "Revision": u64(4),
+      "Plane": {
+        "Origin": [f64(0.0), f64(0.0), f64(0.0)],
+        "U": [f64(1.0), f64(0.0), f64(0.0)],
+        "V": [f64(0.0), f64(1.0), f64(0.0)],
+        "Normal": [f64(0.0), f64(0.0), f64(1.0)]
+      },
+      "Depth": f64(8.0),
+      "Contours": [{
+          "Source": u64(1),
+          "Kind": "polygon",
+          "Points": [[f64(0.0), f64(0.0)], [f64(60.0), f64(0.0)], [f64(60.0), f64(40.0)], [f64(0.0), f64(40.0)]],
+          "Segments": [u64(1), u64(2), u64(3), u64(4)]
+        }]
+    }, {
+      "Operation": "extrude",
+      "Volume": f64(904.7786842338604),
+      "Revision": u64(1),
+      "Plane": {
+        "Origin": [f64(0.0), f64(0.0), f64(0.0)],
+        "U": [f64(1.0), f64(0.0), f64(0.0)],
+        "V": [f64(0.0), f64(1.0), f64(0.0)],
+        "Normal": [f64(0.0), f64(0.0), f64(1.0)]
+      },
+      "Depth": f64(8.0),
+      "Contours": [{
+          "Source": u64(1),
+          "Kind": "circle",
+          "Center": [f64(8.0), f64(20.0)],
+          "Radius": f64(6.0),
+          "Samples": u64(16)
+        }]
+    }, {
+      "Operation": "difference",
+      "Left": u64(0),
+      "Right": u64(1),
+      "Volume": f64(18295.221315766135)
+    }, {
+      "Operation": "extrude",
+      "Volume": f64(402.1238596594935),
+      "Revision": u64(1),
+      "Plane": {
+        "Origin": [f64(0.0), f64(0.0), f64(0.0)],
+        "U": [f64(1.0), f64(0.0), f64(0.0)],
+        "V": [f64(0.0), f64(1.0), f64(0.0)],
+        "Normal": [f64(0.0), f64(0.0), f64(1.0)]
+      },
+      "Depth": f64(8.0),
+      "Contours": [{
+          "Source": u64(1),
+          "Kind": "circle",
+          "Center": [f64(45.0), f64(20.0)],
+          "Radius": f64(4.0),
+          "Samples": u64(16)
+        }]
+    }, {
+      "Operation": "difference",
+      "Left": u64(2),
+      "Right": u64(3),
+      "Volume": f64(17893.097456106643)
+    }]
+};
+Integrity crc32c(0x6fc2e052, 0x7b6ffff0);
+End;

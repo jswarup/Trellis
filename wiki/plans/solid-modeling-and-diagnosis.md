@@ -64,8 +64,10 @@ adds a headless editing exercise. An assistant can read the measured steps,
 identify a circular cutter, propose a replacement and compare a new solid
 with the original. Moving the hole leaves the volume unchanged, so the
 example checks material at a known location too. The step numbers are
-local to one result. Linking them to a saved revision, viewer selections
-and the approval workflow remains a separate integration task.
+local to one result. The [Flux replay workflow](../modules/solid-kernels.md#save-and-reopen-the-two-hole-plate)
+restores that result and its source revisions in another process.
+Linking a selected face to the saved steps and the approval workflow
+remains a separate integration task.
 
 ## How the components fit
 

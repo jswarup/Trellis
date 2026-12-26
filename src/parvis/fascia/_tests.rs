@@ -2511,6 +2511,77 @@ jeeves_test!( Fascia, ExtrusionFacePicking, |ctx| {
     drop( ViewGeometry( 1, &view, palette, |_| ()));
 });
 
+jeeves_test!( Fascia, BoundaryFacePickingAndRebuild, |ctx| {
+    use crate::fascia::geometry_view::{ GeometryAction, GeometryViewerState };
+    use crate::fleck::geometry::{ FaceHistoryEntry, FaceHistoryStatus };
+    use crate::fleck::GeometryAsset;
+    use crate::silo::Buff;
+    use crate::Buff;
+    use std::sync::Arc;
+
+    // Unit cube with two triangles per face, mapped to boundary face IDs 10..15.
+    let     points = Buff![
+        [-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0],
+        [-1.0, -1.0,  1.0], [1.0, -1.0,  1.0], [1.0, 1.0,  1.0], [-1.0, 1.0,  1.0],
+    ];
+    let     faces = Buff![
+        [0, 2, 1], [0, 3, 2],
+        [4, 5, 6], [4, 6, 7],
+        [0, 1, 5], [0, 5, 4],
+        [2, 3, 7], [2, 7, 6],
+        [0, 4, 7], [0, 7, 3],
+        [1, 2, 6], [1, 6, 5],
+    ];
+    let     make = |history| {
+        let     base = GeometryAsset::FromKernelBoundary(
+            "mm", 8.0, ( [-1.0; 3], [1.0; 3]), points.clone(), faces.clone(), false).unwrap();
+        let     triIds = Buff![10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15];
+        Arc::new( base.WithFaceHistory( history).unwrap().WithTriangleFaces( triIds).unwrap())
+    };
+    let     initial = Buff![
+        FaceHistoryEntry { face_id: 10, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 11, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 12, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 13, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 14, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 15, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+    ];
+    let mut view = GeometryViewerState::default();
+    view.Update( GeometryAction::Resize( 800.0, 600.0));
+    view.Update( GeometryAction::Axis( 0));
+    view.Complete( Ok( make( initial)));
+    view.Update( GeometryAction::PickFace( 400.0, 300.0));
+    let     picked = view.SelectedBoundaryFace().expect( "Expected a boundary face pick");
+    jeeves_assert_eq!( ctx, view.SelectedFace(), None);
+    jeeves_assert_eq!( ctx, view.SelectedBoundaryHistory().unwrap().face_id, picked);
+
+    // Rebuild where the picked face evolves (Modified) from `picked` to face ID 12.
+    let     modified = Buff![
+        FaceHistoryEntry { face_id: 10, status: FaceHistoryStatus::Preserved, parents: Buff![10] },
+        FaceHistoryEntry { face_id: 11, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 12, status: FaceHistoryStatus::Modified, parents: Buff![picked] },
+        FaceHistoryEntry { face_id: 13, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 14, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 15, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+    ];
+    let     remapped = view.RebindBoundarySelection( make( modified));
+    jeeves_assert_eq!( ctx, remapped, Some( 12));
+    jeeves_assert_eq!( ctx, view.SelectedBoundaryFace(), Some( 12));
+
+    // Rebuild where face 12 is deleted: selection must clear cleanly.
+    let     deleted = Buff![
+        FaceHistoryEntry { face_id: 10, status: FaceHistoryStatus::Preserved, parents: Buff![10] },
+        FaceHistoryEntry { face_id: 11, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 12, status: FaceHistoryStatus::Deleted, parents: Buff![12] },
+        FaceHistoryEntry { face_id: 13, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 14, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+        FaceHistoryEntry { face_id: 15, status: FaceHistoryStatus::Generated, parents: Buff::New() },
+    ];
+    let     cleared = view.RebindBoundarySelection( make( deleted));
+    jeeves_assert_eq!( ctx, cleared, None);
+    jeeves_assert_eq!( ctx, view.SelectedBoundaryFace(), None);
+});
+
 jeeves_test!(Fascia, Sketch3dViewportAndExtrusionIntegration, |ctx| {
     use crate::fascia::app::{AppState, AppMessage};
     use crate::fascia::sketch_inspector::SketchInspectorAction;

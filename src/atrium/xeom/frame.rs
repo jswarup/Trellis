@@ -132,6 +132,18 @@ impl Frame3
         return Ok( Self { _Origin: origin.Checked()?, _X: x, _Y: y, _Z: x.Cross( &y) });
     }
 
+    // Validate a recorded rigid basis without rounding its components again on every replay.
+    pub(crate) fn  Restore( origin: Point3, x: Vector3, y: Vector3, z: Vector3) -> Result< Self, GeomError>
+    {
+        let     frame = Self::New( origin, x, y)?;
+        let     close = |a: Vector3, b: Vector3| Length( a - b) <= 16.0 * f64::EPSILON;
+        if !close( x, frame.X()) || !close( y, frame.Y()) || !close( z, frame.Z())
+        {
+            return Err( GeomError::InvalidFrame);
+        }
+        Ok( Self { _Origin: origin, _X: x, _Y: y, _Z: z })
+    }
+
     // Choose a well-separated reference axis to span a plane with the supplied normal.
     pub fn  FromNormal( origin: Point3, normal: Vector3) -> Result< Self, GeomError>
     {

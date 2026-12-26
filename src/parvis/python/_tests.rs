@@ -163,7 +163,14 @@ jeeves_test!( Python, OcctRecipeEdit, |ctx| {
         kernel.Evaluate( &left, &right, CsgOp::Intersection).unwrap().unwrap()
     };
 
-    // The initial assets have been dropped. Both operation inputs now belong to the result.
+    // Round trip both independently cut branches before editing their common result.
+    let     bytes = part.BooleanFile().unwrap().Encode( crate::flux::FluxFileFormat::Binary).unwrap();
+    let     file = crate::flux::FluxFile::Decode( bytes.Arr()).unwrap();
+    let     restored = kernel.Replay( BooleanRecipe::FromFile( &file).unwrap()).unwrap().unwrap();
+    jeeves_assert_eq!( ctx, restored.WorldBounds(), part.WorldBounds());
+    jeeves_assert_eq!( ctx, restored.BooleanSteps().Size(), part.BooleanSteps().Size());
+    drop( part);
+    let     part = restored;
     let     expected = |r: f64| ( 2400.0 - std::f64::consts::PI * ( r * r + 16.0)) * 8.0;
     let     original = part.ModelVolume().unwrap();
     jeeves_assert!( ctx, ( original - expected( 5.0)).abs() < 1e-7);
@@ -184,6 +191,14 @@ jeeves_test!( Python, OcctRecipeEdit, |ctx| {
     let     error = kernel.Replay( covers).unwrap_err();
     jeeves_assert!( ctx, matches!( error, CsgError::KernelFailure( ref message) if message.contains( "step 2")));
     jeeves_assert_eq!( ctx, part.ModelVolume(), Some( original));
+
+    // Cooperative cancellation stops before acquiring the GIL or publishing a result.
+    let     stop = std::sync::atomic::AtomicBool::new( true);
+    let     aborted = kernel.EvaluateChecked( &edited, &bore( 45.0, 4.0), CsgOp::Difference, &stop);
+    jeeves_assert_eq!( ctx, aborted.unwrap_err(), CsgError::Cancelled);
+    let     abortedReplay = BooleanRecipe::Replace( &part, 1, &bore( 9.0, 6.0))
+        .and_then( |recipe| kernel.ReplayChecked( recipe, &stop));
+    jeeves_assert_eq!( ctx, abortedReplay.unwrap_err(), CsgError::Cancelled);
 });
 
 //-------------------------------------------------------------------------------------------------

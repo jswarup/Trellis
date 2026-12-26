@@ -1,7 +1,7 @@
 // trajectory.rs ----------------------------------------------------------------------------------
 //! Reference offline molecular trajectory container with stable atom IDs and pair-distance queries.
 
-use crate::silo::{ Arr, Buff };
+use crate::silo::{ Arr, Buff, Stash };
 
 // Validates frame ordering, atom identity stability, and finite coordinates.
 // Provides no predictive chemistry model; geometry comes from offline reference outputs.
@@ -93,29 +93,35 @@ impl Trajectory
         Ok( Self { _Units: units, _Frames: frames })
     }
 
-    // Locate an atom coordinate in a validated frame using binary search.
-    fn  AtomPos( frame: &TrajectoryFrame, atomId: u32) -> Option< [f64; 3]>
+    // Atom order was verified at construction. Resolve each requested ID exactly once.
+    fn  AtomSlot( &self, atomId: u32) -> Result< u32, String>
     {
-        let     idx = frame.atoms.USeg().BinarySearch( |i| frame.atoms[i].atom_id.cmp( &atomId)).ok()?;
-        Some( frame.atoms[idx].position)
+        let     atoms = &self._Frames[0].atoms;
+        atoms.USeg().BinarySearch( |i| atoms[i].atom_id.cmp( &atomId))
+            .map_err( |_| format!( "Atom {atomId} not found in trajectory"))
     }
 
-    /// Compute `(time_ps, distance)` between two stable atom IDs across every frame.
+    /// Compute distances in the declared length unit. Reject an unrepresentable difference.
     pub fn  PairDistanceSeries( &self, atomA: u32, atomB: u32) -> Result< Buff< ( f64, f64)>, String>
     {
-        if Self::AtomPos( &self._Frames[0], atomA).is_none() || Self::AtomPos( &self._Frames[0], atomB).is_none()
+        let     first = self.AtomSlot( atomA)?;
+        let     second = self.AtomSlot( atomB)?;
+        let mut pairs = Stash::WithCapacity( self._Frames.Size());
+        let mut i = 0;
+        while i < self._Frames.Size()
         {
-            return Err( format!( "Atom pair ({atomA}, {atomB}) not found in trajectory"));
-        }
-        Ok( Buff::FromDispenser( self._Frames.Size(), |i| {
             let     frame = &self._Frames[i];
-            let     a = Self::AtomPos( frame, atomA).unwrap();
-            let     b = Self::AtomPos( frame, atomB).unwrap();
-            let     dx = b[0] - a[0];
-            let     dy = b[1] - a[1];
-            let     dz = b[2] - a[2];
-            ( frame.time_ps, ( dx * dx + dy * dy + dz * dz).sqrt())
-        }))
+            let     a = frame.atoms[first].position;
+            let     b = frame.atoms[second].position;
+            let     distance = ( b[0] - a[0]).hypot( b[1] - a[1]).hypot( b[2] - a[2]);
+            if !distance.is_finite()
+            {
+                return Err( format!( "Distance for atoms {atomA} and {atomB} exceeds f64 in frame {}", frame.frame_index));
+            }
+            pairs.Push( ( frame.time_ps, distance));
+            i += 1;
+        }
+        Ok( pairs.IntoBuff())
     }
 }
 

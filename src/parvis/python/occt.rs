@@ -8,6 +8,7 @@ use crate::xeom::Point3;
 use pyo3::prelude::*;
 use pyo3::ffi::c_str;
 use pyo3::types::PyList;
+use std::sync::atomic::{ AtomicBool, Ordering };
 
 // Keep foreign shapes inside the call. The result owns all coordinates, indices and measurements.
 
@@ -102,12 +103,28 @@ impl OcctKernel
     /// Evaluate a candidate in order, returning only measured steps and a validated final mesh.
     pub fn  Replay( &self, recipe: BooleanRecipe) -> Result< Option< GeometryAsset>, CsgError>
     {
+        let     active = AtomicBool::new( false);
+        self.ReplayChecked( recipe, &active)
+    }
+
+    /// Cancellable variant of `Replay`. Checks cancellation before and after the Python call and during validation.
+    pub fn  ReplayChecked( &self, recipe: BooleanRecipe, cancelled: &AtomicBool)
+        -> Result< Option< GeometryAsset>, CsgError>
+    {
+        if cancelled.load( Ordering::Acquire)
+        {
+            return Err( CsgError::Cancelled);
+        }
         let     failure = |e: PyErr| CsgError::KernelFailure( e.to_string());
         let     ( volumes, mesh) = Python::with_gil( |py| {
             let     steps = PyList::empty( py);
             let mut i = 0;
             while i < recipe.Steps().Size()
             {
+                if cancelled.load( Ordering::Acquire)
+                {
+                    return Err( CsgError::Cancelled);
+                }
                 match &recipe.Steps()[i]
                 {
                     BooleanStep::Source( model) => {
@@ -120,6 +137,10 @@ impl OcctKernel
                 i += 1;
             }
             let     result = self._Evaluate.bind( py).call1( ( steps,)).map_err( failure)?;
+            if cancelled.load( Ordering::Acquire)
+            {
+                return Err( CsgError::Cancelled);
+            }
             let     ( values, boundary): ( Bound< '_, PyList>, Option< Bound< '_, PyAny>>) =
                 result.extract().map_err( failure)?;
             let     volumes = ReadArray::< f64>( &values, recipe.Steps().Size())?;
@@ -134,12 +155,17 @@ impl OcctKernel
         {
             let     last = recipe.Steps().Size() - 1;
             let     volume = *volumes.Arr().Get( last).ok_or( CsgError::ReplayMismatch( last))?;
-            Some( GeometryAsset::FromKernelBoundary( recipe.Units(), volume, bounds, points, faces, recipe.Curved())?)
+            Some( GeometryAsset::FromKernelBoundaryChecked(
+                recipe.Units(), volume, bounds, points, faces, recipe.Curved(), cancelled)?)
         }
         else
         {
             None
         };
+        if cancelled.load( Ordering::Acquire)
+        {
+            return Err( CsgError::Cancelled);
+        }
         recipe.Finish( asset, volumes.Arr())
     }
 }
@@ -151,6 +177,17 @@ impl IBooleanKernel for OcctKernel
         -> Result< Option< GeometryAsset>, CsgError>
     {
         self.Replay( BooleanRecipe::Join( a, b, op)?)
+    }
+
+    // Check cancellation before acquiring the GIL and throughout replay validation.
+    fn  EvaluateChecked( &self, a: &GeometryAsset, b: &GeometryAsset, op: CsgOp, cancelled: &AtomicBool)
+        -> Result< Option< GeometryAsset>, CsgError>
+    {
+        if cancelled.load( Ordering::Acquire)
+        {
+            return Err( CsgError::Cancelled);
+        }
+        self.ReplayChecked( BooleanRecipe::Join( a, b, op)?, cancelled)
     }
 }
 
