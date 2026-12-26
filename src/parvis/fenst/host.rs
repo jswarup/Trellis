@@ -17,6 +17,8 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
 #[cfg( feature = "tests")]
+mod _eval_tests;
+#[cfg( feature = "tests")]
 mod _tests;
 
 pub const K_HOST_PROTOCOL_VERSION: u16 = 1;
