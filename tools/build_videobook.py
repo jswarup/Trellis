@@ -146,7 +146,57 @@ def run_cmd(cmd: list[str]) -> None:
         raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}")
 
 
-def build_chapter(path: Path, out_dir: Path, voice: str, model: str, dry_run: bool) -> Path | None:
+def find_ffmpeg() -> str | None:
+    hit = shutil.which("ffmpeg")
+    if hit:
+        return hit
+    local = Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet" / "Packages"
+    for cand in sorted(local.glob("Gyan.FFmpeg*/ffmpeg*/bin/ffmpeg.exe"), reverse=True):
+        return str(cand)
+    return None
+
+
+def synthesize_tts(text: str, txt_path: Path, wav_path: Path, voice: str, model: str) -> None:
+    if shutil.which("gemini-api") is not None:
+        run_cmd([
+            "gemini-api", "tts",
+            "-f", str(txt_path),
+            "-m", model,
+            "-v", voice,
+            "--out", str(wav_path),
+        ])
+        return
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client()
+    response = client.models.generate_content(
+        model=model,
+        contents=text,
+        config=types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
+                )
+            ),
+        ),
+    )
+    for part in response.parts:
+        if part.inline_data and part.inline_data.data:
+            wav_path.write_bytes(part.inline_data.data)
+            return
+    raise RuntimeError(f"Gemini TTS returned no audio for {txt_path.name}")
+
+
+def build_chapter(
+    path: Path,
+    out_dir: Path,
+    voice: str,
+    model: str,
+    ffmpeg_bin: str | None,
+    dry_run: bool,
+) -> Path | None:
     title, scenes = parse_chapter(path)
     print(f"\n[{path.stem}] {title} ({len(scenes)} scenes)")
     if dry_run:
@@ -168,15 +218,10 @@ def build_chapter(path: Path, out_dir: Path, voice: str, model: str, dry_run: bo
         txt.write_text(s.narration, encoding="utf-8")
 
         if not wav.exists():
-            run_cmd([
-                "gemini-api", "tts",
-                "-f", str(txt),
-                "-m", model,
-                "-v", voice,
-                "--out", str(wav),
-            ])
+            synthesize_tts(s.narration, txt, wav, voice, model)
+        assert ffmpeg_bin is not None
         run_cmd([
-            "ffmpeg", "-y",
+            ffmpeg_bin, "-y",
             "-loop", "1", "-i", str(png),
             "-i", str(wav),
             "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
@@ -192,7 +237,7 @@ def build_chapter(path: Path, out_dir: Path, voice: str, model: str, dry_run: bo
     )
     out_mp4 = out_dir / f"{path.stem}.mp4"
     run_cmd([
-        "ffmpeg", "-y",
+        ffmpeg_bin, "-y",
         "-f", "concat", "-safe", "0", "-i", str(concat_list),
         "-c", "copy",
         str(out_mp4),
@@ -217,19 +262,20 @@ def main() -> int:
         print("No matching videobook chapters found.", file=sys.stderr)
         return 1
 
+    ffmpeg_bin = find_ffmpeg()
     if not args.dry_run:
-        for tool in ("gemini-api", "ffmpeg"):
-            if shutil.which(tool) is None:
-                print(f"Missing required tool on PATH: {tool}", file=sys.stderr)
-                return 2
+        if ffmpeg_bin is None:
+            print("Missing required tool: ffmpeg (not found on PATH or WinGet packages).", file=sys.stderr)
+            return 2
 
     built: list[Path] = []
     for ch in chapters:
-        mp4 = build_chapter(ch, args.out, args.voice, args.model, args.dry_run)
+        mp4 = build_chapter(ch, args.out, args.voice, args.model, ffmpeg_bin, args.dry_run)
         if mp4:
             built.append(mp4)
 
     if len(built) > 1:
+        assert ffmpeg_bin is not None
         master_list = args.out / "_work" / "all_chapters.txt"
         master_list.write_text(
             "\n".join(f"file '{p.resolve().as_posix()}'" for p in built) + "\n",
@@ -237,7 +283,7 @@ def main() -> int:
         )
         master_mp4 = args.out / "trellis-videobook-complete.mp4"
         run_cmd([
-            "ffmpeg", "-y",
+            ffmpeg_bin, "-y",
             "-f", "concat", "-safe", "0", "-i", str(master_list),
             "-c", "copy",
             str(master_mp4),
