@@ -208,7 +208,16 @@ def synthesize_tts(text: str, txt_path: Path, wav_path: Path, voice: str, model:
                 if audio_b64:
                     break
             if audio_b64:
-                wav_path.write_bytes(base64.b64decode(audio_b64))
+                raw_bytes = base64.b64decode(audio_b64)
+                if raw_bytes[:4] == b"RIFF":
+                    wav_path.write_bytes(raw_bytes)
+                else:
+                    import wave
+                    with wave.open(str(wav_path), "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(24000)
+                        wf.writeframes(raw_bytes)
                 return
             last_err = RuntimeError(f"Gemini TTS returned no audio for {txt_path.name}")
         except Exception as exc:
