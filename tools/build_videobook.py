@@ -167,34 +167,54 @@ def synthesize_tts(text: str, txt_path: Path, wav_path: Path, voice: str, model:
         ])
         return
     import base64
+    import json
+    import os
     import time
-    from google import genai
+    import urllib.request
 
-    client = genai.Client(http_options={"api_version": "v1beta", "timeout": 120000})
+    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is not set")
+    url = f"https://generativelanguage.googleapis.com/v1beta/interactions?key={api_key}"
+    payload = json.dumps({
+        "model": model,
+        "input": text,
+        "response_modalities": ["audio"],
+        "generation_config": {
+            "speech_config": [{"voice": voice}],
+        },
+        "store": False,
+    }).encode("utf-8")
+
     last_err: Exception | None = None
-    for attempt in range(1, 4):
+    for attempt in range(1, 5):
         try:
-            interaction = client.interactions.create(
-                model=model,
-                input=text,
-                response_modalities=["audio"],
-                generation_config={
-                    "speech_config": [
-                        {"voice": voice},
-                    ]
-                },
-                store=False,
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
             )
-            if interaction.output_audio and interaction.output_audio.data:
-                raw = interaction.output_audio.data
-                data = base64.b64decode(raw) if isinstance(raw, str) else raw
-                wav_path.write_bytes(data)
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            audio_b64 = None
+            for step in reversed(data.get("steps", [])):
+                if step.get("type") != "model_output":
+                    continue
+                for item in reversed(step.get("content", [])):
+                    if item.get("type") == "audio" and item.get("data"):
+                        audio_b64 = item["data"]
+                        break
+                if audio_b64:
+                    break
+            if audio_b64:
+                wav_path.write_bytes(base64.b64decode(audio_b64))
                 return
             last_err = RuntimeError(f"Gemini TTS returned no audio for {txt_path.name}")
-        except Exception as exc:  # retry transient timeouts / 429s
+        except Exception as exc:
             last_err = exc
-            print(f"    retry {attempt}/3 for {txt_path.name}: {exc}", flush=True)
-            time.sleep(2 * attempt)
+            print(f"    retry {attempt}/4 for {txt_path.name}: {exc}", flush=True)
+            time.sleep(3 * attempt)
     raise RuntimeError(f"Gemini TTS failed for {txt_path.name}: {last_err}")
 
 
