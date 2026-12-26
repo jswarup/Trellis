@@ -187,7 +187,7 @@ def synthesize_tts(text: str, txt_path: Path, wav_path: Path, voice: str, model:
     }).encode("utf-8")
 
     last_err: Exception | None = None
-    for attempt in range(1, 5):
+    for attempt in range(1, 7):
         try:
             req = urllib.request.Request(
                 url,
@@ -213,8 +213,9 @@ def synthesize_tts(text: str, txt_path: Path, wav_path: Path, voice: str, model:
             last_err = RuntimeError(f"Gemini TTS returned no audio for {txt_path.name}")
         except Exception as exc:
             last_err = exc
-            print(f"    retry {attempt}/4 for {txt_path.name}: {exc}", flush=True)
-            time.sleep(3 * attempt)
+            wait_s = min(60, 20 * attempt) if "429" in str(exc) else 5 * attempt
+            print(f"    retry {attempt}/6 for {txt_path.name} (wait {wait_s}s): {exc}", flush=True)
+            time.sleep(wait_s)
     raise RuntimeError(f"Gemini TTS failed for {txt_path.name}: {last_err}")
 
 
@@ -249,6 +250,8 @@ def build_chapter(
         if not wav.exists():
             print(f"  TTS scene {s.index}/{len(scenes)}: {s.heading}", flush=True)
             synthesize_tts(s.narration, txt, wav, voice, model)
+            import time
+            time.sleep(21)
         if not mp4.exists():
             assert ffmpeg_bin is not None
             run_cmd([
