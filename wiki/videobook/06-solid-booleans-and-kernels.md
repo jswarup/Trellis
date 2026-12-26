@@ -99,3 +99,34 @@ We've conquered 3D geometry. Now let's pivot to **logic, math, and formal verifi
 ## Chapter Recap & Exercise
 - **Check your understanding:** What is the difference between `Ok(None)` and `Err(CsgError::IncompatibleAxes)` in `SketchCsg::Evaluate`? (*`Ok(None)` means valid solids produced no material; `Err` means the inputs couldn't be compared.*)
 - **Try it:** Run `cargo test -p trellis --lib -- SketchCsg CsgKernelBoundary BoundaryFaceHistory CsgRecipe`.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (CSG, Recipes, Boundary & OCCT Adapter)
+
+| File | Key Types / Responsibility |
+| --- | --- |
+| `src/atrium/fleck/sketch_csg.rs` | `CsgOp` (`Union`, `Difference`, `Intersection`), `CsgError`, `CsgSolid`, `IOrthogonal` (exact plane-partition cell solver for `Extrusion` and `CsgSolid`), `SketchCsg::Evaluate` / `Apply`. |
+| `src/atrium/fleck/geometry/boundary.rs` | `Boundary`, `FaceHistoryStatus` (`Preserved`, `Modified`, `Generated`, `Deleted`), `FaceHistoryEntry`, `ClosedEdges`, `FromKernelBoundary`, `FromKernelBoundaryChecked` (`CsgError::Cancelled`), `WithFaceHistory`, `FaceHistory`. |
+| `src/atrium/fleck/geometry/recipe.rs` | `BooleanStep` (`Source(Box<Extrusion>)`, `Apply { op, left, right, volume }`), `BooleanRecipe` (`Join`, `Replace`, `Finish`, limits: 63 steps, 16,384 points, 128 loops). |
+| `src/atrium/fleck/geometry/recipe/recording.rs` | Flux persistence and replay verification for `BooleanRecipe`. |
+| `src/parvis/python/occt.rs` | Optional `OcctKernel` bridge to Open CASCADE for non-orthogonal solid Booleans and comparison checks. |
+| `src/parvis/python/occt.py` | Python-side OCCT helper script returning analytic bounds, volume, and tessellation to `FromKernelBoundaryChecked`. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    A["Extrusion / CsgSolid A"] --> Eval["SketchCsg::Evaluate (sketch_csg.rs)"]
+    B["Extrusion / CsgSolid B"] --> Eval
+    Eval --> Cell["Plane-partition cells (f64)"]
+    Cell --> Solid["CsgSolid + GeometryAsset"]
+    A --> Recipe["BooleanRecipe::Join / Replace (recipe.rs)"]
+    B --> Recipe
+    Recipe --> OCCT["Optional OcctKernel (occt.rs / occt.py)"]
+    OCCT --> Val["FromKernelBoundaryChecked (boundary.rs)"]
+    Val --> Hist["WithFaceHistory (FaceHistoryEntry)"]
+    Hist --> Fin["Recipe::Finish verifies replay"]
+```

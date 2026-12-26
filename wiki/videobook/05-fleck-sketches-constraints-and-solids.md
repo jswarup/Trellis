@@ -115,3 +115,42 @@ Next, in **Chapter 6**, we tackle one of the hardest problems in 3D CAD: **solid
 ## Chapter Recap & Exercise
 - **Check your understanding:** Why does `BoreProposal` rebuild a copy instead of mutating the live sketch? (*So a failed or cancelled proposal never pollutes your document or undo stack.*)
 - **Try it:** Run `cargo test -p trellis --lib -- ExtrusionWall BoreApproval ConstraintPolyline SketchConstraintFlux` to exercise every flow from this chapter.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`src/atrium/fleck/` — Sketch, Solids & IO)
+
+| File | Key Types / Responsibility |
+| --- | --- |
+| `mod.rs` | Module declarations and public re-exports for all Fleck CAD, geometry, IO, and kinematic types. |
+| `point.rs`, `vex.rs` | `Pt3f`, `Dir3f`, `BBox3f`, `Vex3d`, `ICrossProduct`, `IInnerProductSpace`. |
+| `sketch.rs` | `SketchDocument`, `SketchEntity`, `SketchPrimitive` (`Line`, `Circle`, `Arc`, `Ellipse`, `Polyline`), `SketchPlane`, `SketchLayer`, `SketchGroup`, `SketchConstraintRule`, `StoredConstraintKind`, append-only `_PointArena`. |
+| `sketch_edit.rs` | `SketchPatch`, `SketchPatchBuilder` (`AppendPoints`, `ReplaceEntity`), `SketchHistory` (undo/redo stacks, save points, dirty flag), `SketchChangeSet`. |
+| `sketch_dimension.rs` | `SketchDimension`, `DimensionKind` (`LinearAligned`, `LinearHorizontal`, `LinearVertical`, `Radial`, `Diametral`, `Angular`). |
+| `sketch_constraint.rs` | `ConstraintSolver`, `ConstraintMapping` (`Line`, `Circle`, `Arc`, `EllipseCenter`, `PolylineVertex`), `SolverStatus`, `SolverResult`, `ConstraintSolveSlot` (`IStagedWork`), atomic `CommitToDocument`. |
+| `sketch_fillet.rs`, `sketch_query.rs`, `sketch_tessellate.rs` | Fillet construction, snapping/distance queries, and error-bounded adaptive curve tessellation. |
+| `sketch_flux.rs`, `sketch_io.rs` | `SketchFlux` (`.flx`/`.tflx` with optional validated `"Constraints"` and `"Dimensions"`), SVG export. |
+| `sketch_geometry.rs`, `sketch_mesh.rs`, `sketch_extrude.rs`, `sketch_revolve.rs`, `sketch_loft.rs`, `sketch_sweep.rs` | 3D projection wireframes, polygon triangulation, signed extrusions, revolutions, lofts, and sweeps. |
+| `extrusion.rs` | `Extrusion`, `ExtrusionFace`, `ExtrusionLoop`, `ExtrusionEdge` (`curved`, `Option<TrimmedCurve>`, `SplitAt`), `TrimmedCurve` (`Eval` via `xeom`), `WallEvidence`. |
+| `wall_check.rs`, `bore_edit.rs` | `WallReport`, `WallStatus` (`wall.too_thin`, `wall.meets_minimum`, `wall.sampled`), `BoreProposal` (`Prepare`, `Apply`). |
+| `geometry.rs` | `GeometryAsset`, `SolidModel`, `FromMeshF64`, `DisplayPosition`, origin rebasing for large coordinates. |
+| `waveobjio.rs`, `ptio.rs`, `e57.rs` | `ParseWaveObj` / `ReadWaveObj` (64 KiB batched, cancellable), `ParsePts` / `ReadPts` (64 KiB batched, cancellable), `E57Reader` (binary streaming). |
+| `hinge.rs`, `crank_slider.rs`, `trajectory.rs`, `trajectory_recording.rs` | Mechanical hinge/linkages, `CrankSlider` (Phase 6), `Trajectory` + `trellis.trajectory` v1 Flux recording. |
+| `_tests.rs` | 50+ `jeeves_test!` cases covering sketches, constraints, extrusions, wall checks, bore approval, CSG, OBJ/PTS/E57, crank-slider, and trajectory. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    Doc["SketchDocument (sketch.rs)"] --> Hist["SketchHistory / SketchPatch (sketch_edit.rs)"]
+    Doc --> Solve["ConstraintSolver (sketch_constraint.rs)"]
+    Solve -- "CommitToDocument" --> Hist
+    Doc --> Flux["SketchFlux (sketch_flux.rs)"]
+    Doc --> Ext["SketchExtrude → Extrusion (extrusion.rs)"]
+    Ext --> Wall["WallReport (wall_check.rs)"]
+    Wall --> Prop["BoreProposal::Prepare (bore_edit.rs)"]
+    Prop -- "Apply (approved)" --> Hist
+    Ext --> Asset["GeometryAsset (geometry.rs)"]
+```

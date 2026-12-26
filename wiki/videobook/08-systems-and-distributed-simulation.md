@@ -78,3 +78,34 @@ In **Chapter 9**, we bring all of those habits to everyday **applied domain simu
 ## Chapter Recap & Exercise
 - **Check your understanding:** Why does `crew` reject delivery when an RX queue is full instead of growing forever? (*To make backpressure visible and keep memory bounded.*)
 - **Try it:** Run `cargo test -p trellis --lib -- crew` to watch competing senders, multicast, and full-queue backpressure tests pass.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`karst`, `zephyr`, `crew`, `labyrinth`)
+
+| Module | File | Responsibility |
+| --- | --- | --- |
+| `karst` | `mod.rs`, `config.rs`, `address.rs`, `noc.rs`, `fabric.rs`, `fabric_node.rs`, `host_node.rs`, `vpu.rs` | Network-on-Chip topology, addressing, fabric nodes, host endpoints, and VPU nodes. |
+| `karst` | `link.rs`, `memchan.rs`, `pipe.rs`, `worker.rs` | Bounded backpressured links, memory channels, pipelines, and worker stepping. |
+| `karst` | `scene.rs`, `circuit_xplr.rs`, `_tests.rs` | Explorer/visualization adapters and `HostAndMemChanBoundaryValidation` tests. |
+| `zephyr` | `mod.rs`, `config.rs`, `runtime.rs`, `app.rs`, `driver.rs`, `shm.rs`, `cosim.rs`, `_test/mod.rs` | Lightweight VM runtime, shared memory, driver bindings, and `ZephyrCosimHarness` snapshots. |
+| `crew` | `mod.rs`, `config.rs`, `protocol.rs`, `hub.rs`, `node.rs`, `vm_adaptor.rs`, `vm_runner.rs`, `_tests.rs` | `CrewNode`, hub topology, DMA/MMIO routing, multicast, and bounded RX queue backpressure. |
+| `labyrinth` | `mod.rs`, `error.rs`, `tensor.rs`, `affine.rs`, `corpus.rs`, `checkpoint.rs`, `generation.rs`, `cosim.rs` | `ByteCorpus` tokenizer, affine checks, checkpoints, and generation reports. |
+| `labyrinth` | `decoder/mod.rs`, `model.rs`, `kernels.rs`, `slots.rs`, `decoder_command.rs`, `decoder_cycle.rs` | `DecoderModel`, staged CPU decoder slots, and cycle/command adapters. |
+| `labyrinth` | `gpu.rs`, `gpu_decoder/mod.rs`, `common.rs`, `cuda_session.rs`, `cuda_slots.rs`, `wgpu_session.rs`, `wgpu_slots.rs`, `_tests.rs` | WebGPU and CUDA decoder execution sessions and parity slots. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    VM["zephyr VM (runtime.rs / shm.rs)"] --> Adapt["crew::vm_adaptor.rs"]
+    Adapt --> Hub["crew::hub.rs (bounded RX queues)"]
+    Hub -- "full queue → stall" --> Adapt
+    Host["karst::host_node.rs"] --> NoC["karst::noc.rs / link.rs / memchan.rs"]
+    NoC --> VPU["karst::vpu.rs"]
+    Bytes["Raw text"] --> Corpus["labyrinth::ByteCorpus (corpus.rs)"]
+    Corpus --> Dec["DecoderModel (CPU / WGPU / CUDA slots)"]
+    Dec --> Rep["DecoderStepReport / GenerationReport"]
+```

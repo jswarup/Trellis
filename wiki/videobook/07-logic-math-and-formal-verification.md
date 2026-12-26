@@ -86,3 +86,40 @@ Next, in **Chapter 8**, we connect many components into complete **systems and d
 ## Chapter Recap & Exercise
 - **Check your understanding:** Why does `IStagedWork` separate `Poll` from `Publish`? (*So a failed or cancelled candidate can be discarded without ever appearing in the published state.*)
 - **Try it:** Run `cargo test -p trellis --lib -- metron` to verify all 10 SAT, arithmetic, and SMT tests in ~0.02 seconds.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`rube`, `fresco`, `metron`)
+
+| Module | File | Responsibility |
+| --- | --- | --- |
+| `rube` | `mod.rs`, `layout.rs`, `module.rs`, `port.rs`, `netlist.rs` | `Layout`, `ModuleId`, ports, netlists, sealing, and freezing. |
+| `rube` | `gates.rs`, `latches.rs`, `adder.rs`, `dadda.rs`, `mac.rs` | Primitive `AndGate`, latches, ripple/word adders, Dadda multipliers, and MAC blocks. |
+| `rube` | `engine.rs`, `eval.rs`, `trigger.rs`, `coro_kernel.rs` | `SimEngine` cycle-accurate execution, combinational/sequential evaluation, and triggers. |
+| `rube` | `cycle.rs`, `command.rs`, `controller.rs` | `IStagedWork`, `PollStatus`, `CycleInput`, `CycleEvent`, `CycleRunner`, and staged commands. |
+| `rube` | `aiger.rs`, `verilog.rs`, `verilog_shard.rs` | AIGER equivalence/import (`CheckEquivalenceWithLimits`), Verilog emission, and shard parser. |
+| `rube` | `sdc.rs`, `sdc_shard.rs`, `sdf.rs`, `sta.rs` | Timing constraints (SDC), delay annotation (SDF), and static timing analysis (STA). |
+| `rube` | `vcd.rs`, `vcd_model.rs`, `vcd_stream.rs`, `vcdio.rs`, `scene.rs`, `circuit_xplr.rs`, `_tests.rs` | VCD waveform parsing/streaming, schematic scene generation, and Explorer adapters. |
+| `fresco` | `mod.rs`, `eval.rs`, `compiled.rs`, `compact.rs`, `exprview.rs`, `exprshard.rs`, `termtree.rs` | Expression parsing, compilation, compaction, and zero-churn `EvalWorkspace`. |
+| `fresco` | `exprrepos/mod.rs`, `intern.rs`, `flux_io.rs` | `ExprRepos` interning arena and Flux persistence. |
+| `fresco` | `varexpr.rs`, `realexpr.rs`, `sumexpr.rs`, `prodexpr.rs`, `powexpr.rs`, `polyexpr.rs`, `funcexpr.rs`, `condexpr.rs`, `logicexpr.rs` | Typed AST node families covering variables, arithmetic, polynomials, functions, conditionals, and Boolean logic. |
+| `fresco` | `diff.rs`, `least_squares.rs`, `tensor.rs`, `shape.rs`, `folio.rs`, `folio/quasi.rs`, `constraints.rs`, `_tests.rs` | Symbolic differentiation, least-squares fitting, tensors, shapes, and Metron Boolean/difference-constraint preparation. |
+| `metron` | `mod.rs`, `sat.rs`, `arith.rs`, `smt.rs`, `_tests.rs` | `SatVar`, `Lit`, iterative DPLL `SatSolver`, checked `i128` `ArithWorkspace`, and `SmtSolver` feedback loop. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    V["Verilog / AIGER / Gates"] --> Layout["rube::Layout → SimEngine"]
+    Expr["Formula text (exprshard.rs)"] --> Repos["fresco::ExprRepos"]
+    Repos --> Eval["EvalWorkspace / diff / least_squares"]
+    Repos --> Prep["fresco::constraints.rs"]
+    Layout --> Aiger["rube::aiger.rs"]
+    Prep --> SAT["metron::sat.rs (DPLL)"]
+    Aiger --> SAT
+    SAT -- "Boolean assignment" --> Arith["metron::arith.rs (i128 diff logic)"]
+    Arith -- "Conflict clause" --> SAT
+    Arith -- "Consistent" --> Model["Verified SAT / UNSAT / Budget"]
+```

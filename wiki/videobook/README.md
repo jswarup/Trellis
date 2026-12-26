@@ -70,3 +70,41 @@ Once you are happy with the narration and pacing in these Markdown scripts, the 
 1. Capture the terminal and `cargo run -- --ui` screen recordings for each chapter.
 2. Render the Mermaid/whiteboard diagrams as vector slides.
 3. Record voice-over (human or TTS) aligned to the `[TIMESTAMP]` markers and assemble the video chapters with captions.
+
+---
+
+## Master Framework Data-Flow Map
+
+Every chapter in this videobook plugs into the single end-to-end architecture below:
+
+```mermaid
+flowchart TB
+    subgraph Parvis["parvis (User & Client Boundaries)"]
+        Fascia["fascia (Iced UI, 5 themes, GPU viewer, RoadPanel)"]
+        Host["fenst::HeadlessHost (typed requests, 64-event replay, 64-job FIFO)"]
+        Py["python (PyO3 _trellis + truss/kaa/trellis stubs)"]
+    end
+
+    subgraph Atrium["atrium (Domain Models & Solvers)"]
+        CAD["xeom + fleck (Frame3, SketchDocument, Extrusion, CSG, Boundary, Recipe)"]
+        Logic["rube + fresco + metron (Circuits, IStagedWork, Expressions, SAT/SMT)"]
+        Sys["karst + zephyr + crew + labyrinth (NoC, VM, Routing, Decoder)"]
+        Domains["traffic + shelf + CrankSlider + Trajectory + AggregateSeries"]
+    end
+
+    subgraph Skene["skene (Execution & Compute)"]
+        Heist["heist (PriorityScheduler, Atelier, CancellationToken)"]
+        Flock["flock (CpuOutputPartition disjoint ranges)"]
+        Swarm["swarm + drove + symph (CPU / WGPU / CUDA parity)"]
+    end
+
+    subgraph Pedestel["pedestel (Foundation)"]
+        Silo["silo (Arr, MutArr, Buff, Stash, Stk, USeg, ISortedPairs)"]
+        Infra["cove (jeeves_test!) + stalks (SpinMutex) + shard (grammars)"]
+        Flux["flux (FluxFile .flx / .tflx self-describing schemas)"]
+    end
+
+    Fascia & Host & Py --> CAD & Logic & Sys & Domains
+    CAD & Logic & Sys & Domains --> Heist & Flock & Swarm
+    Heist & Flock & Swarm --> Silo & Infra & Flux
+```

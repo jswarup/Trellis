@@ -84,3 +84,38 @@ Now that we have safe data and safe execution, **Chapter 4** enters **`atrium`**
 ## Chapter Recap & Exercise
 - **Check your understanding:** What are the four guarantees of `CpuOutputPartition`? (*Disjoint ownership, non-overlapping split, preserved global index base, joined scoped workers before return.*)
 - **Try it:** Run `cargo test -p trellis --lib -- CpuDeviceScoped` to see partitioned CPU execution verified across Collatz, Double, and VectorAdd.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`src/skene/`)
+
+| Module | File | Responsibility |
+| --- | --- | --- |
+| `flock` | `mod.rs`, `kernel.rs`, `_tests.rs` | `CpuOutputPartition` owning a disjoint mutable output range, preserving global index base, splitting without overlap, and joining scoped workers. |
+| `heist` | `atelier.rs`, `atelierinfo.rs` | `Atelier` worker pool container and runtime diagnostics. |
+| `heist` | `maestro.rs`, `worker.rs`, `placement.rs`, `scoped.rs` | `Maestro` task dispatcher, work-stealing `Worker` loop, core placement, and scoped joins (`std::thread::scope`). |
+| `heist` | `choretree.rs`, `corochore.rs` | Hierarchical task trees and coroutine chores. |
+| `heist` | `scheduler.rs`, `token.rs` | `PriorityScheduler`, `PriorityJob`, `JobPriority`, and cooperative `CancellationToken`. |
+| `heist` | `mod.rs`, `_tests.rs` | Re-exports, work-stealing wrap checks, and worker panic poisoning tests. |
+| `symph` | `mod.rs`, `compute.rs`, `compshade.rs`, `vertshade.rs`, `_tests.rs` | Serial CPU reference kernels (`Collatz`, `VectorAdd`, `Double`, `VertexTransformPos`, `PreparedCameraProjection`, `WangHash`). |
+| `drove` | `mod.rs`, `compute.rs`, `composite.rs`, `geometry.rs`, `src/lib.rs`, `src/compute.rs`, `src/composite.rs`, `src/geometry.rs` | Execution artifact wrappers combining compute, composite, and geometry payloads. |
+| `swarm` | `mod.rs`, `traits.rs`, `backend.rs`, `ops.rs`, `engine.rs`, `labels.rs` | `StandardOpDescriptor`, explicit backend contracts, buffer-lock permutation safety, and `SwarmEngine`. |
+| `swarm` | `cpu.rs`, `wgpu_engine.rs`, `cuda_engine.rs`, `cuda_affine.rs` | Concrete CPU, WebGPU (`wgpu`), and CUDA (`nvrtc`/oxide) compute backends with parity against `symph`. |
+| `swarm` | `viewport.rs`, `transparency.rs`, `_tests.rs` | GPU viewport primitive resolution (`Solid`, `Solid+edges`, `Wire`, `Points`), transparency pass gating, and `ViewportGpu` readback tests. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    Desc["StandardOpDescriptor (ops.rs)"] --> Engine["SwarmEngine (engine.rs)"]
+    Engine --> CPU["cpu.rs + CpuOutputPartition (flock/kernel.rs)"]
+    Engine --> WGPU["wgpu_engine.rs (Vulkan/DX12/Metal)"]
+    Engine --> CUDA["cuda_engine.rs / cuda_affine.rs"]
+    CPU --> Check["Parity check vs symph (compute.rs)"]
+    WGPU --> Check
+    CUDA --> Check
+    Token["CancellationToken (token.rs)"] --> Sched["PriorityScheduler (scheduler.rs)"]
+    Sched --> Workers["Atelier / Maestro / Worker"]
+```

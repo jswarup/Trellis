@@ -94,3 +94,45 @@ Next, in **Chapter 11**, we drive Trellis from **Python** using PyO3 bindings an
 ## Chapter Recap & Exercise
 - **Check your understanding:** Why does `HeadlessHost` return `missed_events` instead of silently returning only the latest 64 events? (*So a lagging client knows it missed part of the trace.*)
 - **Try it:** Run `cargo test -p trellis --lib -- AssistantEvalSuite20Cases ResponsiveLayoutRenderMatrix` to exercise all 20 eval cases and all 20 theme × sidebar × viewport renders.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`src/parvis/fenst/`)
+
+| File | Key Types / Responsibility |
+| --- | --- |
+| `mod.rs`, `provider.rs`, `xplr.rs`, `fsxplr.rs` | Core resource provider traits, `Xplr` tree browsing, and filesystem Explorer adapter. |
+| `host.rs` | `HeadlessHost`, `WallRule`, `HostRequest`, `HostResponse`, `HostJobState`, `HostJobShared` (64-event replay cap, 64-job FIFO retention, monotonic IDs), `EncodeFrame`/`DecodeFrame`/`WriteFrame`/`ReadFrame`. |
+| `host/_tests.rs`, `host/_eval_tests.rs` | `HostProtectsRunningJobAtCapacity`, `HostRunsRoadNetworkAndShelf`, `HostRunsPhase6Modules`, `AssistantEvalSuite20Cases`. |
+| `geometry.rs`, `cask.rs`, `cask2d.rs`, `cask_scene.rs`, `circuit_layout.rs` | `FleckGeometryProvider` (batched `ReadPts`, batched `ReadWaveObj`, streaming `E57Reader`), 2D/3D scene builders, and circuit layouts. |
+| `fresco_document.rs`, `fresco_properties.rs`, `fresco_resource.rs`, `math_layout.rs` | Math View documents, `EvalResponse`, and properties adapters. |
+| `rube_resource.rs`, `waveform.rs`, `example.rs`, `settings.rs` | Dadda recording fixture, VCD waveform models, example registry, and `WorkbenchSettings` persistence. |
+| `sketch.rs`, `sketch_constraint.rs`, `sketch_dimension.rs`, `sketch_edit.rs`, `sketch_fillet.rs`, `sketch_xplr.rs` | Fenst re-exports and Explorer adapters for Fleck sketches. |
+| `_tests.rs` | Host expiry, constraint solver, settings, and provider tests. |
+
+### Complete File Inventory (`src/parvis/fascia/`)
+
+| Area | Files | Responsibility |
+| --- | --- | --- |
+| Shell & App | `mod.rs`, `app/mod.rs`, `app/update.rs`, `app/view.rs`, `app/close_flow.rs`, `app/math_examples.rs`, `app/sketch_jobs.rs` | `AppState`, `AppMessage`, close/save queue (`ISortedPairs`), Dadda completion, and sketch job publication. |
+| Navigation & Chrome | `command.rs`, `menubar.rs`, `toolbar.rs`, `tabs.rs`, `document.rs`, `explorer.rs`, `popups.rs`, `properties.rs`, `settings.rs`, `shell.rs`, `status_bar.rs`, `icons.rs`, `theme.rs`, `output.rs` | `DocumentStore`, `TabId`, `CommandPalette`, `QuickOpen`, 5 `FasciaTheme` variants, `Output` diagnostics panel, and `WorkTiming`. |
+| Background Workers | `heist_bridge.rs`, `geometry_load.rs` | `HeistUiRuntime`, `HeistUiEvent`, `HeistProgressReporter` (integer-percent coalescing), and bounded 8-job `sync_channel` reusing `Atelier(1)`. |
+| 3D & Geometry Views | `camera.rs`, `geometry_view.rs`, `geometry_nav.rs`, `geometry_wall.rs`, `cask_scene.rs`, `circuit_scene.rs` | `GeometryViewerState`, orbit/pan/zoom/fit, face picking, thin-wall focus overlay, and Swarm viewport integration. |
+| Sketch Views | `sketch_job.rs`, `sketch_canvas.rs`, `sketch_inspector.rs`, `sketch_tool/mod.rs`, `sketch_tool/types.rs`, `sketch_view/mod.rs`, `sketch_view/view.rs`, `sketch_view/road.rs` | `ISketchGeometry`, `BoreReview`, `SketchViewerState`, drafting tools, and the `RoadPanel` overlay/plot/Flux save-open UI. |
+| Math, Waveform & Examples | `math_view.rs`, `math_inspector.rs`, `math_text.rs`, `plot2d.rs`, `plot3d.rs`, `waveform.rs`, `signal_color.rs`, `python_console.rs`, `examples_workspace/mod.rs`, `examples_workspace/view.rs`, `_tests.rs` | Math View, interactive 2D/3D plots, VCD waveform filter/pin, Python console, Examples gallery, and `ResponsiveLayoutRenderMatrix`. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    UI["fascia UI (app/update.rs)"] --> Bridge["HeistUiRuntime (heist_bridge.rs)"]
+    UI --> GeoQ["geometry_load.rs (bounded 8-job queue)"]
+    GeoQ --> Prov["FleckGeometryProvider (fenst/geometry.rs)"]
+    Bridge --> Rep["HeistProgressReporter (percent coalescing)"]
+    Rep --> UI
+    Client["CLI / AI / Test Client"] --> Host["HeadlessHost::Handle (fenst/host.rs)"]
+    Host --> Atrium["atrium solvers (xeom, fleck, rube, fresco, traffic, shelf, series)"]
+    Host --> Replay["64-event replay / 64-job FIFO retention"]
+```

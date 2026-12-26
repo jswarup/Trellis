@@ -111,3 +111,41 @@ In **Chapter 10**, we step up to **`parvis`** to see how both AI assistants and 
 ## Chapter Recap & Exercise
 - **Check your understanding:** Why does `RoadNetworkRun` sort links by `(priority, from_road, to_road)` before stepping? (*So the simulation never depends on input record ordering.*)
 - **Try it:** Run `cargo test -p trellis --lib -- traffic shelf CrankSlider TrajectoryPairDistance AggregateSeries`.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`recording`, `traffic`, `shelf`, `series`, Phase 6 in `fleck`)
+
+| File | Key Types / Schema | Responsibility |
+| --- | --- | --- |
+| `src/atrium/recording.rs` | `IRecordedSample` | Shared row-encoding and step-by-step replay verification (`VerifyRows`). |
+| `src/atrium/traffic/mod.rs` | `GatePlan`, `RoadInput`, `GateCounts`, `RoadSample`, `RoadRun`, `RoadStep` | Single-road gate simulation via Rube `CycleRunner` and `CpuOutputPartition`. |
+| `src/atrium/traffic/recording.rs` | Schema `trellis.road-gate` v1 | Binary/text Flux round-trip with exact replay check. |
+| `src/atrium/traffic/network.rs` | `RoadNode`, `TurnLink`, `SignalPhase`, `RoadNetworkInput`, `NodeSample`, `NetworkSample`, `RoadNetworkRun` | Order-independent multi-route network (≤ 64 roads, ≤ 600 s) with travel delays and signals. |
+| `src/atrium/traffic/network_recording.rs` | Schema `trellis.road-network` v1 | Binary/text Flux round-trip with exact replay check. |
+| `src/atrium/traffic/_tests.rs` | 11 `jeeves_test!` cases | Reference, limits, discard, merge, fork, blocked loop, crossing, travel/signal, and recordings. |
+| `src/atrium/shelf/mod.rs` | `ShelfSpan`, `ShelfInput`, `ShelfSample`, `ShelfRun` | Non-overlapping millimetre shelf capacity, demand/delivery simulation, and stock conservation. |
+| `src/atrium/shelf/recording.rs` | Schema `trellis.shelf-space` v1 | Binary/text Flux round-trip with exact replay check. |
+| `src/atrium/shelf/_tests.rs` | 4 `jeeves_test!` cases | Reference layouts, split bays, count limits, invalid layouts, and recordings. |
+| `src/atrium/fleck/crank_slider.rs` | `CrankSlider`, `CrankSliderSample` | Exact inline crank-rod-piston kinematics (`Stroke`, `Eval`). |
+| `src/atrium/fleck/trajectory.rs` | `AtomCoord`, `TrajectoryFrame`, `Trajectory` | Validated offline molecular trajectory with stable atom IDs and `PairDistanceSeries`. |
+| `src/atrium/fleck/trajectory_recording.rs` | Schema `trellis.trajectory` v1 | Flux round-trip and revalidation for molecular trajectories. |
+| `src/atrium/series/mod.rs` | `SeriesBand`, `AggregateSeries` | Synthetic aggregate research curves with provenance, `low <= mean <= high`, and `Coverage`. |
+| `src/atrium/series/recording.rs` | Schema `trellis.aggregate-series` v1 | Flux round-trip and revalidation for aggregate time series. |
+| `src/atrium/series/_tests.rs` | `AggregateSeriesUncertaintyAndCalibration` | Provenance, invalid bands, missing timestamps, empirical coverage, and Flux round-trip. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    Sketch["SketchDocument line"] --> RI["RoadInput (traffic/mod.rs)"]
+    RI --> RR["RoadRun (CycleRunner + CpuOutputPartition)"]
+    RR --> Flux1["trellis.road-gate (.flx / .tflx)"]
+    Net["RoadNetworkInput"] --> NR["RoadNetworkRun (canonical sort)"]
+    NR --> Flux2["trellis.road-network"]
+    Sh["ShelfInput"] --> SR["ShelfRun (stock invariant)"]
+    SR --> Flux3["trellis.shelf-space"]
+    Flux1 & Flux2 & Flux3 --> Shared["IRecordedSample::VerifyRows (atrium/recording.rs)"]
+```

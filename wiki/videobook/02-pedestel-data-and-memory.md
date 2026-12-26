@@ -117,3 +117,39 @@ In **Chapter 3**, we step onto the stage machinery—**`skene`**—and meet Trel
 ## Chapter Recap & Exercise
 - **Check your understanding:** Why does `Stash` convert into `Buff`? (*So construction can grow while the finished data stays compact and fixed.*)
 - **Try it:** Run `cargo test -p trellis --lib -- StashNonCopyEmptyFullAndDrop` to watch non-`Copy` values be pushed, rejected when full, split, popped, and dropped exactly once.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`src/pedestel/`)
+
+| Module | File | Responsibility |
+| --- | --- | --- |
+| `cove` | `mod.rs`, `context.rs`, `jeeves.rs`, `runner.rs`, `_tests.rs` | Test registration (`jeeves_test!`), assertions (`jeeves_assert!`, `jeeves_assert_eq!`), execution context, and CLI runner (`cargo run -- -t`). |
+| `silo` | `arr.rs` | `Arr<'a, T>` (read-only view) and `MutArr<'a, T>` (exclusive writable view, `SplitAt`, `SwapAt`, `QSort`). |
+| `silo` | `buff.rs` | `Buff<T>` fixed-capacity owning buffer and internal `RawBuff<T>` allocation substrate. |
+| `silo` | `stash.rs` | `Stash<T>` growable owning builder with `Push`, `Pop`, `PushX`, `IntoBuff`, and `Stk`. |
+| `silo` | `stk.rs` | `Stk<'a, T>` atomic stack view using MSB `LOCK_BIT` spinlock on `AtomicU32` for thread-safe push/pop. |
+| `silo` | `useg.rs` | `USeg` index segment (`New`, `FromLen`, `WithLen`) with `Traverse`, `TraverseRev`, `Span`, `BinarySearch`. |
+| `silo` | `traits.rs` | Core traits `IArr`, `ISortedPairs` (logarithmic lookup, ordered insert/remove closing gaps in place). |
+| `silo` | `cast.rs` | `ICastExt` (`bytemuck::Pod` checked casts), raw pointer helper traits, `MutAliasPtr` (documented zero production callers). |
+| `silo` | `dset.rs`, `fifo.rs`, `mod.rs`, `_tests.rs` | `DisjointSet` union-find backed by `Stash`, fixed-capacity `Fifo<T, N>`, re-exports, and unit tests. |
+| `stalks` | `mod.rs`, `affinity.rs`, `coro.rs`, `node.rs`, `work.rs`, `_tests.rs` | Core affinity binding, coroutine primitives, intrusive node links, and `SpinMutex<T>`. |
+| `shard` | `mod.rs`, `parser.rs`, `shardtree.rs`, `charset.rs`, `leaves.rs`, `numbers.rs`, `actionshard.rs`, `binshard.rs`, `jsonshard.rs`, `primeshard.rs`, `repeatshard.rs`, `_tests.rs` | Composable grammar parser framework powering `.obj`, `.pts`, `.vcd`, `.sdc`, Verilog, and Fresco expressions. |
+| `flux` | `mod.rs`, `fluxbasics.rs`, `fluxexport.rs`, `fluximport.rs`, `instream.rs`, `outstream.rs`, `jsonoutstrm.rs`, `compress.rs`, `_tests.rs` | Native serialization traits (`IFluxExportSource`, `IFluxImportSource`), `FluxValue`, byte/text streams, and compression. |
+| `flux/file` | `mod.rs`, `codec.rs`, `metadata.rs` | `FluxFile` envelope with `Schema`, `SchemaVersion`, `Encode`/`Decode` (`.flx` binary and `.tflx` text). |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    Src["Input bytes / stream"] --> Shard["shard grammar (parser.rs)"]
+    Shard --> Stash["Stash&lt;T&gt; (stash.rs)"]
+    Stash -- "IntoBuff()" --> Buff["Buff&lt;T&gt; (buff.rs)"]
+    Buff -- "borrow read" --> Arr["Arr&lt;'a, T&gt; (arr.rs)"]
+    Buff -- "borrow write" --> MutArr["MutArr&lt;'a, T&gt; (arr.rs)"]
+    Arr --> USeg["USeg Traverse / Span / BinarySearch"]
+    Buff --> Flux["FluxFile Encode/Decode (flux/file/codec.rs)"]
+    Flux --> Disk[".flx (binary) / .tflx (text)"]
+```

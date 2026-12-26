@@ -98,3 +98,19 @@ Happy building!
 ## Chapter Recap & Exercise
 - **Check your understanding:** What does `tests/safety_comments_gate.rs` enforce? (*Every production `unsafe` block must carry an explicit `// SAFETY:` comment.*)
 - **Try it:** Run the full verification trio (`cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo test -p trellis --lib --tests`) after your next change and inspect the summary!
+
+---
+
+## Exhaustive Repository Entry Points & Gates Reference
+
+| File | Role |
+| --- | --- |
+| `src/lib.rs` | Crate root re-exporting all four layers (`pedestel`, `skene`, `atrium`, `parvis`) and top-level subsystem shortcuts. |
+| `src/main.rs` | CLI entry point: `-t` (Cove tests), `-c` (console tests), `-e` (examples), `--ui` (Fascia desktop app). |
+| `tests/geometry_flow.rs` | End-to-end Heist sketch extrusion (square + nested hole volumes) and batched PTS import benchmark/test. |
+| `tests/phase5_integration.rs` | `HeadlessHost` replay/retry/protocol/dedup, `FleckContactImpulseBounce`, and `ZephyrHypervisorSnapshotAndCrewMmio`. |
+| `tests/python_stub_parity.rs` | Enforces exact match between PyO3 exports and `truss/kaa/trellis/__init__.pyi` plus perf baseline parsing. |
+| `tests/safety_comments_gate.rs` | Enforces `// SAFETY:` comments on every production `unsafe` block. |
+| `tests/zero_alloc_gate.rs` | Enforces zero heap allocations in hot-path kernels. |
+| `.github/workflows/ci.yml` | Runs `git diff --check`, `cargo check --all-targets`, `cargo clippy --all-targets -- -D warnings`, `cargo test --lib --tests`, reports skipped GPU status in `$GITHUB_STEP_SUMMARY`, and provides opt-in `workflow_dispatch` `gpu` job (`TRELLIS_GPU_TEST=1`). |
+| `tools/trellis.natvis` | MSVC debugger visualizers for core Trellis storage types. |

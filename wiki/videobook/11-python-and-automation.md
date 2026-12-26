@@ -99,3 +99,38 @@ In our final chapter—**Chapter 12**—we wrap up with the habits, automated ga
 ## Chapter Recap & Exercise
 - **Check your understanding:** What exception does Python receive when `ShelfRun.run` rejects overlapping reserved spans? (*`ValueError`.*)
 - **Try it:** Run `cargo test -p trellis --test python_stub_parity` to verify Python export/stub parity.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`src/parvis/python/` & `truss/kaa/`)
+
+| File | Exported Classes / Functions | Responsibility |
+| --- | --- | --- |
+| `src/parvis/python/mod.rs` | `trellis`, `_trellis`, `version`, `load_geometry`, `open`, `inspect`, `run`, `ensure_initialized`, `probe_runtime` | PyO3 module registration and embedded CPython initialization. |
+| `src/parvis/python/session.rs` | `PySession`, `PyDoc`, `PyInspectionInfo`, `PyJob`, `PySettings` | Resource opening, inspection, job launching, and settings wrappers. |
+| `src/parvis/python/console.rs` | `PythonConsoleEngine`, `ConsoleExecutionResult` | In-process Python execution engine backing Fascia's console tab. |
+| `src/parvis/python/geometry.rs` | `PyGeometryAsset`, `PyGeometryService` | 3D geometry loading, bounds, volume, and kernel boundary helpers. |
+| `src/parvis/python/sketch.rs` | `PySketchDocument` | `add_line`, `add_circle`, `add_arc`, `solve_constraints`, `solve_constraints_report`, `extrude`. |
+| `src/parvis/python/circuit.rs` | `PyLayout`, `PySimEngine` | Rube circuit construction, Verilog emission, and cycle stepping. |
+| `src/parvis/python/fresco.rs` | `PyFrescoContext`, `PyTensor`, `PyLeastSquaresSolver`, `PyLeastSquaresDiagnostics` | Expression evaluation, tensors, and least-squares fitting. |
+| `src/parvis/python/labyrinth.rs` | `PyByteCorpus`, `PyDecoderModel`, `PyDecoderRun`, `PyDecoderStepReport`, `PyDecoderInference`, `PyGenerationReport`, `encode_byte_tokens`, `decode_byte_tokens` | Local byte-token decoder training and inference bindings. |
+| `src/parvis/python/simulations.rs` | `PyCrankSlider`, `PyShelfRun`, `run_road_network`, `trajectory_pair_distances`, `series_coverage` | Bindings for `traffic::network`, `shelf`, `fleck::CrankSlider`, `fleck::Trajectory`, and `series::AggregateSeries`. |
+| `src/parvis/python/occt.rs`, `occt.py` | `OcctKernel` | Optional Open CASCADE non-orthogonal solid Boolean bridge. |
+| `src/parvis/python/_tests.rs` | Python-feature unit tests | Binding checks, `SketchConstraintReport`, and optional OCCT comparison tests. |
+| `truss/kaa/trellis/__init__.py` | Re-exports + `__all__` | Public Python package facade. |
+| `truss/kaa/trellis/__init__.pyi` | Complete type signatures | Checked automatically against Rust exports by `tests/python_stub_parity.rs`. |
+| `truss/kaa/tests/test_smoke.py` | Package smoke tests | End-to-end import and API smoke verification in Python. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    Py["Python script / Jupyter"] --> Facade["truss/kaa/trellis/__init__.py"]
+    Facade --> Stub["__init__.pyi (python_stub_parity.rs)"]
+    Facade --> Native["_trellis PyO3 (python/mod.rs)"]
+    Native --> Domain["atrium modules (fleck, rube, fresco, labyrinth, traffic, shelf, series)"]
+    Domain -- "Result::Err(msg)" --> ValErr["Python ValueError"]
+    Domain -- "Ok(val)" --> Py
+```

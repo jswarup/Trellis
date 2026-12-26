@@ -86,3 +86,32 @@ With exact math in place, we can draw real 2D sketches, extrude them into closed
 ## Chapter Recap & Exercise
 - **Check your understanding:** Why does `CheckWallToCylinderGap` reject a tilted bore? (*Because an unbounded tilted cylinder has no finite minimum clearance without an axial interval `[v_min, v_max]`.*)
 - **Try it:** Run `cargo test -p trellis --lib -- TiltedBoreAndNearAxisProjection` to verify every number from this chapter.
+
+---
+
+## Exhaustive Module, File & Data-Structure Reference
+
+### Complete File Inventory (`src/atrium/xeom/`)
+
+| File | Key Types / Functions | Responsibility |
+| --- | --- | --- |
+| `mod.rs` | `GeomError`, `Tolerance` (`SKETCH`), `Finite`, `Radius` | Shared error enum (`NonFinite`, `UnresolvedHits`, `ZeroDirection`, `ParallelAxes`, `InvalidFrame`, `InvalidTolerance`, `InvalidRadius`, `InvalidTrim`, `OutsideDomain`, `AmbiguousProjection`, `EmptyInput`) and scalar validators. |
+| `frame.rs` | `Frame3`, `Point3`, `Unit` | Orthonormal right-handed 3D frame (`Origin`, `X`, `Y`, `Z`), `Compose`, `ToWorld`, `ToLocal`, `FromNormal`, and conversions with `fleck::SketchPlane`. |
+| `bounds.rs` | `Bounds3` | Double-precision AABB with `FromPoints`, `Intersection`, `Union`, and `Extent`. |
+| `curve.rs` | `ICurve3`, `CurveSample`, `Line3`, `Ellipse3`, `Trim3`, `AZIMUTH_AMBIGUITY_REL`, `AzimuthWithScale` | Analytic 3D curves returning `(point, dt)`, normalized trim intervals `[0, 1]`, and scale-aware azimuth ambiguity checks. |
+| `surface.rs` | `ISurface3`, `SurfaceSample`, `Uv`, `Plane3`, `Cylinder3`, `Sphere3` | Analytic surfaces supporting `Eval`, `Project`, and exact `SignedDistance` with scale-aware pole/axis ambiguity handling. |
+| `intersect.rs` | `LineHit`, `LineIntersection`, `LineRelation`, `PlaneIntersection` | Exact line-line (`ClosestTo`), line-plane, and plane-plane intersection classifications. |
+| `diagnosis.rs` | `WallGapReport`, `CheckWallToCylinderGap`, `CheckWallToCylinderGapInRange`, `CheckAxisAlignment` | Parallel-only unbounded wall-to-cylinder clearance, bounded endpoint-exact tilted-bore clearance, and axis-alignment checks. |
+| `_tests.rs` | 10+ `jeeves_test!` cases | `RigidPlacement`, `SketchPlaneRoundTrip`, `TranslatedCubeBounds`, `DirectedCurveIntervals`, `SurfaceParametersAndNormals`, `PlaneIntersections`, `TiltedBoreAndNearAxisProjection`, `PlateWallDiagnosis`. |
+
+### Data Flow Diagram
+
+```mermaid
+flowchart LR
+    Plane["SketchPlane (fleck)"] -- "try_from" --> Frame["Frame3 (frame.rs)"]
+    Frame --> Curve["Line3 / Ellipse3 / Trim3 (curve.rs)"]
+    Frame --> Surf["Plane3 / Cylinder3 / Sphere3 (surface.rs)"]
+    Surf --> Diag["CheckWallToCylinderGapInRange (diagnosis.rs)"]
+    Curve --> Isect["LineRelation / PlaneIntersection (intersect.rs)"]
+    Diag --> Report["WallGapReport { signed_gap, passes }"]
+```
