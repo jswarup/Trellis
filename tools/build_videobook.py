@@ -166,26 +166,26 @@ def synthesize_tts(text: str, txt_path: Path, wav_path: Path, voice: str, model:
             "--out", str(wav_path),
         ])
         return
+    import base64
     from google import genai
-    from google.genai import types
 
-    client = genai.Client()
-    response = client.models.generate_content(
+    client = genai.Client(http_options={"api_version": "v1beta"})
+    interaction = client.interactions.create(
         model=model,
-        contents=text,
-        config=types.GenerateContentConfig(
-            response_modalities=["AUDIO"],
-            speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice)
-                )
-            ),
-        ),
+        input=text,
+        response_modalities=["audio"],
+        generation_config={
+            "speech_config": [
+                {"voice": voice},
+            ]
+        },
+        store=False,
     )
-    for part in response.parts:
-        if part.inline_data and part.inline_data.data:
-            wav_path.write_bytes(part.inline_data.data)
-            return
+    if interaction.output_audio and interaction.output_audio.data:
+        raw = interaction.output_audio.data
+        data = base64.b64decode(raw) if isinstance(raw, str) else raw
+        wav_path.write_bytes(data)
+        return
     raise RuntimeError(f"Gemini TTS returned no audio for {txt_path.name}")
 
 
