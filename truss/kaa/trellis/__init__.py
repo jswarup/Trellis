@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from trellis._trellis import (
     ByteCorpus,
+    CrankSlider,
     DecoderInference,
     DecoderModel,
     DecoderRun,
@@ -23,6 +24,7 @@ from trellis._trellis import (
     LeastSquaresSolver,
     Session,
     Settings,
+    ShelfRun,
     SketchDocument,
     Tensor,
     decode_byte_tokens,
@@ -31,6 +33,9 @@ from trellis._trellis import (
     load_geometry,
     open,
     run,
+    run_road_network,
+    series_coverage,
+    trajectory_pair_distances,
     version,
 )
 
@@ -38,6 +43,7 @@ __version__: str = version()
 
 __all__: list[str] = [
     "ByteCorpus",
+    "CrankSlider",
     "DecoderInference",
     "DecoderModel",
     "DecoderRun",
@@ -53,6 +59,7 @@ __all__: list[str] = [
     "LeastSquaresSolver",
     "Session",
     "Settings",
+    "ShelfRun",
     "SketchDocument",
     "Tensor",
     "decode_byte_tokens",
@@ -61,5 +68,8 @@ __all__: list[str] = [
     "load_geometry",
     "open",
     "run",
+    "run_road_network",
+    "series_coverage",
+    "trajectory_pair_distances",
     "version",
 ]

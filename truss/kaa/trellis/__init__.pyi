@@ -501,3 +501,48 @@ class SketchDocument:
     def solve_constraints(self, max_iterations: int = 100) -> int: ...
     def solve_constraints_report(self, max_iterations: int = 100) -> tuple[str, int, bool]: ...
     def extrude(self, depth: float) -> GeometryAsset: ...
+
+class CrankSlider:
+    """Inline crank-rod-piston kinematic reference."""
+    def __init__(self, crank_radius: float, rod_length: float) -> None: ...
+    def stroke(self) -> float: ...
+    def eval(self, angle_rad: float) -> tuple[float, float, float, float]: ...
+
+class ShelfRun:
+    """Validated retail shelf-space layout and replenishment simulation."""
+    @staticmethod
+    def run(
+        shelf_width_mm: int,
+        product_width_mm: int,
+        reserved: Sequence[tuple[int, int]],
+        demand_events: Sequence[int],
+        delivery_events: Sequence[int],
+        shelf_id: int = 1,
+        revision: int = 1,
+    ) -> ShelfRun: ...
+    def capacity(self) -> int: ...
+    def rows(self) -> list[tuple[int, int, int, int, int, int]]: ...
+    def replay(self) -> None: ...
+
+def run_road_network(
+    nodes: Sequence[tuple[int, int, int, int, int, int, int]],
+    links: Sequence[tuple[int, int, int, int]],
+    signals: Sequence[tuple[int, int, int, int]],
+    steps: int,
+) -> list[tuple[int, int, list[tuple[int, int, int, int]]]]: ...
+
+def trajectory_pair_distances(
+    units: str,
+    frames: Sequence[tuple[int, float, Sequence[tuple[int, float, float, float]]]],
+    atom_a: int,
+    atom_b: int,
+) -> list[tuple[float, float]]: ...
+
+def series_coverage(
+    id: str,
+    question: str,
+    source: str,
+    units: str,
+    points: Sequence[tuple[float, float, float, float]],
+    observed: Sequence[tuple[float, float]],
+) -> float: ...

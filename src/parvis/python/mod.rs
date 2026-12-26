@@ -18,6 +18,7 @@ mod occt;
 pub use occt::OcctKernel;
 pub mod labyrinth;
 pub mod session;
+pub mod simulations;
 pub mod sketch;
 
 pub use circuit::{PyLayout, PySimEngine};
@@ -31,6 +32,7 @@ pub use labyrinth::{
     PyGenerationReport,
 };
 pub use session::{PyDoc, PyInspectionInfo, PyJob, PySession, PySettings};
+pub use simulations::{PyCrankSlider, PyShelfRun};
 pub use sketch::PySketchDocument;
 
 // PyO3 module registration, interpreter initialization, and runtime diagnostics.
@@ -50,6 +52,8 @@ fn populate_module( m: &Bound< '_, PyModule>) -> PyResult< ()>
     m.add_class::<circuit::PyLayout>()?;
     m.add_class::<circuit::PySimEngine>()?;
     m.add_class::<sketch::PySketchDocument>()?;
+    m.add_class::<simulations::PyCrankSlider>()?;
+    m.add_class::<simulations::PyShelfRun>()?;
     m.add_class::<fresco::PyFrescoContext>()?;
     m.add_class::<fresco::PyTensor>()?;
     m.add_class::<fresco::PyLeastSquaresSolver>()?;
@@ -67,6 +71,9 @@ fn populate_module( m: &Bound< '_, PyModule>) -> PyResult< ()>
     m.add_function( wrap_pyfunction!( run, m)?)?;
     m.add_function( wrap_pyfunction!( labyrinth::encode_byte_tokens, m)?)?;
     m.add_function( wrap_pyfunction!( labyrinth::decode_byte_tokens, m)?)?;
+    m.add_function( wrap_pyfunction!( simulations::run_road_network, m)?)?;
+    m.add_function( wrap_pyfunction!( simulations::trajectory_pair_distances, m)?)?;
+    m.add_function( wrap_pyfunction!( simulations::series_coverage, m)?)?;
     return Ok( ());
 }
 
